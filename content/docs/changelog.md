@@ -1,0 +1,228 @@
+# Changelog
+
+All notable changes to **WowUI** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
+
+## [0.1.1] - 2026-12-21
+
+Maintenance patch release fixing scoped stylesheet propagation for nested/dynamic `.wowui` child components, asynchronous image loading & preview textures in `AntImage` / `<img>`, automatic OS clipboard/IME/text-measurer ambient injection for desktop/mobile/browser inputs, and declarative CSS single-side borders, single-line ellipsis, gradients, and adaptive-width `AntSlider`.
+
+### Added
+
+- **Arena-Scoped Ambient Theme Propagation (`ThemeAmbient`, #1)**: Added `NodeArena.MountedComponents` and `ComponentMounted` / `ComponentUnmounting` lifecycle hooks plus `ThemeAmbient.Publish` / `CascadeChildren` so statically nested, slot-projected, and dynamically mounted (`@if` / `@switch` / `@for`) child `.wowui` components automatically receive `<style scoped>` styles on mount and refresh live on theme switches across `WowUI.Desktop`, `WowUI.Mobile`, `WowUI.Browser`, `UseAntDesign()`, `UseArcDesign()`, `UseAntDesignMobile()`, and standalone `ApplyTheme(...)`.
+- **Declarative `<img src=... fit=... />` & `NodeImageBinding` (#2)**: Added `AsyncImageLoader.LoadFromSourceAsync` / `LoadFromUriAsync` (supporting local paths, `file://`, `http(s)://`, `data:` URIs, and synchronous registry cache hits), `NodeImageBinding` arena-scoped pipeline resolution, and `.wowui` compiler support for declarative `src` and `fit` bindings on built-in `<img>` elements.
+- **Arena-Scoped Ambient Input Services (`InputServicesAmbient`, #3)**: Automatically registers platform `IClipboard`, `IImeBridge`, and `ITextMeasurer` on `NodeArena` in `WowUIDesktopSession`, `WowUIMobileSession`, and `WowUIBrowserSession`, and added focus-aware `isActive` filtering on `TextEditModel.AttachImeBridge` so multiple inputs sharing a window IME bridge never cross-receive composition commits.
+- **CSS Single-Side Borders, Text Overflow/Alignment, Gradients & Adaptive `AntSlider` (#4)**:
+  - Added `border-top` / `border-right` / `border-bottom` / `border-left` (plus `border-*-width`, `border-*-color`, and multi-value `border-width`) across `WowUI.Style`, `WowUI.Compiler.Core`, `WowUI.LanguageServer`, and `RenderFramePipeline` (preserving the uniform 4-side `DrawBorderRRect` fast path).
+  - Added CSS `text-overflow: ellipsis`, `white-space: nowrap`, and `text-align` (`left` / `center` / `right` / `start` / `end` / `justify`) wired into `FlexLayoutEngine` single-line measurement and cached immutable `TextParagraphStyle` rendering.
+  - Added CSS `background` / `background-image` `linear-gradient(...)` & `radial-gradient(...)` support (including `{token.*}` color interpolations via `CssValueFormatter.FormatColor`) with zero-allocation parsed brush caching in `RenderFramePipeline`.
+  - Upgraded `AntSlider.TrackLengthPx` to `float?` (`240f` default); passing `TrackLengthPx = null` enables parent-container adaptive width/height (`width: 100%` / `flex-grow: 1`) with automatic resize tracking and full-width dragging.
+
+### Fixed
+
+- **Nested & Dynamic `.wowui` Scoped Stylesheets (#1)**: Cascaded `IThemeableComponent.ApplyTheme` in compiler-generated `ApplyTheme`, `AntComponentBase.CascadeChildTheme`, `ArcComponentBase.CascadeChildTheme`, and `AdmThemeRegistry.ApplyThemeTree`, and automatically initialized newly mounted components from `ThemeAmbient`.
+- **`AntImage` Image Loading, Placeholder Occlusion & Lightbox Preview (#2)**: Wired `AntImage` (`Src`, `Fallback`, `Fit`, `OnError`) to `NodeImageBinding.BindSource`, conditionally unmounted `.ant-image-placeholder` once decoded so it no longer occludes `<img>`, and rendered real decoded GPU textures inside both `AntImage.OpenPreview()` and `AntImagePreviewGroup.OpenPreviewAt()` lightboxes.
+- **Ant Design / Arc Design / AntDesign.X Input Clipboard & IME Wiring (#3)**: Updated `AntInput`, `AntInputSearch`, `AntTextArea`, `AntInputPassword`, `AntAutoComplete`, `AntMentions`, `AntInputOtp`, `AntInputNumber`, `XSender`, `ArcInput`, and `ArcTextarea` to automatically resolve ambient `IClipboard`, `IImeBridge`, and `ITextMeasurer` while still honoring explicit per-control overrides.
+
+### Changed
+
+- Synchronized all 34 NuGet packages, all 5 `dotnet new` templates, bilingual READMEs, and `.github/workflows/release.yml` default tag to `0.1.1`.
+
+## [0.1.0] - 2026-12-20
+
+First public NuGet.org release of **WowUI** (34 lockstep packages including 32 `.snupkg` symbol packages, Roslyn incremental source generator `WowUI.Compiler`, and 5 official `dotnet new` project templates in `WowUI.Templates`), accompanied by refreshed bilingual documentation (`README.md` + `README.en.md`) and automated GitHub Release + NuGet Trusted Publishing CI.
+
+### Added
+
+- **Bilingual Documentation (`README.md` & `README.en.md`)**: Reworked the Chinese README and added a full English README covering IDE extension installation (Visual Studio & VS Code), `dotnet new` project templates, `.wowui` syntax highlights, NImpeller / Skwasm rendering architecture, Design Token styling, and Mermaid architecture diagrams.
+- **Automated Release Packaging & NuGet Trusted Publishing (`.github/workflows/release.yml` & `build/set-version.ps1`)**: Triggered on GitHub `release: published` (plus `workflow_dispatch`), automatically stamps the Release tag version across `Directory.Build.props` and all 5 templates, packs and smoke-tests all 34 NuGet packages, publishes to NuGet.org via OIDC Trusted Publishing (`NuGet/login@v1`), bundles both `wowui-lsp` and `wowui-preview-host` into VS / VS Code `.vsix` extensions, and attaches all compiled VSIXs plus `SHA256SUMS.txt` directly to the GitHub Release asset list.
+- **Browser-Grade F12 DevTools & Enhanced Live Preview (`DEV-01`, `PRV-01`)**: Included the upgraded Chrome-F12-style in-app & remote DevTools workspace (65+ CSS/layout properties, live Copy-on-Write stylesheet editing, node manipulation, 64-step Undo/Redo, 0-byte Release/AOT trimming) and enhanced `.wowui` design-time Live Preview engine.
+
+### Changed
+
+- Reset the lockstep NuGet package & template baseline version to `0.1.0` for the inaugural public NuGet.org release (previous `0.2.0-beta.*` builds were internal BaGetter pre-release milestones).
+
+## [0.2.0-beta.7] - 2026-12-20
+
+Feature & polish Beta release introducing the new `WowUI.LiveMarkdown` package (bringing the lockstep NuGet surface to 34 packages / 32 `.snupkg`), adding hover data tooltips across all 25 `WowUI.ArcDesign` charts, and hardening desktop pointer/keyboard hit-testing and component interactivity.
+
+### Added
+
+- **`WowUI.LiveMarkdown` Package (`CTRL-01` / `CTRL-02`)**: Added a zero-reflection, zero-third-party-dependency, Native AOT-friendly streaming Markdown renderer and editor library aligned with `LiveMarkdown.Avalonia`, featuring `ObservableStringBuilder`, incremental finalized-prefix parsing with UTF-16 `MarkdownSourceSpan`, extensible `MarkdownNode` visual tree (`BlockNode<T>`/`ContainerBlockNode<T>`/`InlineNode<T>`), `MarkdownRenderer`, `MarkdownTextBlock`, `CodeBlock` with 17 languages & 16 syntax themes (`.xhsd` JSON), streaming reveal modes, text search highlighting, cross-block selection/copy, `MarkdownAsyncImageLoader` (RAM/File cache + SIMD bitmap/SVG decoding), pure C# LaTeX math nodes, and a native GPU vector Mermaid engine (`flowchart`/`sequenceDiagram`/`stateDiagram`/`pie`).
+- **ArcDesign Chart Hover Tooltips (`ArcChartHoverTooltipHost`)**: Added hover region data tooltips and pointer-exit dismissal across all 25 basic/advanced charts and segmented visualization components in `WowUI.ArcDesign`.
+- **Sample Showcases**: Upgraded `Demo.ArcGallery` to showcase all 276/276 interactive components across 18 categories with live search, interaction logging, and `--click-smoke`; expanded `Demo.Gallery` to cover the full Ant Design ecosystem (Core, Charts, Web3, X) with synced top tabs; added live runtime option switcher bars to `Demo.Desktop` and `Demo.ArcGallery`.
+
+### Fixed
+
+- **Desktop Input, Hit-Testing & Overlay Positioning**: Fixed DirectComposition child-window pointer pass-through, transformed hit-test offsets, and floating overlay coordinates; completed `PointerExited` and `VirtualKeyUp` event routing and theme-switch refresh.
+- **Chart Hover & Viewport Coordinates**: Fixed scroll-viewport hover coordinates and polar, Sankey, and curved-line chart tooltip hit-testing, plus `ChartCanvasBase` initial stage sizing and `VectorPathTable` disposal cleanup.
+- **ArcDesign Interactivity & Portal Overlays**: Fixed pointer, keyboard, focus, drag, scroll, and disabled-state interactions across 70+ `WowUI.ArcDesign` components and wired popups, menus, drawers, tooltips, and mobile sheets to ambient `PortalOverlayManager` discovery.
+
+### Changed
+
+- Synchronized all 34 NuGet packages (32 `.snupkg`), all 5 `dotnet new` templates, `README.md`, `docs/ROADMAP.md`, and `.github/workflows/release.yml` default version and package count to `0.2.0-beta.7`.
+
+## [0.2.0-beta.6] - 2026-12-20
+
+Maintenance Beta release republishing the latest `main` multi-window Vulkan concurrency/teardown and static modal dialog presentation fixes with full repository, template, and documentation version parity.
+
+### Changed
+
+- Synchronized all 33 NuGet packages, all 5 `dotnet new` templates, `README.md`, `docs/ROADMAP.md`, and `.github/workflows/release.yml` default version to `0.2.0-beta.6`.
+
+## [0.2.0-beta.5] - 2026-12-20
+
+Maintenance Beta release hardening multi-window Win32 Vulkan stability and deferred-show static modal dialog presentation.
+
+### Fixed
+
+- **Multi-Window Shared Vulkan Context Thread Safety**: Synchronized `ImpellerRenderBackend` swapchain draw/present (`TryDrawAndPresent`), texture uploads/clears, minimize teardown, and `DetachSurfaceKeepContextCore` under the shared Win32 Vulkan context lock, eliminating concurrent-window `0xC0000005` access violations when multiple windows share one `ImpellerContext`.
+- **Vulkan Surface Teardown Order on Window Close**: Subscribed `DesktopPlatformHost` to `INativeDesktopWindow.Destroying` (now also raised right before `DestroyWindow` on `WM_CLOSE` in `Win32NativeWindow`) so `ImpellerRenderBackend.DetachSurfaceKeepContext()` synchronously drains the raster thread and destroys `VkSwapchainKHR`/`VkSurfaceKHR` before Win32 destroys the backing DirectComposition surface HWND.
+- **Static Modal Dialog Presentation Under `DeferShow` + `WS_CLIPCHILDREN`**: Raised `PaintRequested` from `Win32NativeWindow.Show()` and queued a post-show DWM flip frame in `WowUIDesktopApplication.CreateSecondarySessionCore`, fixing 100%-static modal dialogs (such as confirmation/message dialogs) appearing transparent or blank on first open.
+
+### Changed
+
+- Synchronized all 33 NuGet packages and all 5 `dotnet new` templates to `0.2.0-beta.5`.
+
+## [0.2.0-beta.4] - 2026-12-20
+
+Maintenance Beta release fixing Arc Design dynamic-component theming, scroll container flexbox sizing & default wheel scrolling, desktop right/middle/double-click pointer routing, ambient portal overlays, and Impeller paragraph cache performance.
+
+### Added
+
+- **Desktop Pointer Buttons, Double-Click & Modifiers**: Added `DesktopPointerEvent` in `WowUI.Platform.Abstractions`, `PointerButtonDown` / `PointerButtonUp` / `PointerButtonDoubleClick` / `CurrentModifiers` on `INativeDesktopWindow`, Win32 `WM_RBUTTON*` / `WM_MBUTTON*` handling, and full routing in `WowUIDesktopInputRouter` (including `EventKind.DoubleClick` and `KeyModifiers` propagation).
+- **Ambient `PortalOverlayManager.TryGetForArena`**: Registered top-level overlay layers per `NodeArena` so Arc Design popups, tooltips, selects, and context menus mount on the window's top-level overlay layer automatically (avoiding `overflow: hidden` clipping and enabling Escape / click-outside light-dismiss).
+
+### Fixed
+
+- **Arc Design Dynamic Theme Context & `GlobalTokenOverride`**: Always register `ArcThemeContext` in `ArcDesignSystem.Attach` (even without explicit `Locale`/`Direction`), propagate `GlobalTokenOverride` across `ArcDesignSystem.ApplyTheme` / `ArcComponentBase.CurrentArcToken` / overlay components, and marshal cross-window theme updates safely across secondary-window `ReactiveScheduler`s.
+- **Scroll Container Flexbox Sizing & Default Mouse-Wheel Scrolling**: Preserve natural content size for children without explicit `flex-shrink` inside scrollable flex containers in `FlexLayoutEngine`, mark consumed scroll events with `PreventDefault()` in `ScrollViewController`, and add default ancestor wheel-scroll fallback in `WowUIDesktopInputRouter`.
+- **Arc Design Polish (`ArcTooltip`, `ArcIcon`, `ArcSelect`)**: Use dark elevated `SurfaceRaised` surface with crisp border and light `Foreground` text for `ArcTooltip` in Dark mode (dismissing immediately on `PointerDown`), allow nested `ArcIcon`s to inherit parent button `currentColor` while preserving standalone dark-mode visibility, and let `ArcSelect` fit narrow flex columns without right-edge overflow.
+- **Instant Secondary Window Open & Zero Blank Flash**: Share the process-wide Win32 Vulkan `ImpellerContext` across desktop windows (eliminating redundant Vulkan device & shader pipeline compilation per secondary/modal window), center owned dialogs over their owner window, and defer `ShowWindow(SW_SHOW)` until after Frame 1 is rendered and flushed via `WindowCreateOptions.DeferShow`.
+- **Impeller Paragraph Cache Thrashing & Hover Pacing**: Raised paragraph/metrics cache limits and prevented mid-frame full cache wipes when >48 styled texts appear on screen, coalesced consecutive `WM_MOUSEMOVE` messages in `Win32NativeWindow.PollEvents()`, and skipped unnecessary frame requests in `WowUIDesktopInputRouter.OnPointerMoved` when `:hover` produces `StyleChangeImpact.None`.
+
+### Changed
+
+- Synchronized all 33 NuGet packages and all 5 `dotnet new` templates to `0.2.0-beta.4`.
+
+## [0.2.0-beta.3] - 2026-12-20
+
+Maintenance Beta release adding cross-assembly named-slot PE metadata so external NuGet consumers get accurate named-slot completions, hover docs, and typo diagnostics without false `WOW030` errors.
+
+### Added
+
+- **Cross-Assembly Slot Metadata (`WowDeclaredSlotsAttribute`)**: Added `[WowDeclaredSlots]` in `WowUI.Core` and automatic emission in `WowUiCodeEmitter` for `.wowui` components declaring default or named `<slot>` outlets (e.g. `ArcWindow`'s `leading`, `center`, `actions`, `toolbar`, `statusbar` slots).
+
+### Fixed
+
+- **LSP False-Positive `WOW030` on External NuGet Components**: Upgraded `AssemblyMetadataScanner` and `WorkspaceSymbolIndex` in `WowUI.LanguageServer` to decode `[WowDeclaredSlots]` directly from PE metadata (zero-reflection Native AOT safe), merge conventional `WowSlot? *Slot` properties for pre-attribute assemblies and portal-backed components, prevent unannotated base classes from polluting derived slot contracts, and suppress false `WOW030` errors on unannotated external DLLs.
+
+### Changed
+
+- Synchronized all 33 NuGet packages and all 5 `dotnet new` templates to `0.2.0-beta.3`.
+
+## [0.2.0-beta.2] - 2026-12-20
+
+Maintenance Beta release hardening Roslyn 5.13+ source-generator compatibility and GitHub Pages Skwasm Playground publishing.
+
+### Fixed
+
+- **Roslyn 5.13+ Source Generator Compatibility**: Retained `Microsoft.CodeAnalysis.CSharp 5.13.0` and `Microsoft.CodeAnalysis.Analyzers 5.13.0` in central package management while pinning `WowUI.Compiler` via `$(RoslynGeneratorVersion)` (`5.12.0`), preventing `CS9057` on `.NET SDK 11.0.101` and downstream NuGet consumers while verifying live forward compatibility inside Roslyn `5.13.0` and Visual Studio 2026 (`5.14.0`).
+
+### Changed
+
+- **GitHub Pages Automated `gh-pages` Publishing**: Updated `.github/workflows/pages.yml` to build and publish `/` + `/playground/` directly to the `gh-pages` branch, and aligned `.github/workflows/pages.yml` and `.github/workflows/release.yml` to the latest Node 24 official Actions (`checkout@v7`, `setup-dotnet@v6`, `upload-artifact@v7`, `download-artifact@v8`, `setup-node@v7`).
+- Synchronized all 33 NuGet packages and all 5 `dotnet new` templates to `0.2.0-beta.2`.
+
+## [0.2.0-beta.1] - 2026-12-20
+
+First public Beta pre-release freezing the core `.NET 11` / Native AOT runtime, `.wowui` compiler syntax, 33-package lockstep NuGet topology, 6-platform CI gate, interactive Skwasm Playground, and IDE Marketplace release pipelines.
+
+### Added
+
+- **Official `dotnet new` Templates (`WowUI.Templates`, M25-04)**:
+  - Published 5 project templates (`wowui-desktop`, `wowui-antd`, `wowui-arc`, `wowui-mobile`, `wowui-wasm`) with out-of-repo isolated custom-hive build & headless verification in `build/pack.ps1`.
+  - Added `--fps` frame-rate preset scaffolding (`vsync`, positive FPS cap such as `60`/`120`/`144`/`240`, or `uncapped`) across desktop templates and host options.
+- **Declarative Zero-Reflection Router (`WowUI.Router`, M25-01)**:
+  - Typed static route tables, constrained path & query parameter extraction, nested layouts (`<RouterOutlet />`), `<RouterLink />`, sync/async `CanActivate`/`CanDeactivate` navigation guards, history adapters (in-memory, browser history bridge, mobile back stack), and `IWowUIBuilder.UseRouter(...)`.
+- **Multi-Window Management & Native OS File Dialogs (M25-02)**:
+  - `IWowUIWindowManager` for independent and parent-owned modal secondary windows with isolated `NodeArena` / `ReactiveScheduler` / swapchain lifecycles and cancelable cascading `Closing`.
+  - Native AOT `IFileDialogService` across Windows (`IFileOpenDialog`/`IFileSaveDialog`), macOS (`NSOpenPanel`/`NSSavePanel`), Linux (`zenity`/`kdialog`), and Browser (`<input type="file">` / download), integrated into `AntUpload`, `AntUploadDragger`, and `ArcAvatarUpload`.
+- **Turnkey Developer Tools Integration (M25-03)**:
+  - One-line `builder.UseDeveloperTools()` in `WowUI.Desktop` wiring Debug dual-path Hot Reload, in-app `F12` DevTools panel, and `Ctrl+Shift+C` element picker with zero-byte Release/Native AOT trimming via `WowUI.DevTools.IsSupported`.
+- **Unified 6-Platform One-Package Hosting (M26-01)**:
+  - Added `WowUI.Mobile` (Android / iOS) and `WowUI.Browser` (WebAssembly Skwasm) symmetrical to `WowUI.Desktop`, bringing the lockstep NuGet surface to **33 packages** (31 `.snupkg` symbol packages; `WowUI.Compiler` and `WowUI.Templates` ship without `.snupkg`).
+  - Migrated `Demo.Mobile` and `Demo.Browser` onto the unified `IWowUIBuilder` application model.
+- **Full 6-Platform CI & Deterministic Visual Regression Gate (M26-02)**:
+  - Expanded `.github/workflows/ci.yml` to 8 jobs covering all 6 target platforms (`windows-x64`, `linux-x64`, `macos-arm64` AOT + Metal screenshot, `android-apk`, `ios-simulator` AOT + Metal screenshot, `wasm-publish`, `vscode-extension`, and `commit-attribution-guard`).
+  - Added `build/check-visual-regression.ps1` with compressed golden Light/Dark baselines and pixel-diff negative regression probing.
+- **System-Level Drag & Drop (M27-01)**:
+  - Cross-node pointer drag-and-drop reorder (`DragDropCoordinator`, `DragDataTransfer`, `:dragging`/`:drag-over` pseudo-classes, `draggable` & `onDragStart`..`onDrop` template events).
+  - Native AOT OS external file drop on Windows (`IDropTarget`), macOS (`NSDraggingDestination`), Linux (Wayland `wl_data_device` v3 & X11 `XdndAware` v5), and Browser (`drop`), powering `AntUploadDragger`, `ArcDock`, `ArcWorkflowCanvas`, and `ArcDataGrid`.
+- **Unified Zero-Reflection i18n, Flex/Grid RTL & Color Emoji Fallback (M27-02)**:
+  - `WowLocalizationService`, `ILocalizationCatalog`, `DictionaryLocalizationCatalog` (source-generated `LocalizationJsonContext`), `CultureDirectionHelper`, `LocalizationFormatter`, and `builder.UseLocalization()` with Arabic (`ArSA`) locale support.
+  - Complete `direction: rtl` mirroring across `FlexLayoutEngine`, `GridLayoutEngine`, `RenderFramePipeline`, `WowUI.Compiler.Core`, `WowUI.LanguageServer`, and component themes.
+  - Lazy Color Emoji fallback (`FontScriptCoverage.Emoji`, `LazyLoadEmojiFonts = true`, zero-allocation UTF-16 emoji cluster segmentation for surrogate pairs, ZWJ sequences, skin tones, flags, keycaps, and VS16/VS15) across both `ImpellerRenderBackend` and `SkiaWasmRenderBackend`.
+- **Full-Library `SemanticsTree` Accessibility Coverage (M27-02)**:
+  - Extended responsive `SemanticsTree` accessibility roles, states, labels, and closed-overlay pruning across `WowUI.ArcDesign`, `WowUI.AntDesign.Mobile`, `WowUI.AntDesign.X`, and `WowUI.AntDesign.Web3` (joining `WowUI.AntDesign`).
+- **Online Skwasm Playground & Marketplace Release Pipelines (M27-03)**:
+  - Added `.github/workflows/pages.yml` publishing the interactive WebAssembly Skwasm Playground to GitHub Pages (`https://joesdu.github.io/wow-ui/playground/`).
+  - Added `.github/workflows/release.yml` and Marketplace metadata/assets for automated NuGet, VS Code Marketplace, and Visual Studio Marketplace releases.
+  - Added repository root `LICENSE` (MIT), `CHANGELOG.md`, and NuGet repository/project/release-notes metadata in `Directory.Build.props`.
+
+### Changed
+
+- Upgraded central dependencies to align with `.NET SDK 11.0.101`: `Microsoft.CodeAnalysis.CSharp` / `Analyzers` `5.12.0`, `SkiaSharp` `4.159.0` (including `SkiaSharp.NativeAssets.WebAssembly` & `Linux`), and `xunit.v3` `4.0.4` on Microsoft.Testing.Platform.
+- Bumped all 33 NuGet packages and all 5 `dotnet new` templates to `0.2.0-beta.1`.
+- Synchronized `README.md`, `docs/VERSIONING.md`, `docs/GETTING_STARTED.md`, and `docs/tutorial/` to `0.2.0-beta.1`, 33 packages, and confirmed `Skwasm / SkiaSharp` (`D-01`) WASM architecture.
+
+### Governance & Known Upstream Limitations
+
+- **Upstream `TD-10` (`Avalonia.NImpeller`)**: Verified via NuGet.org (`3.50.0.7` remains the latest published release). Retained the process-shared `ImpellerTypographyContext` singleton guard (never calling `Dispose()`) and added automated version-lock and multi-lifecycle regression tests in `M12AccessibilityAndGovernanceTests`.
+
+---
+
+## [0.1.0-alpha.2] - 2026-12-19
+
+Toolchain hardening, complete UI library hosting extensions, and second BaGetter staging release (M24).
+
+### Added
+
+- Unified `WowUI.Hosting` `.Use*()` extensions for all remaining component libraries: `.UseAntDesignCharts()`, `.UseAntDesignX()`, `.UseAntDesignWeb3()`, and `.UseAntDesignMobile()`, plus shared `WowUIContext.ActiveTheme` / `ActiveStyleCache` slots (`M24-02a`).
+- Published 29 NuGet packages (`0.1.0-alpha.2`, 28 `.snupkg`) to the BaGetter staging feed with automated remote restore smoke validation (`M24-02b`).
+
+### Changed
+
+- Upgraded all `.github/workflows/ci.yml` actions to native Node 24 releases (`actions/checkout@v7`, `actions/setup-dotnet@v6`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`) (`M24-01`).
+
+### Fixed
+
+- Resolved `TD-16`: added `-prerelease` to `vswhere` detection and `link.exe` fallback in `build/verify.ps1` and `build/check-aot-budget.ps1` so Visual Studio 2026 Insiders C++ toolchains are discovered automatically (`M24-01`).
+
+---
+
+## [0.1.0-alpha.1] - 2026-12-19
+
+Initial Alpha foundation across Milestones M0–M23.
+
+### Added
+
+- **Core, Reactive, Style & Layout Engines (M0–M3)**:
+  - Compact SoA `NodeArena` with generational `NodeId`, component lifecycle & `DisposableBag`, Glitch-Free push-pull `Signal<T>` / `Computed<T>` / `ReactiveEffect` / `Batch`, `WowUI.Reactive.R3` (primary) and `WowUI.Reactive.Rx` (compatibility), and zero-reflection `CommunityToolkit.Mvvm` binding (`WowUI.Mvvm`).
+  - Ant Design v5 3-layer Design Token system (`Seed -> Algorithm -> Map -> Alias -> Component`), `[DesignToken]` incremental source generator, scoped CSS-in-C# with bitmask selectors, `transition` / `@keyframes`, and pure C# W3C Flexbox L1 + CSS Grid L1 + Positioned L3 layout engine.
+- **Native GPU & WebAssembly Rendering (M4, M5, M9)**:
+  - Unified `DisplayList IR` and 6-stage `RenderFramePipeline` with `DualThreadPipelined` rasterization, `RepaintBoundary` caching, `Sdcb.SimdCodecs 2.1.0` pure-managed image decoding, and LRU texture cache.
+  - Native GPU backend (`WowUI.Rendering.Impeller`) via `Avalonia.NImpeller` across Windows (Win32/Vulkan), macOS (Cocoa/Metal), Linux (Wayland/X11/Vulkan), Android (Vulkan/GLES), and iOS (Metal `impeller.framework`).
+  - WebAssembly backend (`WowUI.Rendering.Web`, `D-01`) powered by `Skwasm / SkiaSharp` with backward-compatible `WebGpuRenderBackend` (`WOW2`) binary codec.
+  - Full pointer/keyboard/IME/clipboard/accessibility (`SemanticsTree` + Win32 UIA) input & platform abstractions.
+- **`.wowui` Compiler, LSP, Live Preview, Hot Reload & F12 DevTools (M6, M8, HR, M19–M21)**:
+  - Roslyn incremental source generator (`WowUI.Compiler` + `WowUI.Compiler.Core`) supporting `<script>` / `<template>` / `<style lang="less">`, `@component`, `@import` (`.wowui`/`.css`/`.less`/`.svg`), `<slot>`, `@if`/`@for`/`@switch`, `bind:value`, `command=`, and `style:*` compositor fast path.
+  - Native AOT LSP v2 server (`wowui-lsp`), dual-mode interactive split-pane preview (`WowUI.PreviewHost`), VS Code extension (`tooling/vscode-wowui`), and Visual Studio 2026 VSIX (`tooling/vs-wowui`).
+  - Debug dual-path Hot Reload (`WowUI.HotReload`) and native GPU in-app `F12` DevTools inspector (`WowUI.DevTools`).
+- **8 Native GPU Component & Icon Libraries (M7, M11–M18, M20)**:
+  - `WowUI.Controls`, `WowUI.AntDesign` (70 components / 102 `.wowui` files / 57 `[DesignToken]` groups), `WowUI.ArcDesign` (276 components), `WowUI.AntDesign.Mobile` (69 components), `WowUI.AntDesign.Charts` (42 chart classes), `WowUI.AntDesign.X` (16 AI components + streaming SDK), `WowUI.AntDesign.Web3` (12 multichain dApp components), and `WowUI.Lucide.Icons` (2,199 icons + 325 aliases with 3-tier AOT tree-shaking).
+- **One-Package Desktop Hosting, Packaging & Documentation (M10, M22–M23)**:
+  - Introduced `WowUI.Hosting` and `WowUI.Desktop` (`WowUIDesktopApplication.CreateBuilder` / `CreateSlimBuilder`) and migrated all desktop demos.
+  - Established `build/verify.ps1`, `build/check-aot-budget.ps1`, `build/pack.ps1`, `build/push.ps1`, developer reference docs, and the 10-chapter `docs/tutorial/` series.

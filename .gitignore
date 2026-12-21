@@ -5,8 +5,17 @@
 !.gitignore
 !.nojekyll
 !index.html
+!docs.html
+!components.html
+!samples.html
+!ecosystem.html
+!tour.html
 !site.css
 !layers.svg
+!llms.txt
+!llms-full.txt
+!/assets/
+!/content/
 !/playground/
 
 # Common OS / editor junk inside tracked directories

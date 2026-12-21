@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>生态与工具链 — WowUI IDE 插件、模板与 34 个 NuGet 包</title>
+  <meta name="description" content="下载 Visual Studio 2022/2026 与 VS Code 官方 VSIX 插件，探索 wowui-lsp、双模实时预览、5 套 dotnet new 模板与 34 个锁步 NuGet 包。">
+  <link rel="icon" type="image/svg+xml" href="layers.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>(function(){try{var t=localStorage.getItem('wowui-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header class="site-nav">
+    <div class="wrap site-nav-inner">
+      <div class="nav-left">
+        <a class="brand-link" href="./"><img src="layers.svg" width="26" height="26" alt=""><span>Wow<span class="accent">UI</span></span></a>
+        <nav class="nav-menu">
+          <a class="nav-link" href="docs.html" data-zh="文档" data-en="Docs">文档</a>
+          <a class="nav-link" href="components.html" data-zh="组件" data-en="Components">组件</a>
+          <a class="nav-link" href="samples.html" data-zh="示例" data-en="Samples">示例</a>
+          <a class="nav-link is-active" href="ecosystem.html" data-zh="生态" data-en="Ecosystem">生态</a>
+          <a class="nav-link" href="tour.html" data-zh="引擎导览" data-en="Tour">引擎导览</a>
+          <a class="nav-link" href="./playground/" data-zh="Playground ↗" data-en="Playground ↗">Playground ↗</a>
+        </nav>
+      </div>
+      <div class="nav-right">
+        <button type="button" class="search-trigger" data-search-open><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="search-label" data-zh="搜索" data-en="Search">搜索</span><span class="kbd-pill">⌘K</span></button>
+        <button type="button" class="nav-icon-btn" data-lang-toggle><span data-lang-label>中</span></button>
+        <button type="button" class="nav-icon-btn" data-theme-toggle><svg class="ic-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><svg class="ic-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+        <a class="github-pill" href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg><span class="gh-tag" data-gh-stars>v0.1.1</span></a>
+        <button type="button" class="nav-icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-label="Menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <nav class="mobile-nav-drawer" id="mobile-nav-drawer">
+    <a href="./">首页</a><a href="docs.html">文档</a><a href="components.html">组件</a><a href="samples.html">示例</a><a href="ecosystem.html">生态</a><a href="tour.html">引擎导览</a><a href="./playground/">Playground</a>
+  </nav>
+
+  <main class="sub-main">
+    <div class="wrap-sub">
+      <div class="sub-hero">
+        <div>
+          <span class="kicker-badge">ECOSYSTEM · v0.1.1 · 34 PACKAGES</span>
+          <h1 data-zh="IDE 工具链、模板与 34 包生态" data-en="IDE Toolchain, Templates & 34 NuGet Packages">IDE 工具链、模板与 34 包生态</h1>
+          <p data-zh="共享 Native AOT 语言服务器（wowui-lsp）、双模实时分栏预览（WowUI.PreviewHost）、原生 GPU F12 调试器与锁步发布的 34 个 NuGet 包。" data-en="Shared Native AOT wowui-lsp, dual-mode Live Preview, native GPU F12 DevTools, 5 official templates, and 34 lockstep NuGet packages.">共享 Native AOT 语言服务器（wowui-lsp）、双模实时分栏预览（WowUI.PreviewHost）、原生 GPU F12 调试器与锁步发布的 34 个 NuGet 包。</p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a class="btn btn-primary" href="https://github.com/joesdu/wow-ui/releases" target="_blank" rel="noopener" data-zh="前往 GitHub Releases 下载 VSIX ↗" data-en="Download VSIX on GitHub Releases ↗">前往 GitHub Releases 下载 VSIX ↗</a>
+          <a class="btn btn-secondary" href="docs.html#/ide-toolchain" data-zh="工具链文档 →" data-en="Toolchain Docs →">工具链文档 →</a>
+        </div>
+      </div>
+
+      <!-- IDE Extensions Section -->
+      <h2 style="margin:40px 0 6px;font-size:24px;font-weight:750;" data-zh="官方 IDE 扩展与开发工具" data-en="Official IDE Extensions & DevTools">官方 IDE 扩展与开发工具</h2>
+      <p style="margin:0;color:var(--ink-3);font-size:14.5px;" data-zh="每次发版 CI 自动打包全平台 VSIX（均内嵌对应平台的 Native AOT wowui-lsp 与 PreviewHost）并附带 SHA256SUMS.txt。" data-en="CI automatically compiles platform VSIXs with bundled Native AOT wowui-lsp & PreviewHost plus SHA256SUMS.txt.">每次发版 CI 自动打包全平台 VSIX（均内嵌对应平台的 Native AOT wowui-lsp 与 PreviewHost）并附带 SHA256SUMS.txt。</p>
+
+      <section class="cards-grid-2">
+        <article class="card">
+          <div class="card-head">
+            <span class="tag mint">Visual Studio 2022 / 2026 (amd64)</span>
+            <span class="tag">VSIX · v0.3.2</span>
+          </div>
+          <h3>WowUI for Visual Studio</h3>
+          <p data-zh="内置 TextMate 语法、MEF LSP v2 增量智能感知（自动 @using、键入格式化、F2 重命名）与可自由拖拽四向分屏的双模实时预览。" data-en="TextMate syntax, MEF LSP v2 IntelliSense (auto @using, format-on-type, F2 rename), and 4-way draggable Live Preview.">内置 TextMate 语法、MEF LSP v2 增量智能感知（自动 @using、键入格式化、F2 重命名）与可自由拖拽四向分屏的双模实时预览。</p>
+          <div class="tag-row"><span class="tag">wowui-lsp.exe</span><span class="tag">Live Preview</span><span class="tag">VS 2026 Insiders Verified</span></div>
+          <div class="cmd-strip"><code>.\tooling\vs-wowui\build-vsix.ps1</code><button type="button" class="copy-mini-btn" data-copy=".\tooling\vs-wowui\build-vsix.ps1" aria-label="Copy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <span class="tag cobalt">VS Code ^1.95.0 (Win / Linux / macOS)</span>
+            <span class="tag">VSIX · v0.3.2</span>
+          </div>
+          <h3>WowUI for VS Code</h3>
+          <p data-zh="零 npm 运行时依赖，提供三平台独立 VSIX（win32-x64 / linux-x64 / darwin-arm64），支持亚 50ms 样式热修补、主题切换与盒模型 Inspect 跳转源码。" data-en="Zero npm runtime deps with 3-platform VSIXs, sub-50ms style hot-patch, theme/viewport switching, and Inspect source jump.">零 npm 运行时依赖，提供三平台独立 VSIX（win32-x64 / linux-x64 / darwin-arm64），支持亚 50ms 样式热修补、主题切换与盒模型 Inspect 跳转源码。</p>
+          <div class="tag-row"><span class="tag">win32-x64</span><span class="tag">linux-x64</span><span class="tag">darwin-arm64</span><span class="tag">25/25 E2E</span></div>
+          <div class="cmd-strip"><code>code --install-extension wowui-vscode-win32-x64-0.3.2.vsix</code><button type="button" class="copy-mini-btn" data-copy="code --install-extension wowui-vscode-win32-x64-0.3.2.vsix" aria-label="Copy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <span class="tag mint">Native AOT CLI · 5.29 MB</span>
+            <span class="tag">28 ms RTT</span>
+          </div>
+          <h3>wowui-lsp (LSP v2 Server)</h3>
+          <p data-zh="独立 Native AOT 语言服务器，支持 25 组 Design Token 与 59 项 CSS 元数据补全、跨程序集 [WowDeclaredSlots] PE 元数据扫描与虚拟 C# .g.cs 双向投影。" data-en="Standalone Native AOT LSP server: 25 Token & 59 CSS completions, cross-assembly [WowDeclaredSlots] PE scanning, and virtual C# projection.">独立 Native AOT 语言服务器，支持 25 组 Design Token 与 59 项 CSS 元数据补全、跨程序集 [WowDeclaredSlots] PE 元数据扫描与虚拟 C# .g.cs 双向投影。</p>
+          <div class="tag-row"><span class="tag">0 IL Warnings</span><span class="tag">textDocumentSync: 2</span><span class="tag">PE Metadata</span></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <span class="tag cobalt">Chrome F12 Grade</span>
+            <span class="tag">0 B in Release</span>
+          </div>
+          <h3>F12 DevTools &amp; Dual-Path Hot Reload</h3>
+          <p data-zh="一行 builder.UseDeveloperTools() 同时启用应用内原生 GPU F12 面板与远程浏览器检查器（65+ CSS 属性热改、64 步撤销、6 阶段火焰图），Release 自动裁剪至零字节。" data-en="One-line builder.UseDeveloperTools() enables in-app GPU F12 + WebSocket remote inspector (65+ live CSS properties, 64-step undo, flamegraph); 0 bytes in Release.">一行 builder.UseDeveloperTools() 同时启用应用内原生 GPU F12 面板与远程浏览器检查器（65+ CSS 属性热改、64 步撤销、6 阶段火焰图），Release 自动裁剪至零字节。</p>
+          <div class="tag-row"><span class="tag">InAppDevToolsPanel</span><span class="tag">WebSocket /ws</span><span class="tag">Box Model</span></div>
+        </article>
+      </section>
+
+      <!-- Official Templates -->
+      <h2 style="margin:52px 0 6px;font-size:24px;font-weight:750;" data-zh="5 套官方 dotnet new 脚手架模板" data-en="5 Official dotnet new Templates">5 套官方 dotnet new 脚手架模板</h2>
+      <div class="cmd-strip" style="margin-top:12px;max-width:460px;">
+        <code>dotnet new install WowUI.Templates</code>
+        <button type="button" class="copy-mini-btn" data-copy="dotnet new install WowUI.Templates" aria-label="Copy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+      </div>
+      <section class="cards-grid-3" id="templates-grid"></section>
+
+      <!-- 34 NuGet Packages -->
+      <h2 style="margin:56px 0 6px;font-size:24px;font-weight:750;" data-zh="全部 34 个锁步 NuGet 包 (v0.1.1)" data-en="All 34 Lockstep NuGet Packages (v0.1.1)">全部 34 个锁步 NuGet 包 (v0.1.1)</h2>
+      <div class="filter-toolbar" style="margin-top:16px;">
+        <div class="filter-pills" id="pkg-tier-pills">
+          <button type="button" class="filter-pill is-active" data-tier="all" data-zh="全部 (34)" data-en="All (34)">全部 (34)</button>
+          <button type="button" class="filter-pill" data-tier="core" data-zh="核心与响应式 (5)" data-en="Core & Reactive (5)">核心与响应式 (5)</button>
+          <button type="button" class="filter-pill" data-tier="engine" data-zh="样式/布局/渲染 (5)" data-en="Style/Layout/Render (5)">样式/布局/渲染 (5)</button>
+          <button type="button" class="filter-pill" data-tier="platform" data-zh="平台与宿主 (8)" data-en="Platform & Hosting (8)">平台与宿主 (8)</button>
+          <button type="button" class="filter-pill" data-tier="ui" data-zh="路由与 UI 库 (10)" data-en="Router & UI (10)">路由与 UI 库 (10)</button>
+          <button type="button" class="filter-pill" data-tier="tooling" data-zh="编译/热重载/模板 (6)" data-en="Compiler & Tools (6)">编译/热重载/模板 (6)</button>
+        </div>
+        <div class="search-box-inline">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ink-4);"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="text" id="pkg-search" data-zh="筛选包名或职责..." data-en="Filter package..." placeholder="筛选包名或职责..." />
+        </div>
+      </div>
+
+      <section class="cards-grid-3" id="pkgs-grid"></section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-bottom" style="margin-top:0;padding-top:0;border-top:0;">
+        <div class="footer-bottom-left">
+          <a class="brand-link" href="./"><img src="layers.svg" width="22" height="22" alt=""><span>Wow<span class="accent">UI</span></span></a>
+          <span>© 2026 WowUI · MIT License</span>
+        </div>
+        <div style="display:flex;gap:14px;align-items:center;">
+          <a href="docs.html#/versioning" style="color:var(--ink-2);" data-zh="版本与拓扑文档" data-en="Versioning">版本与拓扑文档</a>
+          <button type="button" class="nav-icon-btn" data-theme-toggle><span data-theme-label>浅色纸面</span></button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/catalog-data.js"></script>
+  <script src="assets/site-core.js"></script>
+  <script>
+    (function () {
+      const cat = window.WOWUI_CATALOG;
+      const tplGrid = document.getElementById('templates-grid');
+      const pkgGrid = document.getElementById('pkgs-grid');
+      const pkgSearch = document.getElementById('pkg-search');
+      let tier = 'all', q = '';
+      const isEn = () => window.WowUISite && window.WowUISite.getLang() === 'en';
+      function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+
+      function renderTemplates() {
+        const en = isEn();
+        tplGrid.innerHTML = cat.templates.map(t => `
+          <article class="card">
+            <div class="card-head"><span class="tag mint">${esc(t.name)}</span></div>
+            <h3>${esc(en ? t.titleEn : t.title)}</h3>
+            <p>${esc(en ? t.descEn : t.desc)}</p>
+            <div class="tag-row"><span class="tag">${esc(t.pkgs)}</span></div>
+            <div class="cmd-strip" style="margin-top:auto;">
+              <code>dotnet new ${esc(t.name)} -n MyApp</code>
+              <button type="button" class="copy-mini-btn" data-copy="dotnet new ${esc(t.name)} -n MyApp" aria-label="Copy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+            </div>
+          </article>`).join('');
+      }
+
+      function renderPkgs() {
+        const list = cat.packages.filter(p => {
+          if (tier !== 'all' && p.tier !== tier) return false;
+          if (!q) return true;
+          return `${p.id} ${p.desc}`.toLowerCase().includes(q.toLowerCase());
+        });
+        pkgGrid.innerHTML = list.map(p => `
+          <article class="card" style="padding:18px;">
+            <div class="card-head">
+              <strong style="font-family:var(--font-mono);font-size:13.5px;color:var(--ink-1);">${esc(p.id)}</strong>
+              <span class="tag">0.1.1</span>
+            </div>
+            <p style="font-size:13px;">${esc(p.desc)}</p>
+            <div style="margin-top:auto;padding-top:4px;display:flex;justify-content:space-between;align-items:center;">
+              <button type="button" class="arrow-link" style="border:0;background:transparent;padding:0;font-size:12px;cursor:pointer;" data-copy="dotnet add package ${esc(p.id)} --version 0.1.1">
+                <span>dotnet add package</span>
+              </button>
+              <a href="https://www.nuget.org/packages/${encodeURIComponent(p.id)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--ink-3);">NuGet ↗</a>
+            </div>
+          </article>`).join('');
+      }
+
+      document.querySelectorAll('#pkg-tier-pills [data-tier]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          tier = btn.getAttribute('data-tier');
+          document.querySelectorAll('#pkg-tier-pills [data-tier]').forEach(b => b.classList.toggle('is-active', b === btn));
+          renderPkgs();
+        });
+      });
+      pkgSearch.addEventListener('input', () => { q = pkgSearch.value.trim(); renderPkgs(); });
+      window.addEventListener('wowui:langchange', renderTemplates);
+      renderTemplates();
+      renderPkgs();
+    })();
+  </script>
+</body>
+</html>

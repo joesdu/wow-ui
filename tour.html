@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>引擎导览 — WowUI 编译期源码生成、Signal DAG 与 Token 换肤体验</title>
+  <meta name="description" content="交互式体验 WowUI 引擎如何将 .wowui 单文件组件编译为零反射 C# 15 代码，实时观测 Signal 细粒度标脏、Design Token 缓存命中与 6 阶段 GPU 管线。">
+  <link rel="icon" type="image/svg+xml" href="layers.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>(function(){try{var t=localStorage.getItem('wowui-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="site.css">
+  <style>
+    .sim-card {
+      border-radius: 14px;
+      padding: 18px;
+      border: 1px solid var(--sim-border, var(--line-2));
+      background: var(--sim-bg, var(--bg-arch));
+      color: var(--sim-text, var(--ink-1));
+      transition: all 220ms ease;
+    }
+    .sim-card.is-compact { padding: 12px; }
+    .sim-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--sim-border, var(--line));
+      background: var(--sim-item-bg, var(--surface));
+      font-size: 13.5px;
+      transition: border-color 180ms ease, transform 180ms ease;
+    }
+    .sim-row.is-flash {
+      border-color: var(--sim-primary, #1677ff);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--sim-primary, #1677ff) 28%, transparent);
+    }
+    .sim-pill-btn {
+      padding: 5px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--line-2);
+      background: var(--surface);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sim-pill-btn.is-active {
+      background: var(--cobalt);
+      border-color: var(--cobalt);
+      color: #fff;
+    }
+    .swatch {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+    }
+    .swatch.is-active { border-color: var(--ink-1); transform: scale(1.12); }
+    .pipe-steps {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .pipe-step {
+      padding: 14px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      transition: border-color 180ms ease, transform 180ms ease;
+    }
+    .pipe-step.is-lit {
+      border-color: var(--brand-border);
+      background: var(--brand-soft);
+      transform: translateY(-2px);
+    }
+    .pipe-step .num { font-family: var(--font-mono); font-size: 11px; color: var(--brand); }
+    .pipe-step h4 { margin: 4px 0 4px; font-size: 13.5px; }
+    .pipe-step p { margin: 0; font-size: 12px; color: var(--ink-3); line-height: 1.45; }
+    @media (max-width: 980px) { .pipe-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  </style>
+</head>
+<body>
+  <header class="site-nav">
+    <div class="wrap site-nav-inner">
+      <div class="nav-left">
+        <a class="brand-link" href="./"><img src="layers.svg" width="26" height="26" alt=""><span>Wow<span class="accent">UI</span></span></a>
+        <nav class="nav-menu">
+          <a class="nav-link" href="docs.html" data-zh="文档" data-en="Docs">文档</a>
+          <a class="nav-link" href="components.html" data-zh="组件" data-en="Components">组件</a>
+          <a class="nav-link" href="samples.html" data-zh="示例" data-en="Samples">示例</a>
+          <a class="nav-link" href="ecosystem.html" data-zh="生态" data-en="Ecosystem">生态</a>
+          <a class="nav-link is-active" href="tour.html" data-zh="引擎导览" data-en="Tour">引擎导览</a>
+          <a class="nav-link" href="./playground/" data-zh="Playground ↗" data-en="Playground ↗">Playground ↗</a>
+        </nav>
+      </div>
+      <div class="nav-right">
+        <button type="button" class="search-trigger" data-search-open><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="search-label" data-zh="搜索" data-en="Search">搜索</span><span class="kbd-pill">⌘K</span></button>
+        <button type="button" class="nav-icon-btn" data-lang-toggle><span data-lang-label>中</span></button>
+        <button type="button" class="nav-icon-btn" data-theme-toggle><svg class="ic-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><svg class="ic-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+        <a class="github-pill" href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg><span class="gh-tag" data-gh-stars>v0.1.1</span></a>
+        <button type="button" class="nav-icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-label="Menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <nav class="mobile-nav-drawer" id="mobile-nav-drawer">
+    <a href="./">首页</a><a href="docs.html">文档</a><a href="components.html">组件</a><a href="samples.html">示例</a><a href="ecosystem.html">生态</a><a href="tour.html">引擎导览</a><a href="./playground/">Playground</a>
+  </nav>
+
+  <main class="sub-main">
+    <div class="wrap-sub">
+      <div class="sub-hero">
+        <div>
+          <span class="kicker-badge">INTERACTIVE TOUR · COMPILER + SIGNAL DAG + TOKENS</span>
+          <h1 data-zh="WowUI 引擎交互导览" data-en="Interactive WowUI Engine Tour">WowUI 引擎交互导览</h1>
+          <p data-zh="对照 .wowui 源码、Token-CSS 与 Roslyn 源生成器输出的零反射 .g.cs，并在右侧实时触发 Signal 更新、Design Token 算法换肤与 6 阶段帧管线追踪。" data-en="Compare .wowui source, Token-CSS, and generated zero-reflection .g.cs while triggering Signal updates, Design Token switches, and 6-stage GPU pipeline traces live.">对照 .wowui 源码、Token-CSS 与 Roslyn 源生成器输出的零反射 .g.cs，并在右侧实时触发 Signal 更新、Design Token 算法换肤与 6 阶段帧管线追踪。</p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a class="btn btn-primary" href="./playground/" data-zh="启动真实 Skwasm 画布 ↗" data-en="Launch Real Skwasm Canvas ↗">启动真实 Skwasm 画布 ↗</a>
+          <a class="btn btn-secondary" href="docs.html#/architecture" data-zh="阅读架构蓝图 →" data-en="Architecture Blueprint →">阅读架构蓝图 →</a>
+        </div>
+      </div>
+
+      <section class="tour-studio">
+        <!-- Left Code Inspector -->
+        <div class="tour-panel">
+          <div class="tour-tabs" id="tour-tabs">
+            <button type="button" class="tour-tab is-active" data-tab="wowui">TaskBoard.wowui</button>
+            <button type="button" class="tour-tab" data-tab="style">TokenStyle.less</button>
+            <button type="button" class="tour-tab" data-tab="generated">TaskBoard.wowui.g.cs</button>
+            <button type="button" class="tour-tab" data-tab="program">Program.cs</button>
+          </div>
+          <pre class="tour-code-body"><code id="tour-code"></code></pre>
+        </div>
+
+        <!-- Right Interactive Engine Simulator -->
+        <div class="tour-preview-card">
+          <div class="tour-preview-bar">
+            <strong style="font-family:var(--font-mono);font-size:12px;">LIVE ENGINE SIMULATOR</strong>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button type="button" class="sim-pill-btn is-active" data-alg="dark">Dark</button>
+              <button type="button" class="sim-pill-btn" data-alg="light">Light</button>
+              <button type="button" class="sim-pill-btn" id="sim-compact-btn">Compact</button>
+            </div>
+          </div>
+
+          <div class="tour-preview-stage">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <span style="font-size:12.5px;color:var(--ink-3);" data-zh="SeedToken.ColorPrimary 主色：" data-en="SeedToken.ColorPrimary:">SeedToken.ColorPrimary 主色：</span>
+              <div style="display:flex;gap:8px;align-items:center;" id="sim-swatches">
+                <button type="button" class="swatch is-active" data-color="#1677ff" style="background:#1677ff;" aria-label="Ant Blue"></button>
+                <button type="button" class="swatch" data-color="#00b96b" style="background:#00b96b;" aria-label="Emerald"></button>
+                <button type="button" class="swatch" data-color="#722ed1" style="background:#722ed1;" aria-label="Violet"></button>
+                <button type="button" class="swatch" data-color="#eb2f96" style="background:#eb2f96;" aria-label="Magenta"></button>
+              </div>
+            </div>
+
+            <div class="sim-card" id="sim-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+                <div>
+                  <strong style="font-size:15px;">TaskBoard</strong>
+                  <div style="font-family:var(--font-mono);font-size:11px;opacity:0.72;" id="sim-hash">ThemeHash: 0x7A4F2C10 · PaintOnly</div>
+                </div>
+                <button type="button" class="btn btn-primary" id="sim-add-btn" style="height:32px;padding:0 12px;font-size:12.5px;background:var(--sim-primary,#1677ff);color:#fff;">+ 添加任务</button>
+              </div>
+              <div id="sim-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+            </div>
+
+            <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);" id="sim-log">
+              [Idle] Zero dirty nodes · Frame loop sleeping (0% CPU)
+            </div>
+          </div>
+
+          <div class="tour-metrics-bar">
+            <div class="tour-metric"><strong id="m-dirty">0 / 14</strong><span>Dirty Nodes</span></div>
+            <div class="tour-metric"><strong id="m-tier">Idle</strong><span>Dirty Tier</span></div>
+            <div class="tour-metric"><strong>0 B</strong><span>Steady Alloc</span></div>
+            <div class="tour-metric"><strong>0 ms</strong><span>Shader Jank</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6-Stage GPU Frame Pipeline Trace -->
+      <h2 style="margin:48px 0 8px;font-size:22px;font-weight:750;" data-zh="六阶段按需 GPU 渲染管线（点击上方交互观察实时触发路径）" data-en="6-Stage On-Demand GPU Pipeline (Interact above to trace active stages)">六阶段按需 GPU 渲染管线（点击上方交互观察实时触发路径）</h2>
+      <div class="pipe-steps" id="pipe-steps">
+        <div class="pipe-step" data-stage="1"><span class="num">STAGE 01</span><h4>Vsync / Input</h4><p>捕获原生指针、键盘、触控与 IME 事件</p></div>
+        <div class="pipe-step" data-stage="2"><span class="num">STAGE 02</span><h4>HitTest</h4><p>NodeArena 空间命中与 :hover/:focus 位掩码</p></div>
+        <div class="pipe-step" data-stage="3"><span class="num">STAGE 03</span><h4>Reactive Flush</h4><p>拓扑批量求值 Signal DAG 与 R3 流</p></div>
+        <div class="pipe-step" data-stage="4"><span class="num">STAGE 04</span><h4>Style &amp; Layout</h4><p>仅遍历 Dirty 子树，止步于 RelayoutBoundary</p></div>
+        <div class="pipe-step" data-stage="5"><span class="num">STAGE 05</span><h4>Paint IR</h4><p>重录脏边界的不可变 18 类 DisplayList IR</p></div>
+        <div class="pipe-step" data-stage="6"><span class="num">STAGE 06</span><h4>GPU Present</h4><p>NImpeller 预编译 AOT Shader / Skwasm 提交</p></div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-bottom" style="margin-top:0;padding-top:0;border-top:0;">
+        <div class="footer-bottom-left">
+          <a class="brand-link" href="./"><img src="layers.svg" width="22" height="22" alt=""><span>Wow<span class="accent">UI</span></span></a>
+          <span>© 2026 WowUI · MIT License</span>
+        </div>
+        <div style="display:flex;gap:14px;align-items:center;">
+          <a href="docs.html#/syntax" style="color:var(--ink-2);" data-zh=".wowui 语法规范" data-en="Syntax Spec">.wowui 语法规范</a>
+          <button type="button" class="nav-icon-btn" data-theme-toggle><span data-theme-label>浅色纸面</span></button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/site-core.js"></script>
+  <script>
+    (function () {
+      const SNIPPETS = {
+        wowui: {
+          lang: 'wowui',
+          code: `@namespace MyApp.Pages;\n@using WowUI.AntDesign;\n@using WowUI.Reactive;\n@import SaveIcon = "./assets/save-icon.svg";\n\n@component TaskBoard(string Title = "Tasks") {\n    private readonly Signal<List<string>> _items = new([\n        "Design Token (1.15ms / 10k)",\n        "NImpeller AOT Shaders",\n        "Zero-Reflection Native AOT"\n    ]);\n\n    private void AddTask() =>\n        _items.Value = [.._items.Value, $"Signal Task #{_items.Value.Count + 1}"];\n\n    return (\n        <div class="board">\n            <AntButton Type={AntButtonType.Primary} OnClick={AddTask}>\n                <SaveIcon Size={14} />\n                <text>添加任务</text>\n            </AntButton>\n\n            <!-- Patience-Sorting LIS Keyed Diff -->\n            @for (var item in _items.Value; key: item; index: idx) {\n                <div class="row">\n                    <text>#{idx + 1} {item}</text>\n                </div>\n            }\n        </div>\n    );\n}`
+        },
+        style: {
+          lang: 'less',
+          code: `<style scoped lang="less" token="AliasToken">\n@radius: 8px;\n\n.board {\n  display: flex;\n  flex-direction: column;\n  gap: {token.MarginSM};\n  padding: {token.PaddingLG};\n  background: {token.ColorBgContainer};\n  border: 1px solid {token.ColorBorderSecondary};\n  border-radius: {token.BorderRadiusLG};\n}\n\n.row {\n  padding: {token.PaddingXS} {token.PaddingSM};\n  border-radius: @radius;\n  border: 1px solid {token.ColorBorderSecondary};\n  transition: border-color {token.MotionDurationFast};\n\n  &:hover {\n    border-color: {token.ColorPrimary};\n  }\n}\n</style>`
+        },
+        generated: {
+          lang: 'csharp',
+          code: `// Auto-generated by WowUI.Compiler (Roslyn Incremental Source Generator)\n// 100% Zero Reflection · Zero Runtime Template Parsing · 0 IL Warnings\npublic partial class TaskBoard : WowComponent\n{\n    private static ResolvedStyleSheet __GenStyles(in AliasToken token)\n    {\n        var b = new StyleSheetBuilder(ScopeId_TaskBoard);\n        b.Rule(ClassAtom_Board)\n            .Display(Display.Flex).FlexDirection(FlexDirection.Column)\n            .Gap(token.MarginSM).Padding(token.PaddingLG)\n            .Background(token.ColorBgContainer)\n            .Border(1f, BorderStyle.Solid, token.ColorBorderSecondary)\n            .BorderRadius(token.BorderRadiusLG);\n        return b.Build();\n    }\n\n    protected override void Build(ref RenderContext ctx, ref DisposableBag disposables)\n    {\n        // Shared 4-byte StyleSheetHandle by ThemeHash (evaluated once per theme!)\n        var sheet = ctx.UseTokenStyle<AliasToken>(StyleKey_TaskBoard, __GenStyles);\n        var board = ctx.CreateElement(ElementTag.Div, sheet, Classes_Board);\n        ctx.BindKeyedList(board, ref disposables, () => _items.Value, static x => x, ...);\n    }\n}`
+        },
+        program: {
+          lang: 'csharp',
+          code: `using WowUI.AntDesign;\nusing WowUI.Desktop;\nusing WowUI.Router;\n\nvar builder = WowUIDesktopApplication.CreateBuilder(args);\nbuilder.Window.Title = "My WowUI Studio";\nbuilder.Window.Width = 1120;\nbuilder.Window.Height = 720;\n\nbuilder.UseAntDesign()\n    .UseRouter(r => r.Map<TaskBoard>("/").MapFallback<TaskBoard>())\n    .UseDeveloperTools(); // F12 DevTools + Hot Reload (0 bytes in Release AOT)\n\nusing var app = builder.Build();\nreturn app.Run<TaskBoard>();`
+        }
+      };
+
+      const codeEl = document.getElementById('tour-code');
+      function showTab(key) {
+        const s = SNIPPETS[key] || SNIPPETS.wowui;
+        codeEl.innerHTML = window.WowUISite.highlightCode(s.code, s.lang);
+      }
+      document.querySelectorAll('#tour-tabs [data-tab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#tour-tabs [data-tab]').forEach(b => b.classList.toggle('is-active', b === btn));
+          showTab(btn.getAttribute('data-tab'));
+        });
+      });
+      showTab('wowui');
+
+      // Live Simulator state
+      const items = [
+        { id: 1, title: 'Design Token 三层换肤 (1.15 ms / 10k)', done: true },
+        { id: 2, title: 'NImpeller 预编译 AOT Shaders', done: false },
+        { id: 3, title: 'Zero-Reflection Native AOT 0 IL 警告', done: false }
+      ];
+      let simTheme = 'dark';
+      let simCompact = false;
+      let simPrimary = '#1677ff';
+      let pipeTimer = null;
+
+      function lightPipeline(stages, dirtyText, tierText, logText) {
+        document.getElementById('m-dirty').textContent = dirtyText;
+        document.getElementById('m-tier').textContent = tierText;
+        document.getElementById('sim-log').textContent = logText;
+        clearTimeout(pipeTimer);
+        document.querySelectorAll('#pipe-steps .pipe-step').forEach(el => {
+          const n = Number(el.getAttribute('data-stage'));
+          el.classList.toggle('is-lit', stages.includes(n));
+        });
+        pipeTimer = setTimeout(() => {
+          document.querySelectorAll('#pipe-steps .pipe-step').forEach(el => el.classList.remove('is-lit'));
+        }, 1200);
+      }
+
+      function applySimTheme() {
+        const card = document.getElementById('sim-card');
+        card.style.setProperty('--sim-primary', simPrimary);
+        if (simTheme === 'light') {
+          card.style.setProperty('--sim-bg', '#ffffff');
+          card.style.setProperty('--sim-item-bg', '#f8fafc');
+          card.style.setProperty('--sim-border', 'rgba(15,23,42,0.14)');
+          card.style.setProperty('--sim-text', '#0f172a');
+        } else {
+          card.style.setProperty('--sim-bg', '#121620');
+          card.style.setProperty('--sim-item-bg', '#1a202e');
+          card.style.setProperty('--sim-border', 'rgba(226,236,255,0.14)');
+          card.style.setProperty('--sim-text', '#f4f8ff');
+        }
+        card.classList.toggle('is-compact', simCompact);
+        const hash = ((simTheme === 'dark' ? 0x7A4F : 0x2C18) ^ (simCompact ? 0x101 : 0) ^ parseInt(simPrimary.slice(1, 5), 16)).toString(16).toUpperCase();
+        document.getElementById('sim-hash').textContent = `ThemeHash: 0x${hash} · ${simCompact ? 'LayoutAffecting' : 'PaintOnly'}`;
+      }
+
+      function renderList(flashId) {
+        const listEl = document.getElementById('sim-list');
+        listEl.innerHTML = items.map((it, idx) => `
+          <div class="sim-row${it.id === flashId ? ' is-flash' : ''}" data-toggle-id="${it.id}" style="cursor:pointer;">
+            <span style="${it.done ? 'text-decoration:line-through;opacity:0.55;' : ''}">#${idx + 1} ${it.title}</span>
+            <span class="tag ${it.done ? 'mint' : ''}">${it.done ? 'DONE' : 'ACTIVE'}</span>
+          </div>`).join('');
+        listEl.querySelectorAll('[data-toggle-id]').forEach(row => {
+          row.addEventListener('click', () => {
+            const id = Number(row.getAttribute('data-toggle-id'));
+            const it = items.find(x => x.id === id);
+            if (!it) return;
+            it.done = !it.done;
+            renderList(id);
+            lightPipeline([1, 2, 3, 5, 6], `1 / ${items.length + 11}`, 'PaintOnly', `[Signal] Row #${id} toggled -> Skipped Layout (0 B alloc)`);
+          });
+        });
+      }
+
+      document.getElementById('sim-add-btn').addEventListener('click', () => {
+        const nextId = items.length + 1;
+        items.push({ id: nextId, title: `Signal Task #${nextId} (LIS Keyed Append)`, done: false });
+        renderList(nextId);
+        lightPipeline([1, 2, 3, 4, 5, 6], `1 / ${items.length + 11}`, 'LayoutAffecting', `[KeyedList] Appended item #${nextId} via LIS Reconciler -> RelayoutBoundary stopped`);
+      });
+
+      document.querySelectorAll('[data-alg]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          simTheme = btn.getAttribute('data-alg');
+          document.querySelectorAll('[data-alg]').forEach(b => b.classList.toggle('is-active', b === btn));
+          applySimTheme();
+          lightPipeline([3, 5, 6], 'ThemeHash Swap', 'PaintOnly', `[ThemeSwitch] Switched to ${simTheme} in 1.15 ms / 0 B (StyleSheetHandle cache hit)`);
+        });
+      });
+
+      document.getElementById('sim-compact-btn').addEventListener('click', (e) => {
+        simCompact = !simCompact;
+        e.currentTarget.classList.toggle('is-active', simCompact);
+        applySimTheme();
+        lightPipeline([3, 4, 5, 6], 'ThemeHash Swap', 'LayoutAffecting', `[ThemeSwitch] Compact=${simCompact} -> Re-evaluated shared StyleSheetHandle`);
+      });
+
+      document.querySelectorAll('#sim-swatches .swatch').forEach(sw => {
+        sw.addEventListener('click', () => {
+          simPrimary = sw.getAttribute('data-color');
+          document.querySelectorAll('#sim-swatches .swatch').forEach(s => s.classList.toggle('is-active', s === sw));
+          applySimTheme();
+          lightPipeline([3, 5, 6], 'SeedToken Patch', 'PaintOnly', `[DesignToken] SeedToken.ColorPrimary = ${simPrimary} -> Derived 10-step HSV palette`);
+        });
+      });
+
+      applySimTheme();
+      renderList();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1828 @@
+{
+    "version":  "0.1.1",
+    "updatedAt":  "2026-12-21",
+    "repo":  "https://github.com/joesdu/wow-ui",
+    "categories":  [
+                       {
+                           "title":  "入门指南",
+                           "channel":  "guide",
+                           "titleEn":  "Getting Started",
+                           "id":  "start",
+                           "icon":  "rocket"
+                       },
+                       {
+                           "title":  "10 章中文实战教程",
+                           "channel":  "tutorial",
+                           "titleEn":  "10-Chapter Tutorial",
+                           "id":  "tutorial",
+                           "icon":  "book"
+                       },
+                       {
+                           "title":  ".wowui 语法与 IDE 工具链",
+                           "channel":  "guide",
+                           "titleEn":  "Syntax \u0026 IDE Toolchain",
+                           "id":  "syntax",
+                           "icon":  "code"
+                       },
+                       {
+                           "title":  "组件生态与矢量图标",
+                           "channel":  "components",
+                           "titleEn":  "Components \u0026 Icons",
+                           "id":  "components",
+                           "icon":  "grid"
+                       },
+                       {
+                           "title":  "引擎架构、跨平台与性能",
+                           "channel":  "arch",
+                           "titleEn":  "Architecture \u0026 Benchmarks",
+                           "id":  "arch",
+                           "icon":  "cpu"
+                       },
+                       {
+                           "title":  "发布与版本记录",
+                           "channel":  "arch",
+                           "titleEn":  "Releases \u0026 Changelog",
+                           "id":  "release",
+                           "icon":  "history"
+                       }
+                   ],
+    "docs":  [
+                 {
+                     "slug":  "overview",
+                     "category":  "start",
+                     "channel":  "guide",
+                     "title":  "项目总览与核心特性",
+                     "titleEn":  "Overview \u0026 Core Highlights",
+                     "summary":  "WowUI 框架定位、核心亮点、快速入门流程、渲染原理架构图与 34 包生态总览。",
+                     "summaryEn":  "Framework positioning, core highlights, quick start, GPU rendering architecture, and 34-package ecosystem.",
+                     "badge":  "v0.1.1",
+                     "status":  "稳定",
+                     "github":  "README.md",
+                     "file":  "content/docs/overview.md",
+                     "readMin":  18,
+                     "headings":  [
+                                      {
+                                          "text":  "目录",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "核心特点",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "快速入门",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "1. 环境准备",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2. 安装 IDE 插件（Visual Studio / VS Code）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3. 安装项目模板并创建应用",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4. 手动引用 NuGet 包",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5. 开发调试、热重载与发布事项",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  ".wowui 语法特点",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "编译期增量代码生成原理",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "渲染原理与核心架构",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "总体分层架构",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "六阶段按需 GPU 渲染管线",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "六端图形与窗口后端矩阵",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Design Token 与双层样式引擎",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "面向数据的 NodeArena 与纯 C# 布局引擎",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "单核多前端响应式架构",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "实测性能与 AOT 基线",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "组件生态与工程结构",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "组件与扩展包生态（34 个锁步 NuGet 包）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "仓库目录结构",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "从源码构建与验证",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "文档导航",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "许可证",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "getting-started",
+                     "category":  "start",
+                     "channel":  "guide",
+                     "title":  "快速上手指南",
+                     "titleEn":  "Getting Started",
+                     "summary":  "安装 .NET 11 SDK、官方 dotnet new 模板与 NuGet 包，编写并启动第一个原生 GPU 应用。",
+                     "summaryEn":  "Install .NET 11 SDK, official templates and NuGet packages, and run your first native GPU window.",
+                     "badge":  "5 min",
+                     "status":  "稳定",
+                     "github":  "docs/GETTING_STARTED.md",
+                     "file":  "content/docs/getting-started.md",
+                     "readMin":  12,
+                     "headings":  [
+                                      {
+                                          "text":  "1. 环境准备",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2. 安装 NuGet 包与官方模板",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2.1 一键脚手架创建项目（推荐）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2.2 手动添加 NuGet 包引用",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "本地打包与离线验证（仓库内开发）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3. 创建第一个 .wowui 应用",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3.1 编写组件 HelloCard.wowui",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.2 启动原生 GPU 窗口（Program.cs）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.3 体验仓库内置示例",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.4 响应式流接入（D-02：R3 首选 / Rx.NET 兼容）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4. Debug 双路径热重载（Hot Reload）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Release / Native AOT 彻底零开销裁剪",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5. Native AOT 发布与裁剪验证",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "6. F12 DevTools 调试器",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "7. IDE 工具链（LSP / VS Code / Visual Studio）",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "ai-guide",
+                     "category":  "start",
+                     "channel":  "guide",
+                     "title":  "用 AI 构建 WowUI 应用",
+                     "titleEn":  "Build with AI (AI-First Guide)",
+                     "summary":  "通过 llms.txt、llms-full.txt、黄金守则与无头验证闭环让 AI 助手高效编写 WowUI 代码。",
+                     "summaryEn":  "Equip coding agents with llms.txt, strict AOT rules, and headless verification loops.",
+                     "badge":  "AI-Ready",
+                     "status":  "推荐",
+                     "github":  "AGENTS.md",
+                     "file":  "content/docs/ai-guide.md",
+                     "readMin":  7,
+                     "headings":  [
+                                      {
+                                          "text":  "1. 给 AI 助手的快捷上下文入口",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2. AI 编写 WowUI 代码的 6 条黄金守则",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3. 快速提示词模板",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4. 仓库内置工程规范（AGENTS.md 原文参考）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "0. 最高优先级约束（用户自定义，任何情况下不得违反）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "0.1 禁止将作者署名写入 git 提交记录",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "0.2 其他 git 操作约束",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "1. 项目速览",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2. 工作流程（必须遵守）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3. 构建与验证（完成定义）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4. 代码约束",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4.1 目标框架与语言",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.2 Native AOT 与裁剪（强制）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.3 依赖管理",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.4 性能",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.5 NImpeller 互操作规则（已踩坑，务必遵守）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.6 测试约束",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.7 风格",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5. 目录职责",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "6. 环境说明（当前开发机）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "7. 禁止事项速查",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "playground",
+                     "category":  "start",
+                     "channel":  "guide",
+                     "title":  "在线 Skwasm Playground 指南",
+                     "titleEn":  "Skwasm Live Playground",
+                     "summary":  "基于单线程 .NET 11 WASM + SkiaSharp WASM 的零安装浏览器体验、快捷键与本地构建方式。",
+                     "summaryEn":  "Zero-install browser runtime built on .NET 11 WebAssembly + SkiaSharp WASM (Skwasm).",
+                     "badge":  "WASM",
+                     "status":  "稳定",
+                     "github":  "docs/playground/README.md",
+                     "file":  "content/docs/playground.md",
+                     "readMin":  3,
+                     "headings":  [
+                                      {
+                                          "text":  "1. 架构与展示能力",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "快捷操作",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2. 本地构建与预览",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2.1 WebAssembly 浏览器发布与静态预览",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2.2 桌面端无头验证（无需 wasm-tools）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3. GitHub Pages 自动部署流程",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-readme",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "10 章中文实战教程导航",
+                     "titleEn":  "10-Chapter Practical Tutorial",
+                     "summary":  "面向初次接触 WowUI 的 .NET 开发者，围绕 NoteDesk 应用从零起步直至 Native AOT 发布。",
+                     "summaryEn":  "Step-by-step hands-on guide evolving NoteDesk from environment setup to Native AOT deployment.",
+                     "badge":  "系列导航",
+                     "status":  "完整",
+                     "github":  "docs/tutorial/README.md",
+                     "file":  "content/docs/tutorial-readme.md",
+                     "readMin":  4,
+                     "headings":  [
+                                      {
+                                          "text":  "系列目录",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "推荐学习路径",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "路线 A：快速跑通第一个桌面应用（约 30 分钟）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "路线 B：日常业务界面开发（再加 1～2 小时）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "路线 C：工程化落地与发布（精通）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "贯穿全系列的示例项目：NoteDesk",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "与仓库现有参考文档的关系",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-01",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "第 01 章 · 认识 WowUI 与设计思路",
+                     "titleEn":  "Ch 01 · Overview \u0026 Architecture",
+                     "summary":  "五项架构决策、分层模型、NuGet 包地图与技术选型原则。",
+                     "summaryEn":  "Five architectural principles, layered design, package map, and selection guidance.",
+                     "badge":  "",
+                     "status":  "入门",
+                     "github":  "docs/tutorial/01-overview-and-architecture.md",
+                     "file":  "content/docs/tutorial-01.md",
+                     "readMin":  7,
+                     "headings":  [
+                                      {
+                                          "text":  "1.1 WowUI 是什么？",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "1.2 为什么要坚持五项核心设计原则？",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "1.3 整体分层与一帧是如何画出来的？",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "1.4 仓库的 33 个可打包 NuGet 包全景图",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "1.5 关于跨平台验证与当前边界",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "下一章",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-02",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "第 02 章 · 开发环境准备与包安装",
+                     "titleEn":  "Ch 02 · Environment \u0026 Packages",
+                     "summary":  "检查 SDK / Vulkan / MSVC，配置 NuGet 源并跑通首个环境自检工程。",
+                     "summaryEn":  "Verify SDK, Vulkan, MSVC, install packages, and run the environment self-check.",
+                     "badge":  "",
+                     "status":  "入门",
+                     "github":  "docs/tutorial/02-environment-and-packages.md",
+                     "file":  "content/docs/tutorial-02.md",
+                     "readMin":  8,
+                     "headings":  [
+                                      {
+                                          "text":  "2.1 检查开发环境",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "可选：安装 IDE .wowui 扩展",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2.2 理解当前支持的两种包安装方式",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2.3 方式 A（推荐）：打包本地 NuGet 源并创建 NoteDesk 项目",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "步骤 1：运行打包脚本生成 33 个 .nupkg",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "步骤 2：在仓库外创建独立工作目录与 nuget.config",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "步骤 3：创建项目文件 NoteDesk.csproj",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "步骤 4：编写最小自检 Program.cs 并运行",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2.4 方式 B（备选）：在仓库内直接通过 ProjectReference 使用",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2.5 常见问题排查",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "下一章",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-03",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "第 03 章 · 编写第一个 .wowui 组件",
+                     "titleEn":  "Ch 03 · First .wowui Component",
+                     "summary":  "创建 NoteDesk 工程并编写 QuickNoteCard.wowui，逐行理解 @component 与 Token-CSS。",
+                     "summaryEn":  "Create QuickNoteCard.wowui and understand @component, reactive signals, and Token-CSS.",
+                     "badge":  "",
+                     "status":  "入门",
+                     "github":  "docs/tutorial/03-first-wowui-component.md",
+                     "file":  "content/docs/tutorial-03.md",
+                     "readMin":  7,
+                     "headings":  [
+                                      {
+                                          "text":  "3.1 新建文件：Components\\QuickNoteCard.wowui",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3.2 逐段拆解每个部分的作用",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "① 顶层指令区",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "② @component 声明与强类型参数（C+D 推荐语法）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "③ 类成员区（响应式状态与事件方法）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "④ 视图返回区 return (...)",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "⑤ 样式区 \u003cstyle scoped lang=\"less\" token=\"AliasToken\"\u003e",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.3 编译期发生了什么？",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3.4 用无头模式验证 QuickNoteCard",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "下一章",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-04",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "第 04 章 · 创建并运行第一个桌面 APP",
+                     "titleEn":  "Ch 04 · First Desktop App",
+                     "summary":  "挂载组件至原生 GPU 窗口，贯通帧管线、鼠标交互、按需渲染与主题切换。",
+                     "summaryEn":  "Host components in a native GPU window with frame pipeline, input, and theming.",
+                     "badge":  "",
+                     "status":  "入门",
+                     "github":  "docs/tutorial/04-first-desktop-app.md",
+                     "file":  "content/docs/tutorial-04.md",
+                     "readMin":  9,
+                     "headings":  [
+                                      {
+                                          "text":  "4.1 确认项目引用",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4.2 编写桌面宿主入口：Program.cs",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4.3 代码关键环节逐段理解",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4.4 运行与验收",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "① 运行无头模式（无 GPU 环境也能验收）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "② 启动原生 GPU 桌面窗口（需要 Vulkan，Windows 已验证）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "下一章",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-05",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "第 05 章 · 语法进阶与双向互操作",
+                     "titleEn":  "Ch 05 · Syntax \u0026 C# Interop",
+                     "summary":  ".wowui.cs 代码后置、相对路径 @import（.wowui/.less/.svg）、插槽、控制流与纯 C# 互操作。",
+                     "summaryEn":  "Code-behind, relative @import (.wowui/.less/.svg), slots, control flow, and pure C# interop.",
+                     "badge":  "",
+                     "status":  "进阶",
+                     "github":  "docs/tutorial/05-wowui-syntax-and-interop.md",
+                     "file":  "content/docs/tutorial-05.md",
+                     "readMin":  7,
+                     "headings":  [
+                                      {
+                                          "text":  "5.1 准备工作：创建共享资源目录",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "① 新建外置样式 Styles\\fields.css",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "② 新建矢量图标 Assets\\note-icon.svg",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.2 编写带 \u003cslot\u003e 与路径 @import 的容器组件：Components\\NotePanel.wowui",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "@import 与 @using 的清晰分工",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "默认插槽与具名插槽投影",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.3 用 .wowui.cs 代码后置拆分逻辑",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "5.4 控制流、bind:value、style:* 快车道与 14 类事件",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "① 条件分支 @if / @else if / @else",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "② 带 Key 的列表 @for",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "③ 分支匹配 @switch / @case / @default",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "④ 双向绑定 bind:value",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "⑤ 内联快车道 style:* 与状态属性 state:*",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "⑥ 全部 14 类原生事件与 WOW029 异步安全边界",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.5 与纯 C# DeclarativeComponent / Ui.* 双向互操作",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "验证本阶段成果",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "下一章",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-06",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "第 06 章 · 响应式内核、MVVM 与流式编程",
+                     "titleEn":  "Ch 06 · Reactivity, MVVM \u0026 R3",
+                     "summary":  "Signal / Computed / Effect / Batch、WowUI.Reactive.R3 首选流适配与 CommunityToolkit.Mvvm。",
+                     "summaryEn":  "Signals, Computed, Batch, R3 reactive streams, and zero-reflection CommunityToolkit.Mvvm.",
+                     "badge":  "",
+                     "status":  "进阶",
+                     "github":  "docs/tutorial/06-reactivity-mvvm-and-async.md",
+                     "file":  "content/docs/tutorial-06.md",
+                     "readMin":  6,
+                     "headings":  [
+                                      {
+                                          "text":  "6.1 底层内核：Signal、Computed、Effect、Batch 与调度器",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "三个必须记住的安全规则",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "6.2 流式编程首选：WowUI.Reactive.R3（D-02）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "6.3 实战：为 NoteDesk 创建 NoteDeskViewModel（CommunityToolkit.Mvvm）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "在 .wowui 模板中绑定 ViewModel 时会发生什么？",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "6.4 验证 ViewModel 与 R3",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "下一章",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-07",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "第 07 章 · Design Token、样式与动效换肤",
+                     "titleEn":  "Ch 07 · Design Tokens \u0026 Motion",
+                     "summary":  "AntD 三层派生 Token、[DesignToken] 源生成 Patch、LESS、作用域隔离与动画降级。",
+                     "summaryEn":  "Three-tier AntD tokens, [DesignToken] source-generated patches, LESS, and motion.",
+                     "badge":  "",
+                     "status":  "进阶",
+                     "github":  "docs/tutorial/07-design-tokens-styling-and-motion.md",
+                     "file":  "content/docs/tutorial-07.md",
+                     "readMin":  5,
+                     "headings":  [
+                                      {
+                                          "text":  "7.1 三层派生体系与局部嵌套换肤",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "7.2 实战：创建自定义 [DesignToken] 与自动 *TokenPatch",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "使用生成的 NoteBadgeTokenPatch",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "7.3 \u003cstyle scoped lang=\"less\"\u003e 常用技巧速查",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "7.4 性能感知的主题切换与帧驱动动效",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "① 为什么切换主题极快？",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "② 协调多组件换肤：ThemeSwitchCoordinator",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "③ 可选色彩过渡（D-04）与全局 Motion 开关",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "下一章",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-08",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "第 08 章 · 组件库选型与组合实战",
+                     "titleEn":  "Ch 08 · Component Libraries",
+                     "summary":  "系统掌握 8 大组件与图标库（AntDesign、ArcDesign、Charts、X、Mobile、Web3、Lucide、Controls）。",
+                     "summaryEn":  "Choose and compose across all 8 UI \u0026 icon packages in real application screens.",
+                     "badge":  "",
+                     "status":  "精通",
+                     "github":  "docs/tutorial/08-component-libraries-and-composition.md",
+                     "file":  "content/docs/tutorial-08.md",
+                     "readMin":  12,
+                     "headings":  [
+                                      {
+                                          "text":  "8.1 全仓 8 大 UI 与图标库选型总表",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "8.2 给 NoteDesk 安装组合组件包",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "8.3 实战 1：认识 WowUI.AntDesign 7 大类组件与统一注册",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "用 \u003cAntApp\u003e 弹出上下文消息 / 确认框",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "在仓库里一键体验全量组件画廊",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "8.4 实战 2：图标怎么选？（四条路径对比）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "8.5 实战 3：组合 Charts + AntDesign.X + Lucide 构建 NoteDeskWorkspace.wowui",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "在 Program.cs 中注册多库主题并挂载",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "8.6 其他三大生态库接入导览",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "① WowUI.ArcDesign（276 组件、OKLCH 强调色、Dock/Workflow/EditorsPro）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "② WowUI.AntDesign.Mobile（移动端 69 组件，零桌面依赖）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "③ WowUI.AntDesign.Web3（多链 dApp 12 组件）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "④ WowUI.Controls 底层原语（万行列表 / 弹层 / 滚动）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "下一章",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-09",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "第 09 章 · UI 布局从基础到精通",
+                     "titleEn":  "Ch 09 · UI Layout Mastery",
+                     "summary":  "默认 flex-direction: column 与 border-box 心智模型、Flexbox、CSS Grid、定位与滚动。",
+                     "summaryEn":  "Master Flexbox, CSS Grid, Positioned layout, scroll views, and RelayoutBoundary.",
+                     "badge":  "",
+                     "status":  "精通",
+                     "github":  "docs/tutorial/09-ui-layout-basics-to-mastery.md",
+                     "file":  "content/docs/tutorial-09.md",
+                     "readMin":  7,
+                     "headings":  [
+                                      {
+                                          "text":  "9.1 布局工具箱：单位与四大布局原语",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "① 长度单位与计算",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "② 四大布局原语怎么选？",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "9.2 基础到复杂：NoteDesk 四阶段渐进布局重构",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "阶段 1：基础纵向堆叠（第 03 章的 QuickNoteCard）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "阶段 2：弹性双栏工具区（Flexbox 权重分配）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "阶段 3：24 列栅格 KPI 条 + CSS Grid 二维内容区",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "阶段 4：完整桌面工作台壳（无边框标题栏 + 可折叠侧栏 + 拖拽分栏 + 滚动 + 悬浮角标）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "9.3 布局性能心法：RelayoutBoundary、RepaintBoundary 与缓存",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "9.4 布局排查 4 步法",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "下一章",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "tutorial-10",
+                     "category":  "tutorial",
+                     "channel":  "tutorial",
+                     "title":  "第 10 章 · 调试、热重载、跨平台与 AOT",
+                     "titleEn":  "Ch 10 · DevTools, HotReload \u0026 AOT",
+                     "summary":  "LSP / 实时预览、Debug 双路径热重载、F12 调试器、无 GPU 单测与零警告 Native AOT 发布。",
+                     "summaryEn":  "Live preview, dual-path Hot Reload, F12 DevTools, headless testing, and Native AOT.",
+                     "badge":  "",
+                     "status":  "精通",
+                     "github":  "docs/tutorial/10-devtools-hotreload-aot-and-crossplatform.md",
+                     "file":  "content/docs/tutorial-10.md",
+                     "readMin":  9,
+                     "headings":  [
+                                      {
+                                          "text":  "10.1 IDE 工具链：LSP、自动 @using 与实时分栏预览",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "常见编译器诊断速查",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "10.2 Debug 双路径热重载（WowUI.HotReload）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "10.3 F12 DevTools 运行时调试器（WowUI.DevTools）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "10.4 无 GPU 确定性单元测试",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "10.5 WowUICompilationMode 与 Native AOT / 裁剪配置",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "① 仓库内项目 vs 仓库外 NuGet 消费者的关键区别",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "② 配置方式 A：命令行按需发布（G:\\work\\NoteDesk）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "③ 配置方式 B：写入 .csproj 长期配置",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "④ 如何确认产物真的是 Native AOT（对照本教程实测）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "⑤ 常见 AOT 误配置排查",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "仓库自带的三道质量门禁脚本",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "10.6 六端跨平台构建速查",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "10.7 发布前必查清单（踩坑汇总）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "结语",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "syntax",
+                     "category":  "syntax",
+                     "channel":  "guide",
+                     "title":  ".wowui 单文件组件语法规范",
+                     "titleEn":  ".wowui Syntax Reference",
+                     "summary":  "C+D @component、经典三段式、编译期 SVG/LESS 导入、控制流、绑定、14 类事件与 WOW001–WOW031 诊断表。",
+                     "summaryEn":  "Complete syntax spec: @component, SVG/LESS imports, control flow, bindings, events, and diagnostics.",
+                     "badge":  "Markup",
+                     "status":  "稳定",
+                     "github":  "docs/WOWUI_SYNTAX.md",
+                     "file":  "content/docs/syntax.md",
+                     "readMin":  18,
+                     "headings":  [
+                                      {
+                                          "text":  "1. 文件结构与顶层指令",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "顶层指令一览",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "1.1 C+D @component 语法、路径导入与多源样式",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2. \u003cscript\u003e 区块",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3. \u003ctemplate\u003e 区块",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3.1 内置元素标签（映射至 ElementTag）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.2 文本插值、类名、数据属性与引用",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.3 控制流：@if / @for / @switch",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.4 响应式绑定与事件",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.5 类 React 自定义组件与插槽（\u003cslot\u003e）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.6 CommunityToolkit.Mvvm 协同",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4. \u003cstyle\u003e 区块：Token-CSS 与编译期 LESS",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4.1 \u003cstyle\u003e 标签属性",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.2 编译期 LESS 特性",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.3 支持的选择器与伪类",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.4 支持的 CSS 与布局属性目录（CssPropertyCatalog）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5. 纯 C# 声明式 API 对等能力与双向互操作",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "5.1 纯 C# 控制流体验增强、图标字体与矢量 SVG 原语",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.2 纯 C# ↔ .wowui 双向互操作契约",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "6. 编译器诊断代码速查表",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "ide-toolchain",
+                     "category":  "syntax",
+                     "channel":  "guide",
+                     "title":  "IDE 插件、LSP v2 与双模实时预览",
+                     "titleEn":  "IDE Extensions, LSP \u0026 Preview",
+                     "summary":  "Visual Studio 2022/2026 与 VS Code 官方扩展安装、Native AOT wowui-lsp 与四向分屏交互预览。",
+                     "summaryEn":  "Official Visual Studio \u0026 VS Code VSIXs, Native AOT wowui-lsp, and dual-mode Live Preview.",
+                     "badge":  "VS \u0026 VS Code",
+                     "status":  "稳定",
+                     "github":  "tooling/vscode-wowui/README.md",
+                     "file":  "content/docs/ide-toolchain.md",
+                     "readMin":  5,
+                     "headings":  [
+                                      {
+                                          "text":  "基于 Bun 的测试与 .vsix 打包",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "一键构建与端到端实测（无需安装完整 VS IDE）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "在 Visual Studio IDE 中安装与调试",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "components",
+                     "category":  "components",
+                     "channel":  "components",
+                     "title":  "组件库与 Design Token 全景目录",
+                     "titleEn":  "Components \u0026 Design Tokens",
+                     "summary":  "基础原语、Ant Design 70 组件与 57 组 ComponentToken、Mobile / Charts / X / Web3 生态目录。",
+                     "summaryEn":  "Core primitives, 70 Ant Design components, 57 ComponentTokens, and Mobile/Charts/X/Web3 ecosystems.",
+                     "badge":  "8 大组件库",
+                     "status":  "稳定",
+                     "github":  "docs/COMPONENTS.md",
+                     "file":  "content/docs/components.md",
+                     "readMin":  11,
+                     "headings":  [
+                                      {
+                                          "text":  "1. 基础原语层（WowUI.Controls）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2. 主题系统、代码后置与统一注册表",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3. Ant Design 完整 70 组件目录（102 组 .wowui + .wowui.cs）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3.1 General 通用（4 / 4）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.2 Layout 布局（7 / 7）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.3 Navigation 导航（7 / 7）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.4 Data Entry 数据录入（18 / 18）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.5 Data Display 数据展示（20 / 20）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.6 Feedback 反馈（11 / 11）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.7 Other 其他（3 / 3）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4. 全部 57 组 Ant Design [DesignToken] 组件 Token 一览",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "5. 官方扩展图标库：WowUI.Lucide.Icons",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "6. Ant Design 扩展生态组件库（Mobile / Charts / X / Web3）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "7. 运行交互式 Component Gallery",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "lucide-icons",
+                     "category":  "components",
+                     "channel":  "components",
+                     "title":  "Lucide v1.94.0 原生 GPU 矢量图标",
+                     "titleEn":  "Lucide Native GPU Icons",
+                     "summary":  "全量 2,199 个矢量图标 + 325 别名、三层 Native AOT Tree-Shaking、双层着色与 Spin 动画。",
+                     "summaryEn":  "2,199 native GPU vector icons + 325 aliases with three-tier Native AOT tree-shaking.",
+                     "badge":  "2,199 图标",
+                     "status":  "稳定",
+                     "github":  "docs/LUCIDE_ICONS.md",
+                     "file":  "content/docs/lucide-icons.md",
+                     "readMin":  11,
+                     "headings":  [
+                                      {
+                                          "text":  "1. 核心特性与许可证",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "引入方式",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2. 在 .wowui 单文件组件中使用",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2.1 引入整个命名空间（推荐批量使用）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2.2 单图标按需别名导入（极简局部作用域）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3. 在纯 C# DeclarativeUi 中使用",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4. 三层按需导入与 Native AOT Tree-Shaking 架构",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Tier 1：独立图标类（100% 自动 Tree-Shaking）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Tier 2：LucideIconRegistry 子集动态查找（菜单 / 路由 / 后端配置）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Tier 3：显式全量目录 WowUI.Lucide.Icons.Catalog.LucideIconCatalog",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5. 组件属性参考（Props Reference）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "5.1 LucideIconBase 公共响应式属性（全部图标类与 LucideIcon 共用）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.2 LucideIcon 动态组件专有属性",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.3 双层 fill=\"currentColor\" 图标行为说明",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "6. Design Token、LucideIconTokenPatch 与主题集成",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "与 Ant Design ConfigProvider.Theme 对接示例",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "7. 更新上游 Lucide 版本（tools/Sync-LucideIcons.ps1）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "7.1 运行方式",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "7.2 脚本执行内容与保障",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "7.3 升级上游版本后的核对清单",
+                                          "level":  3
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "architecture",
+                     "category":  "arch",
+                     "channel":  "arch",
+                     "title":  "框架架构设计与渲染管线蓝图",
+                     "titleEn":  "Architecture \u0026 Rendering Blueprint",
+                     "summary":  "NodeArena (SoA)、Glitch-Free Signal DAG、纯 C# 布局引擎、DisplayList IR 与 NImpeller 深度设计。",
+                     "summaryEn":  "Deep dive into NodeArena (SoA), Signal DAG, pure C# layout, DisplayList IR, and NImpeller.",
+                     "badge":  "Engine",
+                     "status":  "规范",
+                     "github":  "docs/ARCHITECTURE.md",
+                     "file":  "content/docs/architecture.md",
+                     "readMin":  35,
+                     "headings":  [
+                                      {
+                                          "text":  "1. 核心设计哲学与架构决策",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2. 总体分层架构",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3. .wowui 单文件组件语法与编译原理",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3.1 .wowui 语法设计",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.2 Roslyn 编译期转换机制（零运行时模板解析）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3.3 C+D 组件语法、多源样式、SVG 编译与双向互操作架构",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4. 统一响应式架构：Signals + MVVM + Rx.NET / R3",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4.1 统一底层：零分配 Push-Pull Signal 图",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.2 MVVM 编译期零反射支持",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.3 Rx.NET 与 R3 的已确认双轨选型（D-02 已确认）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5. 基于 Design Token 的 CSS-in-C# 样式体系与原生布局引擎",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "5.1 为什么原生 CSS-in-C# 比 Web CSS-in-JS 快一个数量级？",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.2 对标 Ant Design 的三层 Design Token 派生体系",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.3 双写法统一与 AntD 迁移直通车",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.4 双层样式架构：共享主题缓存 + 高频动态样式快车道",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.5 CSS 能力边界与 AntD 专项支持",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.6 原生布局引擎：为什么推荐「纯 C# SIMD + Arena 布局引擎」？",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.7 零分配 font-family 继承链路与 FontIcon 图标字体路由",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5.8 延迟 CSS 百分比维度传递（StylePercentDimensions）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "6. 基于 NImpeller 的原生 GPU 渲染管线",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "6.1 NImpeller 能力映射与原生封装",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "6.2 120fps（8.33ms 帧预算）六阶段渲染管线",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "6.3 关键渲染加速策略",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "7. 六端全平台架构设计（Win / Mac / Linux / Android / iOS / WebAssembly）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "7.1 六端运行时、编译与图形后端矩阵（基于 .NET 11）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "7.2 破解关键难题：WebAssembly 如何与 NImpeller 保持架构统一？（D-01 已确认）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "7.3 适应六端的线程与调度模型（单线程 WASM vs 双线程原生）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "7.4 移动端（Android / iOS）与 WebAssembly 专属能力适配",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "7.5 应用宿主：WowUI.Hosting + WowUI.Desktop（D-11 已确认）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "8. 面向高性能的内存与 AOT 工程规范",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "9. 开发者体验（DX）、IDE 语法插件与 F12 级 UI 调试器架构",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "9.1 VS Code 与 Visual Studio 共享语言服务架构",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "9.2 F12 级 UI 调试器架构（布局审查 / Token 调优 / 性能 / 内存）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "10. 推荐项目模块划分（Solution Structure）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "10.1 IDE 双模实时交互预览架构（M19）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "11. 分阶段落地路线图与核心风险点",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "分阶段实施计划",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "五大核心技术风险与规避策略",
+                                          "level":  3
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "cross-platform",
+                     "category":  "arch",
+                     "channel":  "arch",
+                     "title":  "六端跨平台实现与诚实验证矩阵",
+                     "titleEn":  "Six-Platform Architecture Guide",
+                     "summary":  "Windows、macOS、Linux、Android、iOS、WebAssembly 窗口/图形后端、条件构建与实测验证边界。",
+                     "summaryEn":  "Native windowing, graphics backends, conditional workloads, and verified status across 6 platforms.",
+                     "badge":  "6 Platforms",
+                     "status":  "稳定",
+                     "github":  "docs/CROSS_PLATFORM.md",
+                     "file":  "content/docs/cross-platform.md",
+                     "readMin":  16,
+                     "headings":  [
+                                      {
+                                          "text":  "1. 已确认的跨平台架构决策（D-01 / D-02 / D-05）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2. 六端总览与诚实验证矩阵",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3. 统一渲染抽象与多平台 Surface 架构",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "关键底层契约与安全不变量",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4. 分平台实现与构建细节",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4.1 Windows（win-x64，已实机验证）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.2 macOS（M9-01，D-05 纯原生 Cocoa + Metal，已云端 Apple Silicon 验收）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.3 Linux（M9-02，D-05 纯原生 Wayland / X11 + Vulkan）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.4 Android（M9-03，SurfaceView + Vulkan/GLES + 生命周期恢复）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.5 iOS（M9-04，UIView/CAMetalLayer + Metal + impeller.framework，已云端模拟器验收）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.6 WebAssembly（M9-05，D-01 Skwasm / Skia WASM）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5. 跨六端单线程与响应式调度约束（D-02）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "6. 本机校验与目标设备待验收清单",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "benchmarks-aot",
+                     "category":  "arch",
+                     "channel":  "arch",
+                     "title":  "性能微基准、零分配与 Native AOT 预算",
+                     "titleEn":  "Benchmarks \u0026 Native AOT Budgets",
+                     "summary":  "BenchmarkDotNet 实测数据、12+ 项 0 B / 0 GC 稳态门禁与 4 大 AOT 目标体积与冷启动预算。",
+                     "summaryEn":  "Measured BenchmarkDotNet results, 0 B / 0 GC regressions, and Native AOT size/TTFF budgets.",
+                     "badge":  "0 B / 0 GC",
+                     "status":  "实测",
+                     "github":  "docs/BENCHMARKS_AND_AOT.md",
+                     "file":  "content/docs/benchmarks-aot.md",
+                     "readMin":  4,
+                     "headings":  [
+                                      {
+                                          "text":  "1. BenchmarkDotNet 核心微基准（benchmarks/WowUI.Benchmarks）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "本地复现运行命令",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2. 稳态帧零托管分配回归门禁（ZeroAlloc）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "3. Native AOT 可部署体积与冷启动预算（build/aot-budgets.json）",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "冷启动阶段拆分（Demo.Desktop 实测）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "OptimizationPreference：Speed vs Size 评估",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "运行自动化预算门禁",
+                                          "level":  3
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "versioning",
+                     "category":  "arch",
+                     "channel":  "arch",
+                     "title":  "版本策略与 34 个 NuGet 包拓扑",
+                     "titleEn":  "Versioning \u0026 34 NuGet Packages",
+                     "summary":  "SemVer 2.0 承诺、7 层依赖关系图、WowUI.Compiler 分析器传递约定与打包发布检查清单。",
+                     "summaryEn":  "SemVer 2.0 policy, 7-tier dependency topology, analyzer propagation, and release checklist.",
+                     "badge":  "34 包",
+                     "status":  "稳定",
+                     "github":  "docs/VERSIONING.md",
+                     "file":  "content/docs/versioning.md",
+                     "readMin":  12,
+                     "headings":  [
+                                      {
+                                          "text":  "1. SemVer 2.0 版本策略",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2. NuGet 包分层与依赖图",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "2.1 全量 33 个 NuGet 包清单",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "2.2 推荐消费者安装组合",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "3. WowUI.Compiler 打包与传递属性契约",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4. Native AOT 兼容性保证、6 端 CI 状态与 Beta 就绪标准",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "4.1 Native AOT 与全量裁剪兼容性保证",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.2 六端 CI 矩阵与诚实验证状态",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "4.3 0.2.0-beta.1 Beta 就绪标准（已达成）",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "5. 发布检查清单（Release Checklist）",
+                                          "level":  2
+                                      }
+                                  ]
+                 },
+                 {
+                     "slug":  "changelog",
+                     "category":  "release",
+                     "channel":  "arch",
+                     "title":  "版本更新日志（Changelog）",
+                     "titleEn":  "Changelog",
+                     "summary":  "v0.1.1 至早期里程碑的完整功能新增、缺陷修复与工程演进记录。",
+                     "summaryEn":  "Release history from v0.1.1 back through early beta milestones.",
+                     "badge":  "v0.1.1",
+                     "status":  "最新",
+                     "github":  "CHANGELOG.md",
+                     "file":  "content/docs/changelog.md",
+                     "readMin":  19,
+                     "headings":  [
+                                      {
+                                          "text":  "[0.1.1] - 2026-12-21",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Added",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Fixed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Changed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "[0.1.0] - 2026-12-20",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Added",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Changed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "[0.2.0-beta.7] - 2026-12-20",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Added",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Fixed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Changed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "[0.2.0-beta.6] - 2026-12-20",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Changed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "[0.2.0-beta.5] - 2026-12-20",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Fixed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Changed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "[0.2.0-beta.4] - 2026-12-20",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Added",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Fixed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Changed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "[0.2.0-beta.3] - 2026-12-20",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Added",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Fixed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Changed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "[0.2.0-beta.2] - 2026-12-20",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Fixed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Changed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "[0.2.0-beta.1] - 2026-12-20",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Added",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Changed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Governance \u0026 Known Upstream Limitations",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "[0.1.0-alpha.2] - 2026-12-19",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Added",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Changed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "Fixed",
+                                          "level":  3
+                                      },
+                                      {
+                                          "text":  "[0.1.0-alpha.1] - 2026-12-19",
+                                          "level":  2
+                                      },
+                                      {
+                                          "text":  "Added",
+                                          "level":  3
+                                      }
+                                  ]
+                 }
+             ],
+    "linkMap":  {
+                    "README.md":  "overview",
+                    "GETTING_STARTED.md":  "getting-started",
+                    "WOWUI_SYNTAX.md":  "syntax",
+                    "COMPONENTS.md":  "components",
+                    "LUCIDE_ICONS.md":  "lucide-icons",
+                    "ARCHITECTURE.md":  "architecture",
+                    "CROSS_PLATFORM.md":  "cross-platform",
+                    "BENCHMARKS_AND_AOT.md":  "benchmarks-aot",
+                    "VERSIONING.md":  "versioning",
+                    "CHANGELOG.md":  "changelog",
+                    "AGENTS.md":  "ai-guide",
+                    "playground/README.md":  "playground",
+                    "tutorial/README.md":  "tutorial-readme",
+                    "01-overview-and-architecture.md":  "tutorial-01",
+                    "02-environment-and-packages.md":  "tutorial-02",
+                    "03-first-wowui-component.md":  "tutorial-03",
+                    "04-first-desktop-app.md":  "tutorial-04",
+                    "05-wowui-syntax-and-interop.md":  "tutorial-05",
+                    "06-reactivity-mvvm-and-async.md":  "tutorial-06",
+                    "07-design-tokens-styling-and-motion.md":  "tutorial-07",
+                    "08-component-libraries-and-composition.md":  "tutorial-08",
+                    "09-ui-layout-basics-to-mastery.md":  "tutorial-09",
+                    "10-devtools-hotreload-aot-and-crossplatform.md":  "tutorial-10"
+                }
+}

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>示例应用 — WowUI 桌面、移动与 WebAssembly 示例</title>
+  <meta name="description" content="浏览 8 个可运行的 WowUI 示例应用：QuickStart、Desktop Lab、AntDesign Gallery、ArcDesign Gallery、HotReload、Mobile、Browser Skwasm 与 NoteDesk。">
+  <link rel="icon" type="image/svg+xml" href="layers.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>(function(){try{var t=localStorage.getItem('wowui-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header class="site-nav">
+    <div class="wrap site-nav-inner">
+      <div class="nav-left">
+        <a class="brand-link" href="./"><img src="layers.svg" width="26" height="26" alt=""><span>Wow<span class="accent">UI</span></span></a>
+        <nav class="nav-menu">
+          <a class="nav-link" href="docs.html" data-zh="文档" data-en="Docs">文档</a>
+          <a class="nav-link" href="components.html" data-zh="组件" data-en="Components">组件</a>
+          <a class="nav-link is-active" href="samples.html" data-zh="示例" data-en="Samples">示例</a>
+          <a class="nav-link" href="ecosystem.html" data-zh="生态" data-en="Ecosystem">生态</a>
+          <a class="nav-link" href="tour.html" data-zh="引擎导览" data-en="Tour">引擎导览</a>
+          <a class="nav-link" href="./playground/" data-zh="Playground ↗" data-en="Playground ↗">Playground ↗</a>
+        </nav>
+      </div>
+      <div class="nav-right">
+        <button type="button" class="search-trigger" data-search-open><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="search-label" data-zh="搜索" data-en="Search">搜索</span><span class="kbd-pill">⌘K</span></button>
+        <button type="button" class="nav-icon-btn" data-lang-toggle><span data-lang-label>中</span></button>
+        <button type="button" class="nav-icon-btn" data-theme-toggle><svg class="ic-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><svg class="ic-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+        <a class="github-pill" href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg><span class="gh-tag" data-gh-stars>v0.1.1</span></a>
+        <button type="button" class="nav-icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-label="Menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <nav class="mobile-nav-drawer" id="mobile-nav-drawer">
+    <a href="./">首页</a><a href="docs.html">文档</a><a href="components.html">组件</a><a href="samples.html">示例</a><a href="ecosystem.html">生态</a><a href="tour.html">引擎导览</a><a href="./playground/">Playground</a>
+  </nav>
+
+  <main class="sub-main">
+    <div class="wrap-sub">
+      <div class="sub-hero">
+        <div>
+          <span class="kicker-badge">SAMPLES · 8 RUNNABLE PROJECTS</span>
+          <h1 data-zh="示例应用与实战工程" data-en="Runnable Sample Applications">示例应用与实战工程</h1>
+          <p data-zh="克隆仓库后即可直接运行全部桌面、移动端无头与 WebAssembly 演示，所有工程均接入 --headless 与 Vulkan / Metal GPU 自动化冒烟验收。" data-en="Clone the repository and run every desktop, mobile, and WebAssembly showcase with built-in --headless and GPU smoke support.">克隆仓库后即可直接运行全部桌面、移动端无头与 WebAssembly 演示，所有工程均接入 --headless 与 Vulkan / Metal GPU 自动化冒烟验收。</p>
+        </div>
+        <div class="cmd-strip">
+          <code>git clone https://github.com/joesdu/wow-ui.git</code>
+          <button type="button" class="copy-mini-btn" data-copy="git clone https://github.com/joesdu/wow-ui.git" aria-label="Copy clone command">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="filter-toolbar">
+        <div class="filter-pills" id="sample-filters">
+          <button type="button" class="filter-pill is-active" data-plat="all" data-zh="全部 (8)" data-en="All (8)">全部 (8)</button>
+          <button type="button" class="filter-pill" data-plat="desktop" data-zh="桌面端 Desktop" data-en="Desktop">桌面端 Desktop</button>
+          <button type="button" class="filter-pill" data-plat="wasm" data-zh="WebAssembly" data-en="WebAssembly">WebAssembly</button>
+          <button type="button" class="filter-pill" data-plat="mobile" data-zh="移动端 Mobile" data-en="Mobile">移动端 Mobile</button>
+          <button type="button" class="filter-pill" data-plat="devtools" data-zh="F12 & 热重载" data-en="DevTools & HotReload">F12 &amp; 热重载</button>
+        </div>
+      </div>
+
+      <section class="cards-grid-2" id="samples-grid"></section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-bottom" style="margin-top:0;padding-top:0;border-top:0;">
+        <div class="footer-bottom-left">
+          <a class="brand-link" href="./"><img src="layers.svg" width="22" height="22" alt=""><span>Wow<span class="accent">UI</span></span></a>
+          <span>© 2026 WowUI · MIT License</span>
+        </div>
+        <div style="display:flex;gap:14px;align-items:center;">
+          <a href="docs.html#/getting-started" style="color:var(--ink-2);" data-zh="环境要求" data-en="Prerequisites">环境要求</a>
+          <a href="./playground/" style="color:var(--ink-2);">Playground</a>
+          <button type="button" class="nav-icon-btn" data-theme-toggle><span data-theme-label>浅色纸面</span></button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/catalog-data.js"></script>
+  <script src="assets/site-core.js"></script>
+  <script>
+    (function () {
+      const list = window.WOWUI_CATALOG.samples;
+      const grid = document.getElementById('samples-grid');
+      let plat = 'all';
+      const isEn = () => window.WowUISite && window.WowUISite.getLang() === 'en';
+      function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+
+      function render() {
+        const en = isEn();
+        const filtered = plat === 'all' ? list : list.filter(s => s.platforms.includes(plat));
+        grid.innerHTML = filtered.map(s => `
+          <article class="card">
+            <div class="card-head">
+              <span class="tag cobalt">${esc(s.stack)}</span>
+              <span style="font-family:var(--font-mono);font-size:11.5px;color:var(--ink-4);">${esc(s.name)}</span>
+            </div>
+            <h3>${esc(en ? s.titleEn : s.title)}</h3>
+            <p>${esc(en ? s.descEn : s.desc)}</p>
+            <div class="tag-row">${s.tags.map(t => `<span class="tag mint">${esc(t)}</span>`).join('')}</div>
+            <div class="cmd-strip" style="margin-top:4px;">
+              <code>${esc(s.cmd)}</code>
+              <button type="button" class="copy-mini-btn" data-copy="${esc(s.cmd)}" aria-label="Copy run command">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </div>
+            <div style="margin-top:auto;padding-top:6px;display:flex;gap:16px;align-items:center;">
+              <a class="arrow-link" href="${s.doc}"><span>${en ? 'Read Guide' : '查看文档'}</span><span class="arr">→</span></a>
+              ${s.liveUrl ? `<a class="arrow-link" style="color:var(--brand);" href="${s.liveUrl}"><span>${en ? 'Launch Live' : '立即在线运行'}</span><span class="arr">↗</span></a>` : ''}
+            </div>
+          </article>`).join('');
+      }
+
+      document.querySelectorAll('#sample-filters [data-plat]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          plat = btn.getAttribute('data-plat');
+          document.querySelectorAll('#sample-filters [data-plat]').forEach(b => b.classList.toggle('is-active', b === btn));
+          render();
+        });
+      });
+      window.addEventListener('wowui:langchange', render);
+      render();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,3045 @@
+# WowUI — Full Documentation Context (v0.1.1)
+> Generated from https://github.com/joesdu/wow-ui for LLM and AI Coding Agent ingestion.
+> Index: https://joesdu.github.io/wow-ui/llms.txt
+
+================================================================================
+# DOC: 项目总览与核心特性 (README.md)
+URL: https://joesdu.github.io/wow-ui/docs.html#/overview
+================================================================================
+
+# WowUI
+
+**简体中文** | [English](README.en.md)
+
+[![.NET 11](https://img.shields.io/badge/.NET-11%20%7C%20C%23%2015-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
+[![Version](https://img.shields.io/badge/version-0.1.1-1677FF)](CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
+[![Online Playground](https://img.shields.io/badge/Playground-Skwasm%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
+
+> 基于 **.NET 11 / C# 15**、**Native AOT / WASM-AOT 优先**、面向 **Windows / macOS / Linux / Android / iOS / WebAssembly** 六端的高性能原生 GPU 声明式 UI 框架。  
+> [在线 Skwasm Playground](https://joesdu.github.io/wow-ui/playground/) · [从入门到精通教程](docs/tutorial/README.md) · [GitHub Releases](https://github.com/joesdu/wow-ui/releases) · [更新日志](CHANGELOG.md)
+
+---
+
+## 目录
+
+- [核心特点](#核心特点)
+- [快速入门](#快速入门)
+  - [1. 环境准备](#1-环境准备)
+  - [2. 安装 IDE 插件（Visual Studio / VS Code）](#2-安装-ide-插件visual-studio--vs-code)
+  - [3. 安装项目模板并创建应用](#3-安装项目模板并创建应用)
+  - [4. 手动引用 NuGet 包](#4-手动引用-nuget-包)
+  - [5. 开发调试、热重载与发布事项](#5-开发调试热重载与发布事项)
+- [`.wowui` 语法特点](#wowui-语法特点)
+- [渲染原理与核心架构](#渲染原理与核心架构)
+  - [总体分层架构](#总体分层架构)
+  - [六阶段按需 GPU 渲染管线](#六阶段按需-gpu-渲染管线)
+  - [六端图形与窗口后端矩阵](#六端图形与窗口后端矩阵)
+  - [Design Token 与双层样式引擎](#design-token-与双层样式引擎)
+  - [面向数据的 `NodeArena` 与纯 C# 布局引擎](#面向数据的-nodearena-与纯-c-布局引擎)
+  - [单核多前端响应式架构](#单核多前端响应式架构)
+- [实测性能与 AOT 基线](#实测性能与-aot-基线)
+- [组件生态与工程结构](#组件生态与工程结构)
+- [从源码构建与验证](#从源码构建与验证)
+- [文档导航](#文档导航)
+
+---
+
+## 核心特点
+
+- **编译期声明式 `.wowui` 单文件组件（零运行时模板解析、零 VDOM Diff）**：通过 Roslyn 增量源生成器（`WowUI.Compiler`）在编译期将 `.wowui` 降级为「静态保留节点骨架（Retained Tree）+ 细粒度响应式绑定槽（Effect Slots）」，兼顾 React/Vue 风格开发体验与 Native AOT 零反射性能。
+- **原生无卡顿 GPU 渲染（NImpeller + Skwasm 双后端统一 IR）**：Windows / macOS / Linux / Android / iOS 五大原生端直连 **Avalonia.NImpeller（Flutter Impeller，预编译 AOT 着色器，消除首帧 Shader Jank）**；WebAssembly 端通过完全一致的 `DisplayList IR` 对接 **Skwasm / SkiaSharp** 渲染至 `<canvas>`（零 HTML DOM 桥接，桌面 Native AOT 严禁引用 `SkiaSharp`）。
+- **对标 Ant Design 的 Design Token 驱动 CSS-in-C#**：内置 `SeedToken -> Algorithm (Default/Dark/Compact) -> MapToken -> AliasToken -> ComponentToken` 三层派生、`ThemeHash` 样式缓存池、源生成零反射 `*TokenPatch`（`Optional<T>`），跳过 Web CSS-in-JS 字符串拼接与 CSSOM 重解析，万节点亮/暗换肤仅 ~1.15 ms / 0 B。
+- **纯 C# 数据导向布局引擎与 `NodeArena`（SoA）**：内置 W3C Flexbox L1、CSS Grid L1、Positioned L3、`RelayoutBoundary`、9-slot 测量缓存与 `direction: rtl` 镜像，全六端零 FFI 跨界文本测量乒乓开销。
+- **单核多前端响应式体系**：底层基于 Glitch-Free Push-Pull Signal DAG，同时原生兼容 **MVVM 编译期零反射绑定（`CommunityToolkit.Mvvm`）**、**R3（`WowUI.Reactive.R3`，AOT/WASM 首选）** 与 **Rx.NET（`WowUI.Reactive.Rx`）**。
+- **完整组件生态与 34 个锁步 NuGet 包**：内置 8 大原生 GPU 组件与图标库（`WowUI.Controls`、`WowUI.AntDesign` 70 组件 / 102 文件、`WowUI.ArcDesign` 276 组件、`WowUI.AntDesign.Mobile` 69 组件、`WowUI.AntDesign.Charts` 42 图表、`WowUI.AntDesign.X` 16 AI 组件、`WowUI.AntDesign.Web3` 12 多链组件、`WowUI.Lucide.Icons` 2,199 矢量图标 + 325 别名）、流式原生 GPU Markdown/LaTeX/Mermaid 引擎（`WowUI.LiveMarkdown`）、零反射声明式路由（`WowUI.Router`）与 5 套官方 `dotnet new` 模板（`WowUI.Templates`）。
+- **开箱即用的双 IDE 工具链与 Chrome F12 级调试器**：共享 Native AOT 语言服务器（`wowui-lsp`）、双模实时交互分栏预览（`WowUI.PreviewHost`）与 TextMate 语法，同步支撑 **Visual Studio 2022/2026** 与 **VS Code**；内置一行 `builder.UseDeveloperTools()` 接入的 Debug 双路径热重载与 F12 调试器（Release / AOT 自动裁剪至零字节）。
+
+---
+
+## 快速入门
+
+### 1. 环境准备
+
+| 依赖项 | 最低要求 | 用途说明 |
+| :--- | :--- | :--- |
+| **.NET 11 SDK** | `11.0.100+`（`LangVersion=preview`） | 构建、运行、单元测试与 NuGet 打包 |
+| **原生图形运行时** | Windows / Linux 需 Vulkan；macOS 需 Metal | NImpeller 原生 GPU 渲染（无 GPU 环境可用 `--headless`） |
+| **Visual Studio C++ 生成工具** | 可选（Windows Native AOT 链接所需） | 发布 `<PublishAot>true</PublishAot>` 单文件原生程序 |
+| **移动端 / WASM 工作负载** | 可选（`android` / `ios` / `wasm-tools`） | 仅构建 Android、iOS 或 WebAssembly 目标时需要 |
+
+---
+
+### 2. 安装 IDE 插件（Visual Studio / VS Code）
+
+每次发版 CI 会自动编译 **Visual Studio VSIX** 与三平台 **VS Code VSIX**（均内嵌对应平台的 Native AOT `wowui-lsp` 语言服务器与 `wowui-preview-host` 实时预览宿主），并上传至 [GitHub Releases](https://github.com/joesdu/wow-ui/releases) 资产列表。
+
+#### Visual Studio 2022 / 2026（`amd64`）
+
+1. 前往 [GitHub Releases](https://github.com/joesdu/wow-ui/releases) 下载 `WowUI.VisualStudio-<version>.vsix`。
+2. 关闭 Visual Studio 后**双击 `.vsix` 文件**完成安装（支持覆盖升级，无需先卸载旧版）。
+3. 打开任意 `.wowui` 文件即可获得 TextMate 语法高亮、LSP v2 增量智能感知（含自动 `@using`、C# 补全、键入 `;`/`}`/`Enter` 格式化、F2 重命名）以及编辑器右侧可拖拽四向分屏的**实时交互预览**。
+
+#### VS Code（`^1.95.0`）
+
+1. 前往 [GitHub Releases](https://github.com/joesdu/wow-ui/releases) 按操作系统下载对应 `.vsix`：
+   - Windows x64：`wowui-vscode-win32-x64-<version>.vsix`
+   - Linux x64：`wowui-vscode-linux-x64-<version>.vsix`
+   - macOS Apple Silicon：`wowui-vscode-darwin-arm64-<version>.vsix`
+2. 通过命令行或在 VS Code 扩展面板（右上角 `...` -> **Install from VSIX...**）安装：
+
+```powershell
+code --install-extension wowui-vscode-win32-x64-0.3.2.vsix
+```
+
+3. 打开 `.wowui` 文件后，点击编辑器标题栏右上角的 **Open Live Preview to the Side** / **Open Live Preview Below** 图标即可开启双模实时分栏预览（支持实时运行态交互、亚 50ms 样式热修补、主题/视口切换及 Inspect 盒模型点击跳转源码）。
+
+> [!TIP]
+> 如需从源码本地自行打包 IDE 插件：
+> - Visual Studio：`.\tooling\vs-wowui\build-vsix.ps1`（输出至 `artifacts\vsix\WowUI.VisualStudio.vsix`）
+> - VS Code：在 `tooling/vscode-wowui` 目录运行 `bun run package`（详见 [tooling/vscode-wowui/README.md](tooling/vscode-wowui/README.md) 与 [tooling/vs-wowui/README.md](tooling/vs-wowui/README.md)）
+
+---
+
+### 3. 安装项目模板并创建应用
+
+安装官方脚手架包 `WowUI.Templates`（内置 5 套项目模板）：
+
+```powershell
+# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.1.1）
+dotnet new install WowUI.Templates
+
+# 查看已安装的 WowUI 模板
+dotnet new list wowui
+```
+
+| 模板短名称 | 适用场景 | 包含能力 |
+| :--- | :--- | :--- |
+| `wowui-desktop` | 最小原生 GPU 桌面应用 | `WowUI.Desktop`、DI 依赖注入、FPS 帧率控制（`--fps`） |
+| `wowui-antd` | 多页 Ant Design 桌面应用 | `WowUI.Desktop` + `WowUI.AntDesign` + `WowUI.Router` + F12 调试器与热重载 |
+| `wowui-arc` | Arc Design 桌面应用 | `WowUI.Desktop` + `WowUI.ArcDesign`（OKLCH 强调色与紧凑主题） |
+| `wowui-mobile` | 跨平台移动应用（Android / iOS） | `WowUI.Platform.Mobile` + `WowUI.AntDesign.Mobile` + `WowUI.Compiler` |
+| `wowui-wasm` | 浏览器 Skwasm 应用（WebAssembly） | `WowUI.Platform.Browser` + `WowUI.Rendering.Web` + `WowUI.AntDesign` |
+
+创建一个内置 Ant Design 与声明式路由的桌面应用并立即运行：
+
+```powershell
+# --fps 支持 vsync（默认）| 60 | 120 | 144 | uncapped
+dotnet new wowui-antd -n MyWowApp --fps 120
+cd MyWowApp
+dotnet run
+```
+
+---
+
+### 4. 手动引用 NuGet 包
+
+若在已有 `.NET 11` 项目中手动集成，桌面应用推荐直接引用一站式宿主包 `WowUI.Desktop`（已内置通用主机 DI/配置/日志、原生窗口、Impeller 后端，并自动传递 `WowUI.Compiler` 源生成器与 `buildTransitive/WowUI.Compiler.props`，**无需手动配置 `<AdditionalFiles>`**）：
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- 发布正式桌面应用可改为 WinExe 以隐藏控制台窗口 -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WowUI.Desktop" Version="0.1.1" />
+    <!-- 按需选择 UI 组件库与可选能力 -->
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.1" />
+    <PackageReference Include="WowUI.Router" Version="0.1.1" />
+  </ItemGroup>
+</Project>
+```
+
+最小 `Program.cs` 入口：
+
+```csharp
+using WowUI.AntDesign;
+using WowUI.Desktop;
+using WowUI.Router;
+using MyWowApp;
+using MyWowApp.Pages;
+
+var builder = WowUIDesktopApplication.CreateBuilder(args);
+builder.Window.Title = "My WowUI App";
+builder.Window.Width = 1040;
+builder.Window.Height = 680;
+
+builder.UseAntDesign()
+    .UseRouter(routes => routes
+        .Map<HomePage>("/")
+        .MapFallback<HomePage>())
+    .UseDeveloperTools(); // Debug 下启用热重载与 F12 调试面板，Release/AOT 零字节裁剪
+
+using var app = builder.Build();
+return app.Run<AppShell>();
+```
+
+> [!NOTE]
+> - **体积敏感的 Native AOT 应用**：可用 `WowUIDesktopApplication.CreateSlimBuilder(args)` 替代 `CreateBuilder(args)`，仅保留 DI、命令行配置与主机生命周期，进一步缩减二进制体积。
+> - **组件库按需组合**：可自由追加 `WowUI.ArcDesign`、`WowUI.AntDesign.Charts`、`WowUI.AntDesign.X`、`WowUI.AntDesign.Web3`、`WowUI.Lucide.Icons`、`WowUI.LiveMarkdown`、`WowUI.Reactive.R3`（首选流式扩展）或 `WowUI.Reactive.Rx`。
+
+---
+
+### 5. 开发调试、热重载与发布事项
+
+- **Debug 双路径热重载 + F12 调试器**：
+  - 使用 `dotnet watch run` 启动后，修改 `.wowui` 的 `<style>` 区块走**亚 100ms 样式热替换快路径**（0 节点重建、保留输入与 Signal 状态）；修改结构或 C# 逻辑则走 `.NET MetadataUpdateHandler` 原位重挂载并保留 `HotReloadStateBag`。
+  - 调用 `builder.UseDeveloperTools()` 后，按 **F12** 即可打开应用内原生 GPU 调试面板（支持 65+ CSS 属性热改、样式表开关、盒模型叠加层、64 步 Undo/Redo、6 阶段帧火焰图与远程浏览器检查器）。
+- **Native AOT 发布注意事项**：
+  - 仓库外通过 `<PackageReference>` 引用的项目，发布 Native AOT 时请在 `.csproj` 中设置 `<PublishAot>true</PublishAot>`，或显式运行：
+    ```powershell
+    dotnet publish -c Release -r win-x64 -p:PublishAot=true
+    ```
+  - 切勿对包含 `netstandard2.0` 源生成器的解决方案全局传入 `-p:PublishTrimmed=true`（会触发 `NETSDK1124`）；仓库内示例请使用 `-p:WowUIVerifyTrimmed=true`。
+- **移动端与 WebAssembly 条件构建**：
+  ```powershell
+  # 安装可选工作负载
+  dotnet workload install android ios wasm-tools
+
+  # 开启对应平台目标构建
+  dotnet build -p:EnableMobileTargets=true
+  dotnet publish -c Release -p:EnableWasmTarget=true
+  ```
+
+---
+
+## `.wowui` 语法特点
+
+`.wowui` 融合了 **React TSX 的直观组合**、**单文件组件的高内聚** 与 **C# 15 的零反射强类型安全**，同时支持三种完全互通的开发风格：
+1. **C+D `@component` 声明形式（推荐）**：显式导出组件类名与响应式参数，支持相对路径 `@import` 引入 `.wowui`、`.css`、`.less`、`.svg`，默认启用 `scoped` 样式隔离，可选配合同名 `.wowui.cs` 代码后置文件（IDE 自动嵌套折叠）。
+2. **经典三段式形式（100% 向后兼容）**：顶层指令（`@namespace` / `@using` / `@param`）+ `<script>` / `<template>` / `<style>`。
+3. **纯 C# 声明式构建（`DeclarativeUi` / `Ui.*`）**：与 `.wowui` 双向无缝互操作，适合高度动态的组件库编写。
+
+```wowui
+@namespace MyApp.Pages;
+@using WowUI.AntDesign;
+@using WowUI.Reactive;
+@import "./components/PageHeader.wowui";
+@import SaveIcon = "./assets/save-icon.svg";
+@import "./styles/shared.less";
+
+@component TaskBoard(string Title = "Tasks") {
+    private readonly Signal<string> _draft = new("");
+    private readonly Signal<bool> _compact = new(false);
+    private readonly Signal<List<string>> _items = new(["Design Token", "NImpeller GPU"]);
+
+    private void AddTask()
+    {
+        if (string.IsNullOrWhiteSpace(_draft.Value)) return;
+        _items.Value = [.._items.Value, _draft.Value.Trim()];
+        _draft.Value = "";
+    }
+
+    return (
+        <div class="board" class:compact={_compact.Value}>
+            <PageHeader Title={Title}>
+                <AntButton slot="extra" Type={AntButtonType.Primary} OnClick={AddTask}>
+                    <SaveIcon Size={14} />
+                    <text>添加任务</text>
+                </AntButton>
+            </PageHeader>
+
+            <!-- 零反射双向绑定（支持 Signal<T> 与 INPC / CommunityToolkit.Mvvm 多段属性路径） -->
+            <input class="draft-input" bind:value={_draft} placeholder="输入任务标题..." />
+
+            <!-- 条件分支 & Keyed LIS 增量列表 -->
+            @if (_items.Value.Count == 0) {
+                <AntEmpty />
+            } @else {
+                <div class="list">
+                    @for (var item in _items.Value; key: item; index: idx) {
+                        <div class="row" style:translateX={_compact.Value ? 0f : 4f}>
+                            <text class="row-text">#{idx + 1} {item}</text>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    );
+}
+
+<style scoped lang="less" token="AliasToken">
+@radius: 8px;
+
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: {token.MarginMD};
+  padding: {token.PaddingLG};
+  background: {token.ColorBgContainer};
+  border-radius: {token.BorderRadiusLG};
+
+  &.compact {
+    padding: {token.PaddingSM};
+  }
+}
+
+.row {
+  padding: {token.PaddingXS} {token.PaddingSM};
+  border-radius: @radius;
+  border: 1px solid {token.ColorBorderSecondary};
+
+  &:hover {
+    border-color: {token.ColorPrimary};
+  }
+}
+</style>
+```
+
+### 编译期增量代码生成原理
+
+```mermaid
+flowchart LR
+    subgraph Inputs["项目源码输入 (AdditionalFiles & C#)"]
+        W[".wowui 单文件组件"]
+        CB[".wowui.cs 代码后置 (partial class)"]
+        CSS["外置 .css / .less 样式表"]
+        SVG["本地 .svg 矢量图标"]
+    end
+
+    subgraph Compiler["WowUI.Compiler (Roslyn 增量源生成器)"]
+        PARSE["词法/语法解析 + 路径校验 (WOW001-WOW031)"]
+        SPLIT["按依赖切片增量缓存 (ExportHeader / ScopedInput)"]
+        EMIT_UI["保留树构建 + 细粒度 EffectSlot / INPC Observer"]
+        EMIT_CSS["Token-CSS / LESS -> 强类型 StyleSheetBuilder 工厂"]
+        EMIT_SVG["SvgAssetParser -> 零 XML 静态 VectorPath SharedSpec"]
+    end
+
+    subgraph Output["编译期产物 (100% Native AOT 零反射)"]
+        GCS["*.wowui.g.cs & Generated.Svg (无运行时模板解析 / 无 VDOM Diff)"]
+    end
+
+    W --> PARSE
+    CB --> SPLIT
+    CSS --> PARSE
+    SVG --> EMIT_SVG
+    PARSE --> SPLIT
+    SPLIT --> EMIT_UI
+    SPLIT --> EMIT_CSS
+    EMIT_UI --> GCS
+    EMIT_CSS --> GCS
+    EMIT_SVG --> GCS
+```
+
+**关键语法特性速览**：
+- **编译期零 XML SVG 导入**：`@import Icon = "./logo.svg";` 在编译期预烘焙为原生 GPU `VectorPath` 静态常量，运行时零 `System.Xml` 依赖，支持 `Size` / `Color`（自动继承 `currentColor`）/ `Rotate` / `OnClick`。
+- **多源样式有序层叠**：外置 `@import "*.css"` / `"*.less"` 按声明顺序编译，本地 `<style>` 块最后叠加；LESS 变量与 Mixin 按文件隔离不泄漏，全来源共享组件 Design Token。
+- **合成器与内联快车道**：`style:translateX` / `style:translateY` / `style:opacity` 直接标脏 `CompositorOnly`，完全跳过布局与重录；`state:disabled` / `state:loading` / `class:active` 走位掩码 $O(1)$ 更新。
+- **插槽与跨程序集元数据**：支持默认 `<slot />` 与具名 `<slot name="extra" />`，编译器自动发射 `[WowDeclaredSlots]` PE 元数据，外部 NuGet 消费者同样享有准确的 LSP 补全与 `WOW030` 校验。
+
+完整规范与 `WOW001`–`WOW031` 诊断表详见 [docs/WOWUI_SYNTAX.md](docs/WOWUI_SYNTAX.md)。
+
+---
+
+## 渲染原理与核心架构
+
+### 总体分层架构
+
+WowUI 采用严格分层的零反射架构，核心运行时与渲染抽象层完全平台无关，通过统一的 **18 类 `DisplayList IR`** 指令流隔离五端原生 **NImpeller** 与浏览器端 **Skwasm**：
+
+```mermaid
+flowchart TD
+    subgraph DX["开发层与编译工具链 (Build-Time / IDE)"]
+        SFC[".wowui 单文件组件 + .less / .svg"]
+        CS["纯 C# 15 组件 / CSS-in-C# / ViewModel"]
+        GEN["WowUI.Compiler (Roslyn Incremental Source Generator)"]
+        IDE["LSP v2 (wowui-lsp) + Live Preview + VS / VS Code 插件"]
+    end
+
+    subgraph CORE["WowUI 核心运行时 (.NET 11 Native AOT / Zero Reflection)"]
+        REACTIVE["统一响应式内核 (Glitch-Free Signals + R3 / Rx.NET + MVVM)"]
+        THEME["Design Token 引擎 (Seed -> Map -> Alias -> Component + ThemeHash 缓存)"]
+        ARENA["面向数据 NodeArena (SoA) + 保留树 + Keyed LIS Reconciler"]
+        STYLE["双层样式引擎 (共享 StyleSheetHandle + 节点 InlineStyleSlot)"]
+        LAYOUT["纯 C# 原生布局引擎 (Flexbox L1 + CSS Grid L1 + Positioned + RTL)"]
+        INPUT["输入与无障碍系统 (HitTest / 冒泡捕获 / 焦点 / IME / DragDrop / SemanticsTree)"]
+    end
+
+    subgraph RENDER["统一渲染抽象与六端后端 (DisplayList IR)"]
+        PIPE["6 阶段帧渲染管线 (DisplayList IR + RepaintBoundary + 双线程流水线)"]
+        IMP["WowUI.Rendering.Impeller (Avalonia.NImpeller / AOT Shaders)"]
+        WEB["WowUI.Rendering.Web (Skwasm / SkiaSharp WASM, 桌面 AOT 零引用)"]
+        PAL["纯原生 PAL (Win32 / Cocoa / Wayland+X11 / Android / iOS / Browser)"]
+        GPU["原生 GPU (Vulkan / Metal / GLES) & 浏览器 Canvas (Skwasm)"]
+    end
+
+    SFC --> GEN
+    CS --> GEN
+    IDE -.->|"静态分析 / 实时预览"| SFC
+    GEN --> REACTIVE
+    GEN --> THEME
+    GEN --> ARENA
+
+    REACTIVE -->|"O(1) 精准 Slot 写入"| ARENA
+    REACTIVE -->|"主题变更"| THEME
+    INPUT -->|"交互事件 / 伪类状态"| REACTIVE
+    INPUT -->|"Hover / Focus 脏标记"| STYLE
+    THEME --> STYLE
+    ARENA --> STYLE
+    STYLE --> LAYOUT
+    LAYOUT --> PIPE
+    PIPE -->|"Win / Mac / Linux / Android / iOS"| IMP
+    PIPE -->|"WebAssembly"| WEB
+    IMP --> GPU
+    WEB --> GPU
+    PAL -->|"Surface / Vsync / 生命周期"| PIPE
+    PAL -->|"键鼠 / 触控 / IME / 文件对话框"| INPUT
+```
+
+---
+
+### 六阶段按需 GPU 渲染管线
+
+为满足 120fps（8.33 ms 帧预算）与静止界面零 CPU 消耗，WowUI 实现了严格的**按需驱动 6 阶段渲染管线**与不可变 `DisplayList` 缓存：
+
+```mermaid
+sequenceDiagram
+    participant OS as OS 窗口 / Vsync 信号
+    participant UI as UI 线程 (Managed Native AOT)
+    participant RAS as Raster / NImpeller 线程
+    participant GPU as Vulkan / Metal / GLES / Skwasm
+
+    OS->>UI: 1. Vsync Tick 与原生输入事件 (Mouse / Touch / Key / IME)
+    UI->>UI: 2. HitTest 命中测试与事件冒泡 (更新 :hover / :active / :focus)
+    UI->>UI: 3. Reactive Flush (拓扑求值 Signal DAG / R3 / 动画插值)
+    UI->>UI: 4. 增量 Style 与 Layout (仅遍历 Dirty 子树, 止步于 RelayoutBoundary)
+    Note over UI: 若整棵树无脏标记, 跳过后续阶段直接休眠 (Idle CPU = 0%)
+    UI->>RAS: 5. Paint: 仅重录 Dirty RepaintBoundary 的不可变 DisplayList IR
+    RAS->>GPU: 6. 提交根 DisplayList 至 Surface (预编译 AOT Shader 执行)
+    GPU->>OS: Swapchain Present (零 Shader Jank)
+```
+
+**渲染性能核心设计**：
+- **消除首帧着色器卡顿（Zero Shader Jank）**：原生五端基于 Flutter Impeller（`Avalonia.NImpeller`），常用 UI 着色器在构建期预编译（AOT Shaders），避免首次展示圆角、渐变或模糊时临时编译着色器导致掉帧。
+- **不可变 `RepaintBoundary` 缓存**：滚动容器、弹窗与高频动画层自动或显式建立重绘边界；列表滚动时子项 `DisplayList` 零重录，仅更新外层平移矩阵。
+- **`DualThreadPipelined` 双线程光栅化**：UI 线程录制完成不可变 `DisplayList` 后立即移交独立 Raster 线程提交 GPU，隐藏复杂界面的 GPU 提交延迟。
+- **文本排版与纹理缓存**：`ImpellerParagraph` 维护文本指标与段落 LRU 缓存（静态文本每帧零重排），图片使用纯托管 `Sdcb.SimdCodecs` 解码并进入 GPU `ImpellerTexture` LRU 显存池，CJK 与彩色 Emoji 按需懒加载。
+
+---
+
+### 六端图形与窗口后端矩阵
+
+| 目标平台 | .NET 11 运行与编译模式 | 图形后端 | 窗口与 Surface 方案 | 一站式宿主包 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Windows** | CoreCLR + **Native AOT** | **NImpeller（Vulkan）** | 纯原生 Win32 `HWND` + `VkSurfaceKHR` | `WowUI.Desktop` |
+| **macOS** | CoreCLR + **Native AOT** | **NImpeller（Metal）** | 纯原生 `[LibraryImport]` Cocoa `NSView` + `CAMetalLayer`（零 SDL3） | `WowUI.Desktop` |
+| **Linux** | CoreCLR + **Native AOT** | **NImpeller（Vulkan / GLES）** | 纯原生 `[LibraryImport]` Wayland / X11 + `VkSurfaceKHR`（零 SDL3） | `WowUI.Desktop` |
+| **Android** | CoreCLR + Native AOT / R2R | **NImpeller（Vulkan / GLES）** | `SurfaceView` + `ANativeWindow`（切后台无损重建 Surface） | `WowUI.Mobile` |
+| **iOS** | CoreCLR + **强制 Native AOT** | **NImpeller（Metal）** | 纯原生 `UIView` + `CAMetalLayer` + 静态 `impeller.framework` | `WowUI.Mobile` |
+| **WebAssembly** | Mono WASM（Interp / **WASM-AOT**） | **Skwasm / SkiaSharp** | HTML `<canvas>` + `wwwroot/wowui-skwasm.js`（零 HTML DOM 桥接） | `WowUI.Browser` |
+
+---
+
+### Design Token 与双层样式引擎
+
+Web 端 CSS-in-JS 需要拼接 CSS 字符串并注入 `<style>` 由浏览器重新解析 CSSOM；WowUI 自持渲染与样式引擎，编译期直接求值为紧凑二进制规则表（`ResolvedStyleSheet`），并严格划分**主题缓存通道**与**高频内联快车道**：
+
+```mermaid
+flowchart LR
+    SEED["1. SeedToken (主色 / 字号 / 圆角 / 动效单位)"] --> ALG["可组合 Algorithm (Default / Dark / Compact)"]
+    ALG --> MAP["2. MapToken (HSV 10 阶色板 / 高度与阴影梯级)"]
+    MAP --> ALIAS["3. AliasToken (语义变量: ColorBgContainer / ColorText)"]
+    ALIAS --> COMP["4. ComponentToken ([DesignToken] 生成零反射 *TokenPatch)"]
+    COMP -->|"按 ThemeHash + CompId 共享 4 字节句柄"| L1["Layer 1: 主题共享 StyleSheetHandle (切主题仅重算挂载组件种类)"]
+
+    SIG["细粒度 Signal (style:translateX / width / opacity)"] --> L2["Layer 2: 节点级 InlineStyleSlot (O(1) 直写, 零缓存失效)"]
+
+    L1 --> DIRTY{"属性脏位分级"}
+    L2 --> DIRTY
+    DIRTY -->|"transform / opacity"| D1["CompositorOnly (跳过布局与重录)"]
+    DIRTY -->|"color / background / shadow"| D2["PaintOnly (零重排, 仅重录边界)"]
+    DIRTY -->|"width / padding / font-size"| D3["LayoutAffecting (止步于 RelayoutBoundary)"]
+```
+
+---
+
+### 面向数据的 `NodeArena` 与纯 C# 布局引擎
+
+- **紧凑 Arena 内存布局（SoA）**：UI 树不再是充满重型对象引用的 `DependencyObject` 图，而是由 4 字节 `NodeId`（索引 + 代际版本号防悬垂引用）索引的连续结构体数组（拓扑、盒模型、脏标记、视觉样式、变换矩阵分表存放），大幅提升 CPU Cache 局部性并消除帧热路径 GC。
+- **为什么坚持纯 C# 布局引擎而非 FFI 绑定 Yoga / Taffy？**  
+  布局 Flexbox / Grid 测量文本节点时，必须回调排版引擎获取文本固有尺寸。若通过 FFI 调用外部 C++/Rust 布局库，每个文本节点都会触发 `C# -> Native Layout -> 回调 C# -> Native Impeller -> 返回` 的高频跨边界乒乓开销，且需维护 9+ 平台 ABI 的原生交叉编译。纯 C# 15 实现的 `WowUI.Layout` 与 `NodeArena` 零拷贝共享内存，天然覆盖六端（含 WASM），内置 **9-slot 测量缓存**防止嵌套 Flex 指数退化（$O(2^n) \to O(n)$）。
+
+---
+
+### 单核多前端响应式架构
+
+- **Glitch-Free Push-Pull Signal DAG**：状态写入仅推送 `MaybeDirty` 标记，绝不重复求值菱形依赖；在每帧 `FlushReactive` 阶段按拓扑顺序批量合帧求值。
+- **零反射 MVVM 协同**：直接兼容 `CommunityToolkit.Mvvm`（`[ObservableProperty]` / `[RelayCommand]` / `IAsyncRelayCommand`），编译期静态展开多段属性路径观察者（如 `vm.Order.Customer.Name`），支持 `ObservableCollection<T>` 增量同步。
+- **双轨流式编程**：`WowUI.Reactive.R3` 为官方首选（零分配、无 `ThreadPool` 依赖，适配 Native AOT 与单线程 WASM）；`WowUI.Reactive.Rx` 为存量 `System.Reactive` / ReactiveUI 项目提供完整兼容适配。
+
+---
+
+## 实测性能与 AOT 基线
+
+以下数据均来自本仓库实测报告（详见 [docs/BENCHMARKS_AND_AOT.md](docs/BENCHMARKS_AND_AOT.md) 与 `benchmarks/WowUI.Benchmarks`）：
+
+| 测量维度 | 场景 | 实测结果 | 托管分配 / 告警 |
+| :--- | :--- | ---: | :--- |
+| **Flexbox 布局** | 10,000 节点全量布局 | **1,614 μs** | **0 B** |
+| **增量重排** | 10,000 节点 `RelayoutBoundary` 局部重排 | **10.11 μs** | **0 B** |
+| **CSS Grid 布局** | 1,000 单元格（`10×100` 混合轨道） | **140.30 μs** | **0 B** |
+| **样式解析** | 10,000 节点全量 / 单脏节点增量 | **1,336 μs / 2.94 μs** | **0 B** |
+| **全局主题切换** | 10,000 节点 Light ↔ Dark（`PaintOnly`） | **1.153 ms** | **0 B** |
+| **虚拟列表滚动** | 100,000 项变高 Fenwick 树步进（120 px） | **6.59 μs** | 1.81 KB |
+| **稳态帧门禁** | 12 项 Release `ZeroAlloc` 自动化回归测试 | 全数通过 | **0 B / 0 GC** |
+| **Native AOT（`win-x64`）** | `wowui-lsp` / `Demo.HotReload` / `Demo.Desktop` / `Demo.Gallery` | **5.29 / 11.43 / 16.45 / 17.76 MB**（含 `impeller.dll`） | **0 个 `IL2xxx`/`IL3xxx` 警告** |
+
+---
+
+## 组件生态与工程结构
+
+### 组件与扩展包生态（34 个锁步 NuGet 包）
+
+| 类别 | 核心包 | 亮点能力 |
+| :--- | :--- | :--- |
+| **一站式应用宿主** | `WowUI.Desktop` · `WowUI.Mobile` · `WowUI.Browser` · `WowUI.Hosting` | 统一通用主机（DI/配置/日志）、多窗口、原生文件对话框、系统级 Drag & Drop、i18n、手动 FPS 锁、`.UseDeveloperTools()`，自动传递 `WowUI.Compiler` |
+| **声明式路由** | `WowUI.Router` | 零反射静态路由表、路径与查询参数提取、嵌套 `<RouterOutlet />` 与导航守卫 |
+| **基础与文档控件** | `WowUI.Controls` · `WowUI.LiveMarkdown` | 惯性滚动、10 万项虚拟列表、12 方位 Portal 浮层、IME 文本编辑、原生 GPU 流式 Markdown / 17 语言代码高亮 / 纯 C# LaTeX / GPU Mermaid |
+| **Ant Design 生态** | `WowUI.AntDesign` · `.Mobile` · `.Charts` · `.X` · `.Web3` | 70 桌面组件（102 文件）、69 移动组件、42 矢量图表、16 AI 对话与流式 Agent 组件、12 多链 Web3 组件，全库接入 `SemanticsTree` |
+| **Arc Design 生态** | `WowUI.ArcDesign` | 276 个现代 C+D 组件、OKLCH 8 强调色、Dock / Workflow / EditorsPro / AI / Blocks / Mobile |
+| **矢量图标库** | `WowUI.Lucide.Icons` | Lucide `v1.94.0` 全部 **2,199 个原生 GPU 矢量图标 + 325 别名**，三层 Native AOT Tree-Shaking |
+| **编译器与开发工具** | `WowUI.Compiler` · `WowUI.HotReload` · `WowUI.DevTools` · `WowUI.Templates` | Roslyn 增量源生成器、Debug 双路径热重载、F12 调试器、5 套官方 `dotnet new` 模板 |
+
+完整 34 包分层依赖图详见 [docs/VERSIONING.md](docs/VERSIONING.md)。
+
+### 仓库目录结构
+
+- `src/WowUI.Core`：紧凑 `NodeArena`（SoA）、`NodeId`、组件基类、路由事件、Drag & Drop、`SemanticsTree` 与 i18n 契约。
+- `src/WowUI.Reactive*` / `WowUI.Mvvm`：Glitch-Free Signal 内核、MVVM 零反射绑定、R3 首选与 Rx.NET 兼容适配。
+- `src/WowUI.Style` / `WowUI.Layout`：三层 Design Token、`FastColor`、CSS-in-C#、动画引擎与纯 C# Flexbox / Grid / Positioned / RTL 布局引擎。
+- `src/WowUI.Rendering.*`：`DisplayList IR`、6 阶段帧管线、`Sdcb.SimdCodecs` 图片解码、NImpeller 原生渲染后端与 WebAssembly Skwasm 后端。
+- `src/WowUI.Platform.*` / `WowUI.Hosting` / `WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`：六端纯原生平台宿主与通用主机。
+- `src/WowUI.Controls` / `WowUI.LiveMarkdown` / `WowUI.Router` / `WowUI.AntDesign*` / `WowUI.ArcDesign` / `WowUI.Lucide.Icons`：核心原语、路由与全系组件/图标库。
+- `src/WowUI.Compiler.Core` / `WowUI.Compiler`：`.wowui` 与 LESS/SVG 解析器及 Roslyn 增量源生成器。
+- `src/WowUI.LanguageServer` / `WowUI.HotReload` / `WowUI.DevTools*`：Native AOT LSP v2 服务器、热重载与 F12 调试器。
+- `src/WowUI.Templates` / `templates/`：5 套官方 `dotnet new` 脚手架模板。
+- `tooling/`：`WowUI.PreviewHost` 双模预览宿主、`grammars/` 唯一真源 TextMate 语法、`vscode-wowui` 与 `vs-wowui` IDE 扩展。
+- `samples/` / `tests/` / `benchmarks/` / `build/`：六端演示示例、单元测试、微基准与自动化校验/打包脚本。
+
+---
+
+## 从源码构建与验证
+
+克隆仓库后请先启用提交钩子，再运行标准验收脚本：
+
+```powershell
+# 0. 启用提交校验钩子
+git config core.hooksPath .githooks
+
+# 1. 标准一键验收：完整重建（-warnaserror）+ 全量单测 + 无头演示
+.\build\verify.ps1
+
+# 2. 追加 Vulkan GPU 冒烟截屏与 Native AOT 发布验收
+.\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp
+
+# 3. 体验内置演示程序
+dotnet run --project samples/WowUI.Demo.Desktop       # 基础桌面实验室 + F12 调试器
+dotnet run --project samples/WowUI.Demo.Gallery       # Ant Design 全生态组件画廊
+dotnet run --project samples/WowUI.Demo.ArcGallery    # Arc Design 276 组件画廊
+dotnet watch --project samples/WowUI.Demo.HotReload   # Debug 双路径热重载演示
+
+# 4. 本地打包全部 34 个 NuGet 包并运行仓库外消费者 + 5 套模板端到端烟雾测试
+.\build\pack.ps1
+```
+
+---
+
+## 文档导航
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [在线 Skwasm Playground](https://joesdu.github.io/wow-ui/playground/) | 浏览器零安装直接体验原生 Skia WASM 渲染与交互 |
+| [docs/tutorial/README.md](docs/tutorial/README.md) | 10 章中文实战教程：从环境准备、组件编写到复杂布局与 AOT 发布 |
+| [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | 快速上手参考：宿主配置、手动循环、热重载、F12 与 AOT 细节 |
+| [docs/WOWUI_SYNTAX.md](docs/WOWUI_SYNTAX.md) | `.wowui` 完整语法规范（C+D `@component`、经典三段式、`WOW001`–`WOW031`） |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 框架完整架构设计与工程权衡 |
+| [docs/COMPONENTS.md](docs/COMPONENTS.md) · [docs/LUCIDE_ICONS.md](docs/LUCIDE_ICONS.md) | Ant Design 全量组件与 Token 目录、Lucide 2,199 矢量图标指南 |
+| [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) | 六端平台实现细则、工作负载安装与诚实验证边界 |
+| [docs/BENCHMARKS_AND_AOT.md](docs/BENCHMARKS_AND_AOT.md) | BenchmarkDotNet 微基准、零分配回归与 Native AOT 预算门禁 |
+| [docs/VERSIONING.md](docs/VERSIONING.md) | 34 个 NuGet 包分层拓扑、SemVer 2.0 承诺与发布清单 |
+| [docs/ROADMAP.md](docs/ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) | 路线图、里程碑验收记录与版本变更日志 |
+| [AGENTS.md](AGENTS.md) | 贡献者与 AI 代理工程规范 |
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。
+
+
+================================================================================
+# DOC: 快速上手指南 (docs/GETTING_STARTED.md)
+URL: https://joesdu.github.io/wow-ui/docs.html#/getting-started
+================================================================================
+
+# WowUI 快速上手指南（Getting Started）
+
+本文介绍如何安装 WowUI NuGet 包（或基于本仓库开发）、编写第一个 `.wowui` 单文件组件应用、启用 Debug 双路径热重载、进行 Native AOT 发布以及使用 F12 DevTools 调试器。
+
+- 完整 `.wowui` 语法与 LESS/Token/MVVM 参考：[WOWUI_SYNTAX.md](WOWUI_SYNTAX.md)
+- 基础控件原语与 Ant Design v5 22 组组件与 Token 目录：[COMPONENTS.md](COMPONENTS.md)
+- 六端跨平台架构与条件构建指南（Win / Mac / Linux / Android / iOS / WASM）：[CROSS_PLATFORM.md](CROSS_PLATFORM.md)
+- SemVer 2.0 版本策略、包分层与 AOT 兼容性保证：[VERSIONING.md](VERSIONING.md)
+- 框架架构设计：[ARCHITECTURE.md](ARCHITECTURE.md)
+
+---
+
+## 1. 环境准备
+
+| 依赖 | 要求 | 用途 |
+| :--- | :--- | :--- |
+| **.NET 11 SDK** | `11.0.100+`（当前基线 `11.0.101`，`LangVersion=preview`） | 构建、测试与运行 |
+| **Vulkan 运行时** | Windows 桌面 `vulkan-1.dll` | NImpeller 原生 GPU 渲染 |
+| **Visual Studio Build Tools (C++ 桌面)** | 可选（Native AOT 链接所需） | Windows `PublishAot=true` 发布 |
+| **移动端 / WASM 工作负载** | 可选（`android`、`ios`、`wasm-tools`） | 仅启用条件目标时需要 |
+
+> 仅安装 `.NET 11` 桌面 SDK 即可完成解决方案全部默认工程的构建、无头运行、单元测试与 NuGet 打包；无 GPU 环境下可直接运行无头模式（`--headless`）。六端（macOS / Linux / Android / iOS / WebAssembly）条件构建与工作负载详见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)。
+
+---
+
+## 2. 安装 NuGet 包与官方模板
+
+WowUI 按清晰的分层锁步发布 **33 个 NuGet 包**（版本 **`0.2.0-beta.1`**，含 31 个 `.snupkg` 符号包、纯分析器包 `WowUI.Compiler` 与 5 套官方脚手架模板包 `WowUI.Templates`，详见 [VERSIONING.md](VERSIONING.md)）。
+
+### 2.1 一键脚手架创建项目（推荐）
+
+安装官方 `dotnet new` 模板包 `WowUI.Templates`（内置 `wowui-desktop`、`wowui-antd`、`wowui-arc`、`wowui-mobile`、`wowui-wasm` 五套模板）：
+
+```powershell
+# 安装 0.2.0-beta.1 官方模板包（支持 NuGet 源、BaGetter 源或本地 artifacts/nupkgs/WowUI.Templates.0.2.0-beta.1.nupkg）
+dotnet new install WowUI.Templates::0.2.0-beta.1
+
+# 创建最小桌面应用（支持 --fps vsync|60|120|144|uncapped）
+dotnet new wowui-desktop -n MyWowApp
+
+# 或创建带 Ant Design + WowUI.Router 的多页桌面应用 / Arc Design / Mobile / WASM 项目
+dotnet new wowui-antd -n MyAntdApp --fps 120
+dotnet new wowui-arc -n MyArcApp
+dotnet new wowui-mobile -n MyMobileApp
+dotnet new wowui-wasm -n MyWasmApp
+```
+
+### 2.2 手动添加 NuGet 包引用
+
+**推荐**：桌面应用只需引用一站式宿主包 `WowUI.Desktop`（类似 `Avalonia.Desktop`，`D-11`），再按需添加 UI 库与路由包：
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- 正式应用可改为 WinExe 以隐藏 Windows 控制台窗口 -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 通用主机（DI / 配置 / 日志）+ 原生窗口 + Impeller 渲染 + 输入/拖放路由 + 渲染循环 + .wowui 源生成器 -->
+    <PackageReference Include="WowUI.Desktop" Version="0.2.0-beta.1" />
+    <!-- 可选 UI 库：通过 builder.UseAntDesign() 接入；Arc Design 为 WowUI.ArcDesign + UseArcDesign() -->
+    <PackageReference Include="WowUI.AntDesign" Version="0.2.0-beta.1" />
+    <!-- 可选零反射声明式路由：通过 builder.UseRouter(...) 接入 -->
+    <PackageReference Include="WowUI.Router" Version="0.2.0-beta.1" />
+  </ItemGroup>
+</Project>
+```
+
+> [!TIP]
+> 测试包已发布到自建 BaGetter 源 `https://bagetter.easilynet.top/v3/index.json`。在项目目录放置 `nuget.config`，把 `WowUI.*` 映射到该源即可：
+>
+> ```xml
+> <configuration>
+>   <packageSources>
+>     <add key="wowui" value="https://bagetter.easilynet.top/v3/index.json" />
+>   </packageSources>
+>   <packageSourceMapping>
+>     <packageSource key="wowui"><package pattern="WowUI.*" /></packageSource>
+>     <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+>   </packageSourceMapping>
+> </configuration>
+> ```
+
+不使用 `WowUI.Desktop`、需要完全手动组装窗口与渲染循环时（见 §3.2.1），可改为引用 3 个底层包：`WowUI.AntDesign`、`WowUI.Platform.Desktop` 与 `WowUI.Compiler`。
+
+> [!NOTE]
+> 安装 `WowUI.Compiler` 后，其内置的 `buildTransitive/WowUI.Compiler.props` 会自动将 `**\*.wowui` 注册为 `<AdditionalFiles>` 与 `<Watch>`，**无需**在 `.csproj` 中手写 `<AdditionalFiles Include="**\*.wowui" />`。如需手动接管，可在 `.csproj` 中设置 `<EnableDefaultWowUiItems>false</EnableDefaultWowUiItems>`。
+
+按需追加的可选功能包：
+
+- **响应式流适配（`D-02` 已确认）**：
+  - **首选推荐**：`WowUI.Reactive.R3`（零分配、Native AOT 与单线程 WebAssembly 优先，提供 `WowUiR3FrameProvider`、`ToSignal`、`BindToSignal`、`DebounceFrame`、`SubscribeWith`）
+  - **官方兼容包**：`WowUI.Reactive.Rx`（面向已有 `System.Reactive` / ReactiveUI 代码库的完整兼容适配，零编译警告）
+- **多平台一站式宿主包（`D-01` / `D-05` / `D-11` 已确认，详见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）**：
+  - 桌面（Windows / macOS Cocoa+Metal / Linux Wayland+X11+Vulkan，纯原生 `[LibraryImport]`）：`WowUI.Desktop`（底层 `WowUI.Platform.Desktop`）
+  - 移动端（Android Vulkan/GLES / iOS Metal 静态 `impeller.framework`）：`WowUI.Mobile`（底层 `WowUI.Platform.Mobile`）
+  - 浏览器 WebAssembly（Skwasm / Skia WASM `SkiaWasmRenderBackend`）：`WowUI.Browser`（底层 `WowUI.Platform.Browser`）
+- **声明式路由（`D-12`）**：`WowUI.Router`（零反射静态路由表、嵌套 `<RouterOutlet />` 与导航守卫）
+- **官方脚手架模板**：`WowUI.Templates`（`dotnet new install WowUI.Templates::0.2.0-beta.1`）
+- **Debug 热重载与 F12 调试器**：`WowUI.HotReload`、`WowUI.DevTools`（使用 `WowUI.Desktop` 时可直接一行 `builder.UseDeveloperTools()`，Release/AOT 静态裁剪至零字节）
+
+### 本地打包与离线验证（仓库内开发）
+
+```powershell
+# 打包全部 33 个包（含 31 个 .snupkg 与 WowUI.Templates）到 artifacts/nupkgs/ 并自动执行外部消费者与 5 套模板烟雾测试
+.\build\pack.ps1
+
+# 推送到 BaGetter 测试源并从远程源回装验证（有 ApiKey 时设置 $env:WOWUI_NUGET_API_KEY）
+.\build\push.ps1
+```
+
+---
+
+## 3. 创建第一个 `.wowui` 应用
+
+### 3.1 编写组件 `HelloCard.wowui`
+
+```xml
+@namespace MyWowApp
+@using WowUI.AntDesign
+@using WowUI.Reactive
+
+@param ConfigProvider? ThemeConfig
+
+<script>
+public Signal<int> ClickCount { get; } = new(0);
+public AntButton? ActionButtonRef { get; private set; }
+
+public void Increment()
+{
+    ClickCount.Value++;
+}
+</script>
+
+<template>
+  <div class="hello-card">
+    <text class="hello-title">Hello WowUI — Clicks: {ClickCount.Value}</text>
+    <AntButton ref={ActionButtonRef}
+               Config={ThemeConfig}
+               Type={AntButtonType.Primary}
+               Text="+1 Reactive Click"
+               OnClick={Increment} />
+  </div>
+</template>
+
+<style scoped lang="less" token="AliasToken">
+@pad: 16px;
+
+.hello-card {
+  flex-direction: column;
+  width: 420px;
+  padding: @pad;
+  gap: @pad / 2;
+  background: {token.ColorBgContainer};
+  border: 1px solid {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusLG};
+}
+
+.hello-title {
+  font-size: {token.FontSizeLG};
+  font-weight: 600;
+  color: {token.ColorText};
+}
+</style>
+```
+
+### 3.2 启动原生 GPU 窗口（`Program.cs`）
+
+使用 `WowUI.Desktop`，入口与 ASP.NET Core / MAUI 一致：
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using WowUI.AntDesign;
+using WowUI.Desktop;
+using MyWowApp;
+
+var builder = WowUIDesktopApplication.CreateBuilder(args);
+builder.Window.Title = "My WowUI App";
+builder.Window.Width = 960;
+builder.Window.Height = 540;
+
+builder.Services.AddSingleton<GreetingService>();   // 普通 DI 注册；appsettings.json / 环境变量 / 日志均已就绪
+builder.UseAntDesign();                             // 注入 ConfigProvider、注册全部 AntD 样式表、主题切换自动重应用
+
+using var app = builder.Build();
+return app.Run<HelloCard>();                        // 根组件构造函数参数由 DI 解析
+```
+
+- 根组件可在 `<script>` 中声明构造函数接收依赖，例如 `public HelloCard(GreetingService greeting, ConfigProvider theme)`；注入 `ConfigProvider` 后调用 `UpdateTheme(...)` 即可全局换肤。此时组件中的 `Config={ThemeConfig}` 可省略，AntD 组件自动使用应用级配置。
+- 窗口平台服务可直接注入：`IClipboard`、`IUiDispatcher`、`WowUIContext`；托盘、通知、无障碍、IME 与窗口控制通过 `IWowUIDesktopServices` 获取。
+- `builder.Window` 的取值会被配置节 `WowUI` 覆盖（如 `--WowUI:Title=...`）；`--headless` 无窗口运行，`--smoke-test N` 渲染 N 帧后退出，`--screenshot path.bmp` 退出前截图（Windows）。
+- `IHostedService` 随窗口启动与停止；调用 `IHostApplicationLifetime.StopApplication()` 会关闭窗口。
+- 完整示例：`samples/WowUI.Demo.QuickStart`。
+- **体积敏感的 Native AOT 应用**改用 `WowUIDesktopApplication.CreateSlimBuilder(args)`：仅 DI + 命令行配置 + 主机生命周期，不含 appsettings / 环境变量 / 控制台日志（需要时自行 `builder.Configuration.Add...` / `builder.Logging.Add...`）。仓库内 ArcGallery / Gallery / HotReload / Desktop 示例均使用它。
+- **自行组织节点树或渲染循环**时使用 `app.Run(session => { ...; return session.Run(); })`：会话不挂载根组件，提供 `Window`、`Backend`、`Arena`、`Pipeline`、`Context`（根节点 / 焦点 / 弹层 / 动画）与 `FrameStarting` / `FrameRendered` 帧钩子；自带 DevTools 等输入处理的应用设置 `builder.Window.EnableInputRouting = false`。`ExecutionMode`、`Fonts`、`ChromeMode`、`ConfigureNativeWindow` 等窗口与渲染选项均在 `builder.Window` 上配置。
+
+#### 3.2.1 进阶：手动组装渲染循环
+
+不引用 `WowUI.Desktop` 时，需要自行创建窗口、后端、管线并编写事件循环：
+
+```csharp
+using WowUI.AntDesign;
+using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Desktop;
+using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Impeller;
+using WowUI.Style;
+using MyWowApp;
+
+using var platform = DesktopPlatformHost.CreateNativeWindow(
+    title: "My WowUI App",
+    logicalWidth: 960,
+    logicalHeight: 540);
+
+var window = platform.Window!;
+using var backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
+var arena = new NodeArena();
+var scheduler = new ReactiveScheduler();
+var layout = new FlexLayoutEngine();
+var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+
+using var scope = scheduler.EnterScope();
+
+var config = new ConfigProvider(new ThemeConfig
+{
+    Algorithms = [ThemeAlgorithm.Default],
+    Token = new SeedTokenPatch { ColorPrimary = ColorRgba.FromHex("#1677FF") }
+});
+
+var root = arena.CreateNode(ElementTag.Root, "AppRoot");
+using var card = new HelloCard { ThemeConfig = config };
+card.Mount(arena, root);
+card.ApplyTheme(arena, config.Theme.Value, config.StyleCache);
+pipeline.ClearColorRgba = config.Theme.Value.Alias.ColorBgLayout.Packed;
+
+window.Resized += (_, _, _) => arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
+window.PaintRequested += pipeline.RequestFrame;
+window.PointerDown += (x, y) =>
+{
+    var hit = layout.HitTest(arena, root, x, y);
+    if (!hit.IsNone && arena.IsAlive(hit))
+    {
+        arena.DispatchEvent(hit, EventKind.Click);
+        StyleResolver.ResolveDirtyTree(arena, root);
+    }
+};
+
+while (window.PollEvents())
+{
+    pipeline.TickFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
+    if (pipeline.NeedsFrame(root, window.LogicalWidth, window.LogicalHeight, window.ScaleFactor))
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Win32NativeWindow.WaitForVsync();
+        }
+        else
+        {
+            window.WaitForEvents(8);
+        }
+    }
+    else
+    {
+        window.WaitForEvents();
+    }
+}
+```
+
+### 3.3 体验仓库内置示例
+
+```powershell
+# WowUI.Desktop 最小示例（DI + UseAntDesign，支持 --headless / --smoke-test 30 / --screenshot）
+dotnet run --project samples/WowUI.Demo.QuickStart
+
+# 完整桌面演示（支持 --headless / --smoke-test 45 / --screenshot）
+dotnet run --project samples/WowUI.Demo.Desktop
+
+# Ant Design v5 全量组件 + 实时主题编辑器 Gallery（支持 --headless / --theme dark / --primary #722ED1）
+dotnet run --project samples/WowUI.Demo.Gallery
+
+# Debug 双路径热重载演示
+dotnet watch --project samples/WowUI.Demo.HotReload
+```
+
+### 3.4 响应式流接入（`D-02`：R3 首选 / Rx.NET 兼容）
+
+对于输入防抖、异步搜索、定时采样等流式场景，推荐引用 `WowUI.Reactive.R3`，为每个窗口实例化独立的 `WowUiR3FrameProvider`（零 `ThreadPool` 依赖，在桌面 Native AOT 与单线程 WebAssembly 上行为一致），并通过 `ref disposables` 自动随组件卸载释放：
+
+```csharp
+using R3;
+using WowUI.Core;
+using WowUI.Reactive;
+using WowUI.Reactive.R3;
+
+var frameProvider = new WowUiR3FrameProvider(scheduler);
+var querySignal = new Signal<string>("", scheduler);
+
+// 1. 直接将 R3 流绑定到现有 Signal，组件卸载时自动退订并丢弃在途写入
+searchStream
+    .DebounceFrame(3, frameProvider)
+    .BindToSignal(querySignal, ref disposables);
+
+// 2. 或创建只读 Signal / 挂载组件生命周期感知回调
+IReadOnlySignal<int> throttledCount = counterStream
+    .ThrottleFirstFrame(2, frameProvider)
+    .ToSignal(0, ref disposables, scheduler);
+
+statusStream.SubscribeWith(
+    status => arena.SetText(statusNode, status),
+    ref disposables,
+    scheduler);
+```
+
+> 若项目已重度使用 `System.Reactive`（Rx.NET / ReactiveUI），可无缝引用官方兼容包 `WowUI.Reactive.Rx`，通过 `new WowUiRxFrameScheduler(scheduler, timeProvider)` 与 `IObservable<T>.ToSignal(...)` 接入同一套每窗口帧调度管线。
+
+---
+
+## 4. Debug 双路径热重载（Hot Reload）
+
+WowUI 提供零反射的 **Debug 双路径热重载**（`WowUI.HotReload`）：
+
+1. **结构/逻辑路径（`.NET MetadataUpdateHandler`）**：通过 `HotReloadHost.Mount` 挂载根组件，修改 C# 或 `.wowui` 模板触发 `dotnet watch` 增量编译后，自动在同一个原生 HWND 内原位重挂载，并通过零反射 `HotReloadStateBag` / `IHotReloadState` 保留 `Signal<T>` 与主题状态。
+2. **亚 100ms 样式极速路径**：通过 `HotReloadHost.AttachStyleWatcher` 监听 `.wowui` 文件；若仅修改 `<style>` 区块，跳过重建与节点销毁，直接重新求值作用域样式表并刷新视觉属性（实测端到端 ~33 ms、0 节点重建）。
+
+```csharp
+using var bannerHandle = HotReloadHost.Mount(new HotReloadMountOptions<HotReloadBanner>
+{
+    Key = "HotReloadBanner",
+    Arena = arena,
+    ParentNode = root,
+    Scheduler = scheduler,
+    Factory = static () => new HotReloadBanner(),
+    WakeUiLoop = window.PostWakeUp,
+    ConfigureAndApplyTheme = (c, a, cache) => c.ApplyTheme(a, config.Theme.Value, cache)
+});
+
+using var styleSub = HotReloadFeature.IsSupported
+    ? HotReloadHost.AttachStyleWatcher(bannerHandle, new WowUiStyleWatcherOptions
+    {
+        FilePath = "HotReloadBanner.wowui",
+        ScopeId = HotReloadBanner.StyleKey.ScopeId,
+        ThemeProvider = () => config.Theme.Value
+    })
+    : null;
+```
+
+### Release / Native AOT 彻底零开销裁剪
+
+在应用 `.csproj` 中配置静态特性开关，Release 与 Native AOT 发布将完全裁剪 `WowUI.HotReload` 与 `WowUI.Compiler.Core` 解析逻辑（0 个 `IL2xxx`/`IL3xxx` 警告）：
+
+```xml
+<ItemGroup Condition="'$(Configuration)' != 'Debug'">
+  <RuntimeHostConfigurationOption Include="WowUI.HotReload.IsSupported" Value="false" Trim="true" />
+</ItemGroup>
+```
+
+---
+
+## 5. Native AOT 发布与裁剪验证
+
+在应用 `.csproj` 中开启 `<PublishAot>true</PublishAot>` 即可发布独立原生二进制：
+
+```powershell
+# Windows x64 Native AOT 发布（需要 MSVC C++ 生成工具与 Windows SDK）
+dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot/win-x64 -warnaserror
+.\artifacts\aot\win-x64\WowUI.Demo.Desktop.exe --smoke-test 45
+
+# AntD v5 Gallery Native AOT 发布（约 10.5 MB = exe + impeller.dll，0 IL 警告）
+dotnet publish samples/WowUI.Demo.Gallery -c Release -r win-x64 -o artifacts/aot-gallery/win-x64 -warnaserror
+```
+
+若本机未安装 MSVC 链接器，可使用项目级完全裁剪验证开关（切勿使用全局 `-p:PublishTrimmed=true`，避免影响 `netstandard2.0` 源生成器还原）：
+
+```powershell
+dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -p:WowUIVerifyTrimmed=true -o artifacts/trimmed/win-x64
+```
+
+> [!WARNING]
+> **仓库外独立 NuGet 消费者注意**：本仓库内因 `Directory.Build.props` 在 `Restore` 前导入了 `WowUI.Core.props`，`-p:WowUICompilationMode=Aot|TrimmedJit` 与 `-p:WowUIVerifyTrimmed=true` 会直接生效；但在仓库外仅通过 `<PackageReference>` 引用的项目中，NuGet `Restore` 阶段会跳过 `nuget.g.props`（`ExcludeRestorePackageImports=true`），请显式使用 `-p:PublishAot=true` 或 `-p:PublishTrimmed=true -p:SelfContained=true -p:TrimMode=full`（或在 `.csproj` 中配置 `<PublishAot>true</PublishAot>`）。详见 [教程第 10 章 §10.5](tutorial/10-devtools-hotreload-aot-and-crossplatform.md)。
+
+---
+
+## 6. F12 DevTools 调试器
+
+引用 `WowUI.DevTools` 后，可在应用中挂载 `DevToolsAgent` 与可选的本地 HTTP 调试服务 `DevToolsRemoteServer`：
+
+```csharp
+var devTools = new DevToolsAgent(
+    arena,
+    pipeline,
+    backend,
+    scheduler,
+    config.StyleCache,
+    () => config.Theme.Value);
+
+devTools.AttachOverlay(root);
+
+// 按 F12 切换布局边界与悬停/选中盒模型叠加层
+devTools.Overlay.ShowLayoutBounds = true;
+devTools.Overlay.ShowRepaintBoundaries = true;
+
+// 采集零反射 JSON 快照（元素树、盒模型、Design Token、6 阶段帧耗时、GPU 纹理 LRU 显存遥测）
+string json = devTools.CaptureSnapshotJson(root);
+
+// 可选：暴露本地远程检查器（默认端口 9229，测试中请传入 port: 0 使用系统临时端口）
+using var remote = new DevToolsRemoteServer(devTools, () => root, port: 9229);
+remote.Start();
+```
+
+---
+
+## 7. IDE 工具链（LSP / VS Code / Visual Studio）
+
+- **共享语言服务器（`src/WowUI.LanguageServer`）**：Native AOT 编译为独立 `wowui-lsp` 可执行文件，使用 `--stdio` 提供 `.wowui` 诊断、补全与悬停：
+  ```powershell
+  dotnet run --project src/WowUI.LanguageServer -- --stdio
+  ```
+- **VS Code 扩展（`tooling/vscode-wowui`）**：共享 `tooling/grammars/wowui.tmLanguage.json` 语法高亮并自动拉起 `wowui-lsp`。
+- **Visual Studio 扩展（`tooling/vs-wowui`）**：复用同一套 TextMate 语法与 `wowui-lsp` 客户端。
+- **一键本地全量校验**：
+  ```powershell
+  .\build\verify.ps1                                              # 重建（-warnaserror）+ 全量单测 + 无头演示
+  .\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp
+  ```
+
+
+================================================================================
+# DOC: 用 AI 构建 WowUI 应用 (AGENTS.md)
+URL: https://joesdu.github.io/wow-ui/docs.html#/ai-guide
+================================================================================
+
+# 用 AI 构建 WowUI 应用（AI-First 开发指南）
+
+WowUI 天生面向 **确定性编译期检查 + 零反射 Native AOT + 无头自动化验证**，非常契合 AI 编程助手（Antigravity、Claude Code、Codex、Cursor、GitHub Copilot）协同开发。
+
+> [!TIP]
+> 你可以直接将本站根目录的 [llms.txt](https://joesdu.github.io/wow-ui/llms.txt) 或全量上下文 [llms-full.txt](https://joesdu.github.io/wow-ui/llms-full.txt) 提供给你的 AI 助手，让它在几秒内准确掌握 .wowui 语法、34 个 NuGet 包分层、Design Token、布局心智模型与验证命令。
+
+## 1. 给 AI 助手的快捷上下文入口
+
+| 资源 | 路径 / 链接 | 适用场景 |
+| :--- | :--- | :--- |
+| **结构化 AI 索引** | [/llms.txt](https://joesdu.github.io/wow-ui/llms.txt) | 轻量级目录索引：快速定位语法、组件、宿主与命令行入口 |
+| **全量文档上下文** | [/llms-full.txt](https://joesdu.github.io/wow-ui/llms-full.txt) | 一次注入完整核心规范：适合大上下文模型或离线文档检索 |
+| **仓库代理约束** | AGENTS.md | 贡献 WowUI 源码时的构建验收、AOT 规则与 NImpeller 安全约束 |
+
+## 2. AI 编写 WowUI 代码的 6 条黄金守则
+
+1. **优先使用 C+D @component 语法**：通过 @component Name(Params) { ... return (...); } 与 <style scoped lang="less" token="AliasToken"> 编写页面，逻辑复杂时拆至同名 .wowui.cs partial class。
+2. **记住默认布局心智模型**：WowUI 默认 ox-sizing: border-box，容器默认弹性纵向排布（lex-direction: column），禁止使用浏览器历史属性 loat / 	able-layout。
+3. **严格保持零反射 Native AOT 兼容**：禁用 GetType().GetProperty、Activator.CreateInstance、Reflection.Emit、dynamic；JSON 使用 System.Text.Json 源生成上下文；样式与绑定均依赖编译期源生成。
+4. **一站式宿主接入**：桌面应用使用 WowUIDesktopApplication.CreateBuilder(args)（或体积敏感场景用 CreateSlimBuilder(args)），链式调用 .UseAntDesign() / .UseArcDesign() / .UseRouter(...) / .UseDeveloperTools()。
+5. **用无头模式与视觉截屏闭环验证**：所有单元测试无需 GPU；桌面演示支持 --headless、--smoke-test 45 与 --screenshot <path.bmp>，让 AI 能直接执行并核验渲染结果。
+6. **避免手写 <AdditionalFiles>**：引用 WowUI.Desktop / WowUI.Mobile / WowUI.Browser 会自动传递 WowUI.Compiler 与 uildTransitive/WowUI.Compiler.props。
+
+## 3. 快速提示词模板
+
+`	ext
+请使用 WowUI（.NET 11 / C# 15 / Native AOT 零反射）创建一个名为 SettingsView.wowui 的设置页组件：
+- 采用 C+D @component 语法与 <style scoped lang="less" token="AliasToken">
+- 使用 WowUI.AntDesign（AntCard、AntSwitch、AntSelect、AntButton）与 WowUI.Reactive.Signal<T>
+- 所有颜色与间距使用 {token.*}，支持 Light / Dark / Compact 零分配换肤
+- 不使用任何运行时反射或动态代码
+`
+
+---
+
+## 4. 仓库内置工程规范（AGENTS.md 原文参考）
+
+以下为 WowUI 仓库根目录 AGENTS.md 的完整工程约束与验证清单，供在仓库内协作或二次开发时参考：
+
+# AGENTS.md — WowUI 代理工作约束
+
+本文件约束所有在本仓库工作的 AI 代理（以及人类贡献者）。开始任何工作前必须完整阅读。
+
+---
+
+## 0. 最高优先级约束（用户自定义，任何情况下不得违反）
+
+### 0.1 禁止将作者署名写入 git 提交记录
+
+任何代理**不得**以任何形式把作者署名写入 git 提交记录。具体包括但不限于：
+
+- 提交信息中不得出现署名尾注：`Co-authored-by:`、`Signed-off-by:`、`Authored-by:`、`Author:`、`Generated-by:`、`Assisted-by:`、`Created-by:`、`Written-by:` 等。
+- 提交信息中不得出现「由某工具/代理/模型生成」类说明，例如 `Generated with ...`、`Created by <代理名>`、`🤖 ...` 及任何代理、模型、工具的名称或链接作为署名。
+- 不得使用 `git commit --author`、`--signoff` / `-s`。
+- 不得修改 `git config user.name` / `user.email`（任何作用域），不得通过 `GIT_AUTHOR_*` / `GIT_COMMITTER_*` 环境变量覆盖身份。提交一律使用用户现有的 git 配置。
+- 同样适用于标签信息（`git tag -m`）与 `git notes`。
+- 不得使用 `--no-verify` 跳过钩子，不得修改、删除或停用 `.githooks/commit-msg` 来绕过本规则。
+
+仓库通过 `.githooks/commit-msg` 自动拦截违规提交信息。新克隆的仓库需执行一次：
+
+```powershell
+git config core.hooksPath .githooks
+```
+
+### 0.2 其他 git 操作约束
+
+- 仅在用户明确要求时才创建提交。
+- 未经用户明确要求，不得 `push`、`force push`、`rebase` 已有历史、`reset --hard`、删除分支或修改远程配置。
+- 提交信息格式：`<type>(<scope>): <摘要> [任务编号]`，例如 `feat(layout): 实现 flex-wrap [M3-02]`。`type` 取 `feat` / `fix` / `refactor` / `test` / `docs` / `build` / `chore` / `perf`。
+
+---
+
+## 1. 项目速览
+
+WowUI 是基于 **.NET 11 / C# 预览语言版本** 的原生 GPU 声明式 UI 框架：
+
+- `.wowui` 单文件组件（类 React 模板 + C# 脚本 + 基于 Design Token 的 CSS），由 Roslyn 增量源生成器编译。
+- 对标 Ant Design 的三层 Design Token + CSS-in-C# 样式系统。
+- 细粒度 Signal 响应式内核，兼容 MVVM、R3、Rx.NET。
+- 纯 C# 布局引擎；原生端通过 **Avalonia.NImpeller（Flutter Impeller）** 渲染，WebAssembly 端采用 **Skwasm / SkiaSharp**（`D-01`，保留 `WebGpuRenderBackend` 二进制兼容，桌面 AOT 严禁引用 `SkiaSharp`）。
+- 目标平台：Windows、macOS、Linux、Android、iOS、WebAssembly；Native AOT 优先。
+
+关键文档：
+
+| 文档 | 作用 |
+| :--- | :--- |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | **唯一执行计划**：任务顺序、状态、验收标准、技术债、待决策事项 |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 设计原理与架构（规范版本） |
+| [README.md](README.md) | 快速开始 |
+
+> 仓库根目录的 `wowui_architecture_design.md` 是用户保存的早期版本，**不要修改**；以 `docs/ARCHITECTURE.md` 为准。
+
+---
+
+## 2. 工作流程（必须遵守）
+
+1. 开始前阅读 `docs/ROADMAP.md`，找到「下一个任务」。除非用户另有指示，只做这一个任务。
+2. 不顺手扩大范围。发现的其他问题记录到 ROADMAP 的技术债表或新任务中，而不是直接修改。
+3. 任务过大时，先在 ROADMAP 中拆分子任务，再实现。
+4. 涉及「待决策」项（`D-xx`）或存在多个合理方案时，先询问用户，不擅自决定。
+5. 完成任务后：
+   - 在 ROADMAP 中将任务标记为 `[x]`，追加完成日期与验证证据；更新「下一个任务」指针。
+   - 若设计发生变化，同步更新 `docs/ARCHITECTURE.md`。
+6. 如实报告：未运行的验证不得声称已通过；无法在本机验证的平台（macOS、iOS 等）明确标注「未验证」。
+
+---
+
+## 3. 构建与验证（完成定义）
+
+在仓库根目录 `G:\wow-ui` 执行：
+
+**标准验收入口：`build/verify.ps1`**。执行顺序为：完整重建（警告视为错误）→ 单元测试 → 无头演示；`-Gpu` 追加 GPU 冒烟测试，`-Aot` 追加 Native AOT 发布与产物冒烟测试。任一步失败即停止，并返回退出码 1。
+
+```powershell
+.\build\verify.ps1                                              # 每个任务完成前必须通过
+.\build\verify.ps1 -Gpu -Screenshot artifacts\verify\gpu.bmp   # 涉及渲染/平台/窗口/布局/样式时
+.\build\verify.ps1 -Gpu -Aot                                   # 涉及原生互操作/序列化/泛型/新依赖时
+```
+
+需要单独执行某一步时，可使用以下命令：
+
+```powershell
+dotnet build WowUI.slnx                       # 必须 0 错误 0 警告（增量构建不会重报已编译项目的警告，以 verify.ps1 结果为准）
+dotnet test WowUI.slnx                        # 必须全部通过
+dotnet run --project samples/WowUI.Demo.Desktop -- --headless          # 无头演示
+dotnet run --project samples/WowUI.Demo.Desktop -- --smoke-test 45     # GPU 冒烟测试（需 Vulkan）
+dotnet run --project samples/WowUI.Demo.Desktop -- --smoke-test 45 --screenshot <路径.bmp>
+
+# 裁剪安全性验证（无需 MSVC）：完全裁剪的自包含版本
+dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -p:WowUIVerifyTrimmed=true -o artifacts/trimmed/win-x64
+.\artifacts\trimmed\win-x64\WowUI.Demo.Desktop.exe --smoke-test 45
+
+# Native AOT 发布（需要 MSVC C++ 生成工具与 Windows SDK，本机已具备）
+dotnet publish samples/WowUI.Demo.Desktop -c Release -r win-x64 -o artifacts/aot/win-x64
+.\artifacts\aot\win-x64\WowUI.Demo.Desktop.exe --smoke-test 45
+```
+
+```powershell
+# NuGet：打包 + 两组仓库外消费者烟雾；推送到 BaGetter 测试源并从远程源回装验证
+.\build\pack.ps1
+.\build\push.ps1        # ApiKey 依次取 -ApiKey、$env:WOWUI_NUGET_API_KEY（进程/用户级）、仓库根 .env 的 NUGET_API_KEY（已 git 忽略，切勿提交或打印）
+```
+
+> 不要用全局 `-p:PublishTrimmed=true` 发布示例：该属性会在还原阶段作用到 netstandard2.0 源生成器项目并报 NETSDK1124。请使用项目级开关 `WowUIVerifyTrimmed`。
+
+一个任务只有满足以下全部条件才算完成：
+
+- `build/verify.ps1` 通过（完整重建 0 错误 0 警告、测试全部通过、无头演示正常）。
+- 全部测试通过；**新增行为必须有对应测试**，修复缺陷必须有能复现该缺陷的测试。
+- 修改渲染、平台、窗口、布局或样式相关代码时，必须运行 `verify.ps1 -Gpu -Screenshot <路径.bmp>`（退出码 0、呈现帧数等于渲染帧数），并人工查看截图。
+- 修改 `src/WowUI.Compiler*` 时，确认 `samples/` 中所有 `.wowui` 仍可编译。
+- 修改原生互操作、序列化、泛型或新增依赖时，必须运行 `verify.ps1 -Gpu -Aot`：0 个 `IL2xxx`/`IL3xxx` 警告，且 AOT 产物通过 GPU 冒烟测试。
+- ROADMAP 已更新。
+
+---
+
+## 4. 代码约束
+
+### 4.1 目标框架与语言
+
+- 运行时库与应用：`net11.0`，`LangVersion=preview`，启用 Nullable 与 ImplicitUsings（由 `Directory.Build.props` 统一配置，不在项目中重复设置）。
+- `WowUI.Compiler`（源生成器）必须保持 `netstandard2.0`；`WowUI.Compiler.Core` 保持 `netstandard2.0;net11.0` 双目标。这两个项目中不得使用 `netstandard2.0` 不支持的 API。
+- 移动端与 WASM 目标通过 `EnableMobileTargets` / `EnableWasmTarget` 条件开启，默认构建不得依赖未安装的工作负载。
+
+### 4.2 Native AOT 与裁剪（强制）
+
+- 禁止运行时反射（`GetType().GetProperty`、`Activator.CreateInstance` 等）、`Reflection.Emit`、`Expression.Compile()`、`dynamic`。
+- JSON 一律使用 `System.Text.Json` 源生成上下文。
+- 原生互操作一律使用 `[LibraryImport]` 与函数指针，不使用 `[DllImport]`；回调使用 `[UnmanagedCallersOnly]`，且**绝不能从托管代码直接调用**被标记的方法。
+- 不得通过 `#pragma` 或 `UnconditionalSuppressMessage` 压制 `IL2xxx` / `IL3xxx` 警告，除非经用户同意并注明理由。
+
+### 4.3 依赖管理
+
+- 包版本只能写在 `Directory.Packages.props`（中央包管理），项目文件中不写版本号。
+- 新增第三方依赖前必须向用户说明理由并获得同意；优先使用 BCL。
+
+### 4.4 性能
+
+- 帧热路径（样式重算、布局、绘制录制、事件分发）避免分配：不使用 LINQ、不创建闭包、不装箱；优先 `struct`、`Span<T>`、数组池。
+- 性能相关声明必须附带实测数据，不写未经测量的数字。
+
+### 4.5 NImpeller 互操作规则（已踩坑，务必遵守）
+
+- `ImpellerContext.VulkanSwapchainCreateNew(surface)` 成功后，`VkSurfaceKHR` 的所有权**转移给 Impeller**，不得再调用 `vkDestroySurfaceKHR`（否则进程退出时堆损坏 `0xC0000374`）。仅在创建失败时手动销毁。
+- `ImpellerTypographyContext` 为进程级共享单例，**不得调用其 `Dispose()`**（上游 3.50.0.7 缺陷，会触发 `UnmanagedCallersOnly` 致命错误）。字体只注册一次。
+- `ImpellerContext.CreateVulkanNew` 有两个委托重载，传参时必须显式声明 `Func<nint, nint, nint>` 以避免二义性。
+- 升级 `Avalonia.NImpeller` 版本后，必须重新运行 GPU 冒烟测试并复查 ROADMAP 中的 TD-10。
+
+### 4.6 测试约束
+
+- 单元测试不得依赖 GPU、窗口或网络；GPU 相关代码必须有无头（headless）路径。
+- 测试中不得使用固定端口或真实时间等待；时间相关逻辑使用可控时间源。
+
+### 4.7 风格
+
+- 遵循 `.editorconfig`：文件范围命名空间、4 空格缩进、LF 换行。
+- 公共 API 写 XML 文档注释；注释说明「为什么」，不复述代码。
+- 代码标识符使用英文；文档与提交信息可使用中文。
+
+---
+
+## 5. 目录职责
+
+| 路径 | 职责 | 约束 |
+| :--- | :--- | :--- |
+| `src/WowUI.Core` | NodeArena、组件基类、事件 | 不依赖其他 WowUI 项目 |
+| `src/WowUI.Reactive*`、`src/WowUI.Mvvm` | 响应式内核与适配 | 核心不依赖 R3 / Rx.NET |
+| `src/WowUI.Style` | Token、CSS-in-C#、样式解析 | |
+| `src/WowUI.Layout` | 纯 C# 布局 | 不得引用渲染后端 |
+| `src/WowUI.Rendering.Abstractions` | DisplayList IR、帧管线 | 不得引用 NImpeller |
+| `src/WowUI.Rendering.Impeller` | NImpeller 后端 | 唯一允许直接引用 `Avalonia.NImpeller` 的项目 |
+| `src/WowUI.Rendering.Web` | Skwasm / SkiaSharp 渲染后端与 WebGPU v2 编解码 | 严禁桌面应用直接/传递引用 `SkiaSharp` |
+| `src/WowUI.Platform.*` | 平台宿主 | 平台 API 必须有 `OperatingSystem.IsXxx()` 守卫 |
+| `src/WowUI.Compiler*` | 解析器与源生成器 | 见 4.1 |
+| `src/WowUI.LanguageServer` | LSP 服务 | VS Code 与 VS 共用 |
+| `src/WowUI.DevTools*` | F12 调试器 | |
+| `tooling/` | 语法与 IDE 扩展 | 语法文件以 `tooling/grammars/` 为唯一来源，修改后同步复制到 `tooling/vscode-wowui/` |
+| `samples/`、`tests/` | 示例与测试 | |
+
+---
+
+## 6. 环境说明（当前开发机）
+
+- Windows，shell 为 **Windows PowerShell 5.1**：不要使用 `&&`、`||` 或 POSIX 命令；命令输出为中文。
+- 已安装 .NET SDK 11.0.101（`global.json` 锁定 11.0.100 + latestFeature）。
+- 未安装 android / ios / wasm-tools 工作负载；未安装 Node.js。安装任何工具前须征得用户同意。
+- 具备 Vulkan（`vulkan-1.dll`），可运行 GPU 冒烟测试。
+- **已安装** Visual Studio Build Tools 2026（18.13.x，C++ 桌面开发工作负载）与 **Visual Studio Enterprise 2026 Insiders**（`18.14.x`，`C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe`，需 `vswhere -prerelease` 检出）：可完整执行 Native AOT 发布与 VSIX 实机安装验证。
+
+---
+
+## 7. 禁止事项速查
+
+- ❌ 在提交、标签、notes 中写入任何作者署名（见 §0.1）
+- ❌ 修改 git 身份配置、使用 `--author` / `--signoff` / `--no-verify`
+- ❌ 未经要求提交、推送或改写历史
+- ❌ 运行时反射、动态代码、压制 AOT 警告
+- ❌ 在项目文件中写包版本号；未经同意新增依赖
+- ❌ 声称未执行的验证已通过；把未验证平台标为完成
+- ❌ 修改根目录 `wowui_architecture_design.md`
+- ❌ 对 `ImpellerTypographyContext` 调用 `Dispose()`；在 Swapchain 接管后销毁 `VkSurfaceKHR`
+
+
+================================================================================
+# DOC: 在线 Skwasm Playground 指南 (docs/playground/README.md)
+URL: https://joesdu.github.io/wow-ui/docs.html#/playground
+================================================================================
+
+# WowUI 在线 Skwasm 交互 Playground
+
+WowUI 通过 GitHub Pages 提供零安装在线体验入口（`/wow-ui/playground/`），直接基于 **单线程 `.NET 11` WebAssembly + `SkiaSharp` WASM（Skwasm，`D-01`）** 渲染真实 UI 场景，**无需 `COOP` / `COEP` 响应头** 即可在标准静态托管环境中运行。
+
+- 在线主页：`https://joesdu.github.io/wow-ui/`
+- 在线 Playground：`https://joesdu.github.io/wow-ui/playground/`
+- 部署工作流：[`.github/workflows/pages.yml`](../../.github/workflows/pages.yml)
+
+---
+
+## 1. 架构与展示能力
+
+Playground 复用与桌面端、移动端完全一致的响应式核心、Ant Design Token 样式系统、Flexbox/Grid 布局引擎与 17 类 `DisplayList` IR，仅在最底层切换至浏览器 Skwasm 后端：
+
+```mermaid
+flowchart LR
+    HTML["index.html (44px 工具栏 + #wowui-stage)"] --> JS["wowui-skwasm.js (WebGL2/2D Blit, rAF, IME, ARIA, DnD)"]
+    JS <--> INTEROP["[JSImport] / [JSExport] (WowUI.Platform.Browser)"]
+    INTEROP --> HOST["BrowserShowcaseHost (WowUIBrowserApplication)"]
+    HOST --> DS["UseAntDesign() + UseLocalization()"]
+    HOST --> SCENE["ShowcaseApp + BrowserLucideCard (20 矢量图标)"]
+    SCENE --> SKWASM["SkiaWasmRenderBackend (SkiaSharp WASM)"]
+```
+
+在线 Playground（浏览器 `#if BROWSER` 模式或桌面 CLI `--playground` 模式）完整展示以下能力：
+
+- **Ant Design 亮/暗主题热切换**：基于 `ConfigProvider` 与 CSS-in-C# 样式缓存实时重绘。
+- **细粒度 Signal 响应式状态**：点击按钮或按 `Space` 实时驱动计数更新与 `RepaintBoundary` `SKPicture` 缓存命中统计。
+- **Lucide Icons v1.94.0 矢量图标**：按需挂载 20 个 GPU 矢量图标，支持 `currentColor` 亮/暗跟随、双层填充、`AbsoluteStrokeWidth` 与旋转。
+- **统一零反射 i18n 与 RTL 布局切换**：通过 `UseLocalization()` 支持 `en-US` → `zh-CN` → `ar-SA`（自动同步 `LayoutDirection.Rtl` 到根节点与 Flexbox 布局树），并包含 Emoji 文本回退演示。
+- **HTML5 外部文件与文本拖放（Drag & Drop）**：将本地文件或文本直接拖入画布即可触发 `EventKind.DragOver` / `EventKind.Drop` 并在界面中回显拖放摘要。
+- **F12 盒模型调试覆盖层**：支持实时开关布局与盒模型检查器。
+
+### 快捷操作
+
+页面顶部 44px 工具栏提供一键触发按钮（同时支持直接按键操作）：
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| `T` | 切换 Ant Design Light / Dark 主题 |
+| `Space` | 递增 Signal 响应式计数器 |
+| `L` | 轮换 `en-US` / `zh-CN` / `ar-SA`（RTL）语言与布局方向 |
+| `F12` | 开关 BoxModel 检查器覆盖层 |
+
+> [!NOTE]
+> `build/check-visual-regression.ps1` 所使用的 `--deterministic` 桌面 Skia 回归模式以及默认无参数桌面模式均保持 `enablePlayground = false`，确保与 `tests/visual-baselines/showcase-{light,dark}.bmp.gz` 保持 `0` 像素偏差。
+
+---
+
+## 2. 本地构建与预览
+
+### 2.1 WebAssembly 浏览器发布与静态预览
+
+构建真实浏览器 `.wasm` 产物需要安装 `.NET 11` 的 `wasm-tools` 工作负载：
+
+```powershell
+# 1. 安装 wasm-tools 工作负载（首次执行）
+dotnet workload install wasm-tools
+
+# 2. 发布 Release browser-wasm 产物（0 警告）
+dotnet publish samples/WowUI.Demo.Browser/WowUI.Demo.Browser.csproj `
+  -c Release `
+  -p:EnableWasmTarget=true `
+  -o artifacts/wasm/publish `
+  -warnaserror -nologo
+```
+
+发布完成后，使用任意静态 HTTP 服务器挂载 `artifacts/wasm/publish/wwwroot` 即可在浏览器中预览（单线程 WASM 无需额外配置 `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy`）：
+
+```powershell
+python -m http.server 8080 -d artifacts/wasm/publish/wwwroot
+# 浏览器打开 http://localhost:8080/
+```
+
+### 2.2 桌面端无头验证（无需 `wasm-tools`）
+
+在未安装 `wasm-tools` 的开发机上，可直接通过桌面 SkiaSharp 路径验证 Playground 逻辑与 i18n/RTL 切换：
+
+```powershell
+dotnet run --project samples/WowUI.Demo.Browser -- --playground
+dotnet run --project samples/WowUI.Demo.Browser -- --playground --culture ar-SA
+```
+
+---
+
+## 3. GitHub Pages 自动部署流程
+
+[`.github/workflows/pages.yml`](../../.github/workflows/pages.yml) 负责把仓库根站点 `/` 与在线 Playground `/playground/` 统一打包并发布至 GitHub Pages：
+
+1. **触发条件**：支持手动 `workflow_dispatch`，以及推送到 `main` 且命中以下路径时自动触发：
+   - `samples/WowUI.Demo.Browser/**`
+   - `src/WowUI.Platform.Browser/**`
+   - `src/WowUI.Browser/**`
+   - `src/WowUI.Rendering.Web/**`
+   - `.github/workflows/pages.yml`
+2. **WASM 编译**：在 `ubuntu-latest` 上安装 `.NET 11` 预览版 SDK 与 `wasm-tools`，以 `-c Release -p:EnableWasmTarget=true -warnaserror` 发布 `WowUI.Demo.Browser`。
+3. **站点拼装（`_site/`）**：
+   - 从 `origin/gh-pages` 拉取既有主页静态文件（`.nojekyll`、`index.html`、`site.css`、`layers.svg`）；若目标仓库尚无 `gh-pages` 分支，则自动生成简洁回退主页。
+   - 向 `_site/index.html` 注入并校验指向 `./playground/` 的 `"Launch Skwasm Playground"` 入口按钮与导航链接。
+   - 将 `artifacts/wasm/publish/wwwroot/*` 完整复制至 `_site/playground/`，生成 `_site/.nojekyll`。
+   - 强校验 `_site/playground/index.html`、`_site/playground/wowui-skwasm.js`、`_site/playground/_framework/dotnet.js`、`_site/playground/fonts/CascadiaCode.ttf` 与 `dotnet.native*.wasm` 均存在且非空。
+4. **发布**：使用原生 Node 24 Actions（`actions/checkout@v7`、`actions/setup-dotnet@v6`）在 `pages` 并发组下将拼装好的 `_site/` 自动提交并推送至 `gh-pages` 分支，由 GitHub Pages 自动构建发布。
+
+
+================================================================================
+# DOC: .wowui 单文件组件语法规范 (docs/WOWUI_SYNTAX.md)
+URL: https://joesdu.github.io/wow-ui/docs.html#/syntax
+================================================================================
+
+# `.wowui` 单文件组件语法参考（WOWUI Syntax Reference）
+
+`.wowui` 是 WowUI 的声明式单文件组件格式，由 Roslyn 增量源生成器（`WowUI.Compiler` / `WowUiSourceGenerator`）在编译期直接降级为零反射、Native AOT 兼容的 C# `partial class` 与强类型 CSS-in-C# 样式工厂，无运行时模板解析与 Virtual DOM Diff 开销。
+
+---
+
+## 1. 文件结构与顶层指令
+
+`.wowui` 同时支持两种完全互通的组件写法（共用同一模板树、响应式内核与 CSS-in-C# 样式引擎，旧文件无需迁移）：
+
+- **C+D `@component` 声明形式（推荐用于新业务页与组件拆分）**：通过 `@component Name(Params) { ... return (...); }` 显式导出类型名与参数，支持带引号的项目相对路径 `@import`（`.wowui` / `.css` / `.less` / `.svg`）、同文件或 `.wowui.cs` 代码后置逻辑以及多源样式层叠（默认 `scoped`），详见 **§1.1**；
+- **经典三段式形式（向后兼容）**：由顶层指令与 `<script>`、`<template>`、`<style>` 区块组成，组件类名默认取自文件名。
+
+```xml
+@namespace MyApp.Components
+@using System.Collections.Generic
+@using WowUI.Reactive
+@import ActionBtn = MyApp.Components.WowButton
+
+@param string Title = "Untitled"
+@param bool Disabled = false
+@param Action? OnConfirm
+
+<script>
+// 类成员：Signal、Computed、字段、属性、事件处理与生命周期钩子
+</script>
+
+<template>
+  <!-- 声明式 UI 树（要求单一根元素） -->
+</template>
+
+<style scoped lang="less" token="AliasToken">
+/* 编译期 LESS / Token-CSS 样式表 */
+</style>
+```
+
+### 顶层指令一览
+
+| 指令 | 语法 | 说明 |
+| :--- | :--- | :--- |
+| `@namespace` | `@namespace Foo.Bar;`（末尾分号可选） | 指定生成类的命名空间 |
+| `@using` | `@using System.Collections.ObjectModel;` 或 `@using UiCard = MyApp.Components.WowCard;` | 向生成文件添加 C# `using` 命名空间引用或强类型别名 |
+| `@import` | `@import "./components/PageShell.wowui";`、`@import AdminCard = "./admin/WowCard.wowui";`、`@import LogoIcon = "./assets/logo.svg";`、`@import "./assets/save-icon.svg";`、`@import "./index.less";` 或旧式 `@import Alias = Namespace.TypeName` | 带引号路径按当前文件目录引入项目内 `.wowui` 组件、`.svg` 矢量图标组件或 `.css`/`.less` 样式文件；无引号旧式语法继续注册命名空间或组件别名 |
+| `@component` | `@component OwnerPage(OwnerText T) { ... return (...); }` | C+D 单文件组件声明：显式声明导出类名、泛型参数/约束、强类型响应式参数、类成员区与末尾视图返回（不可与三段式 `<script>`/`<template>` 混用） |
+| `@param` | `@param Type Name [= defaultValue]` | 经典三段式声明强类型组件参数；自动生成惰性作用域 `Signal<T>` 支撑字段，父组件传入的响应式表达式变更时自动细粒度更新并触发 `OnParametersUpdated()` |
+| `@inherits` | `@inherits AntComponentBase` | 指定组件基类（缺省为 `WowComponent`），自动生成 `RegisterGeneratedStyleSheet` 及 `OnBuilding`/`OnBuilt` 代码后置构建钩子 |
+| `@typeparam` | `@typeparam TItem where TItem : notnull` | 声明泛型类型参数与可选约束（支持多行），并生成非泛型伴生 `<Name>Styles` 静态类避免泛型样式代码膨胀 |
+| `@codebehind` | `@codebehind` | 在使用默认 `WowComponent` 基类时显式启用 `OnBuilding` / `OnBuilt` 代码后置分部方法钩子 |
+| `@stylekey` | `@stylekey "AntButton"` | 显式指定 `ComponentStyleKey` 注册名称以复用既有样式作用域 ID |
+
+> 经典三段式组件类名默认取自 `.wowui` 文件名（例如 `AntAlert.wowui` 生成 `public partial class AntAlert`）；C+D `@component` 则始终以显式导出名为类名（例如 `pages/owner/index.wowui` 中 `@component OwnerPage(...)` 导出 `OwnerPage`，而非 `index`）。两者均可配合同名 `.wowui.cs` `partial class` 代码后置文件（IDE 自动折叠嵌套）。
+
+### 1.1 C+D `@component` 语法、路径导入与多源样式
+
+```wowui
+@namespace Market.Pages.Owner;
+@using Market.Components;
+@using UiCard = Market.Components.WowCard;
+@import "./components/PageShell.wowui";
+@import "../../styles/fields.css";
+@import "./index.less";
+
+@component OwnerPage(OwnerText T) {
+    private readonly Signal<string> Txt = new("");
+    private readonly Signal<bool> Saving = new(false);
+
+    private async Task SaveTxtAsync()
+    {
+        if (Saving.Value) return;
+        var ct = UnmountToken;
+        Saving.Value = true;
+        try { await Drafts.SaveAsync(Txt.Value, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { if (!ct.IsCancellationRequested) Saving.Value = false; }
+    }
+
+    return (
+        <PageShell Title={T.MyPlugins}>
+            <button slot="extra" onClick={SaveTxtAsync} state:disabled={Saving.Value}>
+                {Saving.Value ? T.Saving : T.Save}
+            </button>
+            <UiCard Title={T.Description}>
+                <input class="note" bind:value={Txt.Value} />
+            </UiCard>
+        </PageShell>
+    );
+}
+
+<style scoped lang="css" token="AliasToken">
+.note { border-radius: {token.BorderRadiusLG}; }
+</style>
+```
+
+#### 导出名与类成员拆分（同文件 / `.wowui.cs` 代码后置）
+
+- **显式导出名与唯一性**：每个 C+D 文件声明一个 `@component`、一个末尾 `return (...);` 视图返回与单一根元素。类型身份由 `(Namespace, ExportName)` 唯一确定，同一命名空间下重复导出触发 `WOW026`（路径哈希仅用于防 `.g.cs` 生成文件名冲突，不解决类型重名）。
+- **成员区与 `return`**：`@component Name(Params) { ... }` 中括号内参数自动生成与 `@param` 等价的强类型响应式属性；`return (...);` 之前可编写实例字段、属性、方法与生命周期钩子（不允许任意顶层执行语句，违例报 `WOW028`）；方法内部的 `return` 语句不会提前结束组件视图。
+- **`.wowui.cs` 代码后置**：可将字段与方法移至同目录的 `index.wowui.cs`（`public partial class OwnerPage`），C# 编译器与 LSP 按命名空间和类型名自动合并 `partial` 成员，无需 `@import` `.cs` 文件；`@codebehind` 仅用于启用 `OnBuilding`/`OnBuilt` 分部钩子，不是文件导入指令。`WowUI.Compiler` 在编译期自动识别后置文件中的 `Signal<T>` 与 ViewModel 属性，保障 `bind:value` 双向绑定与细粒度响应式追踪完全一致。
+
+#### 路径 `@import` 与 `@using` 规则
+
+1. **名称用 `@using`**：命名空间与纯 C# 类型别名遵循标准 C# 语义（`@using Market.Components;`、`@using UiCard = Market.Components.WowCard;`），跨项目引用、NuGet 控件与纯 C# 组件均通过类型系统可见。
+2. **文件用带引号的 `@import`**：仅接受以 `./` 或 `../` 开头的项目内相对路径，并仅支持 `.wowui`、`.css`、`.less`、`.svg`（禁止导入 `.cs`/`.g.cs`、禁止为样式指定别名、禁止样式表内部递归 `@import`，违例报 `WOW025`）。
+3. **严格路径校验**：规范化后严格校验项目输入存在性（`WOW021`）、禁止越界/绝对路径/远程 URI（`WOW022`）及跨平台大小写一致（`WOW023`）。**显式路径解析失败时绝不退回全局同名组件**；不同导入导出同名短名时报错 `WOW027` 并提示使用 `@import Alias = "./path.wowui";`（或 `@import Alias = "./path.svg";`）。
+
+#### 编译期 `.svg` 矢量直接导入
+
+`.wowui` 支持通过项目相对路径 `@import` 直接将本地 `.svg` 文件编译为原生 GPU 矢量组件（`ElementTag.Path` + `VectorPathTable`），无需运行时 XML 解析：
+
+```wowui
+@import LogoIcon = "./assets/logo.svg";   // 显式指定组件别名
+@import "./assets/save-icon.svg";         // 自动按文件名派生 PascalCase 组件名 SaveIcon（数字开头自动加 Svg 前缀）
+
+@component Toolbar() {
+    return (
+        <div class="bar">
+            <LogoIcon Size={24} Color={ColorRgba.FromHex(0x1677FF)} />
+            <SaveIcon Size={16} Rotate={0} ClassName="save-glyph" OnClick={HandleSave} />
+        </div>
+    );
+}
+```
+
+- **响应式组件参数**：生成的 `.svg` 组件自动暴露 `Size`（`float`，默认取 `viewBox`/显式宽高并保持纵横比）、`Width`（`float?`）、`Height`（`float?`）、`Color`（`ColorRgba?`，驱动 SVG 内 `currentColor` 填充/描边；未传时继承祖先 CSS `color`）、`Rotate`（`float`）、`ClassName`（`string?`）与 `OnClick`（`Action?`），并同时兼容 `.wowui` 模板与纯 C# 互操作契约。
+- **零 XML Native AOT 编译**：`SvgAssetParser` 在编译期将 UI SVG 子集（`<path>`、`<rect>`、`<circle>`、`<ellipse>`、`<line>`、`<polyline>`、`<polygon>`、嵌套 `<g>` 属性继承、内联 `style="..."` 与 2D 仿射 `transform`）预烘焙为规范化路径与进程级静态共享 `SharedSpec`（生成于 `WowUI.Generated.Svg` 命名空间），运行时仅调用 `VectorPath.ParseSvg`，**零 `System.Xml` 运行时依赖、零反射、100% Native AOT 兼容**；且仅对实际被导入的 `.svg` 生成代码。
+- **安全与子集诊断（`WOW031`）**：禁用 DTD/外部实体解析（防 XXE）；XML 语法错误、空几何、缺少 `<svg>` 根或 DTD 拒收报 `WOW031` Error，非子集浏览器标签（如 `<filter>`、`<script>`、`<foreignObject>`、`<image>`、`<use>`、`<text>`、`<animate*>`）报 `WOW031` Warning 并安全跳过。
+
+#### 多源样式层叠与组件隔离
+
+- **有序层叠**：组件样式按「外部 `@import` 的 `.css`/`.less` 声明顺序 → 本地 `<style>` 块最后」合并，统一遵循正常 CSS 选择器特异性级联，同等特异性时后者覆写前者；重复导入同一外部样式路径触发 `WOW024` 警告。
+- **独立编译与默认 `scoped`**：按扩展名独立编译，外部 `.less` 变量与 Mixin 不跨文件泄漏。C+D `@component` 默认启用组件作用域隔离（`scoped`），经典三段式保持原有显式 `scoped` 语义不变。
+- **统一 Token 上下文**：每个组件共享单一强类型 Token 上下文（默认 `AliasToken`）；本地 `<style token="CardToken">` 指定的 Token 类型对全部外置与内嵌样式来源生效。当组件仅使用外置样式表但需非默认 Token 时，可写空标签 `<style scoped token="CardToken"></style>` 声明。
+
+---
+
+## 2. `<script>` 区块
+
+`<script>` 中的代码直接嵌入生成的 `partial class` 类体中，可使用完整 C# 15 语法：
+
+- **响应式状态**：`public Signal<int> Count { get; } = new(0);`、`Computed<T>`
+- **节点与子组件引用**：`public NodeId RootRef { get; private set; }`、`public AntButton? SubmitBtnRef { get; private set; }`
+- **生命周期钩子**：重写 `OnMounted()`、`OnUnmounting()`、`OnParametersUpdated()`（`OnParametersUpdated()` 在非追踪上下文中调用，避免误建立依赖环）
+
+---
+
+## 3. `<template>` 区块
+
+### 3.1 内置元素标签（映射至 `ElementTag`）
+
+| 标签 | 对应 `ElementTag` | 用途 |
+| :--- | :--- | :--- |
+| `<div>` | `ElementTag.Div` | 通用布局容器 |
+| `<span>` | `ElementTag.Span` | 行内/徽标轻量容器 |
+| `<text>` | `ElementTag.Text` | 文本节点 |
+| `<button>` | `ElementTag.Button` | 原生可聚焦交互按钮 |
+| `<input>` | `ElementTag.Input` | 文本输入节点（可配合 `bind:value`） |
+| `<img>` | `ElementTag.Image` | 图像节点 |
+| `<scroll-view>` | `ElementTag.ScrollView` | 滚动容器 |
+| `<virtual-list>` | `ElementTag.VirtualList` | 虚拟列表容器 |
+| `<portal>` | `ElementTag.Portal` | 跨层弹层宿主 |
+| `<overlay>` | `ElementTag.Overlay` | 浮层容器 |
+| `<path>` | `ElementTag.Path` | 原生 GPU 矢量路径节点（搭配 `VectorPathTable` 渲染 SVG 图标、圆弧进度条、QRCode 与插画） |
+| `<root>` | `ElementTag.Root` | 根容器 |
+
+### 3.2 文本插值、类名、数据属性与引用
+
+```xml
+<div class="card" class:active={IsActive.Value} data-variant={Variant} ref={CardRef}>
+  <text class="title">Count: {Count.Value} (Double: {Count.Value * 2})</text>
+</div>
+```
+
+- **混合文本插值**：支持在同一文本节点中混写静态字面量与多个 `{expr}` 表达式；每次变更仅更新该文本节点。
+- **静态类名与动态类名**：`class="a b"` 静态挂载；`class:foo={boolExpr}` 响应式切换类原子（`CssAtomRegistry.Intern`）。
+- **数据属性**：`data-key="literal"` 或 `data-key={expr}`，支持 CSS `[data-*]` 属性选择器匹配。
+- **元素 / 组件引用**：`ref={MyField}` 将挂载后的 `NodeId`（内置标签）或子组件实例（自定义组件标签）赋给字段，卸载时自动按 `ReferenceEquals` 安全清零。
+
+### 3.3 控制流：`@if` / `@for` / `@switch`
+
+#### `@if` / `@else if` / `@else`
+
+编译为零幽灵节点的 `ReactiveSlotBindings.BindConditional`，卸载分支时自动清理该分支全部节点与订阅：
+
+```xml
+@if (ShowBanner.Value) {
+  <div class="banner"><text>Banner Active</text></div>
+} @else if (ShowWarning.Value) {
+  <div class="warning"><text>Warning Active</text></div>
+} @else {
+  <text class="idle">All Quiet</text>
+}
+```
+
+#### 带 Key 的 `@for`
+
+语法：`@for (var item in source; key: keyExpr[; index: idxName]) { ... }`
+
+- 当 `source` 为 `ObservableCollection<T>`（实现 `INotifyCollectionChanged`）时，走增量 `Add`/`Remove`/`Move`/`Replace`/`Reset` 协调路径；
+- 当 `source` 为 `IEnumerable<T>` 或 `Signal<List<T>>` 时，走 $O(N \log N)$ Patience-Sorting **LIS 最小节点移动** 算法，同 key 项原地通过每项独立 `Signal<TItem>` 与 `Signal<int>` 更新，不重建节点：
+
+```xml
+@for (var item in ObservableItems; key: item.Id; index: idx) {
+  <div class="row" data-id={item.Id}>
+    <text>#{idx}: {item.Title}</text>
+    <button onClick={() => SelectItem(item.Id)}>Pick</button>
+  </div>
+}
+```
+
+#### `@switch` / `@case` / `@default`
+
+使用零装箱 `__SwitchEquals<T>` 匹配分支，同分支不变时保持子树存活：
+
+```xml
+@switch (Status.Value) {
+  @case "loading":
+    <text>Loading...</text>
+  @case "ready":
+    <text>Ready!</text>
+  @default:
+    <text>Idle</text>
+}
+```
+
+### 3.4 响应式绑定与事件
+
+#### 双向绑定 `bind:value`
+
+零反射支持 `string`、`int`、`float`、`double`、`decimal`、`bool`，可直接绑定 `Signal<T>`、`Signal<T>.Value` 或 `INotifyPropertyChanged` / `ObservableObject` ViewModel 属性（含多段属性路径，如 `ViewModel.Profile.DisplayName`）：
+
+```xml
+<input bind:value={UserName} />
+<input bind:value={Age.Value} />
+<input bind:value={ViewModel.Profile.DisplayName} />
+```
+
+#### 内联快车道 `style:*`
+
+兼容 `camelCase` 与 `kebab-case`：
+
+- **合成器快路径**（仅标脏 `DirtyFlags.Compositor`，零布局/零重绘/零样式缓存失效，调用 `StyleResolver.SetInlineTransform`）：
+  `style:translateX`、`style:translateY`、`style:opacity`
+- **内联布局/视觉槽**（共享节点 `StyleDeclaration`，调用 `StyleResolver.SetInlineStyle`）：
+  `style:width`、`style:height`、`style:background`、`style:backgroundColor`、`style:color`、`style:borderColor`、`style:borderWidth`、`style:padding`、`style:margin`、`style:gap`、`style:borderRadius`、`style:fontSize`、`style:fontFamily` / `style:font-family`、`style:scaleX`、`style:scaleY`、`style:rotate`
+- **元素状态、焦点与渲染边界**：
+  `state:disabled={bool}` / `state:checked` / `state:selected` / `state:loading` / `state:hover` / `state:active` / `state:focus` / `state:focus-visible`、`tabindex="0"` / `tabindex={intExpr}`、`boundary="repaint" | "relayout" | "both"`
+
+```xml
+<div style:translateX={Tx.Value} style:translateY={Ty.Value} style:opacity={Alpha.Value} />
+```
+
+#### 事件绑定（全部 14 类）
+
+原生元素事件绑定均同时支持 **0 参 `Action`**、**`Action<RoutedEvent>`**（可调用 `e.StopPropagation()` / `e.PreventDefault()`），以及异步 **`Func<Task>` / `Func<ValueTask>`**（由 `UiAsyncRuntime.RunFireAndForget` 托管并安全观察异常，建议配合 `UnmountToken` 取消卸载后的状态回写），卸载时自动解绑：
+
+| 模板属性 | 对应 `EventKind` |
+| :--- | :--- |
+| `onClick` | `EventKind.Click` |
+| `onDoubleClick` | `EventKind.DoubleClick` |
+| `onPointerDown` | `EventKind.PointerDown` |
+| `onPointerUp` | `EventKind.PointerUp` |
+| `onPointerEnter` | `EventKind.PointerEnter` |
+| `onPointerLeave` | `EventKind.PointerLeave` |
+| `onPointerMove` | `EventKind.PointerMove` |
+| `onKeyDown` | `EventKind.KeyDown` |
+| `onKeyUp` | `EventKind.KeyUp` |
+| `onFocus` | `EventKind.Focus` |
+| `onBlur` | `EventKind.Blur` |
+| `onScroll` | `EventKind.Scroll` |
+| `onPointerCancel` | `EventKind.PointerCancel` |
+| `onTextInput` | `EventKind.TextInput` |
+
+#### MVVM 命令绑定 `command=` 与 `commandParameter=`
+
+直接对接 `ICommand` 与 `CommunityToolkit.Mvvm` 的 `IRelayCommand` / `IAsyncRelayCommand`：
+
+- `CanExecute == false` 自动同步 `ElementStateFlags.Disabled`（匹配 `:disabled` 伪类）
+- `IAsyncRelayCommand.IsRunning == true` 自动同步 `ElementStateFlags.Loading`（匹配 `:loading` 伪类）
+
+```xml
+<button command={ViewModel.SaveCommand}>Save</button>
+<button command={ViewModel.ApplyTagCommand} commandParameter={ViewModel.SelectedTag}>Apply Tag</button>
+<button command={ViewModel.SyncAsyncCommand}>Sync Cloud</button>
+```
+
+### 3.5 类 React 自定义组件与插槽（`<slot>`）
+
+以 **PascalCase** 命名的标签（或带命名空间全限定名、或经 `@import` 声明的别名）会被编译为强类型子组件实例化与 `MountChild` 生命周期托管：
+
+- **布尔简写**：`<WowButton Disabled />` 等价于 `Disabled={true}`
+- **字符串字面量与响应式表达式**：`Variant="primary"`、`Label={SaveLabel.Value}`、`OnClick={HandleSave}`
+- **默认与具名插槽投影**：
+  - 子组件内使用 `<slot>默认回退内容</slot>` 与 `<slot name="header">默认标题</slot>`（或自闭合 `<slot name="footer" />`）
+  - 父组件使用 `<template slot="header">...</template>`（无包裹多节点投影）或直接在子元素/子组件上写 `slot="footer"`
+
+```xml
+<PanelCard ref={MainCardRef} Elevated Title={CardHeading.Value}>
+  <template slot="header">
+    <text class="custom-header">{CardHeading.Value}</text>
+    <span class="header-pill">v1</span>
+  </template>
+
+  <text class="body-line">Projected Body Content</text>
+
+  <div class="footer-actions" slot="footer">
+    <ActionBtn Variant="primary" Label={SaveLabel.Value} Disabled={IsSaving.Value} OnClick={HandleSave} />
+  </div>
+</PanelCard>
+```
+
+### 3.6 `CommunityToolkit.Mvvm` 协同
+
+`WowUI.Mvvm` 直接透传 `CommunityToolkit.Mvvm 8.4.2`（`PrivateAssets="none"`）。在 `.wowui` 模板中访问实现 `INotifyPropertyChanged` 的 ViewModel（包括 `[ObservableProperty]` 与 `[RelayCommand]` 生成成员）时，编译器自动按需发射零反射 `__InpcObserver`，支持多段路径（如 `{ViewModel.Profile?.DisplayName}`）、`bind:value` 双向绑定以及 `IAsyncRelayCommand` 异步命令状态同步，全程 **Native AOT 0 个 IL 警告**。
+
+纯 C# 侧也可直接调用：
+- `CompiledBinding.ToSignal(...)` / `CompiledBinding.BindPropertyPath(...)`
+- `CommandBinding.BindCommand(...)`
+
+---
+
+## 4. `<style>` 区块：Token-CSS 与编译期 LESS
+
+```xml
+<style scoped lang="less" token="AliasToken">
+@pad: 8px;
+@brand: {token.ColorPrimary};
+
+.pill(@h: 32px) {
+  height: @h;
+  border-radius: @h / 2;
+}
+
+.action-btn {
+  .pill(36px);
+  padding: (@pad / 2) (@pad * 2);
+  background: @brand;
+  color: #FFFFFF;
+
+  &:hover {
+    background: lighten(@brand, 15%);
+  }
+
+  &:active {
+    background: darken(@brand, 15%);
+  }
+
+  &[data-variant="ghost"] {
+    background: fade(@brand, 15%);
+  }
+}
+</style>
+```
+
+### 4.1 `<style>` 标签属性
+
+| 属性 | 说明 |
+| :--- | :--- |
+| `scoped` | 启用组件作用域隔离（`StyleKey.ScopeId`），父子组件同名类互不污染，同时保留 CSS 排版继承属性沿树穿透 |
+| `lang="less"` | 启用零反射编译期 LESS 预处理器（`LessCompiler`） |
+| `token="TypeName"` | 指定强类型 Design Token（默认 `AliasToken`，也支持 `MapToken`、`SeedToken`、`ButtonToken` 或任意自定义 `[DesignToken]` 结构） |
+
+### 4.2 编译期 LESS 特性
+
+- **注释**：支持 `//` 单行注释与 `/* ... */` 块注释（保留 `url(https://...)`）。
+- **变量与插值**：`@var: value;` 与选择器插值 `@{var}`（词法作用域 + 调用方回退作用域）。
+- **嵌套与 `&` 展开**：支持任意层嵌套、多 `&` 独立笛卡尔展开与伪类/属性组合（`&:hover`、`&.active`、`&-primary`、`&[data-state="on"]`）。
+- **算术运算**：支持 `+`、`-`、`*`、`/` 与括号优先级；静态常量折叠保留单位，涉及 `{token.*}` 时自动降级生成高效 C# 算术表达式（仅允许无单位或 `px` 与 Token 组合，非法相对单位组合报 `WOW015`）。
+- **Mixin**：支持无参、带参、默认值与命名参数，并带循环调用检测（`WOW014`）。
+- **颜色函数**：支持 `lighten(color, pct)`、`darken(color, pct)`、`fade(color, pct)`、`mix(c1, c2[, weight])`；静态颜色在编译期折叠为常量，动态 Token 颜色自动降级为 `FastColor.Lighten` / `FastColor.Darken` / `FastColor.Mix` / `ColorRgba.WithAlpha`。
+
+### 4.3 支持的选择器与伪类
+
+- **基础与组合选择器**：`.class`、`.a.b`、标签选择器、`*`、后代组合器（空格）、直接子代组合器（`>`）、逗号选择器列表
+- **属性选择器**：`[data-*]` 全部 7 种算子（`[attr]`、`=`、`~=`、`|=`、`^=`、`$=`、`*=`）
+- **伪类（8 种）**：`:hover`、`:active`、`:focus`、`:focus-visible`、`:disabled`、`:checked`、`:selected`、`:loading`
+
+### 4.4 支持的 CSS 与布局属性目录（`CssPropertyCatalog`）
+
+所有未在目录中的属性或非法静态值均会产生精确源码定位的 **`WOW011` 警告**（不再静默忽略）：
+
+| 类别 | 支持的属性 |
+| :--- | :--- |
+| **尺寸与盒模型** | `width`、`height`、`min-width`、`max-width`、`min-height`、`max-height`、`padding`、`margin`（含 `auto`）、`border`、`border-width`、`border-color`、`border-radius` |
+| **视觉与排版** | `background`、`background-color`、`color`、`font-family`（支持单字体/引号名/逗号回退栈与自动继承）、`font-size`、`font-weight`、`line-height`、`opacity`、`box-shadow`（支持 1~3 层与 `{token.BoxShadow}`） |
+| **Flexbox L1** | `display`（`flex` / `grid`）、`flex-direction`、`flex-wrap`、`flex-grow`、`flex-shrink`、`flex-basis`、`justify-content`、`align-items`、`align-self`、`align-content`、`order`、`gap`、`row-gap`、`column-gap` |
+| **CSS Grid L1** | `grid-template-columns`、`grid-template-rows`（`px`、`%`、`fr`、`auto`、`minmax()`、`repeat()`）、`grid-auto-rows`、`grid-auto-columns`、`grid-auto-flow`、`grid-column`、`grid-row`、`grid-column-start/end`、`grid-row-start/end`、`justify-items`、`justify-self` |
+| **定位与溢出** | `position`（`static` / `relative` / `absolute` / `fixed`）、`top`、`right`、`bottom`、`left`、`inset`、`z-index`、`overflow`、`overflow-x`、`overflow-y` |
+
+**值与单位**：`px`、`%`、`em`、`rem`、`auto`、`calc()` 线性组合；`#RGB` / `#RGBA` / `#RRGGBB` / `#RRGGBBAA`、`rgb()` / `rgba()`、`hsl()` / `hsla()` 与标准命名色。
+
+---
+
+## 5. 纯 C# 声明式 API 对等能力与双向互操作
+
+无需 `.wowui` 时，可直接在 C# 中继承 `DeclarativeComponent` 并使用 `WowUI.Controls.Ui` 静态入口构建完全等价的零反射 UI 树：
+
+- 元素工厂：`Ui.Div`、`Ui.Text`、`Ui.Button`、`Ui.Span`、`Ui.Input`、`Ui.Image`、`Ui.FontIcon`、`Ui.Svg`、`Ui.ScrollView`、`Ui.Element`、`Ui.Fragment`、`Ui.Empty`（`Ui.Nothing()`）、`Ui.Component<T>`、`Ui.If`、`Ui.Switch` / `Ui.Switch<T>`、`Ui.For`、`Ui.ForReactive`、`Ui.Dynamic`、`Ui.Repeat`、`Ui.Each`、`Ui.Slot`
+- 链式修饰：`.Class()`、`.ClassWhen()`、`.Style()`（含 `s.FontFamily(...)`）、`.StyleWhen()`、`.Transform()`、`.Layout()`、`.Data()`、`.BindValue()`、`.OnClick()`、`.On()`、`.Command()`、`.Ref()`、`.Children()`（支持 `params ReadOnlySpan<UiNode?>` 与 `Action<UiChildrenBuilder>`）、`.Slot()`、`.Boundary()`、`.TabIndex()`、`.State()`、`.StateWhen()`
+
+### 5.1 纯 C# 控制流体验增强、图标字体与矢量 SVG 原语
+
+```csharp
+protected override UiNode Render() =>
+    Ui.Div("panel", b =>
+    {
+        // 语句块 UiChildrenBuilder：直接使用标准 C# if / for / foreach / switch 与局部变量
+        b.Div("header", h =>
+        {
+            h.FontIcon("FluentIcons", "\uE74E", size: 18f);
+            h.Svg("<svg viewBox=\"0 0 24 24\"><path d=\"M4 12h16\" stroke=\"currentColor\"/></svg>", size: 18f);
+            h.Text("Dashboard");
+        });
+
+        // 可空 UiNode? 自动跳过（或返回零分配单例 Ui.Empty）
+        b.Add(_showNotice ? Ui.Text("Static banner") : null);
+
+        // 静态展开：Ui.Repeat / Ui.Each（零包裹 UiFragment）
+        b.Repeat(3, i => Ui.Span($"Step {i + 1}"));
+        b.Each(_staticTags, (tag, idx) => Ui.Span($"{idx}:{tag}"));
+
+        // 泛型响应式分支：值相等时保持已挂载子树存活
+        b.Switch(StatusSignal, status => status switch
+        {
+            "loading" => Ui.Text("Loading..."),
+            "ready" => Ui.Text("Ready"),
+            _ => Ui.Empty
+        });
+
+        // 逐项原地响应式列表：同 Key 项通过每项 IReadOnlySignal<TItem> / IReadOnlySignal<int> 原地更新不重建节点
+        b.ForReactive(() => Items.Value, static item => item.Id, (itemSig, idxSig) =>
+            Ui.Div("row",
+                Ui.Text(() => $"#{idxSig.Value}: {itemSig.Value.Title}")));
+
+        // 局部响应式逃生舱：追踪内部读取的 Signal 并仅替换该锚点子树，隔离内部细粒度 Effect
+        b.Dynamic(d =>
+        {
+            if (!ShowAdvanced.Value) return;
+            foreach (var section in ActiveSections.Value)
+            {
+                d.Div("section").Text(section);
+            }
+        });
+    });
+```
+
+- **语句块构建器 `UiChildrenBuilder`**：`Ui.Div`、`Ui.Span`、`Ui.Button`、`Ui.ScrollView`、`Ui.Fragment`、`Ui.If`、`Ui.Dynamic` 及 `.Children(b => { ... })` 均提供 `Action<UiChildrenBuilder>` 重载，可在回调中自然编写标准 C# `if`/`for`/`foreach`/`switch`，且 `b.Div(...)`/`b.Text(...)` 等方法返回追加后的节点以继续链式配置。
+- **可空 `UiNode?` 与 `Ui.Empty`**：全部 `params ReadOnlySpan<UiNode?>`、`IEnumerable<UiNode?>` 及 `b.Add(UiNode?)` 入口自动跳过 `null`；需要显式无节点返回值时可使用零分配单例 `Ui.Empty`（等价 `Ui.Nothing()`）。
+- **局部响应式逃生舱 `Ui.Dynamic(...)`**：接受 `Func<UiNode?>` 或 `Action<UiChildrenBuilder>`，求值阶段开启响应式追踪以捕获用户控制流读取的 Signal，挂载阶段进入 `RunUntracked` 以防止子节点的细粒度 `Effect` 误触发外层重建。
+- **静态展开与细粒度响应式列表/分支**：`Ui.Repeat` / `Ui.Each` 面向静态或一次展开集合；`Ui.Switch<TValue>` 支持任意类型（可传 `IReadOnlySignal<TValue>` 与自定义 `IEqualityComparer<TValue>`）；`Ui.ForReactive` 在 `KeyedListReconciler`（LIS 最小移动 / `ObservableCollection<T>` 增量同步）之上提供逐项 `IReadOnlySignal<TItem>` 与 `IReadOnlySignal<int>`。
+- **图标字体与矢量 SVG 组件**：
+  - **`FontIcon` / `Ui.FontIcon`**：基于继承式 `font-family` 渲染图标字体字形（支持 `.wowui` `<FontIcon FontFamily="FluentIcons" Glyph="\uE74E" Size={18} />`、全局默认族 `FontIcon.DefaultFontFamily` 及纯 C# `Ui.FontIcon(...)`），暴露 `FontFamily`/`Glyph`/`Size`/`Color`/`FontWeight`/`Rotate`/`ClassName`/`OnClick` 响应式属性；
+  - **`SvgIcon` / `Ui.Svg`**：渲染预构建 `NodeVectorPathSpec`（如编译期 `.svg` 导入生成的 `SharedSpec`）或运行时 `SvgXml`（经 `SvgDocumentParser` 进行 XXE/DTD 防护解析与 256 项有界线程安全 LRU 缓存），暴露 `Spec`/`SvgXml`/`Size`/`Width`/`Height`/`Color`/`Rotate`/`ClassName`/`OnClick`。
+
+### 5.2 纯 C# ↔ `.wowui` 双向互操作契约
+
+所有 `.wowui` 组件与纯 C# `DeclarativeComponent` 均基于同一 `WowComponent` 基类，支持任意方向嵌套（例如 `OwnerPage.cs` → `EditorCard.wowui` → `SaveButton.cs`）：
+
+- **C# 调用 `.wowui` 生成类**：直接通过 `Ui.Component(() => new EditorCard { Copy = _copy, Saving = Saving, OnSave = SaveTxtAsync }).Slot("title", ...).Children(...)` 构造并传参；需要响应式更新时传递 `IReadOnlySignal<T>` 而非静态快照值。
+- **`.wowui` 调用纯 C# 组件**：通过 `@using` 引入命名空间后直接使用 `<SaveButton Busy={Saving.Value} OnSave={OnSave}>...</SaveButton>`；要求组件具备可访问的无参构造函数，且仅暴露公开可写属性为模板参数（自动排除只读属性及 `StyleKey`/`RootNode`/`DefaultSlot`/`UnmountToken` 等框架内部属性，违例报 `WOW029`）。
+- **插槽互通**：默认插槽统一映射到 `DefaultSlot`，具名插槽映射到 `SetSlot` / `.Slot("name", ...)` / `slot="name"`；当目标组件暴露静态 `<slot name="...">` 元数据时，未知具名插槽触发 `WOW030`（C# 动态槽位避免误报）。
+- **事件签名边界**：自定义组件按属性原名赋值；小写 `onClick` 仅在目标组件显式声明了 `OnClick` 时才映射，且禁止同时指定两个入口。将异步 `Func<Task>`/`Func<ValueTask>` 或 `async () => ...` 赋给同步 `void` 委托属性（如 `Action? AntButton.OnClick`）会在编译期与 LSP 中报告 **`WOW029`**（禁止静默丢弃任务或退化为 `async void`；请显式用 `UiAsyncRuntime.RunFireAndForget(...)` 包装或声明 `Func<Task>?`）。
+
+---
+
+## 6. 编译器诊断代码速查表
+
+| 代码 | 级别 | 触发场景 |
+| :--- | :--- | :--- |
+| `WOW001` | Warning | 空的 `.wowui` 文件 |
+| `WOW002` | Error | 缺少 `<template>` 区块 |
+| `WOW003` | Error | 顶层指令（`@namespace` / `@using` / `@import` / `@param`）语法无效 |
+| `WOW004` | Error | 未闭合的注释、块、括号或插值表达式 |
+| `WOW005` | Error | 闭合标签不匹配（`</...>`） |
+| `WOW006` | Warning | `<template>` 存在多个根元素 |
+| `WOW007` | Error | 模板元素或 `<slot>` 未闭合 |
+| `WOW008` | Warning | 无效的 CSS 声明语法 |
+| `WOW009` | Error | 无效的 CSS 选择器 |
+| `WOW010` | Error | 无效的 `<style token="...">` C# 类型名，或外部/内嵌样式中引用了目标 Token 上不存在的成员 |
+| `WOW011` | Warning | 不支持的 CSS 属性或非法静态属性值 |
+| `WOW012` | Error | 未定义的 LESS 变量 `@name` |
+| `WOW013` | Error | 无效的 LESS Mixin 定义或参数列表 |
+| `WOW014` | Error | 检测到循环 LESS Mixin 调用 |
+| `WOW015` | Error | LESS 语法、颜色函数参数、除零或不兼容单位运算错误 |
+| `WOW016` | Error | 无效的 `@if` / `@for` / `@switch` / `@case` / `@default` 控制流语法 |
+| `WOW020` | Error | 标注 `[DesignToken]` 的类型形态不合法（需为非泛型顶层 `struct`/`class` 且具备匹配公有构造或无参构造） |
+| `WOW021` | Error | 带引号的 `@import` 引用的 `.wowui` 组件、`.svg` 矢量资源或 `.css`/`.less` 样式文件不存在、无法读取或未声明在项目输入中（且绝不退回全局同名组件） |
+| `WOW022` | Error | `@import` 路径越出项目根目录、使用绝对路径或远程 URI 协议（仅允许 `./` 或 `../` 项目相对路径） |
+| `WOW023` | Error | `@import` 相对路径与实际文件大小写不匹配（保障跨平台构建一致性） |
+| `WOW024` | Warning | 同一组件中重复 `@import` 相同路径的外部样式文件 |
+| `WOW025` | Error | 不支持的 `@import` 文件类型（仅支持 `.wowui`/`.css`/`.less`/`.svg`，禁止 `.cs`/`.g.cs`）、为样式 `@import` 指定别名、或在样式表内部递归使用 `@import` |
+| `WOW026` | Error | 同一命名空间下存在重复导出的组件全名（两个 `.wowui` 或非 `partial` C# 类型同名冲突） |
+| `WOW027` | Error | 导入的组件短名或别名发生歧义冲突（需通过 `@import Alias = "..."` 或 `@using Alias = Namespace.Type;` 消歧） |
+| `WOW028` | Error | C+D `@component` 声明头、参数列表、成员体（如顶层执行语句、混用三段式区块）或末尾 `return (...)` 视图返回语法无效 |
+| `WOW029` | Error | 组件互操作契约不匹配：未知参数、只读或框架内部属性赋值、无公开无参构造、非 `WowComponent` 类型标签、重复事件入口，或将异步 `Task`/`ValueTask` 委托/lambda 赋给同步 `void` 事件属性（禁止静默丢弃任务或退化为 `async void`） |
+| `WOW030` | Error | 传入自定义组件的具名 `slot="..."` 在目标组件静态声明的 `<slot name="...">` 元数据中不存在 |
+| `WOW031` | Error / Warning | `.svg` 文件解析诊断：XML 语法错误、缺少 `<svg>` 根元素、空几何或 DTD/XXE 拒收触发 `Error`；非子集浏览器特性（如 `<filter>`、`<script>`、`<foreignObject>`、`<image>`、`<use>`、`<text>`、`<animate*>` 等）触发 `Warning` 并安全跳过 |
+
+
+================================================================================
+# DOC: 组件库与 Design Token 全景目录 (docs/COMPONENTS.md)
+URL: https://joesdu.github.io/wow-ui/docs.html#/components
+================================================================================
+
+# WowUI 组件库与 Design Token 目录（Components & Tokens）
+
+本文档汇总 WowUI 的三层控件与图标体系：
+
+1. **基础原语层（`WowUI.Controls`）**：滚动物理、虚拟化列表、弹层定位、Portal 浮层管理、文本编辑状态机与纯 C# 声明式构建 API。
+2. **完整 Ant Design v5/v6 组件库（`WowUI.AntDesign`）**：全面覆盖 [ant.design/components/overview](https://ant.design/components/overview) 全部 **7 大分类 70 个组件**（共 **102 组 `.wowui` + `.wowui.cs` 单文件与代码后置组件**，含跨平台无边框标题栏 `AntWindowTitleBar`、**57 组 `[DesignToken]` 组件 Token** 及源生成 `*TokenPatch`、86 个内置原生 GPU 矢量图标与纯 C# ISO/IEC 18004 QRCode 编码器）。
+3. **官方 Lucide 原生 GPU 矢量图标库（`WowUI.Lucide.Icons`）**：同步上游 Lucide **`v1.94.0`** 全部 **2,199 个矢量图标**与 **325 个官方别名**，与 `WowUI.AntDesign` 解耦、零反射、三层按需 Native AOT Tree-Shaking，完整指南见 [docs/LUCIDE_ICONS.md](LUCIDE_ICONS.md)。
+
+---
+
+## 1. 基础原语层（`WowUI.Controls`）
+
+| 原语 | 核心类型 | 能力说明 |
+| :--- | :--- | :--- |
+| **惯性滚动** | `ScrollViewController`、`ScrollViewComponent`、`ScrollPhysicsProfile` | 支持 `DesktopSmooth` / `IosRubberBand` / `AndroidClamped` 三套物理滚动与可控时钟零分配 `Advance(deltaMs)` |
+| **虚拟列表** | `VirtualListHost<TItem, TKey>`、`VirtualListEngine` | 直接接入 `NodeArena` + `FlexLayoutEngine` + `KeyedListReconciler`，支持定高 $O(1)$ 与变高 Fenwick 树 $O(\log N)$ |
+| **弹层定位** | `OverlayPositioner`、`OverlayPlacement` | 零分配计算 12 方位弹层位置，支持 `AutoFlip` / `AutoShift` 与箭头锚点 |
+| **Portal 浮层栈** | `PortalOverlayManager`、`OverlayOptions`、`OverlayEntry` | 基于 `RepaintBoundary` + `PositionType.Fixed` 管理多层弹窗/抽屉/下拉/提示、遮罩分流、Esc 与焦点恢复 |
+| **文本编辑引擎** | `TextEditModel` | 基于 UAX #29 字素簇边界的光标/选区/词导航、Undo/Redo、剪贴板与 IMM32 IME 内联预编辑 |
+| **原生 GPU 矢量路径** | `VectorPath`、`SvgPathParser`、`VectorPathLayer`、`VectorPathTable` | 零依赖解析全部 20 条 W3C SVG Path 命令（含椭圆弧转三次贝塞尔）、`currentColor` 继承、NImpeller `ImpellerPath` 与 Skwasm `SKPath` 缓存及 WebGPU v2 二进制编解码 |
+| **纯 C# 声明式 UI** | `Ui`、`DeclarativeComponent` | 与 `.wowui` 编译器能力对等的零反射 C# 链式声明式 API |
+
+---
+
+## 2. 主题系统、代码后置与统一注册表
+
+- **文件组织**：全部 102 个 Ant Design 组件均采用新一代 C+D `@component` 语法（`AntXxx.wowui`：`@component Name(...) { return (...); }` + `<style scoped lang="less" token="...">`）配合同名代码后置 `AntXxx.wowui.cs`（`partial class`，承接事件、状态机、键盘导航与 `ScopedState<T>` 多窗口调度器安全状态）编写，由 `WowUiSourceGenerator` 在编译期零反射生成，Native AOT **0 个 IL 警告**。
+- **`AntConfigProvider` + `ConfigProvider`**：支持嵌套主题作用域、实时切换 Light / Dark / Compact 算法、自定义品牌色、组件级 `*TokenPatch` 覆写，以及 `ComponentSize` / `ComponentDisabled` / `Direction` (LTR/RTL) / `AntLocale`（内置 `EnUS` / `ZhCN`）环境级联。
+- **`AntdFullThemeRegistry.RegisterAllComponents(coordinator, config)`**：一键向 `ThemeSwitchCoordinator` 注册全部 70+ 组件作用域样式表，维持按已挂载类型 $O(K)$ 零分配主题切换。
+
+---
+
+## 3. Ant Design 完整 70 组件目录（102 组 `.wowui` + `.wowui.cs`）
+
+### 3.1 General 通用（4 / 4）
+
+| 组件 | `.wowui` 组件类型 | 核心能力 |
+| :--- | :--- | :--- |
+| **Button** | `AntButton` | 5 变体、3 尺寸、3 形状、`Icon`/`IconPosition`、`Danger`/`Ghost`/`Block`/`Disabled`/`Loading`、`HtmlType`、`Command`、键盘与 `AntWaveEffect` |
+| **FloatButton** | `AntFloatButton`、`AntFloatButtonGroup`、`AntBackTop` | 默认/主色、圆/方形、徽标与描述、Click/Hover 四向展开菜单组、滚动高度阈值返回顶部 |
+| **Icon** | `AntIcon`、`AntdIconCatalog` | 86 个内置 AntD 原生 GPU 矢量图标 + 任意自定义 `SvgPath`、`currentColor` 自动继承、`Rotate` 与遵循 `Motion` 的 `Spin` 旋转动画 |
+| **Typography** | `AntTitle`、`AntText`、`AntParagraph`、`AntLink` | `H1`–`H5`、语义色、代码/加粗/禁用、超链接、段落省略与 `MaxLines` 截断 |
+
+### 3.2 Layout 布局（7 / 7）
+
+| 组件 | `.wowui` 组件类型 | 核心能力 |
+| :--- | :--- | :--- |
+| **Divider** | `AntDivider` | 水平/垂直、虚线、左/中/右文字标题与 `Plain` |
+| **Flex** | `AntFlex` | 弹性布局容器、`Vertical`/`Wrap`/`Justify`/`Align`/Token `Gap` |
+| **Grid** | `AntRow`、`AntCol` | 24 列百分比栅格、`Span`/`Offset`/`Order`/`Push`/`Pull`、`Gutter` 与 `Xs`–`Xxl` 响应式断点 |
+| **Layout** | `AntLayout`、`AntLayoutHeader`、`AntLayoutSider`、`AntLayoutContent`、`AntLayoutFooter` | 经典应用框架、可折叠侧边栏、Light/Dark 侧栏主题与响应式断点自动折叠 |
+| **Masonry** | `AntMasonry<TItem>` | AntD v6 瀑布流容器，按估算高度自动均衡分配至最短列并支持自定义 `Columns`/`Gutter` |
+| **Space** | `AntSpace`、`AntSpaceCompact` | 水平/垂直间距预设与零间隙紧凑组合容器 |
+| **Splitter** | `AntSplitter`、`AntSplitterPanel` | 水平/垂直拖拽分栏、`Min`/`Max` 边界夹紧、懒更新与快捷折叠按钮 |
+| **WindowTitleBar** | `AntWindowTitleBar` | 跨平台无边框窗口标题栏（Windows / macOS 红绿灯 / Linux 样式、动作扩展槽、拖动与双击最大化） |
+
+### 3.3 Navigation 导航（7 / 7）
+
+| 组件 | `.wowui` 组件类型 | 核心能力 |
+| :--- | :--- | :--- |
+| **Anchor** | `AntAnchor` | 垂直多级嵌套与水平锚点、滚动监听高亮（`UpdateActiveForScroll`）与点击跳转 |
+| **Breadcrumb** | `AntBreadcrumb` | 自定义分隔符、图标项与下拉子菜单指示 |
+| **Dropdown** | `AntDropdown`、`AntDropdownButton` | Hover/Click/ContextMenu 触发、12 方位自动翻转偏移弹层与组合按钮 |
+| **Menu** | `AntMenu` | Horizontal/Vertical/Inline 模式、`SubMenu`/`Group`/`Divider`、`InlineCollapsed`、Light/Dark 主题与键盘导航 |
+| **Pagination** | `AntPagination` | 智能页码窗口省略、±5 快捷跳跃、每页条数切换、快速跳转、`Simple`/`Small` 与 `ShowTotal` |
+| **Steps** | `AntSteps` | Horizontal/Vertical、`Default`/`Navigation`/`Inline`、`ProgressDot`、状态自动推导与可点击切换 |
+| **Tabs** | `AntTabs` | `Line`/`Card` 模式、活跃指示条、`TabPosition`/`Centered`、键盘导航与惰性/保活面板 |
+
+### 3.4 Data Entry 数据录入（18 / 18）
+
+| 组件 | `.wowui` 组件类型 | 核心能力 |
+| :--- | :--- | :--- |
+| **AutoComplete** | `AntAutoComplete` | 自由输入 + 实时过滤下拉建议、自定义 `FilterOption`、清空与键盘选择 |
+| **Cascader** | `AntCascader` | 多级联动菜单列、Click/Hover 展开、`ChangeOnSelect`、全路径搜索与自定义 `DisplayRender` |
+| **Checkbox** | `AntCheckbox`、`AntCheckboxGroup` | 复选框、`Indeterminate` 半选、`AntWaveEffect` 与多选组 |
+| **ColorPicker** | `AntColorPicker` | 纯 C# HSB/RGB/HEX 互转、色相/透明度滑条、格式切换、预设色板、清空与弹层面板 |
+| **DatePicker** | `AntDatePicker`、`AntRangePicker` | Date/Week/Month/Quarter/Year 粒度、预设快捷项、`DisabledDate`、迷你日历弹层与日期范围自动排序 |
+| **Form** | `AntForm`、`AntFormItem<TValue>`、`AntFormController` | 零反射泛型规则校验、错误/警告状态自动同步、`Submit` 与 `ResetFields` |
+| **Input** | `AntInput`、`AntTextArea`、`AntInputPassword`、`AntInputSearch`、`AntInputOtp` | `TextEditModel`、剪贴板/IME、前缀后缀、多行字数统计、密码显隐切换、搜索按钮与分段 OTP 验证码 |
+| **InputNumber** | `AntInputNumber` | `decimal` 精确步进、上下键与失焦夹紧回滚 |
+| **Mentions** | `AntMentions` | `@` / 多前缀实时触发候选弹层、过滤与光标处插入 |
+| **Radio** | `AntRadio`、`AntRadioGroup<TValue>` | 互斥单选、按钮/实心变体与方向键导航 |
+| **Rate** | `AntRate` | 矢量星标、半星精度、再次点击清空、Tooltips 与方向键调节 |
+| **Select** | `AntSelect<TValue>` | 弹层自动翻转、`ShowSearch`、键盘导航与清空 |
+| **Slider** | `AntSlider` | 单值/双柄范围、水平/垂直、`Step` 步进吸附、`Marks` 刻度、拖拽与方向键/Home/End |
+| **Switch** | `AntSwitch` | `CompositorOnly` 零重排滑块动画、开关文案与 `Loading` |
+| **TimePicker** | `AntTimePicker`、`AntTimeRangePicker` | 时/分/秒步长滚动列、12/24 小时制、可控时钟 `Now` 与时间区间自动排序 |
+| **Transfer** | `AntTransfer` | 双栏穿梭框、双侧搜索、全选跳过禁用项、双向穿梭与 `OneWay` 单向模式 |
+| **TreeSelect** | `AntTreeSelect` | 下拉嵌入 `AntTree`、单选/多选/级联勾选与清空 |
+| **Upload** | `AntUpload`、`AntUploadDragger` | `Text`/`Picture`/`PictureCard` 文件列表、`BeforeUpload`、`CustomRequest` 进度生命周期、`MaxCount` 与拖拽上传区 |
+
+### 3.5 Data Display 数据展示（20 / 20）
+
+| 组件 | `.wowui` 组件类型 | 核心能力 |
+| :--- | :--- | :--- |
+| **Avatar** | `AntAvatar`、`AntAvatarGroup` | 圆/方形、3 尺寸与自定义像素、图标/文字自动缩放与 `+N` 溢出聚合 |
+| **Badge** | `AntBadge`、`AntBadgeRibbon` | 数字/封顶/小红点/状态点与丝带角标 |
+| **Calendar** | `AntCalendar` | CSS Grid 6×7 月视图与 3×4 年视图、Fullscreen/Card 模式、`DisabledDate` 与自定义单元格 |
+| **Card** | `AntCard`、`AntCardMeta`、`AntCardGrid` | 标题/Extra/主体、悬停阴影、元信息行与网格子块 |
+| **Carousel** | `AntCarousel` | 无限循环轮播、可控时钟 `AdvanceAutoplay`、指示点与左右箭头 |
+| **Collapse** | `AntCollapse` | 手风琴/多展开、`Bordered`/`Ghost`、图标位置与禁用面板 |
+| **Descriptions** | `AntDescriptions` | 按 `Column` 与 `Span` 自动排版、`Bordered`/水平/垂直与紧凑尺寸 |
+| **Empty** | `AntEmpty` | 原生 GPU 矢量 `Default` / `Simple` 空态插画与多语言文案 |
+| **Image** | `AntImage`、`AntImagePreviewGroup` | 占位与全屏灯箱预览（缩放、左右旋转、翻转）及多图画廊切换 |
+| **List** | `AntList<TItem, TKey>` | 键值 LIS 与 `ObservableCollection<T>` 增量渲染 |
+| **Popover** | `AntPopover` | Click/Hover 触发、12 方位自动定位与外部点击关闭 |
+| **QRCode** | `AntQRCode`、`QrCodeEncoder` | 纯 C# ISO/IEC 18004 Reed-Solomon 二维码矩阵（V1–V10、L/M/Q/H 纠错、8 掩码优化）渲染为无限清晰原生矢量路径，支持中心图标与 `Active`/`Expired`/`Loading`/`Scanned` 状态 |
+| **Segmented** | `AntSegmented` | 分段控制器、3 尺寸、`Block`/`Vertical` 与方向键跳过禁用项 |
+| **Statistic** | `AntStatistic`、`AntStatisticCountdown` | 千分位/精度/前后缀/骨架加载态与可控 `TimeProvider` 倒计时 |
+| **Table** | `AntTable<TRow, TKey>` | 零反射强类型列、三态排序、过滤与万行真虚拟化（`VirtualListHost`） |
+| **Tag** | `AntTag`、`AntCheckableTag` | 语义色与自定义色对比度、可关闭与可选中标签 |
+| **Timeline** | `AntTimeline` | Left/Alternate/Right 布局、`Reverse`、语义圆点色与 `Pending` 加载节点 |
+| **Tooltip** | `AntTooltip` | 悬停/焦点捕获触发、12 方位定位与可控时钟延迟 |
+| **Tour** | `AntTour` | 原生 GPU `VectorFillRule.EvenOdd` 聚光灯挖空遮罩、目标追踪定位与步进引导卡片 |
+| **Tree** | `AntTree`、`AntDirectoryTree` | 多级展开、级联勾选与父节点 `HalfChecked` 半选态计算、搜索过滤与文件夹风格 |
+
+### 3.6 Feedback 反馈（11 / 11）
+
+| 组件 | `.wowui` 组件类型 | 核心能力 |
+| :--- | :--- | :--- |
+| **Alert** | `AntAlert` | 4 语义告警、图标、描述、`Banner`、可关闭与 `action` 插槽 |
+| **Drawer** | `AntDrawer` | 四方向视口边缘滑出抽屉、Default(378px)/Large(736px)、遮罩、Esc 与 `extra`/`footer` 插槽 |
+| **Message** | `AntMessageHost`、`AntMessage` | 顶部居中 Toast 队列与可控时钟自动关闭 |
+| **Modal** | `AntModal` | 居中遮罩弹窗、插槽、`ConfirmLoading` 与焦点恢复 |
+| **Notification** | `AntNotificationHost`、`AntNotification` | 四角通知卡片栈与可控时钟自动关闭 |
+| **Popconfirm** | `AntPopconfirm` | 锚定确认气泡、多语言默认按钮与外部点击/Esc 取消 |
+| **Progress** | `AntProgress` | 线性、分段 `Steps` 以及采用 `VectorPath.CreateCircleArc` 渲染的原生 GPU 矢量 `Circle` / `Dashboard` 圆弧 |
+| **Result** | `AntResult` | 4 语义结果页 + 内置原生 GPU 矢量 `403` / `404` / `500` 插画 |
+| **Skeleton** | `AntSkeleton` | Avatar/Title/Paragraph、`Button`/`Input`/`Image`/`Avatar` 独立骨架及遵循 `Motion` 的脉冲动画 |
+| **Spin** | `AntSpin` | `@keyframes` 旋转指示器、内容遮罩、`Fullscreen` 与 `Percent` |
+| **Watermark** | `AntWatermark` | 单行/多行旋转平铺半透明水印浮层 |
+
+### 3.7 Other 其他（3 / 3）
+
+| 组件 | `.wowui` 组件类型 | 核心能力 |
+| :--- | :--- | :--- |
+| **Affix** | `AntAffix` | 滚动越过锚点后自动切换 `PositionType.Fixed` 顶/底固钉并触发 `OnChange` |
+| **App** | `AntApp`、`AntAppContext` | 提供 `AntAppContext.UseApp(arena)` 上下文 `Message` / `Notification` / `Modal.Confirm/Info/Success/Warning/Error`，自动继承主题与多语言 |
+| **ConfigProvider** | `AntConfigProvider`、`AntConfigContext` | 声明式主题/尺寸/禁用/方向（LTR/RTL）与多语言（`EnUS`/`ZhCN`）环境作用域 |
+
+---
+
+## 4. 全部 57 组 Ant Design `[DesignToken]` 组件 Token 一览
+
+所有组件 Token 均实现 `IComponentToken<TSelf>` 并标注 `[DesignToken]`，由 `DesignTokenSourceGenerator` 在编译期零反射生成对应 `*TokenPatch`：
+
+| 分组 | ComponentToken（与源生成 `*TokenPatch`） |
+| :--- | :--- |
+| **General / Basic** | `ButtonToken`、`TypographyToken`、`DividerToken`、`SpaceToken`、`FloatButtonToken` |
+| **Layout** | `LayoutToken`、`SplitterToken`、`WindowTitleBarToken` |
+| **Navigation** | `AnchorToken`、`BreadcrumbToken`、`DropdownToken`、`MenuToken`、`PaginationToken`、`StepsToken`、`TabsToken` |
+| **Data Entry / Form** | `InputToken`、`CheckboxToken`、`RadioToken`、`SwitchToken`、`SelectToken`、`FormToken`、`RateToken`、`SliderToken`、`ColorPickerToken`、`UploadToken`、`DatePickerToken`、`CascaderToken`、`TransferToken` |
+| **Data Display** | `CardToken`、`TagToken`、`BadgeToken`、`ListToken`、`TableToken`、`AvatarToken`、`DescriptionsToken`、`StatisticToken`、`SegmentedToken`、`TimelineToken`、`CollapseToken`、`CarouselToken`、`CalendarToken`、`TreeToken`、`TourToken`、`QRCodeToken`、`ImageToken` |
+| **Feedback** | `ModalToken`、`MessageToken`、`NotificationToken`、`TooltipToken`、`PopoverToken`、`SpinToken`、`AlertToken`、`DrawerToken`、`PopconfirmToken`、`ProgressToken`、`ResultToken`、`SkeletonToken` |
+
+---
+
+## 5. 官方扩展图标库：`WowUI.Lucide.Icons`
+
+除 `WowUI.AntDesign` 内置的 86 个 `AntIcon` 图标外，WowUI 提供独立的原生 GPU 矢量图标包 **`WowUI.Lucide.Icons`**（仅依赖 `WowUI.Controls`）：
+
+- **全量覆盖与双层保真**：同步上游 Lucide **`v1.94.0`** 全部 **2,199 个图标** + **325 个官方别名**（304 个独立别名类零重复复用 `TargetClass.Data`），支持 27 个含 `fill="currentColor"` 双层着色图标（如 `LucidePalette`、`LucideBrainCircuit`、`LucideVault`）。
+- **三层按需导入与 Native AOT Tree-Shaking**：
+  1. 直接使用独立图标类（`.wowui` `<LucideHouse />` / `@using House = WowUI.Lucide.Icons.LucideHouse;` 或纯 C# `Lucide.Icon<LucideHouse>()`、`b.Lucide<LucideSearch>()`），未引用图标自动 100% 裁剪；
+  2. 数据驱动场景使用 `LucideIconRegistry` 子集动态查找（`<LucideIcon Registry={reg} Name="house" />`），兼顾按名解析与零膨胀；
+  3. 仅在全量图标选择器场景按需显式引入 `WowUI.Lucide.Icons.Catalog.LucideIconCatalog`。
+- **Design Token 与动效联动**：内置 `[DesignToken] LucideIconToken` + 源生成 `LucideIconTokenPatch` 与 `LucideIconConfig`，支持直接绑定 `ConfigProvider.Theme`、自动继承 `currentColor`、`AbsoluteStrokeWidth` 恒定线宽及遵循 `SeedToken.Motion` 的 `Spin` 旋转动画。
+- **详细文档与上游同步脚本**：参见 [docs/LUCIDE_ICONS.md](LUCIDE_ICONS.md) 与 [`tools/Sync-LucideIcons.ps1`](../tools/Sync-LucideIcons.ps1)。
+
+---
+
+## 6. Ant Design 扩展生态组件库（Mobile / Charts / X / Web3）
+
+除桌面端 `WowUI.AntDesign` 外，WowUI 同步提供 4 个原生零反射、Native AOT 兼容的 Ant Design 生态库（全面基于 C+D `@component` 与纯 C# `DeclarativeComponent` 双向互操作）：
+
+| 库名 | 对标官网 | 核心内容与依赖边界 |
+| :--- | :--- | :--- |
+| **`WowUI.AntDesign.Mobile`** | [mobile.ant.design](https://mobile.ant.design) | 零桌面 `WowUI.AntDesign` 依赖（仅依赖 `WowUI.Controls`）；完整覆盖 8 大类 **69 个官方组件**（84 个公开类、15 组 C+D `.wowui` + `.wowui.cs`、30 个移动端 GPU 矢量图标、`[DesignToken] AdmThemeToken`、`AdmConfigProvider` 与 44–52dp 触控/SafeArea 适配）；`samples/WowUI.Demo.Mobile` 已彻底解耦桌面库改用本库 |
+| **`WowUI.AntDesign.Charts`** | [charts.ant.design](https://charts.ant.design/components/overview) | 零第三方图表依赖（仅依赖 `WowUI.Controls`）；纯 C# 原生 GPU `VectorPath` 图表引擎，覆盖全部 **28 类统计图**（33 个具体类）、**8 类关系图**与 **`DotMapChart`**（共 **37 族 / 42 个图表类**）+ C+D `ChartContainer`、`[DesignToken] ChartThemeToken`、AntV 10 色盘、图例过滤与悬停/点击命中 |
+| **`WowUI.AntDesign.X`** | [x.ant.design](https://x.ant.design/components/introduce) | 基于 RICH AI 范式（依赖 `WowUI.AntDesign` + `WowUI.Controls`）；包含 `XProvider`、`XBubble`/`XBubbleList`、`XSender`、`XConversations`、`XPrompts`、`XWelcome`、`XSuggestion`、`XAttachments`、`XFileCard`、`XThink`、`XThoughtChain`、`XSources`、`XActions`、`XCodeHighlighter`、`XMermaid`（原生 GPU 矢量流程图/时序图）、`XNotification` 以及零反射流式 SDK（`XStream` SSE/NDJSON、`XRequest`、`XAgent`、`XChatController`） |
+| **`WowUI.AntDesign.Web3`** | [web3.ant.design](https://web3.ant.design/components/overview) | UI 与链适配器彻底解耦（依赖 `WowUI.AntDesign` + `WowUI.Controls`）；提供 `Web3ConfigProvider`、12 条主流链与 9 款钱包预设、EVM/Solana/Bitcoin/TON/Sui/TRON 6 大链族适配器基类与 `Web3MockAdapter`，以及全部 **12 个官方组件**（`Web3Connector`、`Web3ConnectButton`、`Web3ConnectModal`、`Web3Address`、`Web3BrowserLink`、`Web3CryptoPrice`、`Web3NftImage`、`Web3NftCard`、`Web3TokenSelect`、`Web3CryptoInput`、`Web3Swap`、`Web3PayPanel`，内置 `AntQRCode` 二维码支持与 `BigInteger` 精确代币格式化） |
+
+---
+
+## 7. 运行交互式 Component Gallery
+
+```powershell
+# 启动交互式 Vulkan GPU 窗口（同屏展示全部 7 大类 AntD 组件、Lucide v1.94.0 图标展示与实时主题编辑器）
+dotnet run --project samples/WowUI.Demo.Gallery
+
+# 指定主题并导出截屏
+dotnet run --project samples/WowUI.Demo.Gallery -- --theme light --screenshot artifacts\gallery-light.bmp
+dotnet run --project samples/WowUI.Demo.Gallery -- --theme dark --screenshot artifacts\gallery-dark.bmp
+dotnet run --project samples/WowUI.Demo.Gallery -- --theme compact --primary #722ED1 --screenshot artifacts\gallery-compact.bmp
+
+# 跳转到 General 页面查看 AntIcon 与 Lucide Icons 原生 GPU 矢量展示
+dotnet run --project samples/WowUI.Demo.Gallery -- --page general --theme light
+
+# 无头自动化校验
+dotnet run --project samples/WowUI.Demo.Gallery -- --headless
+```
+
+
+================================================================================
+# DOC: Lucide v1.94.0 原生 GPU 矢量图标 (docs/LUCIDE_ICONS.md)
+URL: https://joesdu.github.io/wow-ui/docs.html#/lucide-icons
+================================================================================
+
+# WowUI.Lucide.Icons 使用指南（原生 GPU 矢量图标库）
+
+`WowUI.Lucide.Icons` 是 WowUI 官方提供的 **Lucide Icons** 原生 GPU 矢量图标库，当前同步上游 **Lucide `v1.94.0`**，完整收录 **2,199 个规范矢量图标**与 **325 个官方别名**。
+
+所有图标在构建期预编译为紧凑的 `24×24` SVG 路径描述符，运行时直接通过 WowUI 原生矢量管线（`ElementTag.Path` + `VectorPathTable`）渲染——桌面与移动端由 **NImpeller（Vulkan / Metal / GLES）** 硬件加速并缓存 `ImpellerPath`，WebAssembly 端通过 **Skwasm (`SKPath`) / WebGPU v2** 渲染。全程 **零运行时 XML 解析、零反射、Native AOT 零 `IL2xxx`/`IL3xxx` 警告**，并采用按需树摇（Tree-Shaking）架构确保未引用图标零字节占用。
+
+---
+
+## 1. 核心特性与许可证
+
+| 维度 | 规格说明 |
+| :--- | :--- |
+| **上游版本** | Lucide Icons **`v1.94.0`**（<https://lucide.dev>） |
+| **图标覆盖** | **2,199** 个规范图标类（`Icons/LucideIcons.{A..X,Z}.g.cs`）+ **304** 个无冲突别名类（`Icons/LucideAliases.g.cs` 零重复字面量复用 `TargetClass.Data`）+ **325** 个全量目录别名 |
+| **双层着色保真** | 自动拆分 27 个含 `fill="currentColor"` 元素的图标（如 `LucidePalette`、`LucideBrainCircuit`、`LucideVault`），同时精确渲染描边层与填充点层 |
+| **原生 GPU 渲染** | 惰性线程安全解析（每个图标每进程至多解析一次）；默认参数命中 `LucideIconData.DefaultSpec` 零堆分配快路径；支持 `currentColor` 自动继承、自定义 `Fill`、`AbsoluteStrokeWidth`、`Rotate` 与遵循 `Motion` 的 `Spin` 动画 |
+| **架构解耦** | 仅依赖 `WowUI.Controls`，不耦合 `WowUI.AntDesign`，同时可通过 `IReadOnlySignal<ResolvedTheme>` 无缝接入 `ConfigProvider.Theme` |
+| **自动 CSS 类** | 挂载后自动附加 `lucide` 与 `lucide-{name}` 原子类，支持响应式拼接 `ClassName` |
+| **开源许可** | 遵循 Lucide **ISC License** 与 Feather 衍生图标 **MIT License**，详见 [`src/WowUI.Lucide.Icons/THIRD-PARTY-NOTICES.md`](../src/WowUI.Lucide.Icons/THIRD-PARTY-NOTICES.md)（已自动打包进 NuGet 包根目录） |
+
+### 引入方式
+
+在 `.csproj` 中添加项目引用或 NuGet 包引用（包版本统一在仓库根目录 `Directory.Packages.props` 中管理）：
+
+```xml
+<!-- 仓库内项目引用 -->
+<ProjectReference Include="..\..\src\WowUI.Lucide.Icons\WowUI.Lucide.Icons.csproj" />
+
+<!-- 或 NuGet 包引用 -->
+<PackageReference Include="WowUI.Lucide.Icons" />
+```
+
+---
+
+## 2. 在 `.wowui` 单文件组件中使用
+
+所有 Lucide 图标类均继承自 `LucideIconBase : WowComponent`，拥有挂载期惰性 `Signal<T>` 响应式属性，可直接作为 `.wowui` 标签使用，兼容经典三段式与 C+D `@component` 语法，并受 `WowUiInteropAnalyzer`（含 `WOW029` 同步事件校验）保护。
+
+### 2.1 引入整个命名空间（推荐批量使用）
+
+```wowui
+@namespace MyApp.Views;
+@using WowUI.Lucide.Icons;
+@using WowUI.Style;
+
+@component ActionToolbar(AnimationController Animations, IReadOnlySignal<ResolvedTheme> Theme) {
+    private void HandleRefresh() { /* 同步事件回调 */ }
+
+    return (
+        <div class="toolbar">
+            <!-- 继承父级 CSS color（自动适配 Light / Dark 主题） -->
+            <LucideHouse Size={20} />
+            <LucideHome Size={20} /> <!-- 官方别名，共享 LucideHouse.Data -->
+
+            <!-- 自定义描边色与内部填充色（双色风格） -->
+            <LucideHeart
+                Size={22}
+                Color={ColorRgba.FromHex("#EB2F96")}
+                Fill={ColorRgba.FromHex("#FFADD2")} />
+
+            <!-- fill="currentColor" 双层图标（描边与填充圆点均跟随 currentColor） -->
+            <LucidePalette Size={22} />
+
+            <!-- AbsoluteStrokeWidth：大尺寸下保持 2px 视觉恒定线宽 -->
+            <LucideCompass Size={32} StrokeWidth={2f} AbsoluteStrokeWidth={true} />
+
+            <!-- 旋转角度与遵循 SeedToken.Motion 的连续旋转动画 -->
+            <LucideArrowRight Size={20} Rotate={45f} />
+            <LucideRefreshCw
+                Size={20}
+                Spin={true}
+                Animations={Animations}
+                Theme={Theme}
+                OnClick={HandleRefresh} />
+        </div>
+    );
+}
+```
+
+### 2.2 单图标按需别名导入（极简局部作用域）
+
+若仅需在当前组件中引入个别图标并希望使用短标签名，可直接使用 C# 类型别名形式的 `@using`：
+
+```wowui
+@namespace MyApp.Views;
+@using House = WowUI.Lucide.Icons.LucideHouse;
+@using Search = WowUI.Lucide.Icons.LucideSearch;
+@using Sparkles = WowUI.Lucide.Icons.LucideSparkles;
+
+@component QuickHeader(Action OnHomeClick) {
+    return (
+        <div class="header">
+            <House Size={18} OnClick={OnHomeClick} />
+            <Search Size={18} StrokeWidth={1.75f} />
+            <Sparkles Size={18} ClassName="accent-icon" />
+        </div>
+    );
+}
+```
+
+> 无论采用全命名空间 `@using WowUI.Lucide.Icons;` 还是单图标 `@using House = ...;`，只有模板里实际用到的图标类会被引用，其余未引用的 2,190+ 个图标在 Native AOT / ILLink 发布阶段都会被自动裁剪。
+
+---
+
+## 3. 在纯 C# `DeclarativeUi` 中使用
+
+`WowUI.Lucide.Icons` 提供与 `Ui.Svg` / `Ui.FontIcon` 一致的静态工厂 `Lucide.Icon(...)` 与 `UiChildrenBuilder` 链式扩展 `b.Lucide(...)`：
+
+```csharp
+using WowUI.Controls;
+using WowUI.Lucide.Icons;
+using WowUI.Reactive;
+using WowUI.Style;
+
+public sealed class ToolbarView : DeclarativeComponent
+{
+    private readonly Signal<bool> _liked = new(false);
+    private readonly Signal<string> _activeNav = new("house");
+
+    // 按需注册少量动态图标（不影响 Tree-Shaking）
+    private static readonly LucideIconRegistry NavIcons = LucideIconRegistry.Create(
+        LucideHouse.Data,
+        LucideSearch.Data,
+        LucideSettings.Data);
+
+    protected override UiNode Render() =>
+        Ui.Div(className: "toolbar", b =>
+        {
+            // 1. 强类型泛型组件（UiChildrenBuilder 扩展）
+            b.Lucide<LucideSearch>(size: 20f, strokeWidth: 1.75f);
+
+            // 2. 独立静态工厂写法（适合放进数组/子元素列表）
+            b.Add(Lucide.Icon<LucideRocket>(size: 20f, rotate: -15f));
+
+            // 3. 直接传入不可变 LucideIconData 描述符（自定义颜色与填充）
+            b.Lucide(
+                LucideHeart.Data,
+                size: 22f,
+                color: ColorRgba.FromHex("#EB2F96"),
+                fill: ColorRgba.FromHex("#FFADD2"),
+                onClick: () => _liked.Value = !_liked.Value);
+
+            // 4. 响应式动态图标描述符
+            b.Lucide(
+                () => _liked.Value ? LucideSparkles.Data : LucideStar.Data,
+                size: 20f);
+
+            // 5. 配合子集注册表按名称响应式切换
+            b.Lucide(NavIcons, () => _activeNav.Value, size: 20f);
+        });
+}
+```
+
+> **提示**：若调用代码本身位于 `namespace WowUI.*`（例如框架内部示例或 `WowUI.Tests`）内，直接写 `Lucide.Icon<T>(...)` 会因 C# 命名空间遮蔽解析到 `WowUI.Lucide` 命名空间，可改用 `b.Lucide<T>(...)` 扩展方法、`global::WowUI.Lucide.Icons.Lucide.Icon<T>(...)` 或类型别名（如 `using LucideUi = WowUI.Lucide.Icons.Lucide;`）。在外部应用命名空间（如 `MyApp.*`）中可直接使用 `Lucide.Icon<T>(...)`。
+
+在底层组件或页面装配中，也可直接实例化任意图标类并调用 `.Mount(arena, parent)`：
+
+```csharp
+var icon = new LucideBrainCircuit
+{
+    Size = 24f,
+    Theme = configProvider.Theme,
+    OnClick = () => Console.WriteLine("Clicked BrainCircuit")
+};
+icon.Mount(arena, parentNode);
+```
+
+---
+
+## 4. 三层按需导入与 Native AOT Tree-Shaking 架构
+
+为了兼顾「强类型零开销」「配置驱动按名加载」与「全量图标选择器」三类真实场景，`WowUI.Lucide.Icons` 采用严格隔离的三层架构：
+
+```text
+Tier 1 (默认推荐):  LucideHouse / LucideSearch / ...   ──▶ 仅保留实际引用的图标，未用图标 0 字节
+Tier 2 (数据驱动):  LucideIconRegistry + <LucideIcon>  ──▶ 仅保留应用显式注册的图标子集，其余 0 字节
+Tier 3 (显式全量):  WowUI.Lucide.Icons.Catalog         ──▶ 仅在显式调用 LucideIconCatalog 时打包全部 2,199 图标
+```
+
+### Tier 1：独立图标类（100% 自动 Tree-Shaking）
+
+- 每个规范图标都是独立的 `public sealed class LucideXxx : LucideIconBase`，持有自己的 `public static readonly LucideIconData Data`；别名类（如 `LucideHome`）直接复用 `LucideHouse.Data`，不产生重复路径字符串。
+- **`LucideIconBase`、`LucideIcon`、`LucideIconData`、`LucideIconRegistry` 与全部图标类均不引用 `LucideIconCatalog`**。
+- 发布 Native AOT 或裁剪自包含应用时，ILLink 会完整移除所有未被引用的图标类型及其路径常量，体积增量接近零（例如 `WowUI.Demo.Gallery` 按需引入 20 个 Lucide 图标且未引用 `LucideIconCatalog`，实测可部署 Native AOT 体积为 14.33 MB，保持在 15.0 MB 预算内）。
+
+### Tier 2：`LucideIconRegistry` 子集动态查找（菜单 / 路由 / 后端配置）
+
+当导航菜单或工具栏项来自 JSON 配置或视图模型字符串时，使用 `LucideIconRegistry` 显式声明应用允许用到的图标子集，既支持运行时按 kebab-case 名称解析，又完全保留 Native AOT Tree-Shaking：
+
+```csharp
+// 应用启动时显式注册所需子集（其余 2,190+ 个图标仍会被 AOT 完全裁剪）
+var appIcons = LucideIconRegistry
+    .Create(LucideHouse.Data, LucideSearch.Data, LucideSettings.Data, LucideBell.Data)
+    .Register("home", LucideHouse.Data)          // 注册自定义或兼容别名
+    .Register("preferences", LucideSettings.Data);
+
+// 动态按名称渲染（名称变更时自动更新路径与 lucide-{name} 类；未知名称清空路径）
+var dynamicIcon = new LucideIcon
+{
+    Registry = appIcons,
+    Name = "preferences",
+    Size = 20f
+};
+```
+
+> `LucideIconRegistry.TryGet` 内部使用 .NET `Dictionary.GetAlternateLookup<ReadOnlySpan<char>>()` 与 `Lock` 保护，大小写不敏感、自动忽略首尾空白且查找路径零堆分配。
+
+### Tier 3：显式全量目录 `WowUI.Lucide.Icons.Catalog.LucideIconCatalog`
+
+仅在构建「图标浏览器 / 图标选择器 / 低代码设计器」等需要运行时访问全部 2,199 个图标的场景下，显式引入独立命名空间 `WowUI.Lucide.Icons.Catalog`：
+
+```csharp
+using WowUI.Lucide.Icons;
+using WowUI.Lucide.Icons.Catalog;
+
+// 零反射编译期 switch 查找，支持全部 2,199 个规范名与全部 325 个官方别名
+if (LucideIconCatalog.TryGet("alert-circle", out var iconData))
+{
+    var icon = new LucideIcon { Icon = iconData, Size = 24f };
+}
+
+// 遍历全部 2,199 个按字典序排列的规范图标名
+IReadOnlyList<string> allNames = LucideIconCatalog.AllIconNames;
+Console.WriteLine($"Lucide v{LucideIconCatalog.LucideVersion}: {LucideIconCatalog.IconCount} icons, {LucideIconCatalog.AliasCount} aliases");
+```
+
+> **提示**：21 个与规范名存在大小写/命名碰撞的旧别名（如 `arrow-up-01`、`rotate-3-d`、`grid-3-x-3`）未生成独立 C# 别名类，但全部可在 `LucideIconCatalog.TryGet(...)` 中正常解析。
+
+---
+
+## 5. 组件属性参考（Props Reference）
+
+### 5.1 `LucideIconBase` 公共响应式属性（全部图标类与 `LucideIcon` 共用）
+
+| 属性 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `Size` | `float?` | `null`（回落 `24f`） | 图标正方形逻辑尺寸（px）；为 `null` 时按 Token/全局默认链解析 |
+| `Width` | `float?` | `null` | 显式宽度（px）；仅设 `Width` 时高度等比取 `Width` |
+| `Height` | `float?` | `null` | 显式高度（px）；仅设 `Height` 时宽度等比取 `Height` |
+| `Color` | `ColorRgba?` | `null` | 描边/前景色覆写；为 `null` 时继承祖先 CSS `color`（`currentColor`），自动适配 Light/Dark 主题 |
+| `Fill` | `ColorRgba?` | `null` | 主描边层的内部填充色（`null` 等价于 SVG `fill="none"`）；可用于心形、星标等双色效果 |
+| `StrokeWidth` | `float?` | `null`（回落 `2f`） | 24×24 viewBox 坐标系下的线宽（启用 `AbsoluteStrokeWidth` 时为视觉逻辑像素线宽） |
+| `AbsoluteStrokeWidth` | `bool?` | `null`（回落 `false`） | 为 `true` 时按 `baseStrokeWidth × 24 / max(1, min(width, height))` 归一化线宽，使不同尺寸下描边粗细保持一致 |
+| `StrokeCap` | `VectorStrokeCap?` | `null`（回落 `Round`） | 描边端点样式（`Butt` / `Round` / `Square`） |
+| `StrokeJoin` | `VectorStrokeJoin?` | `null`（回落 `Round`） | 描边转角连接样式（`Miter` / `Round` / `Bevel`） |
+| `Rotate` | `float` | `0f` | 顺时针静态旋转角度（度） |
+| `Spin` | `bool` | `false` | 启用 360° / 1000ms 线性无限旋转动画；若绑定了 `Theme` 或 `Config` 且 `SeedToken.Motion == false`，自动停止动画 |
+| `Animations` | `AnimationController?` | `null` | 驱动 `Spin` 的动画控制器；为 `null` 时自动从当前 `NodeArena` 关联的控制器解析 |
+| `Config` | `LucideIconConfig?` | `null` | 轻量级响应式配置对象，提供共享 `Theme` 信号与响应式 `LucideIconTokenPatch` |
+| `Theme` | `IReadOnlySignal<ResolvedTheme>?` | `null` | 直接绑定主题信号（例如 AntD 的 `configProvider.Theme`），用于派生 `LucideIconToken` 与感知 `SeedToken.Motion`；优先级高于 `Config.Theme` |
+| `TokenPatch` | `LucideIconTokenPatch?` | `null` | 单组件级 Token 局部覆写，优先级高于 `Config.Patch` 与 `Theme` |
+| `ClassName` | `string?` | `null` | 附加空格分隔的自定义 CSS 类名，与自动附加的 `lucide`、`lucide-{name}` 共同维护 |
+| `OnClick` | `Action?` | `null` | 同步点击事件回调（响应 `EventKind.Click`）；卸载或置空时自动解绑 |
+
+### 5.2 `LucideIcon` 动态组件专有属性
+
+| 属性 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `Icon` | `LucideIconData?` | 直接指定图标几何描述符；非空时优先级高于 `Registry` + `Name` |
+| `Registry` | `LucideIconRegistry?` | 应用自管子集注册表，用于在 `Icon` 为 `null` 时解析 `Name` |
+| `Name` | `string?` | kebab-case 图标名或注册表别名（大小写不敏感） |
+
+### 5.3 双层 `fill="currentColor"` 图标行为说明
+
+上游 Lucide 中共有 27 个图标包含 `fill="currentColor"` 实心点或小图形（如 `palette`、`brain-circuit`、`vault`、`chart-scatter`、`key-round` 等）。`LucideIconData` 会将它们存为双层 `NodeVectorPathSpec`：
+
+- **Layer 1（主描边层）**：描边色跟随 `Color` / `currentColor`，填充色由 `Fill` 控制（默认透明 `none`）。
+- **Layer 2（填充描边层）**：填充色与描边色同时跟随 `Color` / `currentColor`，确保调色盘色点、电路节点、金库圆心在 Light / Dark 模式下都清晰还原 Lucide 原稿效果。
+
+---
+
+## 6. Design Token、`LucideIconTokenPatch` 与主题集成
+
+`WowUI.Lucide.Icons` 内置基于 `[DesignToken]` 源生成器的组件级 Token 体系，同时与 `WowUI.AntDesign` 保持零耦合：
+
+```csharp
+[DesignToken]
+public readonly record struct LucideIconToken(
+    AliasToken Alias,
+    float Size,
+    float StrokeWidth,
+    bool AbsoluteStrokeWidth) : IComponentToken<LucideIconToken>
+```
+
+编译期 `WowUI.Compiler`（`DesignTokenSourceGenerator`）会自动生成零反射 `LucideIconTokenPatch`（基于 `Optional<T>`），可按以下优先级链灵活覆写：
+
+```text
+显式组件属性 (Size / StrokeWidth / AbsoluteStrokeWidth)
+  > 组件级 TokenPatch
+    > Config.Patch (LucideIconConfig 响应式补丁)
+      > Theme 派生 LucideIconToken (LucideIconToken.FromAlias)
+        > LucideIconDefaults (进程级线程安全兜底: 24f / 2f / false / Round / Round)
+```
+
+### 与 Ant Design `ConfigProvider.Theme` 对接示例
+
+```csharp
+using WowUI.AntDesign;
+using WowUI.Lucide.Icons;
+using WowUI.Style;
+
+// 1. 创建与 Ant Design 共享主题信号的响应式 LucideIconConfig
+var lucideConfig = LucideIconConfig.ForTheme(
+    configProvider.Theme,
+    new LucideIconTokenPatch
+    {
+        Size = 20f,
+        StrokeWidth = 1.75f,
+        AbsoluteStrokeWidth = true
+    });
+
+// 2. 传给任意 Lucide 图标（自动响应主题切换、Motion 开关与 Patch 热更新）
+var icon = new LucideRefreshCw
+{
+    Config = lucideConfig,
+    Spin = true,
+    Animations = animations
+};
+
+// 3. 运行时热更新全局图标风格，所有订阅图标立即零分配原地刷新
+lucideConfig.UpdatePatch(new LucideIconTokenPatch { Size = 24f, StrokeWidth = 2f });
+
+// 4. 如无需共享 Patch，也可直接绑定 Theme 信号（如 Gallery 中的做法）
+var simpleIcon = new LucideSparkles { Theme = configProvider.Theme };
+```
+
+若仅需调整无主题场景的进程级默认值，可直接设置线程安全的 `LucideIconDefaults`（测试后调用 `LucideIconDefaults.Reset()` 复位）：
+
+```csharp
+LucideIconDefaults.Size = 20f;
+LucideIconDefaults.StrokeWidth = 1.75f;
+LucideIconDefaults.AbsoluteStrokeWidth = true;
+```
+
+---
+
+## 7. 更新上游 Lucide 版本（`tools/Sync-LucideIcons.ps1`）
+
+仓库内置纯 ASCII、兼容 Windows PowerShell 5.1 的确定性代码生成脚本 [`tools/Sync-LucideIcons.ps1`](../tools/Sync-LucideIcons.ps1)，可将任意上游 Lucide 版本一键同步为 `WowUI.Lucide.Icons` 的全部生成文件。
+
+### 7.1 运行方式
+
+```powershell
+# 方式 A：直接从 Lucide 官方 GitHub Releases 与 unpkg/jsDelivr 自动下载并生成
+.\tools\Sync-LucideIcons.ps1 -Version 1.94.0
+
+# 方式 B：离线使用本地已下载的 icon-nodes.json 与 lucide-icons-<version>.zip
+.\tools\Sync-LucideIcons.ps1 `
+    -Version 1.94.0 `
+    -IconNodesPath .\icon-nodes.json `
+    -IconsZipPath .\lucide-icons-1.94.0.zip `
+    -OutputDir .\src\WowUI.Lucide.Icons
+```
+
+### 7.2 脚本执行内容与保障
+
+1. **全量 SVG 原语精确转换**：将 Lucide 使用的全部 6 类原语（`path`、`circle`、`ellipse`、`line`、`polyline`、`rect` 含圆角 `rx`/`ry` 夹紧规则）精确转换为 `WowUI.Style.SvgPathParser` 兼容的 `24×24` SVG 路径命令，并自动归一化独立 `<path>` 开头相对命令 `m` 以保证多元素合并坐标锚定在 `(0, 0)`。
+2. **严格白名单校验（Fail-Fast）**：遇到未知 SVG 标签、未支持属性或非预期 `fill` 值立即终止报错，杜绝静默漏绘。
+3. **自动拆分双层与去重别名**：自动分离 `fill="currentColor"` 到 `FilledStrokePathData`；按 `StringComparer.Ordinal` 排序输出 UTF-8（无 BOM）+ LF 文件（`Icons/LucideIcons.<Letter>.g.cs`、`Icons/LucideAliases.g.cs`、`Catalog/LucideIconCatalog.g.cs`），重复运行产生零无意义 diff。
+
+### 7.3 升级上游版本后的核对清单
+
+1. 若上游版本号变化，同步更新 `LucideIconDefaults.LucideVersion`（`src/WowUI.Lucide.Icons/LucideIconToken.cs`）与 `src/WowUI.Lucide.Icons/THIRD-PARTY-NOTICES.md` 中的版本号及许可证文本。
+2. 运行全量验证与图标单元测试：
+
+```powershell
+dotnet test tests/WowUI.Tests/WowUI.Tests.csproj --filter "FullyQualifiedName~LucideIconsTests"
+.\build\verify.ps1 -Gpu -Aot
+```
+
+
+================================================================================
+# DOC: 六端跨平台实现与诚实验证矩阵 (docs/CROSS_PLATFORM.md)
+URL: https://joesdu.github.io/wow-ui/docs.html#/cross-platform
+================================================================================
+
+# WowUI 跨平台架构与六端构建指南（Cross-Platform Guide）
+
+本文档说明 WowUI 面向 **Windows、macOS、Linux、Android、iOS、WebAssembly** 六大目标平台的渲染后端、窗口与生命周期宿主、原生互操作约束、条件构建方式以及当前如实核验边界。
+
+- 总体架构与设计原理：[ARCHITECTURE.md](ARCHITECTURE.md)
+- 快速上手与 NuGet 安装：[GETTING_STARTED.md](GETTING_STARTED.md)
+- SemVer 2.0 版本策略与 27 个 NuGet 包分层：[VERSIONING.md](VERSIONING.md)
+- 性能基准与 Native AOT 预算：[BENCHMARKS_AND_AOT.md](BENCHMARKS_AND_AOT.md)
+- 唯一执行计划与任务状态：[ROADMAP.md](ROADMAP.md)
+
+---
+
+## 1. 已确认的跨平台架构决策（`D-01` / `D-02` / `D-05`）
+
+在 M9 跨平台后端落地前，项目已正式确认以下三项核心技术决策：
+
+| 决策编号 | 主题 | 已确认结论 | 核心工程原因 |
+| :--- | :--- | :--- | :--- |
+| **`D-01`** | WebAssembly 渲染后端 | **Skwasm / Skia WASM**（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4`），落地为 `WowUI.Rendering.Web` 中的 `SkiaWasmRenderBackend`；保留既有 `WebGpuRenderBackend`（`WOW2` 二进制编解码）向后兼容 | 一次性覆盖全部 17 类 `DisplayList` 指令（高斯模糊阴影、线性/径向渐变、`ClipOperation.Difference`、`SaveLayer`、`RepaintBoundary` `SKPicture` 缓存、`SimdCodecs` 图像与富文本），实现桌面级视觉一致性；`SkiaSharp` 依赖严格隔离在 Web 后端，**零增加**桌面 Native AOT 体积 |
+| **`D-02`** | 响应式流生态主轴 | **`WowUI.Reactive.R3` 为官方首选推荐适配器**；**`WowUI.Reactive.Rx` 保留为官方兼容包**（零编译警告、100% 完整 API） | R3 以零分配、`FrameProvider` + `TimeProvider` 驱动，无 `ThreadPool` 依赖，天然适配桌面 Native AOT 与单线程 WebAssembly；`WowUI.Reactive.Rx` 保障已有 `System.Reactive` / ReactiveUI 业务代码平滑迁移 |
+| **`D-05`** | macOS / Linux 桌面窗口层 | **纯原生 `[LibraryImport]`**（macOS Cocoa/ObjC + `CAMetalLayer` + Metal；Linux Wayland + X11/Xlib + Vulkan），不引入 SDL3 等外部原生封装库 | 与 Win32 后端保持完全一致的零反射 Native AOT 互操作形态，无额外第三方动态库分发负担，精确掌控 Retina/HiDPI 缩放、IME 与原生无障碍树 |
+
+---
+
+## 2. 六端总览与诚实验证矩阵
+
+> [!IMPORTANT]
+> 遵循 `AGENTS.md §2.6` 与 `ROADMAP.md` 规则 6：**无法在当前 Windows x64 开发机上实机验证的平台必须明确标注「未验证」**。下表严格区分「本机已验证」与「待目标设备/工作负载实测」范围。
+
+| 目标平台 | 任务编号 | 窗口 / Surface 与原生互操作 | 图形渲染后端 | .NET 11 运行时与 AOT | 帧调度模式 | 当前验证状态 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Windows** (`win-x64`) | `M0-02` / `M4` / `M5` | `Win32NativeWindow`（Win32 `HWND` + `VkSurfaceKHR`、IMM32 IME、Win32 剪贴板、源生成 COM UI Automation） | `Avalonia.NImpeller` (**Vulkan**) | CoreCLR + **Native AOT**（4 目标均 0 IL 警告并纳入预算门禁） | `DualThreadPipelined` | **已实机验证**：Vulkan GPU 45/45 帧、Native AOT 冒烟、Gallery / DevTools 截屏人工验收全部通过 |
+| **macOS** (`osx-arm64` / `osx-x64`) | `M9-01`（`D-05`） | 纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]`：`MacOsNativeWindow`（Cocoa `NSApplication`/`NSWindow`/`NSView`/`CAMetalLayer`，先 `setLayer:` 后 `setWantsLayer:YES`）、`MTLBlitCommandEncoder` 截屏回读、`NSPasteboard`、`NSTextInputClient`、`NSAccessibility` | `Avalonia.NImpeller` (**Metal**：`CreateMetalNew` + `SurfaceCreateWrappedMetalDrawableNew`) | CoreCLR + **Native AOT**（`Demo.Desktop` 2.9 MB + `libimpeller.dylib` 7.9 MB，0 IL 警告） | `DualThreadPipelined` | **已云端 Apple Silicon 验收（`[x]`）**：GitHub Actions `macos-latest`（Run `49969914204`）完成 `osx-arm64` Native AOT 发布、Cocoa `CAMetalLayer` Metal 双线程 30/30 帧呈现（`Fonts=4`、`Clicks=3`）与 Light/Dark 双主题 Metal GPU 帧缓冲回读截屏目检（物理 Mac Retina 2x 交互式手测可在实体 Mac 复核） |
+| **Linux** (`linux-x64` / `linux-arm64`) | `M9-02`（`D-05`） | 纯原生 `[LibraryImport]`：`LinuxSessionDetector` 自动选择 Wayland（`libwayland-client.so.0` + `xdg_wm_base`）或 X11（`libX11.so.6`），支持 `WOWUI_LINUX_BACKEND=wayland\|x11`、XIM/`zwp_text_input_v3`、AT-SPI2 | `Avalonia.NImpeller` (**Vulkan** `libvulkan.so.1` 主路径 + **OpenGL ES** `libEGL.so.1` 回退) | CoreCLR + **Native AOT**（`Demo.Desktop` 3.1 MB + `libimpeller.so` 8.8 MB、`wowui-lsp` 3.9 MB，0 IL 警告） | `DualThreadPipelined` | **已实机验证（`[x]`）**：Ubuntu 26.04 全仓 30 项目 0 警告、832/832 单测 + 12/12 ZeroAlloc、`linux-x64` Native AOT、Xvfb X11+Vulkan 30/30 截屏目检与 Weston 14.0.2 Wayland+Vulkan 30/30（73.4 ms 首帧）全过（Mesa Lavapipe Vulkan 1.4.341） |
+| **Android** (`android-arm64` / `android-x64`) | `M9-03` | `AndroidSurfaceHost`（`SurfaceView`/`ANativeWindow` 生命周期状态机、`AndroidChoreographerPacer`、`InputConnection` IME + 软键盘高度、`AccessibilityNodeInfo`、`TouchInputRouter`） | `Avalonia.NImpeller` (**Vulkan** `vkCreateAndroidSurfaceKHR` 主路径 + **OpenGL ES 3.0** `EGLSurface`/`SurfaceCreateWrappedFBONew` 回退，均已实测) | .NET 11 Android（Mono/CoreCLR，`dev.wowui.demo.mobile-Signed.apk` 16 MB 含 `libimpeller.so` 6.23 MB） | `DualThreadPipelined` / `SingleThreaded` | **已实机验证（`[x]`）**：`net11.0-android` 签名 APK 0 警告构建，Android 16 WHPX 硬件 GPU 模拟器实机触控计数 `0→3`、亮/暗换肤、`SurfaceDestroyed→SurfaceRecreated`（67–69 ms）与亮/暗截屏目检全过（真机默认 Vulkan，模拟器自动走 OpenGL ES 3.0） |
+| **iOS** (`ios-arm64` / `iossimulator-arm64`) | `M9-04` | `IosSurfaceHost`（纯原生 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` `UIView`/`CAMetalLayer`、`SceneDelegate : UIWindowSceneDelegate` 适配 iOS 27 `UIApplicationSceneManifest`、`CADisplayLink` ProMotion 60/120Hz、`IosSafeAreaObserver`、`UITextInput`、`UIPasteboard`、`UIAccessibility`） | `Avalonia.NImpeller` (**Metal** + 内嵌 Mach-O `MH_DYLIB` `Frameworks/impeller.framework`） | .NET 11 **强制 Native AOT**（禁止 JIT，真机 `ios-arm64` 无签名 AOT 与 `iossimulator-arm64` 均 0 警告构建） | `DualThreadPipelined` / `SingleThreaded` | **已云端模拟器验收（`[x]`）**：GitHub Actions `xcode-27`（`Xcode 27.2` + `ios 27.2.11039`，Run `49965800931`）双目标 `impeller.framework` Mach-O 校验通过，真实 `iPhone Air (iOS 27.2)` 模拟器 Metal 双线程渲染、触控计数 `0→3`、暗色切换、`SafeAreaTop=68`、后台暂停/恢复 `OutstandingDrawables=0` 与截屏目检全过（物理 iPhone 真机签名运行仍需 Apple Developer 证书） |
+| **WebAssembly** (`browser-wasm`) | `M9-05`（`D-01`） | `BrowserPlatformHost` + `wwwroot/wowui-skwasm.js`（`[JSImport]`/`[JSExport]` + 可测 `IBrowserJsHost`、`<canvas>` DPR、隐藏 `<input>` CJK IME、`BrowserFontLoader`、`BrowserAriaBridge` 语义镜像） | `SkiaWasmRenderBackend`（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4` + SIMD `libSkiaSharp.a`：RGBA8888 → WebGL2 全屏四边形 / 2D Blit 与原生 WebGL2 `GRContext`；保留 `WebGpuRenderBackend` `WOW2` 兼容） | Mono WASM（SIMD + Wasm EH） | **`SingleThreaded`**（`requestAnimationFrame`） | **已实机验证（`[x]`）**：`wasm-tools 11.0.101` 发布 `dotnet.native.wasm`（7.63 MB / `.br` 2.21 MB，0 警告），真浏览器加载 `CascadiaCode.ttf`、WebGL2 Blit 渲染、点击计数 `0→3`、Light↔Dark 换肤、0 控制台错误与截屏目检全过 |
+
+---
+
+## 3. 统一渲染抽象与多平台 Surface 架构
+
+六个目标平台共用同一套上游管线（`NodeArena` → `WowUI.Reactive` → `WowUI.Style` → `WowUI.Layout` → `RenderFramePipeline` → 不可变 `DisplayList` IR），仅在最底层的 `IRenderBackend` 与 `IPlatformHost` 分叉：
+
+```mermaid
+flowchart TD
+    CORE["共享核心: NodeArena + Reactive + Style + Flex/Grid Layout + DisplayList IR (17 类指令)"]
+
+    CORE --> IMP["WowUI.Rendering.Impeller (ImpellerRenderBackend)"]
+    CORE --> WEB["WowUI.Rendering.Web (SkiaWasmRenderBackend, D-01)"]
+
+    IMP --> VK["IVulkanSurfaceProvider\nAttachVulkanSurface / DetachSurfaceKeepContext / ReattachVulkanSurface"]
+    IMP --> MTL["IMetalDrawableSource\nAttachMetalDrawableSource"]
+    IMP --> GL["IOpenGlesFramebufferProvider\nAttachOpenGlesFramebuffer"]
+
+    VK --> WIN["Windows: Win32 HWND + vulkan-1.dll"]
+    VK --> LIN["Linux: Wayland / X11 + libvulkan.so.1"]
+    VK --> ANDVK["Android: ANativeWindow + vkCreateAndroidSurfaceKHR"]
+    GL --> ANDGL["Android / Linux 回退: libEGL.so + FBO"]
+    MTL --> MAC["macOS: Cocoa NSView + CAMetalLayer"]
+    MTL --> IOS["iOS: UIView + CAMetalLayer + 内嵌 impeller.framework"]
+
+    WEB --> SKGL["Browser WASM GPU: Skwasm WebGL2 GRContext"]
+    WEB --> SKCPU["CPU 光栅回退 / 本地截屏验证: SKSurface RGBA8888"]
+    WEB --> JSHOST["wwwroot/wowui-skwasm.js (rAF / IME / Font / ARIA / Pointer)"]
+```
+
+### 关键底层契约与安全不变量
+
+1. **`VkSurfaceKHR` 所有权移交（Impeller 规则）**：调用 `ImpellerContext.VulkanSwapchainCreateNew(surface)` 成功后，`VkSurfaceKHR` 的所有权即转移给 Impeller，宿主机绝不再调用 `vkDestroySurfaceKHR`（仅在创建失败路径释放）。该规则统一覆盖 Windows、Linux（Wayland/X11）与 Android。
+2. **`ImpellerTypographyContext` 进程级单例**：由于上游 `Avalonia.NImpeller 3.50.0.7` 存在 `TD-10`（释放触发 `UnmanagedCallersOnly` 致命错误），字体注册上下文保持进程级单例不调用 `Dispose()`，并在 `ImpellerFontRegistry` 中分别提供 Windows、macOS（`/System/Library/Fonts/SFNS.ttf`、`HelveticaNeue.ttc`、`PingFang.ttc`）、Linux（`DejaVuSans.ttf`、`NotoSans-Regular.ttf`、`NotoSansCJK-Regular.ttc`）、Android（`/system/fonts/Roboto*.ttf`、`DroidSansMono.ttf`、`NotoSansCJK-Regular.ttc`）与 iOS（真机 `CoreUI/SFUI.ttf` + 模拟器宿主 `/System/Library/Fonts/SFNS.ttf`、`Menlo.ttc`、`PingFang.ttc`）的系统字体发现路径，同时保留按需 CJK 字体加载行为。
+3. **无 Desktop Native AOT 体积污染**：桌面应用（`samples/WowUI.Demo.Desktop`、`samples/WowUI.Demo.Gallery`、`samples/WowUI.Demo.HotReload`、`src/WowUI.LanguageServer`）绝不引用 `WowUI.Rendering.Web` 或 `SkiaSharp`，确保桌面 AOT 产物保持 0 个 `IL2xxx`/`IL3xxx` 警告且满足 `build/aot-budgets.json` 体积与冷启动预算。
+
+---
+
+## 4. 分平台实现与构建细节
+
+### 4.1 Windows（`win-x64`，已实机验证）
+
+- **窗口与渲染**：`Win32NativeWindow` + `DesktopPlatformHost` + `ImpellerRenderBackend.AttachWin32VulkanWindow`（Vulkan `vulkan-1.dll`）。
+- **系统集成**：`Win32ImeBridge`（IMM32 组合输入与候选窗跟随）、`Win32Clipboard`、源生成 `[GeneratedComInterface]` `Win32UiaProvider`（Windows UI Automation 无障碍树）。
+- **验证与 Native AOT 发布**：
+  ```powershell
+  # 一键本地完整校验（全量重建 -warnaserror + 单测 + 无头 + Vulkan GPU 冒烟 + Native AOT）
+  .\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp
+
+  # 全 4 个 Native AOT 目标体积与冷启动门禁
+  .\build\check-aot-budget.ps1
+  ```
+
+### 4.2 macOS（`M9-01`，`D-05` 纯原生 Cocoa + Metal，已云端 Apple Silicon 验收）
+
+- **原生互操作（零第三方封装）**：在 `src/WowUI.Platform.Desktop/MacOs/` 中直接通过 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` 调用 Objective-C 运行时（`objc_getClass`、`sel_registerName` 及强类型 `EntryPoint = "objc_msgSend"` 重载；x64 结构体返回遵循 `objc_msgSend_stret` ABI 差异说明，arm64 统一走 `objc_msgSend`）。
+- **窗口与 Metal 管线**：`MacOsNativeWindow : INativeDesktopWindow` 驱动 `NSApplication` / `NSWindow` / `NSView` 与 `CAMetalLayer`（严格先 `setLayer:` 后 `setWantsLayer:YES`，`contentsScale` 与 `drawableSize` 对齐 Retina `backingScaleFactor`）；`MacOsMetalDrawableSource : IMetalDrawableSource` 通过 `ImpellerRenderBackend.AttachMetalDrawableSource` 在每帧执行 `TryAcquireNextDrawable` → `SurfaceCreateWrappedMetalDrawableNew` → `DrawDisplayList` → `Present` → `Dispose` + `ReleaseDrawable`，并支持在开启 `SetFramebufferReadbackEnabled(true)` 时通过 `MTLBlitCommandEncoder.copyFromTexture:toBuffer:` 回读真实 Metal 纹理帧缓冲用于截屏验收。
+- **系统集成**：`MacOsClipboard`（`NSPasteboard`）、`MacOsImeBridge`（`NSTextInputClient`）、`MacOsAccessibilityBridge`（`NSAccessibility` 语义投影）及 macOS 虚拟键码到 `WowKey` 映射。
+- **在 macOS 上构建、发布与 Metal 截屏冒烟**（已纳入 `.github/workflows/ci.yml` `cross-platform (macos-arm64)` 自动验收）：
+  ```bash
+  # 构建与跨平台单元测试
+  dotnet build WowUI.slnx -c Release --no-incremental -warnaserror
+  dotnet test WowUI.slnx -c Release --no-build --filter "FullyQualifiedName~CrossPlatformDesktopTests"
+
+  # macOS ARM64 Native AOT 发布（0 IL 警告；Demo.Desktop 2.9 MB + libimpeller.dylib 7.9 MB）
+  dotnet publish samples/WowUI.Demo.Desktop -c Release -r osx-arm64 -o artifacts/aot-desktop/osx-arm64 -warnaserror
+  dotnet publish src/WowUI.LanguageServer -c Release -r osx-arm64 -o artifacts/aot-lsp/osx-arm64 -warnaserror
+
+  # 运行原生 Metal 窗口 30/30 帧冒烟并同时捕获 Light/Dark 双主题 Metal 帧缓冲截屏
+  ./artifacts/aot-desktop/osx-arm64/WowUI.Demo.Desktop --smoke-test 30 --screenshot artifacts/macos/macos-metal.bmp
+  ```
+
+### 4.3 Linux（`M9-02`，`D-05` 纯原生 Wayland / X11 + Vulkan）
+
+- **会话自动探测与强制覆盖**：`LinuxSessionDetector` 依据 `WAYLAND_DISPLAY` / `DISPLAY` 自动选择后端，并支持环境变量 `WOWUI_LINUX_BACKEND=wayland|x11` 显式覆盖：
+  - **Wayland 主路径**：`LinuxWaylandWindow` 通过 `[LibraryImport]` 直连 `libwayland-client.so.0`（`xdg_wm_base` / `wl_surface`）、`wl_output` HiDPI 缩放与 `vkCreateWaylandSurfaceKHR`（`VkWaylandSurfaceCreateInfoKHR`）。
+  - **X11 兼容路径**：`LinuxX11Window` 通过 `[LibraryImport]` 直连 `libX11.so.6`（`XCreateSimpleWindow`、`WM_DELETE_WINDOW`、`Xft.dpi` 缩放）与 `vkCreateXlibSurfaceKHR`（`VkXlibSurfaceCreateInfoKHR`）。
+- **图形与系统集成**：`UnixVulkanLoader` 加载 `libvulkan.so.1` / `libvulkan.so` 提供 Vulkan 函数指针，`OpenGlesProcLoader`（`libEGL.so.1` / `eglGetProcAddress`）提供 OpenGL ES 回退；配套 X11 KeySym / Wayland Linux evdev 键码映射、`LinuxClipboard`、`LinuxImeBridge`（XIM / `zwp_text_input_v3`）与 `LinuxAccessibilityBridge`（AT-SPI2 语义投影）。
+- **在 Linux 上构建与发布**：
+  ```bash
+  # 安装 Native AOT 链接依赖（Debian/Ubuntu）
+  sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+
+  # 构建与测试
+  dotnet build WowUI.slnx -c Release --no-incremental -warnaserror
+  dotnet test WowUI.slnx -c Release --no-build --filter "FullyQualifiedName~CrossPlatformDesktopTests"
+
+  # Linux x64 Native AOT 发布（运行 GPU 窗口需 Vulkan ICD 与 Wayland/X11 会话）
+  dotnet publish samples/WowUI.Demo.Desktop -c Release -r linux-x64 -o artifacts/aot/linux-x64 -warnaserror
+  dotnet publish src/WowUI.LanguageServer -c Release -r linux-x64 -o artifacts/aot-lsp/linux-x64 -warnaserror
+
+  # 显式指定窗口后端
+  WOWUI_LINUX_BACKEND=x11 ./artifacts/aot/linux-x64/WowUI.Demo.Desktop
+  ```
+
+### 4.4 Android（`M9-03`，`SurfaceView` + Vulkan/GLES + 生命周期恢复）
+
+- **表面生命周期与无状态丢失恢复**：Android 切后台、锁屏或旋转屏幕会销毁 `SurfaceView` 对应的 `ANativeWindow`。`AndroidSurfaceHost` 实现完整 `ISurfaceLifecycleHost` 状态机（`SurfaceCreated` → `SurfaceChanged(w, h, density)` → `SurfaceDestroyed` → `SurfaceRecreated`）：
+  - 在 `SurfaceDestroyed` 时调用 `ImpellerRenderBackend.DetachSurfaceKeepContext()` 安全卸载 Swapchain 并暂停 `AndroidChoreographerPacer`，**完整保留 `NodeArena` 节点树、Signal 状态、滚动位置与字体注册表**；
+  - 在 `SurfaceRecreated` 收到新 `ANativeWindow` 时调用 `ReattachVulkanSurface(...)`（或重建 EGLSurface）并请求重绘，避免崩溃或显存泄漏。
+- **Vulkan 主路径与 OpenGL ES 3.0 自动回退**：优先通过 `libvulkan.so` 的 `vkCreateAndroidSurfaceKHR` 绑定 Vulkan；在不支持 Vulkan 或配置 `PreferOpenGles = true` 时自动回退到 `libEGL.so` + `SurfaceCreateWrappedFBONew`。
+- **触控与系统集成**：`TouchInputRouter` 统一将多点 `TouchPoint` 转换为 `PointerDown`/`Move`/`Up`/`Cancel`、惯性滚动与双指缩放手势，并在 `TouchPhase.Cancelled` 或 `SurfaceDestroyed` 时自动取消活跃手势；`AndroidImeBridge`（`InputConnection` + `IVirtualKeyboardController` 同步 `SafeAreaInsets.KeyboardHeight`）、`AndroidClipboard`、`AndroidAccessibilityBridge`（`AccessibilityNodeInfo`）。
+- **本机无头验证与条件目标构建命令**（默认 `net11.0` 构建不依赖移动端工作负载）：
+  ```powershell
+  # 无需 android/ios 工作负载，直接在桌面 net11.0 运行移动端无头 Showcase 冒烟（同时覆盖 Android 与 iOS 宿主）
+  dotnet run -c Release --project samples/WowUI.Demo.Mobile
+
+  # 安装 Android 工作负载后独立编译签名 net11.0-android APK（无需 iOS 工作负载）
+  dotnet workload install android
+  dotnet publish samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj -p:EnableAndroidTarget=true -f net11.0-android -p:RuntimeIdentifier=android-x64 -p:AndroidPackageFormat=apk -c Release -warnaserror
+  ```
+
+### 4.5 iOS（`M9-04`，`UIView`/`CAMetalLayer` + Metal + `impeller.framework`，已云端模拟器验收）
+
+- **纯原生 Objective-C 与强制 Native AOT**：`IosSurfaceHost` 直接使用 `[LibraryImport("/usr/lib/libobjc.A.dylib")]` 绑定 `UIView` / `CAMetalLayer`（支持 2x/3x Retina `contentScaleFactor`）与 `CADisplayLink`（ProMotion 60/120Hz 与后台暂停+排空 Raster 帧防 iOS 后台 Metal 强杀），完全满足 iOS 禁止 JIT 的强制 Native AOT 要求；`samples/WowUI.Demo.Mobile` 提供标准 `Platforms/iOS/Info.plist`（含 iOS 27 强制要求的 `UIApplicationSceneManifest`）与 `AppDelegate` / `SceneDelegate : UIWindowSceneDelegate` 生命周期。
+- **内嵌 `impeller.framework`**：上游 `Avalonia.NImpeller.Native.ios 3.50.0.7` 随包提供 `runtimes/{ios,iossimulator}/native/impeller.framework/impeller`（Mach-O `MH_DYLIB` 动态 Framework），`.NET iOS` SDK 自动将其嵌入 `.app/Frameworks/impeller.framework`（并在 `WowUI.Platform.Mobile.csproj` 保留 `WowUiManualImpellerNativeRef=true` 的 opt-in `<NativeReference>` 覆盖项）。
+- **字体探测与沙箱安全**：`ImpellerFontRegistry`（`SystemFontPlatform.IOS`）同时覆盖真机路径（`/System/Library/Fonts/{CoreUI,Core,LanguageSupport}`）与模拟器共享宿主路径（`/System/Library/Fonts/{SFNS.ttf,HelveticaNeue.ttc,SFNSMono.ttf,Menlo.ttc,PingFang.ttc}`），并使用 `File.OpenHandle` + `RandomAccess.GetLength` 避免 iOS 模拟器沙箱下 `FileInfo.Length` 的 `IsMemberOfGroup` 异常。
+- **安全区与系统集成**：`IosSafeAreaObserver` 实时监听刘海屏、灵动岛、底部指示条及 `UIKeyboardWillShow/Hide` 键盘高度并注入 `WindowMetrics.SafeArea`；配套 `IosImeBridge`（`UITextInput`）、`IosClipboard`（`UIPasteboard`）与 `IosAccessibilityBridge`（`UIAccessibility`）。
+- **条件目标与构建命令**（需 macOS + 匹配版本 Xcode + `ios` 工作负载；已纳入 `.github/workflows/ci.yml` `ios-simulator` 作业自动验收）：
+  ```bash
+  dotnet workload install ios
+  # iOS 真机架构（ios-arm64）无签名 AOT 与 impeller.framework Mach-O 链接校验
+  dotnet build samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj -c Release -f net11.0-ios -r ios-arm64 -p:EnableIosTarget=true -p:EnableCodeSigning=false -p:_RequireCodeSigning=false -p:CodesignKey="" -warnaserror
+  # iOS 模拟器（iossimulator-arm64）构建与自动化 Metal 冒烟
+  dotnet build samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj -c Release -f net11.0-ios -r iossimulator-arm64 -p:EnableIosTarget=true -warnaserror
+  xcrun simctl install booted samples/WowUI.Demo.Mobile/bin/Release/net11.0-ios/iossimulator-arm64/WowUI.Demo.Mobile.app
+  xcrun simctl launch booted dev.wowui.demo.mobile --ios-smoke
+  ```
+
+### 4.6 WebAssembly（`M9-05`，`D-01` Skwasm / Skia WASM）
+
+- **统一 `DisplayList` 的 Skia / Skwasm 渲染后端**：`SkiaWasmRenderBackend` 同时实现 `IRenderBackend` 与 `IRichTextMeasurer`，基于 `SkiaSharp 3.119.4` 消费全部 17 类 `DisplayListCommandKind` 指令（矩形、圆角、抗锯齿边框、富文本与多色 `TextSpanRun`、交集/差集裁剪、`SaveLayer`、`Matrix3x2` 变换、`RepaintBoundary` `SKPicture` 缓存、内外阴影模糊、线性/径向渐变以及接入 `Sdcb.SimdCodecs` 的 `SkiaTextureCache` LRU 图像缓存）。非浏览器目标（`WowUI.Tests` 与 `samples/WowUI.Demo.Browser` 的 `net11.0` 目标）条件引用 `SkiaSharp.NativeAssets.Linux 3.119.4`，确保 Windows、macOS 与 Linux CI 均可运行真实 Skia 光栅化测试。
+  - 浏览器 WASM 环境下对接 **Skwasm WebGL2 GPU 表面**（`GRContext.CreateGl` + `SKSurface`）；
+  - 无 WebGL2 或本机无头校验模式下自动走 **CPU 光栅 `SKSurface`**（支持零拷贝像素缓冲与 PNG/BMP 导出）。
+  - 既有 `WebGpuRenderBackend`（`WOW2` 二进制编解码）保留不破坏，确保全部 `M4-08` 协议测试持续通过。
+- **浏览器宿主与零业务 DOM 渲染**：`src/WowUI.Platform.Browser/` 通过 `#if BROWSER` `[JSImport]`/`[JSExport]` 及可测 `IBrowserJsHost` 接口与独立 ES 模块 `wwwroot/wowui-skwasm.js` 通信，负责：
+  - `<canvas>` `devicePixelRatio` 缩放、WebGL2 / 2D RGBA 像素提交与 `requestAnimationFrame` 单线程帧循环；
+  - 指针 / 滚轮 / 键盘事件归一化（`BrowserEventBridge`）；
+  - 透明隐藏 `<input>` / `<textarea>` 定位至 `CaretRect`，代理 `compositionstart` / `compositionupdate` / `compositionend` 实现完整 CJK 中文输入法支持（`BrowserImeBridge`）；
+  - 异步 Web 字体拉取并注册至 `SKTypeface.FromData` 后刷新文本度量缓存（`BrowserFontLoader`）；
+  - 将 `SemanticsTree` 增量差量投影为极简隐藏 ARIA 镜像 DOM（`BrowserAriaBridge`，仅用于屏幕阅读器无障碍访问，不承载任何 UI 布局或绘制）。
+- **本机验证与完整 WASM 打包命令**：
+  ```powershell
+  # 1. 本机 SkiaSharp 真实光栅化渲染 Showcase 并保存 PNG 截屏（无需 wasm-tools）
+  dotnet run -c Release --project samples/WowUI.Demo.Browser -- --render-skia-snapshot artifacts/verify/browser-showcase.png
+
+  # 2. 本机 Bun 验证浏览器 JS 宿主（Canvas / DPR / rAF / 指针键鼠 / CJK IME / ARIA 差量）
+  bun test samples/WowUI.Demo.Browser/test/skwasm-host.test.js
+
+  # 3. 安装 wasm-tools 工作负载后编译真实 browser-wasm .wasm 产物（0 警告，自动链接 SIMD libSkiaSharp.a 与 emscripten_sjlj_compat.c）
+  dotnet workload install wasm-tools
+  dotnet publish samples/WowUI.Demo.Browser/WowUI.Demo.Browser.csproj -c Release -p:EnableWasmTarget=true -o artifacts/wasm/demo-browser -warnaserror
+  ```
+
+---
+
+## 5. 跨六端单线程与响应式调度约束（`D-02`）
+
+浏览器默认环境（未启用 COOP/COEP `SharedArrayBuffer` 时）为严格单线程且无真实 OS `ThreadPool`。WowUI 在全六端遵循统一的调度原则：
+
+1. **执行模式自适应**：桌面与旗舰移动端默认 `RenderExecutionMode.DualThreadPipelined`（UI 线程录制不可变 `DisplayList` + Raster 线程提交 Impeller）；WebAssembly 与低端设备默认 `RenderExecutionMode.SingleThreaded`（在单帧 `requestAnimationFrame` 内顺序完成 Input → Reactive Flush → Style → Layout → Paint → Present）。
+2. **首选 `WowUI.Reactive.R3`（`D-02`）**：
+   - 将每个窗口/宿主的帧循环暴露为独立的 `WowUiR3FrameProvider`（绑定到该窗口的 `ReactiveScheduler`），无需全局单例，也不依赖后台线程池；
+   - 配合 `WowUiR3Extensions` 提供的 `DebounceFrame` / `ThrottleFirstFrame` / `ThrottleLastFrame`、`ToSignal`、`BindToSignal` 与组件生命周期绑定的 `SubscribeWith`，一套流式代码在 Windows、macOS、Linux、Android、iOS 与单线程 WebAssembly 上行为完全一致且卸载零泄漏。
+3. **官方兼容 `WowUI.Reactive.Rx`（`D-02`）**：
+   - 已有 `System.Reactive`（Rx.NET）/ ReactiveUI 代码库可直接引用 `WowUI.Reactive.Rx`，使用可注入 `TimeProvider` 的 `WowUiRxFrameScheduler` 与 `ToSignal`，零编译警告并严格遵循单窗口线程亲和与卸载清理。
+
+---
+
+## 6. 本机校验与目标设备待验收清单
+
+在当前 Windows x64 开发环境中，以下校验已纳入本地脚本与 `.github/workflows/ci.yml`：
+
+- **已在本机实测通过**：
+  - 全解决方案 Debug/Release 完整重建（`--no-incremental -warnaserror`，0 警告 0 错误）；
+  - 全量 xUnit 测试（含 `CrossPlatformDesktopTests`、`MobilePlatformTests`、`SkiaWasmBackendTests`、`ReactiveAdaptersTests`、`PackagingVerificationTests` 与 12 项 Release `ZeroAlloc` `0 B / 0 GC` 回归）；
+  - Windows x64 实机 Vulkan GPU 冒烟与全 4 目标 Native AOT 发布（0 个 `IL2xxx`/`IL3xxx` 警告，`build/check-aot-budget.ps1` 门禁通过）；
+  - macOS（`M9-01` `[x]`）：GitHub Actions Apple Silicon `macos-latest`（Run `49969914204`）完成全仓 30 项目 0 警告构建、835/835 单测、`osx-arm64` Native AOT（`WowUI.Demo.Desktop` 2.9 MB + `libimpeller.dylib` 7.9 MB，0 IL 警告）、原生 `Cocoa/CAMetalLayer` `NImpeller (Metal Live GPU, DualThread)` 30/30 帧呈现（`Fonts=4`、`Clicks=3`）与 Light/Dark 双主题 Metal GPU 帧缓冲回读截屏目检；
+  - Linux（`M9-02` `[x]`）：Ubuntu 26.04 `x86_64` 全仓 30 项目 `-warnaserror` 构建、832/832 单测 + 12/12 Release `ZeroAlloc`、`linux-x64` Native AOT（`wowui-lsp` 3.9 MB、`Demo.Desktop` 3.1 MB + `libimpeller.so` 8.8 MB，0 IL 警告）、Xvfb X11+Vulkan 30/30 截屏目检与 Weston 14.0.2 Wayland+Vulkan 30/30 实跑（Mesa Lavapipe Vulkan 1.4.341）；
+  - Android（`M9-03` `[x]`）：`net11.0-android` 签名 Release APK（16 MB 含 `libimpeller.so` 6.23 MB，0 警告），Android 16（API 36 WHPX Intel Iris Xe）实机触控 `0→3`、亮/暗主题切换、后台 `SurfaceDestroyed→SurfaceRecreated`（67–69 ms 状态零丢失）、Vulkan 与 OpenGL ES 3.0 双路径验证及亮/暗截屏目检；
+  - iOS（`M9-04` `[x]`）：GitHub Actions `xcode-27` 云端（`Xcode 27.2 Build 27B52` + `.NET 11.0.101` + `ios 27.2.11039`，Run `49965800931`）完成 `ios-arm64` 真机 AOT 与 `iossimulator-arm64` 0 警告构建及 `Frameworks/impeller.framework/impeller` Mach-O `arm64` 校验，并在真实 `iPhone Air (iOS 27.2)` 模拟器完成 `NImpeller (Metal Live GPU, DualThread)` 渲染（`Presented=7`、`Fonts=4`、`SafeAreaTop=68`）、触控计数 `0→3`、暗色切换、后台暂停恢复 `OutstandingDrawables=0` 与截屏目检；
+  - WebAssembly 后端（`M9-05` `[x]`）：本机 `SkiaSharp` 真实光栅化渲染 Showcase PNG 截屏、Bun `skwasm-host.test.js` 宿主单测、`wasm-tools` `browser-wasm` `.wasm` 发布（`dotnet.native.wasm` 7.63 MB / Brotli 2.21 MB，0 警告）以及真实浏览器实机点击、换肤、字体加载、0 控制台错误与截屏验收；
+  - 全部 27 个 NuGet 包打包与仓库外独立消费者烟雾测试（`build/pack.ps1`）；
+  - `.github/workflows/ci.yml` 云端 GitHub Actions 全 6 作业持续实跑（`Commit Attribution Guard`、`Windows x64`、`linux-x64`、`macos-arm64` 含 Metal 截屏、`VS Code Extension` 与 `xcode-27` `iOS` 含模拟器 Metal 截屏）。
+- **实体物理设备可选复核边界（诚实标注）**：
+  - `M9-01` 物理 Mac 硬件 Retina 2x 显示与交互式鼠键/中文 IME/VoiceOver 手工体验（云端 Apple Silicon 已完成 `osx-arm64` AOT + Cocoa/Metal 30/30 与 Light/Dark 双截屏验收）；
+  - `M9-04` 物理 iPhone 真机签名（Apple Developer Provisioning Profile）装机运行（云端已完成 `ios-arm64` 无签名 AOT 链接与 `iPhone Air` 模拟器 Metal 实跑验收）。
+
+
+================================================================================
+# DOC: 性能微基准、零分配与 Native AOT 预算 (docs/BENCHMARKS_AND_AOT.md)
+URL: https://joesdu.github.io/wow-ui/docs.html#/benchmarks-aot
+================================================================================
+
+# WowUI 性能基准、零分配回归与 Native AOT 预算（Benchmarks & AOT Budgets）
+
+本文档汇总 WowUI 在 `.NET 11.0.1`（`win-x64`，RyuJIT AVX2 / Native AOT）上的实测性能基线、稳态零托管分配回归套件以及全应用 Native AOT 体积与冷启动门禁预算。所有数字均为仓库实测数据，详见 [ROADMAP.md](ROADMAP.md) 与 [`build/aot-budgets.json`](../build/aot-budgets.json)。
+
+---
+
+## 1. BenchmarkDotNet 核心微基准（`benchmarks/WowUI.Benchmarks`）
+
+测量环境：`BenchmarkDotNet v0.14.0`、`.NET 11.0.1 (11.0.126.57004) X64 RyuJIT AVX2`、`--job short --filter *`（`[MemoryDiagnoser]`）：
+
+| 基准套件 | 基准项目 | 均值（Mean） | 标准差（StdDev） | 托管分配（Allocated） |
+| :--- | :--- | ---: | ---: | ---: |
+| `Layout10kBenchmarks` | Flex 全量布局（10,000 节点） | **1,614.00 μs** | 35.66 μs | **0 B** |
+| `Layout10kBenchmarks` | Flex `RelayoutBoundary` 增量重排（10,000 节点） | **10.11 μs** | 2.81 μs | **0 B** |
+| `Layout10kBenchmarks` | CSS Grid 布局（1,000 单元格，`10×100` 混合轨道） | **140.30 μs** | 15.49 μs | **0 B** |
+| `StyleRecalc10kBenchmarks` | 全量 `StyleResolver.ResolveTree`（10,000 节点） | **1,336.30 μs** | 95.20 μs | **0 B** |
+| `StyleRecalc10kBenchmarks` | 增量 `StyleResolver.ResolveDirtyTree`（1 脏节点 / 10,000） | **2.935 μs** | 0.232 μs | **0 B** |
+| `ThemeSwitch10kBenchmarks` | 暖切 `Light <-> Dark` `PaintOnly`（10,000 节点） | **1.153 ms** | 0.011 ms | **0 B** |
+| `ThemeSwitch10kBenchmarks` | 暖切 `Light <-> Dark+Compact` `LayoutAffecting`（10,000 节点） | **1.216 ms** | 0.079 ms | **0 B** |
+| `VirtualListScrollBenchmarks` | 100,000 项 `VirtualListHost` 定高滚动步进（120 px） | **6.769 μs** | 0.297 μs | **2.14 KB** |
+| `VirtualListScrollBenchmarks` | 100,000 项 `VirtualListHost` 变高 Fenwick 树滚动步进（120 px） | **6.588 μs** | 0.513 μs | **1.81 KB** |
+
+### 本地复现运行命令
+
+```powershell
+# 快速验证全部 9 项基准（dry run）
+dotnet run -c Release --project benchmarks/WowUI.Benchmarks -- --job dry --filter *
+
+# 短轮实测（报告输出至 artifacts/benchmarks/）
+dotnet run -c Release --project benchmarks/WowUI.Benchmarks -- --job short --filter *
+```
+
+---
+
+## 2. 稳态帧零托管分配回归门禁（`ZeroAlloc`）
+
+`tests/WowUI.Tests` 包含 **12 项非并行 Release 零分配回归测试**（通过 `FrameMetrics.ManagedAllocatedBytesDelta`、`GC.GetAllocatedBytesForCurrentThread()` 与 `GC.CollectionCount(0/1/2)` 三重校验，均要求严格 **`0 B / 0 GC`**）：
+
+- 空闲 `TickFrame`、静态重绘 `TickFrame`、`Signal` + `FlushFrame`、干净树样式/布局（`PerfZeroAllocTests`）
+- 滚动与 `RepaintBoundary` 固定定位（`LayoutOverflowZeroAllocTests`）
+- 动态脏重排 CSS Grid（`LayoutGridZeroAllocTests`）
+- 阴影与线性/径向渐变稳态重绘（`RenderShadowGradientZeroAllocTests`）
+- 图片纹理稳态绘制（`RenderImageTextureZeroAllocTests`）
+- 合成器与绘制动画 200 帧插值（`StyleAnimationZeroAllocTests`）
+- `ScrollView` / `VirtualList` / `OverlayPositioner` 稳态推进（`ControlsPrimitivesZeroAllocTests`）
+- `MemoryTrendRingBuffer` 与关闭态 `InAppDevToolsPanel` 200 帧稳态渲染（`DevToolsV2Tests`）
+
+```powershell
+dotnet test WowUI.slnx -c Release --filter "FullyQualifiedName~ZeroAlloc"
+```
+
+---
+
+## 3. Native AOT 可部署体积与冷启动预算（`build/aot-budgets.json`）
+
+全部 4 个 Native AOT 可执行目标在 `win-x64`（`-warnaserror`）下均实现 **0 个 `IL2xxx` / `IL3xxx` 警告**，并受 [`build/check-aot-budget.ps1`](../build/check-aot-budget.ps1) 自动门禁守护：
+
+| Target ID | 项目 | `.exe` 体积 | `impeller.dll` | 实测可部署体积 | 体积预算上限 | 冷启动探针 | 5 轮中位冷启动 | 启动预算上限 |
+| :--- | :--- | ---: | ---: | ---: | ---: | :--- | ---: | ---: |
+| `demo-desktop` | `samples/WowUI.Demo.Desktop` | 9.20 MB | 6.56 MB | **15.75 MB** | **16.00 MB** | `--smoke-test 15` TTFF | **192–208 ms** | **300 ms** |
+| `demo-gallery` | `samples/WowUI.Demo.Gallery` | 11.18 MB | 6.56 MB | **17.73 MB** | **18.50 MB** | `--gallery-smoke` TTFF | **257.0 ms** | **300 ms** |
+| `demo-hotreload` | `samples/WowUI.Demo.HotReload` | 4.75 MB | 6.56 MB | **11.30 MB** | **11.50 MB** | `--smoke-test 15` TTFF | **176–179 ms** | **300 ms** |
+| `wowui-lsp` | `src/WowUI.LanguageServer` | 5.28 MB | — | **5.28 MB** | **5.50 MB** | `--stdio` `initialize` RTT | **23.5–24.4 ms** | **80 ms** |
+
+> 2026-12-20（`GAL-01`）：`samples/WowUI.Demo.Gallery` 接入完整 Ant Design 生态展示（在既有 102 个核心 `.wowui` 组件基础上，新增 `WowUI.AntDesign.Charts` 全部 42 个图表类 + `ChartContainer`、`WowUI.AntDesign.Web3` 全部 12 个组件 + `Web3ConfigProvider`、`WowUI.AntDesign.X` 全部 16 个 AI 组件 + `XProvider`），Native AOT 仍保持 0 个 `IL2xxx`/`IL3xxx` 警告，可部署体积由 15.44 MB 增至 17.73 MB（仅 +2.29 MB），门禁上限相应调整为 18.50 MB；5 轮中位冷启动 257.0 ms（预算 ≤ 300 ms）。
+>
+> 2026-12-19（`M23`）：三个演示改用 `WowUIDesktopApplication.CreateSlimBuilder`（`Microsoft.Extensions.Hosting` 空主机，仅 DI + 命令行配置 + 生命周期），可部署体积增加 0.7–1.6 MB（迁移前后实测：Desktop 15.03→15.75、Gallery 14.33→15.44、HotReload 9.69→11.30 MB）；`demo-gallery` 体积上限经用户确认由 15.0 MB 上调至 16.0 MB。需要 appsettings / 环境变量 / 控制台日志的应用可改用 `CreateBuilder`（实测空控制台程序额外约 +2.1 MB）。
+
+### 冷启动阶段拆分（`Demo.Desktop` 实测）
+
+开启按需延迟加载 CJK 字体（`LazyLoadCjkFonts=true`）后，`Demo.Desktop` 首帧前各阶段耗时：
+
+```text
+ProcessToMain=11.5ms | Window=20.4ms | VkLoader=2.0ms | VkContext=97.1ms |
+Swapchain=24.9ms | FontRead=1.5ms (3.3MB) | FontReg=8.0ms | MountTheme=7.4ms | Frame1=6.92ms
+```
+
+### `OptimizationPreference`：`Speed` vs `Size` 评估
+
+以 `samples/WowUI.Demo.Gallery`（`win-x64`）实测对比：
+
+| 模式 | `.exe` 体积 | 可部署体积（含 `impeller.dll`） | 5 轮中位 TTFF | 结论 |
+| :--- | ---: | ---: | ---: | :--- |
+| 默认 `Speed` | 3.98 MB | **10.54 MB** | 176.0 ms | 默认保留，保障布局/样式/响应式热路径吞吐 |
+| `-p:OptimizationPreference=Size` | 3.54 MB | **10.10 MB**（`-0.44 MB` / `-10.9%` exe） | 173.0 ms | 对安装包体积敏感的场景可按需开启 |
+
+### 运行自动化预算门禁
+
+```powershell
+# 本机完整门禁（AOT 发布 + 体积预算 + 无头校验 + GPU/LSP 5 轮冷启动中位数）
+.\build\check-aot-budget.ps1
+
+# CI 无 GPU 模式（仍校验全部 4 个目标的 AOT 发布、体积预算、无头冒烟与 wowui-lsp 冷启动）
+.\build\check-aot-budget.ps1 -SkipGpu
+
+# 反向探针自测（验证超预算严格返回退出码 1）
+.\build\check-aot-budget.ps1 -NoPublish -SkipGpu -ProbeFail
+```
+
+详见 [GETTING_STARTED.md](GETTING_STARTED.md) 与 [VERSIONING.md](VERSIONING.md)。
+
+
+================================================================================
+# DOC: 版本策略与 34 个 NuGet 包拓扑 (docs/VERSIONING.md)
+URL: https://joesdu.github.io/wow-ui/docs.html#/versioning
+================================================================================
+
+# WowUI 版本策略、包分层与 Native AOT 兼容性保证（Versioning & Packaging）
+
+本文档定义 WowUI 的 **SemVer 2.0** 版本规范、33 个 NuGet 包的分层依赖拓扑、`WowUI.Compiler` 分析器传递约定、Native AOT / 裁剪兼容性承诺、6 端 CI 验证状态与 Beta 发布检查清单。完整版本变更见根目录 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)。
+
+---
+
+## 1. SemVer 2.0 版本策略
+
+WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号在根目录 `Directory.Build.props` 的 `<Version>` 统一维护（所有 33 个 NuGet 包与 5 套 `dotnet new` 模板清单采用 **锁步版本（Lockstep Versioning）** 同步发布）：
+
+| 阶段 | 版本格式 | 兼容性承诺 |
+| :--- | :--- | :--- |
+| **Alpha 预发布（已完成）** | `0.1.0-alpha.1` ~ `0.1.0-alpha.2` | 早期架构奠基、全系组件库实机验证与宿主生态探索阶段（已在 BaGetter 测试源验证） |
+| **Beta 预发布（当前）** | `0.x.0-beta.N`（当前为 **`0.2.0-beta.1`**） | 冻结核心运行时（`Core` / `Reactive` / `Style` / `Layout` / `Hosting` / `Router`）与 `.wowui` 语法，聚焦稳定性、跨端体验与社区反馈；任何调整均记录于 [CHANGELOG.md](../CHANGELOG.md) |
+| **RC 预发布** | `1.0.0-rc.N` | 冻结全部公共 API 签名，仅修复阻断级缺陷与性能回归 |
+| **稳定版 `1.0.0+`** | `MAJOR.MINOR.PATCH` | `PATCH` 仅含向后兼容缺陷修复；`MINOR` 仅增向后兼容功能；`MAJOR` 方可引入破坏性 API 变更（并至少提前一个 `MINOR` 标注 `[Obsolete]`） |
+
+所有可打包项目统一采用：
+- **许可证**：`MIT`（`<PackageLicenseExpression>MIT</PackageLicenseExpression>`，根目录附完整 [LICENSE](../LICENSE)）
+- **仓库与项目元数据**：统一声明 `<RepositoryType>git</RepositoryType>`、`<RepositoryUrl>https://github.com/joesdu/wow-ui</RepositoryUrl>`、`<PackageProjectUrl>https://joesdu.github.io/wow-ui/</PackageProjectUrl>` 与 `<PackageReleaseNotes>`
+- **符号包**：所有 31 个运行时库同步产出 `.snupkg`（`<IncludeSymbols>true</IncludeSymbols>`、`<SymbolPackageFormat>snupkg</SymbolPackageFormat>`）；仅纯分析器包 `WowUI.Compiler` 与纯模板包 `WowUI.Templates` 关闭 `.snupkg`
+- **确定性构建**：`<Deterministic>true</Deterministic>`，CI 环境下自动开启 `<ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>`
+- **包内文档**：所有 `.nupkg` 均内置根 `README.md`（`<PackageReadmeFile>README.md</PackageReadmeFile>`）
+
+---
+
+## 2. NuGet 包分层与依赖图
+
+WowUI 将全部 33 个可打包项目划分为 7 个清晰层次（`samples/*`、`tests/*`、`benchmarks/*`、`tooling/*` 与独立 AOT CLI `WowUI.LanguageServer` 均通过 `Directory.Build.props` 设为 `<IsPackable>false</IsPackable>`）：
+
+```mermaid
+flowchart BT
+    CORE["WowUI.Core"]
+    REACTIVE["WowUI.Reactive"] --> CORE
+    R3["WowUI.Reactive.R3"] --> REACTIVE
+    RX["WowUI.Reactive.Rx"] --> REACTIVE
+    MVVM["WowUI.Mvvm"] --> REACTIVE
+    STYLE["WowUI.Style"] --> CORE
+    LAYOUT["WowUI.Layout"] --> CORE
+    LAYOUT --> STYLE
+
+    RABS["WowUI.Rendering.Abstractions"] --> CORE
+    RABS --> STYLE
+    RABS --> LAYOUT
+    RABS --> REACTIVE
+    RIMP["WowUI.Rendering.Impeller"] --> RABS
+    RWEB["WowUI.Rendering.Web"] --> RABS
+
+    PABS["WowUI.Platform.Abstractions"] --> CORE
+    PABS --> RABS
+    PDESK["WowUI.Platform.Desktop"] --> PABS
+    PDESK --> RIMP
+    PMOB["WowUI.Platform.Mobile"] --> PABS
+    PMOB --> RIMP
+    PBROW["WowUI.Platform.Browser"] --> PABS
+    PBROW --> RWEB
+
+    CTRL["WowUI.Controls"] --> CORE
+    CTRL --> REACTIVE
+    CTRL --> MVVM
+    CTRL --> STYLE
+    CTRL --> LAYOUT
+    CTRL --> PABS
+
+    HOST["WowUI.Hosting"] --> CTRL
+    ROUTER["WowUI.Router"] --> HOST
+    DESK["WowUI.Desktop"] --> HOST
+    DESK --> PDESK
+    DESK --> RIMP
+    DESK --> HR
+    DESK --> DT
+    DESK --> COMP
+    MOB["WowUI.Mobile"] --> HOST
+    MOB --> PMOB
+    MOB --> COMP
+    BROW["WowUI.Browser"] --> HOST
+    BROW --> PBROW
+    BROW --> COMP
+
+    ANTD["WowUI.AntDesign"] --> CTRL
+    ANTD --> HOST
+    ANTDM["WowUI.AntDesign.Mobile"] --> CTRL
+    ANTDM --> HOST
+    ANTDC["WowUI.AntDesign.Charts"] --> CTRL
+    ANTDC --> HOST
+    ANTDX["WowUI.AntDesign.X"] --> ANTD
+    ANTDX --> HOST
+    ANTDW3["WowUI.AntDesign.Web3"] --> ANTD
+    ANTDW3 --> HOST
+    LUCIDE["WowUI.Lucide.Icons"] --> CTRL
+    ARC["WowUI.ArcDesign"] --> CTRL
+    ARC --> HOST
+
+    CCORE["WowUI.Compiler.Core"]
+    COMP["WowUI.Compiler (Analyzer + buildTransitive)"]
+    TPL["WowUI.Templates (dotnet new Template Pack)"]
+    HR["WowUI.HotReload"] --> CCORE
+    HR --> CORE
+    HR --> REACTIVE
+    HR --> STYLE
+
+    DTP["WowUI.DevTools.Protocol"]
+    DT["WowUI.DevTools"] --> DTP
+    DT --> CORE
+    DT --> STYLE
+    DT --> LAYOUT
+    DT --> REACTIVE
+    DT --> RABS
+```
+
+### 2.1 全量 33 个 NuGet 包清单
+
+| 分层 | Package ID | TFM | `.snupkg` | 关键第三方依赖 | 职责 |
+| :--- | :--- | :--- | :-: | :--- | :--- |
+| **核心与响应式（5）** | `WowUI.Core` | `net11.0` | 是 | 无 | `NodeArena`（SoA）、`NodeId`、`WowComponent`、路由事件、`FocusManager`、`DragDropCoordinator`、`SemanticsTree`、零反射 i18n 基础契约；含 `buildTransitive/WowUI.Core.props` & `.targets` |
+| | `WowUI.Reactive` | `net11.0` | 是 | 无 | Glitch-Free `Signal<T>`、`Computed<T>`、`ReactiveEffect`、`ReactiveScheduler`、`Batch()` |
+| | `WowUI.Reactive.R3` | `net11.0` | 是 | `R3` | **官方首选响应式流适配（`D-02`）**：零分配、Native AOT / WASM 优先，`WowUiR3FrameProvider`、`ToSignal`、`BindToSignal`、`DebounceFrame`、`SubscribeWith` |
+| | `WowUI.Reactive.Rx` | `net11.0` | 是 | `System.Reactive` | **官方 Rx.NET 兼容包（`D-02`）**：面向既有 `System.Reactive` / ReactiveUI 代码库的帧调度器与 `ToSignal` 适配（零警告、完整支持） |
+| | `WowUI.Mvvm` | `net11.0` | 是 | `CommunityToolkit.Mvvm`（透传源生成器） | 零反射多段属性路径绑定与异步命令桥接 |
+| **样式与布局（2）** | `WowUI.Style` | `net11.0` | 是 | 无 | AntD v5 三层 Design Token、`FastColor`、CSS-in-C#、位掩码选择器、动画引擎、`direction: rtl` 继承属性 |
+| | `WowUI.Layout` | `net11.0` | 是 | 无 | 纯 C# W3C Flexbox L1、CSS Grid L1、Positioned L3、Overflow/Scroll、`LayoutCache` 与完整 `direction: rtl` 布局镜像 |
+| **渲染层（3）** | `WowUI.Rendering.Abstractions` | `net11.0` | 是 | `Sdcb.SimdCodecs.*`（7 模块化包） | `DisplayList` IR、6 阶段 `RenderFramePipeline`、富文本 IR、SIMD 图片解码与懒加载彩色 Emoji 簇分段 |
+| | `WowUI.Rendering.Impeller` | `net11.0` | 是 | `Avalonia.NImpeller` | 五端原生 Vulkan/Metal/GLES 后端（`IVulkanSurfaceProvider` / `IMetalDrawableSource` / `IOpenGlesFramebufferProvider`）、RepaintBoundary 缓存、LRU 纹理、彩色 Emoji 回退与双线程光栅化 |
+| | `WowUI.Rendering.Web` | `net11.0` | 是 | `SkiaSharp`（`net11.0-browser` 追加 `SkiaSharp.NativeAssets.WebAssembly`） | **WebAssembly 首选后端（`D-01`）**：`SkiaWasmRenderBackend` 消费全部 17 类 `DisplayList` 指令，保留 `WebGpuRenderBackend`（`WOW2`）二进制编解码向后兼容（严禁桌面包引用） |
+| **平台宿主层（4）** | `WowUI.Platform.Abstractions` | `net11.0` | 是 | 无 | 窗口、移动生命周期/触摸、剪贴板（`IClipboard`）、文件对话框（`IFileDialogService`）、外部拖放（`ExternalDragEventArgs`）、IME（`IImeBridge`）、无障碍（`IAccessibilityBridge`）契约 |
+| | `WowUI.Platform.Desktop` | `net11.0` | 是 | 无（传递 Impeller） | **纯原生桌面宿主（`D-05`）**：Win32 HWND/Vulkan + macOS Cocoa/Metal + Linux Wayland/X11/Vulkan（零 SDL3 外部封装，含原生文件对话框与系统拖放桥接） |
+| | `WowUI.Platform.Mobile` | `net11.0`（条件 `android`/`ios`） | 是 | 无（传递 Impeller） | Android（`SurfaceView`/`ANativeWindow` + Vulkan/GLES 生命周期恢复）与 iOS（`UIView`/`CAMetalLayer` + 静态 `impeller.framework`），通过 `EnableMobileTargets=true` 开启条件目标 |
+| | `WowUI.Platform.Browser` | `net11.0` | 是 | 无（传递 Web） | Browser / WebAssembly 宿主（`SkiaWasmRenderBackend`、`[JSImport]`/`wowui-skwasm.js`、隐藏 `<input>` IME、File Picker、Browser `drop`、字体加载与 ARIA 投影），通过 `EnableWasmTarget=true` 开启条件目标 |
+| **一站式应用宿主与路由（5）** | `WowUI.Hosting` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | 平台无关应用宿主契约：`IWowUIBuilder`、`IWowUIDesignSystem`、`WowUIContext`、共享主题槽及响应式 `WowLocalizationService` / `.UseLocalization()` |
+| | `WowUI.Desktop` | `net11.0` | 是 | `Microsoft.Extensions.Hosting`（传递 `WowUI.Compiler`） | **桌面一站式应用宿主（`D-11`）**：通用主机（DI/配置/日志）、多窗口管理、手动 FPS 锁（`TargetFps`）、输入/拖放路由、`.UseDeveloperTools()`（Debug 热重载 + F12 面板，Release 零字节裁剪） |
+| | `WowUI.Mobile` | `net11.0`（条件 `android`/`ios`） | 是 | `Microsoft.Extensions.Hosting`（传递 `WowUI.Compiler`） | **移动端一站式应用宿主**：统一 `IWowUIBuilder`、DI、`MobilePlatformHost`、Impeller 后端、触控路由、安全区与软键盘同步、Surface 重建保护 |
+| | `WowUI.Browser` | `net11.0` | 是 | `Microsoft.Extensions.Hosting`（传递 `WowUI.Compiler`） | **浏览器 Skwasm 一站式应用宿主**：统一 `IWowUIBuilder`、DI、`BrowserPlatformHost`、`SkiaWasmRenderBackend`、合并 `rAF` 渲染循环、ARIA 镜像、文件选择与外部拖放 |
+| | `WowUI.Router` | `net11.0` | 是 | 无（传递 `WowUI.Hosting`） | **独立零反射声明式路由（`D-12`）**：强类型静态路由表、路径与查询参数提取、嵌套 `<RouterOutlet />`、`<RouterLink />`、同步/异步导航守卫、`UseRouter()` |
+| **控件与组件库（8）** | `WowUI.Controls` | `net11.0` | 是 | 无 | `ScrollView`、`VirtualListHost`、`OverlayPositioner`、`PortalOverlayManager`、`TextEditModel`、`DeclarativeUi` |
+| | `WowUI.AntDesign` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`） | Ant Design v5/v6 完整 70 组件（102 组 `.wowui` + `.wowui.cs`）、57 组组件 Token、86 内置图标、`.UseAntDesign()` 与全套 `SemanticsTree` |
+| | `WowUI.AntDesign.Mobile` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`，零桌面 AntD 依赖） | Ant Design Mobile v5 移动端 69 组件、`AdmThemeToken`、30 矢量图标、`.UseAntDesignMobile()` 与 `SemanticsTree` |
+| | `WowUI.AntDesign.Charts` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`） | 纯 C# 原生 GPU 矢量图表库（37 族 / 42 个图表类、`ChartContainer`、`ChartThemeToken`、`.UseAntDesignCharts()`） |
+| | `WowUI.AntDesign.X` | `net11.0` | 是 | 无（传递 `WowUI.AntDesign` / `Hosting`） | RICH AI 对话与 Agent 16 类组件、零反射流式 SDK（`XStream`/`XRequest`/`XAgent`/`XChatController`）、`.UseAntDesignX()` 与 `SemanticsTree` |
+| | `WowUI.AntDesign.Web3` | `net11.0` | 是 | 无（传递 `WowUI.AntDesign` / `Hosting`） | Web3 多链 dApp 12 个组件、6 大链族适配器基类、离线 `Web3MockAdapter`、`.UseAntDesignWeb3()` 与 `SemanticsTree` |
+| | `WowUI.Lucide.Icons` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | Lucide `v1.94.0` 原生 GPU 矢量图标库（2,199 图标 + 325 别名，三层按需 Native AOT Tree-Shaking） |
+| | `WowUI.ArcDesign` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`） | 276 个 C+D 组件、OKLCH 8 强调色、Compact/AntD 圆角、Dock/Workflow/EditorsPro/AI/Blocks/Mobile、`.UseArcDesign()` 与 `SemanticsTree` |
+| **编译器、模板与工具（6）** | `WowUI.Compiler.Core` | `netstandard2.0;net11.0` | 是 | 无 | `.wowui` 词法/语法/AST/LESS/CSS 属性目录与代码发射器 |
+| | `WowUI.Compiler` | `netstandard2.0`（分析器） | 否 | 无（内置全部 Core 源码） | Roslyn 增量源生成器（`analyzers/dotnet/cs/WowUI.Compiler.dll` + `buildTransitive/WowUI.Compiler.props`） |
+| | `WowUI.HotReload` | `net11.0` | 是 | 无 | Debug 双路径热重载（Release/AOT 静态裁剪至零开销） |
+| | `WowUI.DevTools.Protocol` | `net11.0` | 是 | 无 | 源生成 JSON DevTools 协议 DTO |
+| | `WowUI.DevTools` | `net11.0` | 是 | 无 | F12 调试代理、应用内原生 GPU 面板 `InAppDevToolsPanel`、盒模型叠加层、帧与显存遥测、远程 HTTP/WS 服务 |
+| | `WowUI.Templates` | `net11.0`（`PackageType=Template`） | 否 | 无 | 官方 5 套 `dotnet new` 项目脚手架模板（`wowui-desktop`、`wowui-antd`、`wowui-arc`、`wowui-mobile`、`wowui-wasm`） |
+
+> **CLI 与 IDE 插件分发**：`src/WowUI.LanguageServer`（`wowui-lsp`）与 `tooling/WowUI.PreviewHost` 以平台原生二进制形式随 IDE 扩展（`tooling/vscode-wowui` `.vsix` 与 `tooling/vs-wowui` VSIX）通过 `.github/workflows/release.yml` 分发至 VS Code Marketplace 与 Visual Studio Marketplace，不作为库包上传 NuGet。
+
+### 2.2 推荐消费者安装组合
+
+- **脚手架一键起步（推荐）**：`dotnet new install WowUI.Templates::0.2.0-beta.1`（提供 `wowui-desktop` / `wowui-antd` / `wowui-arc` / `wowui-mobile` / `wowui-wasm`）
+- **原生桌面应用（Windows / macOS / Linux，`D-05` / `D-11`）**：`WowUI.Desktop`（已内置通用主机、Impeller 后端、`.UseDeveloperTools()` 与传递 `WowUI.Compiler`）+ 按需添加 `WowUI.AntDesign` 或 `WowUI.ArcDesign` + 可选 `WowUI.Router`
+- **移动端应用（Android / iOS）**：`WowUI.Mobile` + `WowUI.AntDesign.Mobile`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
+- **WebAssembly 浏览器应用（Skwasm / Skia WASM，`D-01`）**：`WowUI.Browser` + `WowUI.AntDesign`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
+- **跨平台共享 UI 组件库**：`WowUI.AntDesign`（或 `WowUI.ArcDesign`）+ `WowUI.Compiler`
+- **响应式流生态（`D-02`）**：新项目推荐追加 `WowUI.Reactive.R3`；已有 Rx.NET / ReactiveUI 代码库追加官方兼容包 `WowUI.Reactive.Rx`
+- **手动组装渲染循环（无通用主机）**：`WowUI.AntDesign` + `WowUI.Platform.Desktop` + `WowUI.Compiler`（见 [GETTING_STARTED.md](GETTING_STARTED.md) §3.2.1）
+
+---
+
+## 3. `WowUI.Compiler` 打包与传递属性契约
+
+`WowUI.Compiler.<version>.nupkg` 采用自包含 Roslyn 分析器布局，并通过 `WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`（`PrivateAssets="none"` / `include="All"`）自动传递到应用消费者：
+
+```text
+WowUI.Compiler.<version>.nupkg
+├── README.md
+├── WowUI.Compiler.nuspec               (无冗余运行时依赖)
+├── analyzers/dotnet/cs/
+│   └── WowUI.Compiler.dll              (已直接编入 WowUI.Compiler.Core 源码，杜绝 VBCSCompiler 缓存冲突)
+└── buildTransitive/
+    └── WowUI.Compiler.props            (自动向直接与传递消费者注入 **\*.wowui / *.css / *.less / *.svg 的 AdditionalFiles 与 Watch)
+```
+
+消费者可通过 MSBuild 属性按需关闭默认收集：
+
+```xml
+<PropertyGroup>
+  <EnableDefaultWowUiItems>false</EnableDefaultWowUiItems>
+  <EnableDefaultWowUiWatchItems>false</EnableDefaultWowUiWatchItems>
+</PropertyGroup>
+```
+
+---
+
+## 4. Native AOT 兼容性保证、6 端 CI 状态与 Beta 就绪标准
+
+### 4.1 Native AOT 与全量裁剪兼容性保证
+
+1. **全库启用 AOT/Trim/SingleFile 分析器**：`Directory.Build.props` 对所有 `net11.0` 目标统一开启 `IsAotCompatible=true`、`EnableTrimAnalyzer=true`、`EnableSingleFileAnalyzer=true`，并在 `AnalysisLevel=latest-recommended` 下要求 **0 错误、0 警告**。
+2. **零 `IL2xxx` / `IL3xxx` 警告红线**：禁止运行时反射（`GetType().GetProperty`、`Activator.CreateInstance`）、`Reflection.Emit`、`Expression.Compile()` 与 `dynamic`；JSON 统一走 `System.Text.Json` 源生成上下文；原生互操作统一采用 `[LibraryImport]`、`[UnmanagedCallersOnly]` 与 `[GeneratedComInterface]`。
+3. **开发工具零生产开销**：通过 `WowUI.HotReload.IsSupported` 与 `WowUI.DevTools.IsSupported` 特性开关（`Trim="true"`）在 Release / Native AOT 构建中彻底裁剪热重载、F12 面板与解析器依赖。
+4. **桌面 AOT 零 `SkiaSharp` 污染**：`SkiaSharp` 依赖仅存在于 `WowUI.Rendering.Web` 及传递引用它的浏览器宿主，所有桌面与移动端包及原生 AOT 产物均保持纯 `Avalonia.NImpeller` 依赖与严格体积预算。
+5. **上游 `TD-10` 治理**：已于 `0.2.0-beta.1` 复查 NuGet.org，上游 `Avalonia.NImpeller 3.50.0.7` 仍为最新且唯一发布版本；继续保留进程级共享单例 `ImpellerTypographyContext` 规避（永不调用 `Dispose()`），并通过 `M12AccessibilityAndGovernanceTests` 自动校验中央版本号与 `ImpellerIosFrameworkContract.DefaultPackageVersion` 零漂移及多生命周期安全复用。
+
+### 4.2 六端 CI 矩阵与诚实验证状态
+
+截至 **`0.2.0-beta.1`**，`.github/workflows/ci.yml` 的 **8 个云端作业**已实现 **6/6 全目标平台** 自动化构建与回归门禁：
+
+| 目标平台 / 管线 | CI 作业与 Runner | 当前验证状态 |
+| :--- | :--- | :--- |
+| **Windows (`win-x64`)** | `windows-x64`（`windows-latest`）+ 本机实机验证 | 全仓重建 0 警告、全量单测 + Release ZeroAlloc、Vulkan GPU 实机渲染、Native AOT 预算门禁（0 IL 警告）、确定性像素视觉回归门禁（`build/check-visual-regression.ps1`）、33 包打包与 5 套 `dotnet new` 模板烟雾全绿 |
+| **Linux (`linux-x64`)** | `cross-platform`（`ubuntu-latest`） | 全仓重建 0 警告、全量单测与跨平台测试、`linux-x64` Native AOT `wowui-lsp`（0 IL 警告）与 `--stdio` 往返通过（实体桌面 Wayland/X11 手工交互待实机复核） |
+| **macOS (`osx-arm64`)** | `cross-platform`（`macos-latest` Apple Silicon） | 全仓重建 0 警告、全量单测、`osx-arm64` Native AOT `Demo.Desktop` + Cocoa/Metal 30/30 帧与 Light/Dark 双截屏、`osx-arm64` AOT `wowui-lsp` 通过（实体 Mac 交互待复核） |
+| **Android (`net11.0-android`)** | `android-apk`（`ubuntu-latest`） | Release APK 构建 0 警告并校验 `AndroidManifest.xml` / `classes*.dex` / `libimpeller.so`（真机触控与 Vulkan/GLES 手工交互待真机复核） |
+| **iOS (`net11.0-ios`)** | `ios-simulator`（`macos-latest` + `xcode-27`） | `ios-arm64` 真机 AOT 链接 + `iPhone` 模拟器实跑 Metal 截屏通过（物理真机待真机复核） |
+| **WebAssembly (`browser-wasm`)** | `wasm-publish`（`ubuntu-latest`）+ `pages.yml` | Release `EnableWasmTarget=true` 发布 0 警告、校验 `.wasm` 产物与 `wowui-skwasm.js` Bun 单测，并自动发布在线 Skwasm Playground 至 GitHub Pages |
+| **IDE 扩展与提交守卫** | `vscode-extension` + `commit-attribution-guard` | Bun E2E + OPC `.vsix` 打包、VS 2026 VSIX 实机安装验收、全量提交零署名校验通过 |
+
+### 4.3 `0.2.0-beta.1` Beta 就绪标准（已达成）
+
+- [x] 核心运行时（`Core` / `Reactive` / `Style` / `Layout` / `Hosting` / `Router`）与 `.wowui` 语法冻结，全仓 0 警告 0 错误。
+- [x] 全 33 个 NuGet 包与 5 套 `dotnet new` 模板锁步 `0.2.0-beta.1`，通过外部独立消费者与隔离自定义模板蜂巢端到端烟雾测试。
+- [x] 全部 8 个组件与图标库通过实机 Vulkan GPU 审查并完成 `SemanticsTree` 无障碍覆盖。
+- [x] 补齐多窗口、原生文件对话框、手动 FPS 锁、系统级 Drag & Drop、零反射 i18n、Flex/Grid RTL 与彩色 Emoji 回退。
+- [x] 6/6 全平台 CI 矩阵与确定性像素视觉回归门禁持续全绿，Native AOT 0 `IL2xxx`/`IL3xxx` 警告且零 `SkiaSharp` 桌面污染。
+- [x] 根目录 `LICENSE`（MIT）、`CHANGELOG.md`、在线 Skwasm Playground（`.github/workflows/pages.yml`）与 NuGet / VS Code / Visual Studio Marketplace 自动化发布流水线（`.github/workflows/release.yml`）齐备。
+
+---
+
+## 5. 发布检查清单（Release Checklist）
+
+发布任何新版本前必须依次确认：
+
+1. **同步版本号与变更记录**：
+   - 更新 `Directory.Build.props` 的 `<Version>` 与 `<PackageReleaseNotes>`（遵循 SemVer 2.0）。
+   - 同步更新 `templates/*/.template.config/template.json` 与 5 套模板 `.csproj` 版本（由 `PackagingVerificationTests` 自动守卫）。
+   - 在根目录 [CHANGELOG.md](../CHANGELOG.md) 记录本版本条目与上游 `TD-10` 复查结论。
+2. **提交规范审计**：确保 `git config core.hooksPath` 为 `.githooks`，且全部待发布提交通过 `.githooks/commit-msg` 零作者署名检查。
+3. **全量本地校验**：
+   ```powershell
+   .\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp
+   .\build\check-visual-regression.ps1 -Configuration Release -NoBuild
+   .\build\check-aot-budget.ps1
+   ```
+   确认完整重建 0 错误 0 警告、全部单元测试与 Release ZeroAlloc 套件通过、Native AOT 发布 0 个 `IL2xxx`/`IL3xxx` 警告、AOT 体积与冷启动达标、且 GPU 截屏与视觉回归门禁通过。
+4. **NuGet 打包与 5 套模板实测**：
+   ```powershell
+   .\build\pack.ps1
+   ```
+   确认全部 **33 个 `.nupkg`** 与 **31 个 `.snupkg`** 产物完整、`WowUI.Compiler` 含 `analyzers/dotnet/cs/WowUI.Compiler.dll` 与 `buildTransitive/WowUI.Compiler.props`、`WowUI.Templates` 含全部 5 套清单，且仓库外消费者与 5 模板隔离蜂巢全部通过 `[NuGetSmoke] PASS` / `[DesktopNuGetSmoke] PASS` / `[TemplatesSmoke] PASS`。
+5. **CI 多平台矩阵通过**：确认 `.github/workflows/ci.yml` 全部 8 个作业（含 6 端构建、视觉回归门禁与 VS Code 扩展测试）全绿。
+6. **发布与推送**：经仓库维护者明确批准后，通过 `build/push.ps1`（BaGetter 测试源）或推送 SemVer 标签触发 `.github/workflows/release.yml` 发布 NuGet 包、VS Code Marketplace 与 Visual Studio Marketplace 扩展，并确认 `.github/workflows/pages.yml` 刷新在线 Skwasm Playground。

@@ -1,1723 +1,632 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WowUI · .NET 11 原生 GPU 声明式 UI 框架</title>
-  <meta name="description" content="WowUI 是基于 .NET 11 / C# 15、Native AOT 与 WASM-AOT 优先的高性能原生 GPU 声明式 UI 框架，一套界面覆盖 Windows、macOS、Linux、Android、iOS 与 WebAssembly 六端。">
-  <meta property="og:title" content="WowUI · One UI. Six platforms.">
-  <meta property="og:description" content="基于 .NET 11 / C# 15 的原生 GPU 声明式 UI 框架：编译期 .wowui 单文件组件、NImpeller & Skwasm 渲染、Ant Design / Arc Design 生态与零反射 Native AOT。">
+  <title>WowUI — .NET 11 原生 GPU 声明式 UI 框架</title>
+  <meta name="description" content="WowUI 是基于 .NET 11 / C# 15、Native AOT 优先的高性能原生 GPU 声明式 UI 框架：编译期 .wowui 单文件组件、NImpeller & Skwasm 渲染、三层 Design Token 与六端统一生态。">
+  <meta property="og:title" content="WowUI — One UI. Six Platforms. Native GPU for .NET 11.">
+  <meta property="og:description" content="编译期 .wowui 单文件组件、零 VDOM Diff、零反射 Native AOT、NImpeller + Skwasm 双后端与 Ant Design / Arc Design 全生态组件库。">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://joesdu.github.io/wow-ui/">
   <meta property="og:image" content="https://raw.githubusercontent.com/joesdu/wow-ui/main/social-preview/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="theme-color" content="#050a14">
   <link rel="icon" type="image/svg+xml" href="layers.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('wowui-theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="site.css">
 </head>
-<body>
-  <a class="skip-link" href="#main" data-i18n="skip">跳转到主内容</a>
-  <div class="bg-grid" aria-hidden="true"></div>
+<body class="page-home">
+  <!-- Cosmic Starfield & Nebula Layer -->
+  <canvas id="cosmic-canvas" aria-hidden="true"></canvas>
 
-  <!-- Navigation Header -->
-  <header class="site-header" id="site-header">
-    <div class="container header-inner">
-      <div style="display:flex;align-items:center;gap:12px;">
-        <a class="brand" href="#" aria-label="WowUI Home">
-          <img class="brand-mark" src="layers.svg" width="30" height="30" alt="">
-          <span class="brand-name">Wow<span>UI</span></span>
+  <!-- Sticky Translucent Top Navbar -->
+  <header class="site-nav">
+    <div class="wrap site-nav-inner">
+      <div class="nav-left">
+        <a class="brand-link" href="./" aria-label="WowUI Home">
+          <img src="layers.svg" width="26" height="26" alt="">
+          <span>Wow<span class="accent">UI</span></span>
         </a>
-        <a class="version-pill" href="https://github.com/joesdu/wow-ui/releases" target="_blank" rel="noopener">v0.1.1</a>
+
+        <nav class="nav-menu" aria-label="Primary Navigation">
+          <a class="nav-link" href="docs.html" data-zh="文档" data-en="Docs">文档</a>
+          <a class="nav-link" href="components.html" data-zh="组件" data-en="Components">组件</a>
+          <a class="nav-link" href="samples.html" data-zh="示例" data-en="Samples">示例</a>
+          <a class="nav-link" href="ecosystem.html" data-zh="生态" data-en="Ecosystem">生态</a>
+
+          <!-- Dropdown: 深入 -->
+          <div class="nav-item" data-dropdown>
+            <button type="button" class="nav-drop-btn" aria-expanded="false">
+              <span data-zh="深入" data-en="Learn">深入</span>
+              <svg class="nav-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 6 4 4 4-4"/></svg>
+            </button>
+            <div class="nav-dropdown" role="menu">
+              <a class="nav-drop-link" href="docs.html#/ai-guide">
+                <span class="nav-drop-title" data-zh="用 AI 构建 WowUI 应用" data-en="Build with AI">用 AI 构建 WowUI 应用</span>
+                <span class="nav-drop-badge highlight">AI-Ready</span>
+              </a>
+              <a class="nav-drop-link" href="docs.html#/getting-started">
+                <span class="nav-drop-title" data-zh="快速上手指南" data-en="Getting Started">快速上手指南</span>
+                <span class="nav-drop-badge">5 min</span>
+              </a>
+              <a class="nav-drop-link" href="docs.html#/tutorial-readme">
+                <span class="nav-drop-title" data-zh="10 章中文实战教程" data-en="10-Chapter Tutorial">10 章中文实战教程</span>
+                <span class="nav-drop-badge">NoteDesk</span>
+              </a>
+              <a class="nav-drop-link" href="docs.html#/syntax">
+                <span class="nav-drop-title" data-zh=".wowui 单文件组件语法" data-en=".wowui Component Syntax">.wowui 单文件组件语法</span>
+                <span class="nav-drop-badge">Markup</span>
+              </a>
+              <a class="nav-drop-link" href="docs.html#/architecture">
+                <span class="nav-drop-title" data-zh="渲染管线与 NImpeller" data-en="Pipeline & NImpeller">渲染管线与 NImpeller</span>
+                <span class="nav-drop-badge">Engine</span>
+              </a>
+              <a class="nav-drop-link" href="docs.html#/benchmarks-aot">
+                <span class="nav-drop-title" data-zh="性能基准与 Native AOT" data-en="Benchmarks & Native AOT">性能基准与 Native AOT</span>
+                <span class="nav-drop-badge">0 B / 0 GC</span>
+              </a>
+              <div class="nav-drop-sep"></div>
+              <a class="nav-drop-link" href="llms.txt" target="_blank" rel="noopener">
+                <span class="nav-drop-title">llms.txt</span>
+                <span class="nav-drop-badge" data-zh="AI 索引" data-en="AI Index">AI 索引</span>
+              </a>
+              <a class="nav-drop-link" href="llms-full.txt" target="_blank" rel="noopener">
+                <span class="nav-drop-title">llms-full.txt</span>
+                <span class="nav-drop-badge" data-zh="全量文档" data-en="Full Docs">全量文档</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- Dropdown: 在线体验 -->
+          <div class="nav-item" data-dropdown>
+            <button type="button" class="nav-drop-btn" aria-expanded="false">
+              <span data-zh="在线体验" data-en="Try Online">在线体验</span>
+              <svg class="nav-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 6 4 4 4-4"/></svg>
+            </button>
+            <div class="nav-dropdown" role="menu">
+              <a class="nav-drop-link" href="./playground/">
+                <span class="nav-drop-title" data-zh="Skwasm 在线 Playground" data-en="Launch Skwasm Playground">Skwasm 在线 Playground</span>
+                <span class="nav-drop-badge highlight">WASM</span>
+              </a>
+              <a class="nav-drop-link" href="tour.html">
+                <span class="nav-drop-title" data-zh="引擎交互导览" data-en="Interactive Engine Tour">引擎交互导览</span>
+                <span class="nav-drop-badge">Tour</span>
+              </a>
+              <a class="nav-drop-link" href="components.html">
+                <span class="nav-drop-title" data-zh="8 大组件库目录" data-en="Component Directory">8 大组件库目录</span>
+                <span class="nav-drop-badge">500+</span>
+              </a>
+            </div>
+          </div>
+        </nav>
       </div>
 
-      <nav class="nav-links" aria-label="Primary Navigation">
-        <a href="#features" data-i18n="nav.features">核心特性</a>
-        <a href="#syntax" data-i18n="nav.syntax">代码体验</a>
-        <a href="#architecture" data-i18n="nav.architecture">渲染管线</a>
-        <a href="#ecosystem" data-i18n="nav.ecosystem">组件生态</a>
-        <a href="#benchmarks" data-i18n="nav.benchmarks">性能基线</a>
-        <a href="#quickstart" data-i18n="nav.quickstart">快速上手</a>
-      </nav>
+      <div class="nav-right">
+        <button type="button" class="search-trigger" data-search-open aria-label="Search">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+          </svg>
+          <span class="search-label" data-zh="搜索" data-en="Search">搜索</span>
+          <span class="kbd-pill">⌘K</span>
+        </button>
 
-      <div class="header-actions">
-        <div class="lang-toggle" role="group" aria-label="Language switch">
-          <button type="button" class="lang-btn" data-lang="zh" aria-pressed="true">中文</button>
-          <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
-        </div>
+        <button type="button" class="nav-icon-btn" data-lang-toggle aria-label="Switch Language">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>
+          </svg>
+          <span data-lang-label>中</span>
+        </button>
 
-        <a class="nav-cta" href="./playground/" data-i18n="nav.playground">在线 Playground</a>
+        <button type="button" class="nav-icon-btn" data-theme-toggle aria-label="Toggle Theme">
+          <svg class="ic-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="ic-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </button>
 
-        <a class="icon-link" href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener" aria-label="GitHub Repository">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <a class="github-pill" href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
           </svg>
+          <span class="gh-tag" data-gh-stars>v0.1.1</span>
         </a>
 
-        <button type="button" class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Menu">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M4 7h16M4 12h16M4 17h16"/>
-          </svg>
+        <button type="button" class="nav-icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-expanded="false" aria-label="Menu">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
-  <nav class="mobile-drawer" id="mobile-drawer" aria-label="Mobile Navigation">
-    <a href="#features" data-i18n="nav.features">核心特性</a>
-    <a href="#syntax" data-i18n="nav.syntax">代码体验</a>
-    <a href="#architecture" data-i18n="nav.architecture">渲染管线</a>
-    <a href="#ecosystem" data-i18n="nav.ecosystem">组件生态</a>
-    <a href="#benchmarks" data-i18n="nav.benchmarks">性能基线</a>
-    <a href="#quickstart" data-i18n="nav.quickstart">快速上手</a>
-    <a href="./playground/" data-i18n="hero.ctaPrimary">体验 Skwasm Playground</a>
+  <!-- Mobile Drawer -->
+  <nav class="mobile-nav-drawer" id="mobile-nav-drawer" aria-label="Mobile Navigation">
+    <a href="docs.html" data-zh="文档中心" data-en="Documentation">文档中心</a>
+    <a href="components.html" data-zh="组件目录" data-en="Components">组件目录</a>
+    <a href="samples.html" data-zh="示例应用" data-en="Samples">示例应用</a>
+    <a href="ecosystem.html" data-zh="生态与 IDE 工具链" data-en="Ecosystem & IDE">生态与 IDE 工具链</a>
+    <a href="tour.html" data-zh="引擎交互导览" data-en="Engine Tour">引擎交互导览</a>
+    <a href="./playground/" data-zh="Skwasm 在线 Playground" data-en="Launch Skwasm Playground">Skwasm 在线 Playground</a>
+    <div class="mobile-nav-section" data-zh="AI 与快速入口" data-en="AI & Quick Links">AI 与快速入口</div>
+    <a href="docs.html#/getting-started" data-zh="快速上手 (5 min)" data-en="Getting Started (5 min)">快速上手 (5 min)</a>
+    <a href="docs.html#/tutorial-readme" data-zh="10 章中文实战教程" data-en="10-Chapter Tutorial">10 章中文实战教程</a>
+    <a href="llms.txt">llms.txt</a>
+    <a href="llms-full.txt">llms-full.txt</a>
   </nav>
 
-  <main id="main">
-    <!-- Hero -->
-    <section class="hero">
-      <div class="container hero-grid">
-        <div>
-          <div class="eyebrow-pill">
-            <span class="pulse-dot" aria-hidden="true"></span>
-            <span>.NET 11 &middot; C# 15 &middot; Native AOT &amp; WASM-AOT<span class="eyebrow-extra"> &middot; MIT</span></span>
-          </div>
+  <!-- ======================================================================
+       COSMIC ZONE: Section 1 (Hero) + Section 2 (Live Skwasm + 6 Platforms)
+       ====================================================================== -->
+  <div class="cosmic-zone">
+    <section class="hero-section">
+      <div class="hero-horizon" aria-hidden="true"></div>
 
-          <h1>
-            <span data-i18n="hero.title1">一套声明式界面，</span><br>
-            <span class="gradient-text" data-i18n="hero.title2">六端原生 GPU 渲染。</span>
-          </h1>
+      <div class="wrap hero-main">
+        <div class="hero-copy">
+          <a class="release-pill" href="docs.html#/changelog">
+            <span class="release-dot" aria-hidden="true"></span>
+            <span class="release-ver">v0.1.1</span>
+            <span class="release-sep" aria-hidden="true"></span>
+            <span data-zh="34 个 NuGet 包与 VS / VS Code 插件已发布" data-en="34 NuGet packages & VS / VS Code extensions released">34 个 NuGet 包与 VS / VS Code 插件已发布</span>
+            <span aria-hidden="true">›</span>
+          </a>
 
-          <p class="hero-lead" data-i18n-html="hero.lead">
-            使用 <strong>.wowui 单文件组件</strong> 或纯 C# 15 构建现代跨平台界面。Roslyn 编译期生成零反射保留树与细粒度 Signal 绑定，五端直连 <strong>NImpeller</strong> 消除着色器卡顿，浏览器端由 <strong>Skwasm</strong> 同源驱动。
+          <h1 class="hero-title">WowUI</h1>
+          <p class="hero-subtitle" data-zh="面向 Native AOT 与六端的原生 GPU 声明式 UI 框架" data-en="Native GPU Declarative UI Engine for .NET 11 & Six Platforms">面向 Native AOT 与六端的原生 GPU 声明式 UI 框架</p>
+          <p class="hero-lead" data-zh="以编译期 .wowui 单文件组件、零 VDOM Diff 与三层 Design Token 为核，借 Avalonia.NImpeller 与 Skwasm 直驱六端 120fps 原生渲染。" data-en="Compile-time .wowui components, zero VDOM diffing, zero-reflection Native AOT, and three-tier Design Tokens—rendering natively via NImpeller & Skwasm across six platforms.">
+            以编译期 .wowui 单文件组件、零 VDOM Diff 与三层 Design Token 为核，借 Avalonia.NImpeller 与 Skwasm 直驱六端 120fps 原生渲染。
           </p>
 
-          <div class="hero-actions">
-            <a class="btn btn-primary" href="./playground/" aria-label="Launch Skwasm Playground">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.02-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z"/></svg>
-              <span data-i18n="hero.ctaPrimary">体验 Skwasm Playground</span>
+          <div class="hero-ctas">
+            <a class="btn btn-primary" href="docs.html#/getting-started">
+              <span data-zh="快速开始" data-en="Get Started">快速开始</span>
+              <span aria-hidden="true">→</span>
             </a>
-            <a class="btn btn-secondary" href="#quickstart">
-              <span data-i18n="hero.ctaSecondary">快速上手</span>
-              <span aria-hidden="true">&rarr;</span>
+            <a class="btn btn-secondary" href="ecosystem.html">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
+              <span data-zh="IDE 插件" data-en="IDE Extensions">IDE 插件</span>
             </a>
-            <a class="btn btn-ghost" href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener">
-              <span data-i18n="hero.ctaGithub">查看源码</span>
-              <span aria-hidden="true">&nearr;</span>
+            <a class="btn btn-ghost" href="./playground/">
+              <span data-zh="在线 Playground" data-en="Launch Skwasm Playground">在线 Playground</span>
+              <span aria-hidden="true">↗</span>
             </a>
           </div>
 
-          <div class="hero-metrics">
-            <div class="hero-metric">
-              <div class="hero-metric-val"><span>0</span> B / <span>0</span> GC</div>
-              <div class="hero-metric-label" data-i18n="hero.m1">稳态渲染帧分配</div>
+          <div class="hero-cli">
+            <span class="hero-cli-prefix">&gt;_</span>
+            <code>dotnet new install WowUI.Templates</code>
+            <button type="button" class="copy-mini-btn" data-copy="dotnet new install WowUI.Templates" aria-label="Copy command">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="hero-prism-wrap">
+          <canvas id="hero-prism-canvas" width="560" height="515" aria-label="Interactive 3D WowUI Prism"></canvas>
+        </div>
+      </div>
+
+      <!-- Bottom Explore Bar -->
+      <div class="hero-bar">
+        <div class="wrap hero-bar-inner">
+          <a class="explore-link" href="#platforms">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 6 5 5 5-5M7 13l5 5 5-5"/></svg>
+            <span data-zh="向下探索" data-en="Explore">向下探索</span>
+          </a>
+
+          <div class="hero-platforms-inline">
+            <span class="hero-plat-chip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+              <span>Windows · macOS · Linux</span>
+            </span>
+            <span class="hero-plat-chip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+              <span>WebAssembly (Skwasm)</span>
+            </span>
+            <span class="hero-plat-chip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M10 18h4"/></svg>
+              <span>Android · iOS</span>
+            </span>
+            <span class="hero-plat-chip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+              <span>Native AOT · 0 IL Warnings</span>
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: One Component Tree, Six Platforms (Live Embedded Skwasm) -->
+    <section class="platforms-section" id="platforms">
+      <div class="wrap">
+        <div class="section-center-head">
+          <h2 data-zh="一套组件，六个平台" data-en="One Component Tree. Six Platforms.">一套组件，六个平台</h2>
+          <p data-zh="WowUI.Demo.Browser · 实时 Skwasm (SkiaSharp WASM) 渲染画布" data-en="WowUI.Demo.Browser · Live Skwasm (SkiaSharp WASM) Canvas">WowUI.Demo.Browser · 实时 Skwasm (SkiaSharp WASM) 渲染画布</p>
+        </div>
+
+        <div class="stage-controls">
+          <div class="viewport-segmented" role="group" aria-label="Viewport Presets">
+            <button type="button" class="vp-btn is-active" data-vp-btn="desktop">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+              <span data-zh="桌面" data-en="Desktop">桌面</span>
+            </button>
+            <button type="button" class="vp-btn" data-vp-btn="tablet">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+              <span data-zh="平板" data-en="Tablet">平板</span>
+            </button>
+            <button type="button" class="vp-btn" data-vp-btn="phone">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+              <span data-zh="手机" data-en="Phone">手机</span>
+            </button>
+          </div>
+
+          <span class="vp-dim" id="skwasm-dim">1240 × 640</span>
+
+          <button type="button" class="stage-action-btn" id="skwasm-interact-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 4 7.07 17 2.51-7.39L21 11.07z"/></svg>
+            <span data-interact-label data-zh="操作应用" data-en="Interact with App">操作应用</span>
+          </button>
+
+          <a class="stage-action-btn" href="./playground/" target="_blank" rel="noopener">
+            <span data-zh="全屏打开" data-en="Fullscreen">全屏打开</span>
+            <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+
+        <div class="skwasm-stage-outer">
+          <div class="skwasm-frame" id="skwasm-frame" data-vp="desktop">
+            <div class="skwasm-placeholder">
+              <div class="skwasm-spinner" aria-hidden="true"></div>
+              <strong data-zh="正在启动 .NET 11 Skwasm 渲染画布..." data-en="Booting .NET 11 Skwasm Canvas...">正在启动 .NET 11 Skwasm 渲染画布...</strong>
+              <span style="font-size:13px;color:#93aecf;" data-zh="单线程 WebAssembly · SkiaSharp WASM · 零业务 HTML DOM" data-en="Single-threaded WebAssembly · SkiaSharp WASM · Zero UI DOM">单线程 WebAssembly · SkiaSharp WASM · 零业务 HTML DOM</span>
             </div>
-            <div class="hero-metric">
-              <div class="hero-metric-val"><span>1.15</span> ms</div>
-              <div class="hero-metric-label" data-i18n="hero.m2">万节点全局换肤</div>
-            </div>
-            <div class="hero-metric">
-              <div class="hero-metric-val"><span>34</span> pkgs</div>
-              <div class="hero-metric-label" data-i18n="hero.m3">锁步 NuGet 生态</div>
-            </div>
-            <div class="hero-metric">
-              <div class="hero-metric-val"><span>0</span> IL warn</div>
-              <div class="hero-metric-label" data-i18n="hero.m4">全目标 Native AOT</div>
+            <iframe class="skwasm-iframe" id="skwasm-iframe" title="WowUI Skwasm Live Playground" loading="lazy"></iframe>
+            <div class="skwasm-shield" id="skwasm-shield" title="Click to interact">
+              <span class="skwasm-shield-pill">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 4 7.07 17 2.51-7.39L21 11.07z"/></svg>
+                <span data-zh="点击解锁并直接操作 Skwasm 原生画布（按 T 换肤 / Space 计数 / L 切换 RTL）" data-en="Click to interact live with Skwasm Canvas (T Theme · Space Count · L RTL)">点击解锁并直接操作 Skwasm 原生画布（按 T 换肤 / Space 计数 / L 切换 RTL）</span>
+              </span>
             </div>
           </div>
         </div>
 
-        <div class="hero-visual">
-          <div class="visual-aura" aria-hidden="true"></div>
-          <div class="visual-ring" aria-hidden="true"></div>
-          <img class="hero-emblem" src="layers.svg" width="560" height="520" data-i18n-alt="hero.emblemAlt" alt="WowUI 三层等轴架构图：声明式 .wowui 组件层、纯 C# 布局引擎层与原生 GPU 渲染层">
-          <div class="layer-chip l1"><i></i><span>01 &middot; .wowui / Signal DAG</span></div>
-          <div class="layer-chip l2"><i></i><span>02 &middot; NodeArena / Flex &amp; Grid</span></div>
-          <div class="layer-chip l3"><i></i><span>03 &middot; NImpeller &amp; Skwasm GPU</span></div>
+        <!-- 4-Column Glowing Node Platform Matrix -->
+        <div class="platform-matrix">
+          <a class="plat-node-card" href="docs.html#/cross-platform">
+            <div class="plat-node-top">
+              <span class="plat-node-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+                <span data-zh="桌面端" data-en="Desktop">桌面端</span>
+              </span>
+              <span class="plat-node-arrow" aria-hidden="true">↗</span>
+            </div>
+            <h3>Windows · macOS · Linux</h3>
+            <p data-zh="纯原生 [LibraryImport] Win32 / Cocoa / Wayland·X11，直连 NImpeller（Vulkan / Metal）。" data-en="Pure native [LibraryImport] Win32, Cocoa, and Wayland/X11 driving NImpeller (Vulkan / Metal).">纯原生 [LibraryImport] Win32 / Cocoa / Wayland·X11，直连 NImpeller（Vulkan / Metal）。</p>
+          </a>
+
+          <a class="plat-node-card" href="docs.html#/playground">
+            <div class="plat-node-top">
+              <span class="plat-node-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18"/></svg>
+                <span data-zh="浏览器" data-en="Browser">浏览器</span>
+              </span>
+              <span class="plat-node-arrow" aria-hidden="true">↗</span>
+            </div>
+            <h3>WebAssembly</h3>
+            <p data-zh="统一 DisplayList IR 驱动 Skwasm（SkiaSharp WASM）与 WebGL2，无需 COOP/COEP 响应头。" data-en="Unified DisplayList IR powering Skwasm (SkiaSharp WASM) & WebGL2 with zero COOP/COEP headers.">统一 DisplayList IR 驱动 Skwasm（SkiaSharp WASM）与 WebGL2，无需 COOP/COEP 响应头。</p>
+          </a>
+
+          <a class="plat-node-card" href="docs.html#/cross-platform">
+            <div class="plat-node-top">
+              <span class="plat-node-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M10 18h4"/></svg>
+                <span data-zh="移动端" data-en="Mobile">移动端</span>
+              </span>
+              <span class="plat-node-arrow" aria-hidden="true">↗</span>
+            </div>
+            <h3>Android · iOS</h3>
+            <p data-zh="SurfaceView / CAMetalLayer 宿主、安全区与触控路由、后台无损重建 Surface。" data-en="SurfaceView & CAMetalLayer hosts, SafeArea & touch routing, lossless background surface recovery.">SurfaceView / CAMetalLayer 宿主、安全区与触控路由、后台无损重建 Surface。</p>
+          </a>
+
+          <a class="plat-node-card" href="docs.html#/benchmarks-aot">
+            <div class="plat-node-top">
+              <span class="plat-node-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                <span data-zh="性能基线" data-en="Performance">性能基线</span>
+              </span>
+              <span class="plat-node-arrow" aria-hidden="true">↗</span>
+            </div>
+            <h3>Native AOT · 0 B</h3>
+            <p data-zh="10k 节点布局 1.61 ms / 换肤 1.15 ms / 0 B 托管分配，全 4 目标 0 IL 警告。" data-en="10k layout in 1.61 ms, theme switch in 1.15 ms, 0 B steady allocation, 0 IL warnings.">10k 节点布局 1.61 ms / 换肤 1.15 ms / 0 B 托管分配，全 4 目标 0 IL 警告。</p>
+          </a>
         </div>
+
+        <p class="platform-footnote" data-zh="六大目标平台均已接入 8 作业全量 GitHub Actions CI；桌面 AOT 产物严禁引用 SkiaSharp，保持极致体积与零首帧着色器卡顿。" data-en="All six targets run in our 8-job GitHub Actions CI; desktop Native AOT builds strictly exclude SkiaSharp for compact binaries and zero shader jank.">
+          六大目标平台均已接入 8 作业全量 GitHub Actions CI；桌面 AOT 产物严禁引用 SkiaSharp，保持极致体积与零首帧着色器卡顿。
+        </p>
       </div>
     </section>
+  </div>
 
-    <!-- Six Platforms Strip -->
-    <section class="platforms-strip" aria-label="Supported Platforms">
-      <div class="container">
-        <div class="platforms-grid" data-reveal>
-          <article class="platform-card">
-            <div class="platform-top">
-              <svg class="platform-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 3h8.5v8.5H3V3Zm9.5 0H21v8.5h-8.5V3ZM3 12.5h8.5V21H3v-8.5Zm9.5 0H21V21h-8.5v-8.5Z"/></svg>
-              <span class="platform-backend">Vulkan</span>
-            </div>
-            <div class="platform-name">Windows</div>
-            <div class="platform-detail">Win32 HWND &middot; NImpeller &middot; Native AOT</div>
-          </article>
+  <!-- ======================================================================
+       ARCHITECTURAL MATTE ZONE: Section 3 (3D Voxel Signal Demo) + Section 4 (Tasks)
+       ====================================================================== -->
+  <div class="arch-zone">
+    <!-- Section 3: Fine-Grained Reactive State Demo -->
+    <section class="reactive-section" id="reactivity">
+      <div class="wrap reactive-grid">
+        <div class="reactive-left">
+          <h2 data-zh="一次点击，点亮一颗心" data-en="One Signal Write. One Dirty Node.">一次点击，点亮一颗心</h2>
+          <p class="lead" data-zh="点击「喜欢」时，C# 将 Signal&lt;bool&gt; 从 false 改为 true。WowUI 通过 Glitch-Free Signal DAG 仅标记读取它的文本与样式槽为脏，零 VDOM Diff、零堆分配，周边静态节点纹丝不动。" data-en="Clicking Like flips a Signal&lt;bool&gt; from false to true. WowUI's Glitch-Free Signal DAG marks only the dependent slot dirty—zero VDOM diff, zero heap allocations, untouched siblings.">
+            点击「喜欢」时，C# 将 <code>Signal&lt;bool&gt;</code> 从 <code>false</code> 改为 <code>true</code>。WowUI 通过 Glitch-Free Signal DAG 仅标记读取它的文本与样式槽为脏，零 VDOM Diff、零堆分配，周边静态节点纹丝不动。
+          </p>
 
-          <article class="platform-card">
-            <div class="platform-top">
-              <svg class="platform-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-              <span class="platform-backend">Metal</span>
-            </div>
-            <div class="platform-name">macOS</div>
-            <div class="platform-detail">Cocoa CAMetalLayer &middot; Native AOT</div>
-          </article>
+          <div class="inline-links">
+            <a class="arrow-link" href="docs.html#/tutorial-06">
+              <span data-zh="响应式内核与 R3 / MVVM" data-en="Reactivity, R3 & MVVM">响应式内核与 R3 / MVVM</span>
+              <span class="arr" aria-hidden="true">→</span>
+            </a>
+            <a class="arrow-link" href="docs.html#/syntax">
+              <span data-zh=".wowui 组件语法" data-en=".wowui Syntax">.wowui 组件语法</span>
+              <span class="arr" aria-hidden="true">→</span>
+            </a>
+            <a class="arrow-link" href="tour.html">
+              <span data-zh="进入引擎导览" data-en="Engine Tour">进入引擎导览</span>
+              <span class="arr" aria-hidden="true">→</span>
+            </a>
+          </div>
 
-          <article class="platform-card">
-            <div class="platform-top">
-              <svg class="platform-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>
-              <span class="platform-backend">Vulkan/GLES</span>
-            </div>
-            <div class="platform-name">Linux</div>
-            <div class="platform-detail">Wayland &amp; X11 &middot; Pure LibraryImport</div>
-          </article>
-
-          <article class="platform-card">
-            <div class="platform-top">
-              <svg class="platform-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10 18h4"/></svg>
-              <span class="platform-backend">Vulkan/GLES</span>
-            </div>
-            <div class="platform-name">Android</div>
-            <div class="platform-detail">ANativeWindow &middot; NImpeller &middot; APK/AOT</div>
-          </article>
-
-          <article class="platform-card">
-            <div class="platform-top">
-              <svg class="platform-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="3"/><path d="M10.5 5.5h3"/></svg>
-              <span class="platform-backend">Metal</span>
-            </div>
-            <div class="platform-name">iOS</div>
-            <div class="platform-detail">UIView + impeller.framework &middot; AOT</div>
-          </article>
-
-          <article class="platform-card">
-            <div class="platform-top">
-              <svg class="platform-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 0 0 18M12 3a13 13 0 0 1 0 18"/></svg>
-              <span class="platform-backend wasm">Skwasm</span>
-            </div>
-            <div class="platform-name">WebAssembly</div>
-            <div class="platform-detail">SkiaSharp WASM &middot; HTML Canvas &middot; 0 DOM</div>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- Section 01: Core Pillars Bento -->
-    <section class="section" id="features">
-      <div class="container">
-        <div class="section-head" data-reveal>
-          <div class="section-kicker" data-i18n="feat.kicker">01 / CORE ARCHITECTURE</div>
-          <h2 class="section-title" data-i18n="feat.title">为 Native AOT 与 120fps 而生</h2>
-          <p class="section-desc" data-i18n="feat.desc">从编译器、数据布局到原生着色器管线全栈自研，融合前端声明式开发体验与 C# 15 系统级性能边界。</p>
-        </div>
-
-        <div class="bento-grid">
-          <article class="bento-card span-7" data-reveal>
-            <div>
-              <div class="bento-head">
-                <div class="bento-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-6 6 6 6M16 6l6 6-6 6M14 4l-4 16"/></svg>
-                </div>
-                <span class="bento-badge">Roslyn Incremental Generator</span>
+          <div class="signal-code-box">
+            <div class="signal-code-head">
+              <span class="signal-filename">LikePulse.wowui</span>
+              <div class="signal-telemetry">
+                <span class="tele-chip" id="tele-dirty">Dirty Nodes: 0 / 12</span>
+                <span class="tele-chip">VDOM Diff: 0</span>
+                <span class="tele-chip">Alloc: 0 B</span>
+                <span class="tele-chip" id="tele-count">Signal Flips: 0</span>
               </div>
-              <h3 style="margin-top:16px;" data-i18n="feat.c1.title">编译期 .wowui 单文件组件 — 零 VDOM、零反射</h3>
-              <p data-i18n="feat.c1.desc">在编译期直接将 @component 模板、&lt;style scoped lang="less"&gt; 与本地 .svg 降级为静态保留树（Retained Tree）和精准 EffectSlot 绑定槽；同时兼容三段式模板、.wowui.cs 代码后置与纯 C# Ui.* 构建。</p>
             </div>
-            <div class="bento-tags">
-              <span>WOW001–WOW031</span>
-              <span>Compile-Time LESS</span>
-              <span>Zero-XML SVG &rarr; GPU Path</span>
-              <span>[WowDeclaredSlots]</span>
-            </div>
-          </article>
 
-          <article class="bento-card span-5" data-reveal>
-            <div>
-              <div class="bento-head">
-                <div class="bento-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
-                </div>
-                <span class="bento-badge">Zero Shader Jank</span>
-              </div>
-              <h3 style="margin-top:16px;" data-i18n="feat.c2.title">NImpeller + Skwasm 统一渲染 IR</h3>
-              <p data-i18n="feat.c2.desc">五大原生端基于 Avalonia.NImpeller 预编译 AOT 着色器消除首帧卡顿；浏览器端消费同一套 DisplayList IR 接入 Skwasm，桌面 AOT 产物严禁引入 SkiaSharp。</p>
+            <div class="live-code-lines" aria-label="LikePulse.wowui source code">
+<span class="code-line"><span class="tok-dir">@using</span> WowUI.AntDesign;</span>
+<span class="code-line"><span class="tok-dir">@using</span> WowUI.Reactive;</span>
+<span class="code-line"></span>
+<span class="code-line"><span class="tok-dir">@component</span> <span class="tok-type">LikePulse</span>() {</span>
+<span class="code-line">    <span class="tok-kw">private readonly</span> <span class="tok-type">Signal</span>&lt;<span class="tok-kw">bool</span>&gt; _liked = <span class="tok-kw">new</span>(<span class="tok-kw">false</span>);</span>
+<span class="code-line" id="code-line-fn">    <span class="tok-kw">private void</span> ToggleLike() =&gt; _liked.Value = !_liked.Value;</span>
+<span class="code-line"></span>
+<span class="code-line">    <span class="tok-kw">return</span> (</span>
+<span class="code-line">        &lt;<span class="tok-tag">div</span> class=<span class="tok-str">"pulse-row"</span>&gt;</span>
+<span class="code-line" id="code-line-btn">            &lt;<span class="tok-type">AntButton</span> OnClick={ToggleLike}&gt;喜欢&lt;/<span class="tok-type">AntButton</span>&gt;</span>
+<span class="code-line" id="code-line-text">            &lt;<span class="tok-tag">text</span>&gt;{_liked.Value ? <span class="tok-str">"♥ 已点亮"</span> : <span class="tok-str">"♡ 喜欢"</span>}&lt;/<span class="tok-tag">text</span>&gt;</span>
+<span class="code-line">        &lt;/<span class="tok-tag">div</span>&gt;</span>
+<span class="code-line">    );</span>
+<span class="code-line">}</span>
             </div>
-            <div class="bento-tags">
-              <span>DualThreadPipelined</span>
-              <span>RepaintBoundary</span>
-              <span>Sdcb.SimdCodecs</span>
-            </div>
-          </article>
 
-          <article class="bento-card span-5" data-reveal>
-            <div>
-              <div class="bento-head">
-                <div class="bento-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="10.5" r="2.5"/><circle cx="8.5" cy="7.5" r="2.5"/><circle cx="6.5" cy="12.5" r="2.5"/><path d="M12 22a10 10 0 1 1 10-10c0 2.5-1.5 3.5-3.5 3.5h-1.8a1.7 1.7 0 0 0-1.7 1.7c0 .5.2.9.5 1.3.4.5.5 1 .5 1.5a2 2 0 0 1-2 2h-2Z"/></svg>
-                </div>
-                <span class="bento-badge">1.153 ms / 0 B</span>
-              </div>
-              <h3 style="margin-top:16px;" data-i18n="feat.c3.title">Ant Design 级三层 Design Token 引擎</h3>
-              <p data-i18n="feat.c3.desc">Seed &rarr; Algorithm (Default/Dark/Compact) &rarr; Map &rarr; Alias &rarr; Component 自动派生，按 ThemeHash 共享 4 字节样式表句柄，跳过 Web 字符串拼接与 CSSOM 解析。</p>
-            </div>
-            <div class="bento-tags">
-              <span>[DesignToken] Patch</span>
-              <span>ThemeAmbient</span>
-              <span>Gradients &amp; Shadow</span>
-            </div>
-          </article>
-
-          <article class="bento-card span-7" data-reveal>
-            <div>
-              <div class="bento-head">
-                <div class="bento-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
-                </div>
-                <span class="bento-badge">SoA &middot; Pure C# Layout</span>
-              </div>
-              <h3 style="margin-top:16px;" data-i18n="feat.c4.title">面向数据 NodeArena 与纯 C# Flexbox / Grid 引擎</h3>
-              <p data-i18n="feat.c4.desc">以 4 字节代际句柄 NodeId 索引连续结构体分表，彻底释放 CPU Cache 局部性。原生实现 W3C Flexbox L1、CSS Grid L1、Positioned L3、9-slot 测量缓存与完整 RTL 镜像，零 FFI 跨边界文本测量往返开销。</p>
-            </div>
-            <div class="bento-tags">
-              <span>RelayoutBoundary</span>
-              <span>9-Slot Measure Cache</span>
-              <span>direction: rtl</span>
-              <span>SemanticsTree</span>
-            </div>
-          </article>
-
-          <article class="bento-card span-6" data-reveal>
-            <div>
-              <div class="bento-head">
-                <div class="bento-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-                </div>
-                <span class="bento-badge">Glitch-Free Signal DAG</span>
-              </div>
-              <h3 style="margin-top:16px;" data-i18n="feat.c5.title">单核多前端响应式：Signal + R3 + MVVM + Rx</h3>
-              <p data-i18n="feat.c5.desc">底层 Push-Pull 版本号 Signal&lt;T&gt; / Computed&lt;T&gt; 彻底消除菱形依赖毛刺；原生零反射适配 CommunityToolkit.Mvvm 多段路径与异步命令，首选 WowUI.Reactive.R3 并完整兼容 Rx.NET。</p>
-            </div>
-            <div class="bento-tags">
-              <span>Push-Pull Computed</span>
-              <span>R3 FrameProvider</span>
-              <span>CommunityToolkit.Mvvm</span>
-            </div>
-          </article>
-
-          <article class="bento-card span-6" data-reveal>
-            <div>
-              <div class="bento-head">
-                <div class="bento-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                </div>
-                <span class="bento-badge">VS &amp; VS Code &middot; F12</span>
-              </div>
-              <h3 style="margin-top:16px;" data-i18n="feat.c6.title">双 IDE 实时预览、亚 100ms 热重载与 F12 调试器</h3>
-              <p data-i18n="feat.c6.desc">5.32 MB Native AOT wowui-lsp 与双模分栏预览同时支持 Visual Studio 2022/2026 与 VS Code；一行 UseDeveloperTools() 启用应用内/远程 Chrome F12 面板与双路径热重载，Release 自动零字节裁剪。</p>
-            </div>
-            <div class="bento-tags">
-              <span>LSP v2</span>
-              <span>Live Preview</span>
-              <span>65+ CSS Live Edit</span>
-              <span>0 B Release Trim</span>
-            </div>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- Section 02: Interactive .wowui Showcase & Live Simulator -->
-    <section class="section" id="syntax">
-      <div class="container">
-        <div class="section-head" data-reveal>
-          <div class="section-kicker" data-i18n="syn.kicker">02 / DEVELOPER EXPERIENCE</div>
-          <h2 class="section-title" data-i18n="syn.title">像写现代前端一样优雅，跑出原生 C# 的极致速度</h2>
-          <p class="section-desc" data-i18n="syn.desc">左侧浏览真实 .wowui 组件、通用主机与响应式代码；右侧实时切换 Design Token 主题、紧凑密度与 Signal 状态，直观感受零 VDOM 细粒度更新路径。</p>
-        </div>
-
-        <div class="studio-grid" data-reveal>
-          <!-- Code Tabs Window -->
-          <div class="code-window">
-            <div class="window-bar">
-              <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-                <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-                <div class="code-tabs" role="tablist" aria-label="Code Examples">
-                  <button type="button" class="code-tab" role="tab" aria-selected="true" aria-controls="code-wowui" data-code-tab="code-wowui">TaskBoard.wowui</button>
-                  <button type="button" class="code-tab" role="tab" aria-selected="false" aria-controls="code-host" data-code-tab="code-host">Program.cs</button>
-                  <button type="button" class="code-tab" role="tab" aria-selected="false" aria-controls="code-reactive" data-code-tab="code-reactive">Reactive.cs</button>
-                </div>
-              </div>
-              <button type="button" class="copy-btn" data-copy-target="active-code">
-                <span data-i18n="common.copy">复制</span>
+            <div class="reactive-controls">
+              <button type="button" class="like-trigger-btn" id="like-trigger-btn">
+                <span class="heart-glyph" aria-hidden="true">♡</span>
+                <span class="heart-label" data-zh="点击喜欢 (_liked = false)" data-en="Like (_liked = false)">点击喜欢 (_liked = false)</span>
               </button>
-            </div>
-
-            <pre class="code-panel" id="code-wowui" role="tabpanel"><code><span class="tk-dir">@namespace</span> MyApp.Pages;
-<span class="tk-dir">@using</span> WowUI.AntDesign;
-<span class="tk-dir">@using</span> WowUI.Reactive;
-<span class="tk-dir">@import</span> SaveIcon = <span class="tk-str">"./assets/save-icon.svg"</span>;
-
-<span class="tk-dir">@component</span> <span class="tk-ty">TaskBoard</span>(<span class="tk-kw">string</span> Title = <span class="tk-str">"WowUI Tasks"</span>) {
-  <span class="tk-kw">private readonly</span> <span class="tk-ty">Signal</span>&lt;<span class="tk-kw">string</span>&gt; _draft = <span class="tk-kw">new</span>(<span class="tk-str">""</span>);
-  <span class="tk-kw">private readonly</span> <span class="tk-ty">Signal</span>&lt;<span class="tk-kw">int</span>&gt; _clicks = <span class="tk-kw">new</span>(<span class="tk-num">0</span>);
-  <span class="tk-kw">private readonly</span> <span class="tk-ty">Signal</span>&lt;<span class="tk-ty">List</span>&lt;<span class="tk-kw">string</span>&gt;&gt; _items =
-      <span class="tk-kw">new</span>([<span class="tk-str">"Design Token"</span>, <span class="tk-str">"NImpeller GPU"</span>, <span class="tk-str">"Native AOT"</span>]);
-
-  <span class="tk-kw">private void</span> <span class="tk-fn">AddTask</span>() {
-    <span class="tk-kw">if</span> (<span class="tk-kw">string</span>.IsNullOrWhiteSpace(_draft.Value)) <span class="tk-kw">return</span>;
-    _items.Value = [.._items.Value, _draft.Value.Trim()];
-    _draft.Value = <span class="tk-str">""</span>;
-  }
-
-  <span class="tk-kw">return</span> (
-    &lt;<span class="tk-tag">div</span> <span class="tk-attr">class</span>=<span class="tk-str">"board"</span>&gt;
-      &lt;<span class="tk-tag">div</span> <span class="tk-attr">class</span>=<span class="tk-str">"header"</span>&gt;
-        &lt;<span class="tk-tag">text</span> <span class="tk-attr">class</span>=<span class="tk-str">"title"</span>&gt;{Title}&lt;/<span class="tk-tag">text</span>&gt;
-        &lt;<span class="tk-ty">AntButton</span> <span class="tk-attr">Type</span>={<span class="tk-ty">AntButtonType</span>.Primary} <span class="tk-attr">OnClick</span>={() =&gt; _clicks.Value++}&gt;
-          &lt;<span class="tk-ty">SaveIcon</span> <span class="tk-attr">Size</span>={<span class="tk-num">14</span>} /&gt;
-          &lt;<span class="tk-tag">text</span>&gt;Signal +1 ({_clicks.Value})&lt;/<span class="tk-tag">text</span>&gt;
-        &lt;/<span class="tk-ty">AntButton</span>&gt;
-      &lt;/<span class="tk-tag">div</span>&gt;
-
-      &lt;<span class="tk-tag">input</span> <span class="tk-attr">bind:value</span>={_draft} <span class="tk-attr">placeholder</span>=<span class="tk-str">"Add task..."</span> /&gt;
-
-      <span class="tk-dir">@for</span> (<span class="tk-kw">var</span> item <span class="tk-kw">in</span> _items.Value; key: item; index: idx) {
-        &lt;<span class="tk-tag">div</span> <span class="tk-attr">class</span>=<span class="tk-str">"row"</span> <span class="tk-attr">style:translateX</span>={_clicks.Value % <span class="tk-num">2</span> == <span class="tk-num">1</span> ? <span class="tk-num">4f</span> : <span class="tk-num">0f</span>}&gt;
-          &lt;<span class="tk-tag">text</span>&gt;#{idx + <span class="tk-num">1</span>} {item}&lt;/<span class="tk-tag">text</span>&gt;
-        &lt;/<span class="tk-tag">div</span>&gt;
-      }
-    &lt;/<span class="tk-tag">div</span>&gt;
-  );
-}
-
-&lt;<span class="tk-tag">style</span> <span class="tk-attr">scoped</span> <span class="tk-attr">lang</span>=<span class="tk-str">"less"</span> <span class="tk-attr">token</span>=<span class="tk-str">"AliasToken"</span>&gt;
-.board {
-  display: flex; flex-direction: column;
-  gap: {<span class="tk-ty">token</span>.MarginMD}; padding: {<span class="tk-ty">token</span>.PaddingLG};
-  background: {<span class="tk-ty">token</span>.ColorBgContainer};
-  border-radius: {<span class="tk-ty">token</span>.BorderRadiusLG};
-}
-&lt;/<span class="tk-tag">style</span>&gt;</code></pre>
-
-            <pre class="code-panel" id="code-host" role="tabpanel" hidden><code><span class="tk-kw">using</span> WowUI.AntDesign;
-<span class="tk-kw">using</span> WowUI.Desktop;
-<span class="tk-kw">using</span> WowUI.Router;
-<span class="tk-kw">using</span> MyWowApp;
-<span class="tk-kw">using</span> MyWowApp.Pages;
-
-<span class="tk-cm">// One-package generic host (DI, config, logging, Win32/Cocoa/Wayland, NImpeller)</span>
-<span class="tk-kw">var</span> builder = <span class="tk-ty">WowUIDesktopApplication</span>.<span class="tk-fn">CreateBuilder</span>(args);
-builder.Window.Title = <span class="tk-str">"My WowUI App"</span>;
-builder.Window.Width = <span class="tk-num">1040</span>;
-builder.Window.Height = <span class="tk-num">680</span>;
-builder.Window.TargetFps = <span class="tk-num">120</span>; <span class="tk-cm">// vsync | 60 | 120 | 144 | uncapped</span>
-
-builder.<span class="tk-fn">UseAntDesign</span>()
-    .<span class="tk-fn">UseLocalization</span>()
-    .<span class="tk-fn">UseRouter</span>(routes =&gt; routes
-        .<span class="tk-fn">Map</span>&lt;<span class="tk-ty">HomePage</span>&gt;(<span class="tk-str">"/"</span>)
-        .<span class="tk-fn">Map</span>&lt;<span class="tk-ty">SettingsPage</span>&gt;(<span class="tk-str">"/settings"</span>)
-        .<span class="tk-fn">MapFallback</span>&lt;<span class="tk-ty">HomePage</span>&gt;())
-    .<span class="tk-fn">UseDeveloperTools</span>(); <span class="tk-cm">// Debug Hot Reload + F12; 0 B in Release / AOT</span>
-
-<span class="tk-kw">using var</span> app = builder.<span class="tk-fn">Build</span>();
-<span class="tk-kw">return</span> app.<span class="tk-fn">Run</span>&lt;<span class="tk-ty">AppShell</span>&gt;();</code></pre>
-
-            <pre class="code-panel" id="code-reactive" role="tabpanel" hidden><code><span class="tk-kw">using</span> R3;
-<span class="tk-kw">using</span> WowUI.Reactive;
-<span class="tk-kw">using</span> WowUI.Reactive.R3;
-<span class="tk-kw">using</span> WowUI.Mvvm;
-
-<span class="tk-cm">// 1. Glitch-Free Push-Pull Signal DAG</span>
-<span class="tk-kw">var</span> count = <span class="tk-kw">new</span> <span class="tk-ty">Signal</span>&lt;<span class="tk-kw">int</span>&gt;(<span class="tk-num">1</span>);
-<span class="tk-kw">var</span> doubled = <span class="tk-kw">new</span> <span class="tk-ty">Computed</span>&lt;<span class="tk-kw">int</span>&gt;(() =&gt; count.Value * <span class="tk-num">2</span>);
-<span class="tk-kw">var</span> summary = <span class="tk-kw">new</span> <span class="tk-ty">Computed</span>&lt;<span class="tk-kw">string</span>&gt;(() =&gt; <span class="tk-str">$"Total: {count.Value + doubled.Value}"</span>);
-
-<span class="tk-cm">// 2. R3 zero-allocation stream -> Signal binding (AOT &amp; WASM primary)</span>
-searchInput
-    .<span class="tk-fn">DebounceFrame</span>(<span class="tk-num">2</span>, frameProvider)
-    .<span class="tk-fn">BindToSignal</span>(querySignal, <span class="tk-kw">ref</span> Disposables);
-
-<span class="tk-cm">// 3. Zero-reflection CommunityToolkit.Mvvm multi-segment binding</span>
-<span class="tk-kw">var</span> customerName = <span class="tk-ty">CompiledBinding</span>.<span class="tk-fn">BindPropertyPath</span>(
-    viewModel,
-    <span class="tk-kw">static</span> vm =&gt; vm.Order.Customer.Name,
-    <span class="tk-kw">ref</span> Disposables);</code></pre>
-
-            <div class="code-footer">
-              <span data-i18n="syn.codeNote">编译期生成 *.wowui.g.cs · 0 运行时模板解析 · 0 反射</span>
-              <a href="https://github.com/joesdu/wow-ui/blob/main/docs/WOWUI_SYNTAX.md" target="_blank" rel="noopener" data-i18n="syn.specLink">完整语法规范 &nearr;</a>
+              <span style="font-size:12.5px;color:var(--ink-3);" data-zh="点击按钮或右侧 3D 体素心形触发单节点精准更新" data-en="Click the button or the 3D voxel heart to trigger O(1) slot update">点击按钮或右侧 3D 体素心形触发单节点精准更新</span>
             </div>
           </div>
+        </div>
 
-          <!-- Interactive Simulator Window -->
-          <div class="sim-window" aria-label="Interactive Design Token and Signal Preview">
-            <div class="window-bar">
-              <div style="display:flex;align-items:center;gap:8px;">
-                <span class="pulse-dot" aria-hidden="true"></span>
-                <span class="mono" style="font-size:12.5px;font-weight:700;" data-i18n="sim.title">实时 Token &amp; Signal 交互模拟</span>
-              </div>
-              <span class="mono" style="font-size:11.5px;color:var(--text-3);" id="sim-hash">ThemeHash #A9F2</span>
-            </div>
-
-            <div class="sim-controls">
-              <div class="sim-toggle-group">
-                <button type="button" class="sim-pill" id="sim-mode-btn" aria-pressed="true">Dark</button>
-                <button type="button" class="sim-pill" id="sim-compact-btn" aria-pressed="false">Compact</button>
-              </div>
-              <div class="swatches" role="group" aria-label="SeedToken Primary Color">
-                <button type="button" class="swatch" data-color="#6afad1" data-ink="#041522" style="background:#6afad1" aria-pressed="true" title="Mint #6afad1"></button>
-                <button type="button" class="swatch" data-color="#1677ff" data-ink="#ffffff" style="background:#1677ff" aria-pressed="false" title="Ant Blue #1677ff"></button>
-                <button type="button" class="swatch" data-color="#8b5cf6" data-ink="#ffffff" style="background:#8b5cf6" aria-pressed="false" title="Arc Violet #8b5cf6"></button>
-                <button type="button" class="swatch" data-color="#f59e0b" data-ink="#0b1220" style="background:#f59e0b" aria-pressed="false" title="Amber #f59e0b"></button>
-              </div>
-            </div>
-
-            <div class="sim-stage" id="sim-stage">
-              <div class="sim-card">
-                <div class="sim-card-head">
-                  <span class="sim-card-title" data-i18n="sim.cardTitle">TaskBoard 组件实例</span>
-                  <button type="button" class="sim-counter-btn" id="sim-counter-btn">Signal +1 (0)</button>
-                </div>
-
-                <form class="sim-input-row" id="sim-form">
-                  <input type="text" class="sim-input" id="sim-input" maxlength="36" placeholder="输入任务测试 Keyed LIS 列表..." data-i18n-placeholder="sim.placeholder" aria-label="New task title">
-                  <button type="submit" class="sim-add-btn" data-i18n="sim.addBtn">添加</button>
-                </form>
-
-                <ul class="sim-list" id="sim-list"></ul>
-
-                <div class="sim-token-readout">
-                  <div class="sim-token-pill"><span>ColorPrimary</span><strong id="tok-primary">#6AFAD1</strong></div>
-                  <div class="sim-token-pill"><span>Algorithm</span><strong id="tok-alg">Dark</strong></div>
-                  <div class="sim-token-pill"><span>PaddingLG</span><strong id="tok-pad">18px</strong></div>
-                  <div class="sim-token-pill"><span>BorderRadius</span><strong id="tok-rad">12px</strong></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="sim-telemetry">
-              <div class="telemetry-line">
-                <span class="telemetry-dot" aria-hidden="true"></span>
-                <span id="sim-telemetry-text">Ready &middot; Retained Tree mounted &middot; 0 B steady-state</span>
-              </div>
-              <a class="sim-cta-link" href="./playground/">
-                <span data-i18n="sim.launch">启动真实 .NET 11 Skwasm WASM Playground</span>
-                <span aria-hidden="true">&rarr;</span>
-              </a>
-            </div>
-          </div>
+        <div class="voxel-stage">
+          <canvas id="voxel-heart-canvas" width="500" height="460" aria-label="Interactive 3D Voxel Heart"></canvas>
+          <span class="voxel-hint" data-zh="点击点亮 · 移动鼠标倾斜视角" data-en="Click to ignite · Move cursor to tilt">点击点亮 · 移动鼠标倾斜视角</span>
+          <button type="button" class="voxel-replay-btn" id="voxel-replay-btn" aria-label="Replay animation" title="Replay">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
         </div>
       </div>
     </section>
 
-    <!-- Section 03: Six-Stage On-Demand GPU Render Pipeline -->
-    <section class="section" id="architecture">
-      <div class="container">
-        <div class="section-head" data-reveal>
-          <div class="section-kicker" data-i18n="arch.kicker">03 / SIX-STAGE GPU PIPELINE</div>
-          <h2 class="section-title" data-i18n="arch.title">按需驱动的六阶段 GPU 渲染管线</h2>
-          <p class="section-desc" data-i18n="arch.desc">面向 120fps（8.33 ms 帧预算）与静止界面 0% CPU 休眠设计。点击下方任意阶段查看核心机制、线程分工与脏标记裁剪策略。</p>
-        </div>
-
-        <div class="pipeline-track" role="tablist" aria-label="Render Pipeline Stages" data-reveal>
-          <button type="button" class="stage-btn" role="tab" aria-selected="true" data-stage="0">
-            <span class="stage-num">STAGE 01</span>
-            <span class="stage-name" data-i18n="stage.0.name">Vsync 与输入</span>
-            <span class="stage-thread">OS / Native PAL</span>
-          </button>
-          <button type="button" class="stage-btn" role="tab" aria-selected="false" data-stage="1">
-            <span class="stage-num">STAGE 02</span>
-            <span class="stage-name" data-i18n="stage.1.name">HitTest 与冒泡</span>
-            <span class="stage-thread">UI Thread</span>
-          </button>
-          <button type="button" class="stage-btn" role="tab" aria-selected="false" data-stage="2">
-            <span class="stage-num">STAGE 03</span>
-            <span class="stage-name" data-i18n="stage.2.name">Reactive Flush</span>
-            <span class="stage-thread">UI Thread</span>
-          </button>
-          <button type="button" class="stage-btn" role="tab" aria-selected="false" data-stage="3">
-            <span class="stage-num">STAGE 04</span>
-            <span class="stage-name" data-i18n="stage.3.name">增量 Style &amp; Layout</span>
-            <span class="stage-thread">UI Thread</span>
-          </button>
-          <button type="button" class="stage-btn" role="tab" aria-selected="false" data-stage="4">
-            <span class="stage-num">STAGE 05</span>
-            <span class="stage-name" data-i18n="stage.4.name">DisplayList IR</span>
-            <span class="stage-thread">UI &rarr; Raster</span>
-          </button>
-          <button type="button" class="stage-btn" role="tab" aria-selected="false" data-stage="5">
-            <span class="stage-num">STAGE 06</span>
-            <span class="stage-name" data-i18n="stage.5.name">光栅化与呈现</span>
-            <span class="stage-thread">Raster / GPU</span>
-          </button>
-        </div>
-
-        <div class="pipeline-detail" id="pipeline-detail" data-reveal>
-          <div>
-            <h3 id="stage-detail-title">01 · Vsync Tick 与原生系统输入</h3>
-            <p id="stage-detail-desc">各端纯原生窗口（Win32 HWND、Cocoa NSView、Wayland/X11、Android Choreographer、iOS CADisplayLink、Browser rAF）合并连续指针移动事件，将键鼠、触控、IME 预编辑与系统文件拖放按帧精准注入窗口会话。</p>
-          </div>
-          <div class="pipeline-meta">
-            <div class="meta-row">
-              <span class="meta-label" data-i18n="arch.metaOwner">执行域 / 线程</span>
-              <span class="meta-value" id="stage-detail-owner">Native PAL &rarr; UI Thread</span>
-            </div>
-            <div class="meta-row">
-              <span class="meta-label" data-i18n="arch.metaTypes">关键模块</span>
-              <span class="meta-value" id="stage-detail-types">DesktopPlatformHost &middot; InputServicesAmbient</span>
-            </div>
-            <div class="meta-row">
-              <span class="meta-label" data-i18n="arch.metaOpt">核心保障</span>
-              <span class="meta-value" id="stage-detail-opt">Idle CPU = 0% (On-Demand Wakeup)</span>
-            </div>
+    <!-- Section 4: Common Engineering Tasks (4fr : 6fr Numbered List) -->
+    <section class="tasks-section" id="tasks">
+      <div class="wrap tasks-grid">
+        <div class="tasks-aside">
+          <h2 data-zh="开发中的常见任务" data-en="Everyday Engineering Workflows">开发中的常见任务</h2>
+          <p data-zh="从第一个窗口、IDE 实时分栏预览、F12 盒模型审查到 Native AOT 体积门禁，全链路开箱即用。" data-en="From your first window, IDE live preview, and F12 box-model inspection to Native AOT budget gates—ready out of the box.">
+            从第一个窗口、IDE 实时分栏预览、F12 盒模型审查到 Native AOT 体积门禁，全链路开箱即用。
+          </p>
+          <div class="tasks-deep-links">
+            <a href="docs.html#/architecture" data-zh="引擎架构" data-en="Architecture">引擎架构</a>
+            <a href="docs.html#/benchmarks-aot" data-zh="性能基准" data-en="Benchmarks">性能基准</a>
+            <a href="docs.html#/versioning" data-zh="34 个 NuGet 包" data-en="34 NuGet Packages">34 个 NuGet 包</a>
           </div>
         </div>
 
-        <div class="dirty-tiers" data-reveal>
-          <article class="dirty-card">
-            <span class="dirty-tag fast">CompositorOnly</span>
-            <strong data-i18n="dirty.fast.title">跳过布局与重录（合成器快车道）</strong>
-            <p data-i18n="dirty.fast.desc">style:translateX、style:translateY、opacity 等属性直接写入 InlineStyleSlot，仅更新合成层变换矩阵，动画与滚动丝滑无重排。</p>
-          </article>
-          <article class="dirty-card">
-            <span class="dirty-tag paint">PaintOnly</span>
-            <strong data-i18n="dirty.paint.title">零重排，仅重录受影响边界</strong>
-            <p data-i18n="dirty.paint.desc">颜色、渐变、阴影与全局 Light/Dark 换肤只标脏绘制通道，完全跳过 Flexbox / Grid 计算，万节点换肤耗时 1.153 ms / 0 B。</p>
-          </article>
-          <article class="dirty-card">
-            <span class="dirty-tag layout">LayoutAffecting</span>
-            <strong data-i18n="dirty.layout.title">严格止步于 RelayoutBoundary</strong>
-            <p data-i18n="dirty.layout.desc">尺寸或间距变更向上冒泡至最近的 RelayoutBoundary 即截断，配合 9-slot 测量缓存，万节点局部重排仅需 10.11 &mu;s。</p>
-          </article>
+        <div class="task-list">
+          <a class="task-row" href="docs.html#/ai-guide">
+            <span class="task-num">01</span>
+            <div>
+              <h3 data-zh="让 AI 助手精准读懂项目" data-en="Equip AI Agents with Project Context">让 AI 助手精准读懂项目</h3>
+              <p data-zh="提供 llms.txt、llms-full.txt、.wowui 语法规范与严格 AOT 约束，让编程助手写得准、可编译、可无头验证。" data-en="Feed llms.txt, llms-full.txt, .wowui grammar, and AOT rules so coding agents write verified, zero-warning code.">提供 llms.txt、llms-full.txt、.wowui 语法规范与严格 AOT 约束，让编程助手写得准、可编译、可无头验证。</p>
+            </div>
+            <span class="task-arrow" aria-hidden="true">↗</span>
+          </a>
+
+          <a class="task-row" href="docs.html#/tutorial-10">
+            <span class="task-num">02</span>
+            <div>
+              <h3 data-zh="用 F12 调试器与热重载定位布局" data-en="Inspect Layout with F12 & Dual-Path Hot Reload">用 F12 调试器与热重载定位布局</h3>
+              <p data-zh="一行 builder.UseDeveloperTools() 启用原生 GPU F12 面板（65+ CSS 属性热改、64 步撤销）与亚 100ms 样式热替换，Release 自动零字节裁剪。" data-en="Enable native GPU F12 DevTools (65+ live CSS properties, 64-step undo) and sub-100ms style hot-patch with one line—trimmed to 0 bytes in Release.">一行 builder.UseDeveloperTools() 启用原生 GPU F12 面板（65+ CSS 属性热改、64 步撤销）与亚 100ms 样式热替换，Release 自动零字节裁剪。</p>
+            </div>
+            <span class="task-arrow" aria-hidden="true">↗</span>
+          </a>
+
+          <a class="task-row" href="docs.html#/tutorial-07">
+            <span class="task-num">03</span>
+            <div>
+              <h3 data-zh="Design Token 换肤与零分配动效" data-en="Three-Tier Design Tokens & Zero-Alloc Theming">Design Token 换肤与零分配动效</h3>
+              <p data-zh="Seed → Map → Alias → ComponentToken 三层派生，支持 Light / Dark / Compact 实时切换，万节点换肤仅 1.15 ms / 0 B。" data-en="Derive Seed → Map → Alias → ComponentTokens with Light, Dark, and Compact algorithms—10k-node theme switching in 1.15 ms / 0 B.">Seed → Map → Alias → ComponentToken 三层派生，支持 Light / Dark / Compact 实时切换，万节点换肤仅 1.15 ms / 0 B。</p>
+            </div>
+            <span class="task-arrow" aria-hidden="true">↗</span>
+          </a>
+
+          <a class="task-row" href="components.html">
+            <span class="task-num">04</span>
+            <div>
+              <h3 data-zh="组合 8 大原生组件库与 2,199 个矢量图标" data-en="Compose 8 Native Libraries & 2,199 Vector Icons">组合 8 大原生组件库与 2,199 个矢量图标</h3>
+              <p data-zh="按需接入 Ant Design（70 组件）、Arc Design（276 组件）、Charts（42 图表）、AI X（16）、Web3（12）、Mobile（69）、LiveMarkdown 与 Lucide 图标。" data-en="Mix Ant Design (70), Arc Design (276), Charts (42), AI X (16), Web3 (12), Mobile (69), LiveMarkdown, and Lucide icons with full AOT tree-shaking.">按需接入 Ant Design（70 组件）、Arc Design（276 组件）、Charts（42 图表）、AI X（16）、Web3（12）、Mobile（69）、LiveMarkdown 与 Lucide 图标。</p>
+            </div>
+            <span class="task-arrow" aria-hidden="true">↗</span>
+          </a>
+
+          <a class="task-row" href="docs.html#/benchmarks-aot">
+            <span class="task-num">05</span>
+            <div>
+              <h3 data-zh="零警告发布 Native AOT 与无 GPU 测试" data-en="Ship Zero-Warning Native AOT & Headless Tests">零警告发布 Native AOT 与无 GPU 测试</h3>
+              <p data-zh="内置 verify.ps1 一键门禁、1,294+ 无 GPU 单元测试、视觉回归对比与 4 大 Native AOT 体积/冷启动预算校验。" data-en="Automated verify.ps1 pipeline, 1,294+ headless unit tests, pixel-exact visual regression, and Native AOT size/TTFF budget checks.">内置 verify.ps1 一键门禁、1,294+ 无 GPU 单元测试、视觉回归对比与 4 大 Native AOT 体积/冷启动预算校验。</p>
+            </div>
+            <span class="task-arrow" aria-hidden="true">↗</span>
+          </a>
         </div>
       </div>
     </section>
+  </div>
 
-    <!-- Section 04: Component & Package Ecosystem -->
-    <section class="section" id="ecosystem">
-      <div class="container">
-        <div class="section-head" data-reveal>
-          <div class="section-kicker" data-i18n="eco.kicker">04 / ECOSYSTEM &middot; 34 NUGET PACKAGES</div>
-          <h2 class="section-title" data-i18n="eco.title">开箱即用的原生 GPU 组件与图标全生态</h2>
-          <p class="section-desc" data-i18n="eco.desc">全部 34 个 NuGet 包采用锁步 SemVer 版本（v0.1.1），按需自由组合，全系接入 Design Token、SemanticsTree 无障碍树与 Native AOT Tree-Shaking。</p>
-        </div>
-
-        <div class="eco-grid" data-reveal>
-          <article class="eco-card">
-            <div class="eco-top"><span class="eco-count">70</span><span class="eco-unit" data-i18n="eco.u.antd">组件 / 102 文件</span></div>
-            <span class="eco-pkg">WowUI.AntDesign</span>
-            <p data-i18n="eco.d.antd">完整覆盖 Ant Design 7 大分类，57 组 [DesignToken]、86 矢量图标、纯 C# QRCode 与跨平台无边框标题栏。</p>
-          </article>
-
-          <article class="eco-card">
-            <div class="eco-top"><span class="eco-count">276</span><span class="eco-unit" data-i18n="eco.u.arc">现代组件</span></div>
-            <span class="eco-pkg">WowUI.ArcDesign</span>
-            <p data-i18n="eco.d.arc">新一代 C+D 组件体系，OKLCH 8 强调色，覆盖 Dock、Workflow 画布、EditorsPro、AI 与 Blocks。</p>
-          </article>
-
-          <article class="eco-card">
-            <div class="eco-top"><span class="eco-count">69</span><span class="eco-unit" data-i18n="eco.u.mob">移动组件</span></div>
-            <span class="eco-pkg">WowUI.AntDesign.Mobile</span>
-            <p data-i18n="eco.d.mob">面向 Android 与 iOS 触控手势与安全区域优化的完整移动端原生组件库。</p>
-          </article>
-
-          <article class="eco-card">
-            <div class="eco-top"><span class="eco-count">42</span><span class="eco-unit" data-i18n="eco.u.charts">GPU 图表</span></div>
-            <span class="eco-pkg">WowUI.AntDesign.Charts</span>
-            <p data-i18n="eco.d.charts">全矢量原生 GPU 渲染图表与悬停交互提示，覆盖折线、柱状、雷达、桑基、极坐标等场景。</p>
-          </article>
-
-          <article class="eco-card">
-            <div class="eco-top"><span class="eco-count">16</span><span class="eco-unit" data-i18n="eco.u.x">AI 组件</span></div>
-            <span class="eco-pkg">WowUI.AntDesign.X</span>
-            <p data-i18n="eco.d.x">面向 AI 应用的流式会话组件、XChatController、XSender 与智能体交互原语。</p>
-          </article>
-
-          <article class="eco-card">
-            <div class="eco-top"><span class="eco-count">12</span><span class="eco-unit" data-i18n="eco.u.web3">Web3 组件</span></div>
-            <span class="eco-pkg">WowUI.AntDesign.Web3</span>
-            <p data-i18n="eco.d.web3">Web3ConfigProvider、多链钱包连接、地址与资产卡片等 dApp 原生组件。</p>
-          </article>
-
-          <article class="eco-card">
-            <div class="eco-top"><span class="eco-count">2,199</span><span class="eco-unit" data-i18n="eco.u.lucide">图标 + 325 别名</span></div>
-            <span class="eco-pkg">WowUI.Lucide.Icons</span>
-            <p data-i18n="eco.d.lucide">同步 Lucide v1.94.0 全部原生 GPU 矢量路径，currentColor 自动跟随，三层 AOT Tree-Shaking。</p>
-          </article>
-
-          <article class="eco-card">
-            <div class="eco-top"><span class="eco-count">GPU</span><span class="eco-unit" data-i18n="eco.u.md">流式文档引擎</span></div>
-            <span class="eco-pkg">WowUI.LiveMarkdown</span>
-            <p data-i18n="eco.d.md">零第三方依赖增量 Markdown、17 语言代码高亮、纯 C# LaTeX 公式与原生矢量 Mermaid 图表。</p>
-          </article>
-        </div>
-
-        <div class="infra-strip" data-reveal>
-          <div class="infra-card">
-            <strong>WowUI.Desktop / Mobile / Browser</strong>
-            <p data-i18n="eco.i1">一站式通用主机（DI / 配置 / 多窗口 / 原生文件对话框 / 系统拖放 / i18n），自动传递编译器分析器。</p>
-          </div>
-          <div class="infra-card">
-            <strong>WowUI.Router</strong>
-            <p data-i18n="eco.i2">零反射静态路由表、路径与查询参数提取、嵌套 &lt;RouterOutlet /&gt; 与异步导航守卫。</p>
-          </div>
-          <div class="infra-card">
-            <strong>WowUI.Controls</strong>
-            <p data-i18n="eco.i3">惯性物理滚动、10 万项变高 Fenwick 虚拟列表、12 方位 Portal 浮层栈与 UAX #29 + IME 文本编辑。</p>
-          </div>
-          <div class="infra-card">
-            <strong>WowUI.DevTools &amp; HotReload</strong>
-            <p data-i18n="eco.i4">亚 100ms 样式热替换 + MetadataUpdate 重挂载 + F12 原生/远程调试器，Release 零字节裁剪。</p>
-          </div>
+  <!-- ======================================================================
+       Section 5: Full-bleed Contrast Teal CTA Band ("运行第一个窗口")
+       ====================================================================== -->
+  <section class="cta-band">
+    <div class="wrap cta-band-inner">
+      <div>
+        <h2 data-zh="运行第一个窗口" data-en="Run Your First Native Window">运行第一个窗口</h2>
+        <p data-zh="安装 .NET 11 SDK，通过官方模板在 1 分钟内创建并启动原生 GPU 应用：" data-en="Install .NET 11 SDK and scaffold a native GPU application in under a minute:">安装 .NET 11 SDK，通过官方模板在 1 分钟内创建并启动原生 GPU 应用：</p>
+        <div class="cta-cmd">
+          <code>dotnet new wowui-antd -n MyWowApp --fps 120</code>
+          <button type="button" class="copy-mini-btn" data-copy="dotnet new wowui-antd -n MyWowApp --fps 120" aria-label="Copy scaffold command">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </button>
         </div>
       </div>
-    </section>
 
-    <!-- Section 05: Measured Benchmarks & Native AOT -->
-    <section class="section" id="benchmarks">
-      <div class="container">
-        <div class="section-head" data-reveal>
-          <div class="section-kicker" data-i18n="bench.kicker">05 / MEASURED BASELINES</div>
-          <h2 class="section-title" data-i18n="bench.title">全链路实测性能与 Native AOT 门禁</h2>
-          <p class="section-desc" data-i18n="bench.desc">基准数据采集自 .NET 11.0.1（win-x64 RyuJIT AVX2 / Native AOT，BenchmarkDotNet v0.14.0），稳态零分配与 AOT 体积/冷启动由 CI 持续守护。</p>
-        </div>
-
-        <div class="kpi-grid" data-reveal>
-          <div class="kpi-card">
-            <div class="kpi-value">10.11 &mu;s</div>
-            <div class="kpi-label" data-i18n="bench.k1">万节点增量重排</div>
-            <div class="kpi-sub">RelayoutBoundary &middot; 0 B alloc</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-value">2.94 &mu;s</div>
-            <div class="kpi-label" data-i18n="bench.k2">万节点单脏样式重算</div>
-            <div class="kpi-sub">ResolveDirtyTree &middot; 0 B alloc</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-value">1.153 ms</div>
-            <div class="kpi-label" data-i18n="bench.k3">万节点 Light &harr; Dark 换肤</div>
-            <div class="kpi-sub">PaintOnly ThemeHash &middot; 0 B alloc</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-value">0 B / 0 GC</div>
-            <div class="kpi-label" data-i18n="bench.k4">稳态帧零分配回归门禁</div>
-            <div class="kpi-sub">Release ZeroAlloc Suite &middot; PASS</div>
-          </div>
-        </div>
-
-        <div class="bench-grid" data-reveal>
-          <div class="panel-card">
-            <div class="panel-card-head">
-              <h3 data-i18n="bench.p1.title">核心引擎微基准（相对 8.33 ms 120fps 预算）</h3>
-              <span class="panel-chip">BenchmarkDotNet</span>
-            </div>
-            <div class="bench-list">
-              <div class="bench-row">
-                <div class="bench-row-top">
-                  <span class="bench-name" data-i18n="bench.r1">Flexbox 全量布局（10,000 节点）</span>
-                  <span class="bench-nums">1,614 &mu;s <span>0 B</span></span>
-                </div>
-                <div class="bar-track"><div class="bar-fill" style="width:19.4%"></div></div>
-              </div>
-              <div class="bench-row">
-                <div class="bench-row-top">
-                  <span class="bench-name" data-i18n="bench.r2">样式全量解析（10,000 节点）</span>
-                  <span class="bench-nums">1,336 &mu;s <span>0 B</span></span>
-                </div>
-                <div class="bar-track"><div class="bar-fill" style="width:16.0%"></div></div>
-              </div>
-              <div class="bench-row">
-                <div class="bench-row-top">
-                  <span class="bench-name" data-i18n="bench.r3">全局 Light &harr; Dark 换肤（10,000 节点）</span>
-                  <span class="bench-nums">1,153 &mu;s <span>0 B</span></span>
-                </div>
-                <div class="bar-track"><div class="bar-fill" style="width:13.8%"></div></div>
-              </div>
-              <div class="bench-row">
-                <div class="bench-row-top">
-                  <span class="bench-name" data-i18n="bench.r4">CSS Grid 布局（1,000 单元格，10&times;100）</span>
-                  <span class="bench-nums">140.3 &mu;s <span>0 B</span></span>
-                </div>
-                <div class="bar-track"><div class="bar-fill" style="width:4.5%"></div></div>
-              </div>
-              <div class="bench-row">
-                <div class="bench-row-top">
-                  <span class="bench-name" data-i18n="bench.r5">局部增量重排（RelayoutBoundary / 10k）</span>
-                  <span class="bench-nums">10.11 &mu;s <span>0 B</span></span>
-                </div>
-                <div class="bar-track"><div class="bar-fill" style="width:1.8%"></div></div>
-              </div>
-              <div class="bench-row">
-                <div class="bench-row-top">
-                  <span class="bench-name" data-i18n="bench.r6">虚拟列表 100,000 项变高 Fenwick 滚动步进</span>
-                  <span class="bench-nums">6.59 &mu;s <span>1.81 KB</span></span>
-                </div>
-                <div class="bar-track"><div class="bar-fill" style="width:1.4%"></div></div>
-              </div>
-            </div>
-          </div>
-
-          <div class="panel-card">
-            <div class="panel-card-head">
-              <h3 data-i18n="bench.p2.title">Native AOT 体积与冷启动基线（win-x64）</h3>
-              <span class="panel-chip">0 IL2xxx / IL3xxx</span>
-            </div>
-            <table class="aot-table">
-              <thead>
-                <tr>
-                  <th data-i18n="bench.th.target">目标应用</th>
-                  <th data-i18n="bench.th.size">可部署体积*</th>
-                  <th data-i18n="bench.th.ttff">5 轮中位启动</th>
-                  <th data-i18n="bench.th.warn">IL 告警</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td class="aot-target">wowui-lsp</td>
-                  <td class="mono">5.32 MB</td>
-                  <td class="mono">25 ms RTT</td>
-                  <td class="aot-zero">0</td>
-                </tr>
-                <tr>
-                  <td class="aot-target">Demo.HotReload</td>
-                  <td class="mono">11.52 MB</td>
-                  <td class="mono">184 ms TTFF</td>
-                  <td class="aot-zero">0</td>
-                </tr>
-                <tr>
-                  <td class="aot-target">Demo.Desktop</td>
-                  <td class="mono">16.49 MB</td>
-                  <td class="mono">192 ms TTFF</td>
-                  <td class="aot-zero">0</td>
-                </tr>
-                <tr>
-                  <td class="aot-target">Demo.Gallery</td>
-                  <td class="mono">18.85 MB</td>
-                  <td class="mono">225 ms TTFF</td>
-                  <td class="aot-zero">0</td>
-                </tr>
-              </tbody>
-            </table>
-            <div class="bench-note">
-              <span data-i18n="bench.aotFoot">* 桌面可部署体积均包含原生 impeller.dll（6.56 MB），全部远低于 300 ms 预算上限。</span>
-              <a href="https://github.com/joesdu/wow-ui/blob/main/docs/BENCHMARKS_AND_AOT.md" target="_blank" rel="noopener" data-i18n="bench.reportLink">完整基准报告 &nearr;</a>
-            </div>
-          </div>
-        </div>
+      <div class="cta-band-links">
+        <a href="docs.html#/getting-started">
+          <span data-zh="查看环境要求" data-en="Prerequisites">查看环境要求</span>
+          <span aria-hidden="true">→</span>
+        </a>
+        <a href="samples.html">
+          <span data-zh="浏览示例工程" data-en="Browse Samples">浏览示例工程</span>
+          <span aria-hidden="true">→</span>
+        </a>
+        <a href="./playground/">
+          <span data-zh="在线 Playground" data-en="Launch Skwasm Playground">在线 Playground</span>
+          <span aria-hidden="true">↗</span>
+        </a>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- Section 06: Quick Start & IDE Tooling -->
-    <section class="section" id="quickstart">
-      <div class="container">
-        <div class="section-head" data-reveal>
-          <div class="section-kicker" data-i18n="qs.kicker">06 / QUICK START &amp; TOOLING</div>
-          <h2 class="section-title" data-i18n="qs.title">三行命令启动你的首个原生 GPU 应用</h2>
-          <p class="section-desc" data-i18n="qs.desc">通过官方 WowUI.Templates 脚手架创建桌面、移动或 WebAssembly 工程，并配套 Visual Studio 与 VS Code 官方扩展获得完整智能感知与实时预览。</p>
-        </div>
-
-        <div class="qs-grid" data-reveal>
-          <div class="terminal-card">
-            <div class="window-bar">
-              <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-                <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-                <div class="code-tabs" role="tablist" aria-label="Quick Start Commands">
-                  <button type="button" class="code-tab" role="tab" aria-selected="true" aria-controls="qs-tpl" data-qs-tab="qs-tpl">dotnet new</button>
-                  <button type="button" class="code-tab" role="tab" aria-selected="false" aria-controls="qs-aot" data-qs-tab="qs-aot">Native AOT</button>
-                  <button type="button" class="code-tab" role="tab" aria-selected="false" aria-controls="qs-wasm" data-qs-tab="qs-wasm">Mobile / WASM</button>
-                </div>
-              </div>
-              <button type="button" class="copy-btn" data-copy-target="active-qs">
-                <span data-i18n="common.copy">复制</span>
-              </button>
-            </div>
-
-            <div class="terminal-body" id="qs-tpl" role="tabpanel">
-<pre><span class="cmd-cm"># 1. Install official WowUI templates (5 presets)</span>
-<span class="cmd-prompt">$ </span>dotnet new install WowUI.Templates
-
-<span class="cmd-cm"># 2. Scaffold a multi-page Ant Design + Router desktop app</span>
-<span class="cmd-prompt">$ </span>dotnet new wowui-antd -n MyWowApp --fps 120
-
-<span class="cmd-cm"># 3. Run natively on GPU (or dotnet watch run for Hot Reload + F12)</span>
-<span class="cmd-prompt">$ </span>cd MyWowApp
-<span class="cmd-prompt">$ </span>dotnet run</pre>
-            </div>
-
-            <div class="terminal-body" id="qs-aot" role="tabpanel" hidden>
-<pre><span class="cmd-cm"># Publish a self-contained Native AOT executable (0 IL warnings)</span>
-<span class="cmd-prompt">$ </span>dotnet publish -c Release -r win-x64 -p:PublishAot=true
-
-<span class="cmd-cm"># Optional: shrink executable size further (-10.9% exe)</span>
-<span class="cmd-prompt">$ </span>dotnet publish -c Release -r win-x64 -p:PublishAot=true -p:OptimizationPreference=Size</pre>
-            </div>
-
-            <div class="terminal-body" id="qs-wasm" role="tabpanel" hidden>
-<pre><span class="cmd-cm"># Install optional workloads when targeting Mobile or Browser</span>
-<span class="cmd-prompt">$ </span>dotnet workload install android ios wasm-tools
-
-<span class="cmd-cm"># Scaffold Skwasm WebAssembly or Android / iOS apps</span>
-<span class="cmd-prompt">$ </span>dotnet new wowui-wasm -n MyWasmApp
-<span class="cmd-prompt">$ </span>dotnet new wowui-mobile -n MyMobileApp</pre>
-            </div>
-
-            <div class="templates-list">
-              <div class="tpl-item">
-                <code>wowui-desktop</code>
-                <span data-i18n="qs.t1">最小原生 GPU 桌面应用 + DI + --fps</span>
-              </div>
-              <div class="tpl-item">
-                <code>wowui-antd</code>
-                <span data-i18n="qs.t2">Ant Design + Router + F12 热重载</span>
-              </div>
-              <div class="tpl-item">
-                <code>wowui-arc</code>
-                <span data-i18n="qs.t3">Arc Design（OKLCH 强调色 + 紧凑主题）</span>
-              </div>
-              <div class="tpl-item">
-                <code>wowui-mobile / wasm</code>
-                <span data-i18n="qs.t4">Android / iOS 移动与 Skwasm 浏览器模板</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="ide-stack">
-            <article class="ide-card">
-              <div class="ide-card-head">
-                <h3>Visual Studio 2022 / 2026</h3>
-                <span class="panel-chip">VSIX &middot; amd64</span>
-              </div>
-              <p data-i18n="qs.vs">内嵌 Native AOT wowui-lsp 与 wowui-preview-host，双击 .vsix 安装即享 TextMate 高亮、LSP v2 自动 @using / 格式化 / F2 重命名及可拖拽四向分屏实时预览。</p>
-              <a class="ide-link" href="https://github.com/joesdu/wow-ui/releases" target="_blank" rel="noopener" data-i18n="qs.dlVsix">前往 GitHub Releases 下载 VSIX &nearr;</a>
-            </article>
-
-            <article class="ide-card">
-              <div class="ide-card-head">
-                <h3>Visual Studio Code</h3>
-                <span class="panel-chip">Win / Linux / macOS</span>
-              </div>
-              <p data-i18n="qs.vsc">三平台预编译 VSIX，支持编辑器标题栏一键分栏开启双模实时交互预览、亚 50ms 样式热修补、主题/视口切换及 Inspect 盒模型点击跳转源码。</p>
-              <a class="ide-link" href="https://github.com/joesdu/wow-ui/blob/main/tooling/vscode-wowui/README.md" target="_blank" rel="noopener" data-i18n="qs.vscDoc">查看 VS Code 扩展指南 &nearr;</a>
-            </article>
-
-            <article class="ide-card">
-              <div class="ide-card-head">
-                <h3 data-i18n="qs.f12Title">应用内 F12 DevTools &amp; 热重载</h3>
-                <span class="panel-chip">0 B Release Trim</span>
-              </div>
-              <p data-i18n="qs.f12Desc">调用 builder.UseDeveloperTools() 后，按 F12 打开 100% 由 WowUI 自身绘制的调试面板，支持 65+ CSS 热改、盒模型叠加、64 步 Undo/Redo 与 6 阶段帧火焰图。</p>
-            </article>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Section 07: Documentation Hub & Final CTA -->
-    <section class="section" id="docs">
-      <div class="container">
-        <div class="section-head" data-reveal>
-          <div class="section-kicker" data-i18n="docs.kicker">07 / DOCUMENTATION</div>
-          <h2 class="section-title" data-i18n="docs.title">完整工程文档与实战教程</h2>
-          <p class="section-desc" data-i18n="docs.desc">从零基础 10 章中文教程、语法诊断规范到六端跨平台构建细则与版本承诺，所有设计决策公开透明。</p>
-        </div>
-
-        <div class="docs-grid" data-reveal>
-          <a class="doc-card" href="./playground/">
-            <div>
-              <div class="doc-card-top">
-                <h3 data-i18n="docs.d1.t">在线 Skwasm Playground</h3>
-                <span class="doc-arrow" aria-hidden="true">&nearr;</span>
-              </div>
-              <p data-i18n="docs.d1.d">浏览器零安装直接体验真实 Skia WASM 渲染、亮暗切换、RTL、拖放与 F12 盒模型。</p>
-            </div>
-            <span class="doc-path">/playground/</span>
-          </a>
-
-          <a class="doc-card" href="https://github.com/joesdu/wow-ui/blob/main/docs/tutorial/README.md" target="_blank" rel="noopener">
-            <div>
-              <div class="doc-card-top">
-                <h3 data-i18n="docs.d2.t">从入门到精通教程（10 章）</h3>
-                <span class="doc-arrow" aria-hidden="true">&nearr;</span>
-              </div>
-              <p data-i18n="docs.d2.d">循序渐进掌握环境准备、.wowui 组件、响应式状态、复杂布局、路由与 AOT 发布。</p>
-            </div>
-            <span class="doc-path">docs/tutorial/README.md</span>
-          </a>
-
-          <a class="doc-card" href="https://github.com/joesdu/wow-ui/blob/main/docs/GETTING_STARTED.md" target="_blank" rel="noopener">
-            <div>
-              <div class="doc-card-top">
-                <h3 data-i18n="docs.d3.t">快速上手参考</h3>
-                <span class="doc-arrow" aria-hidden="true">&nearr;</span>
-              </div>
-              <p data-i18n="docs.d3.d">宿主配置、手动渲染循环、NuGet 集成、热重载、F12 调试器与 Native AOT 发布事项。</p>
-            </div>
-            <span class="doc-path">docs/GETTING_STARTED.md</span>
-          </a>
-
-          <a class="doc-card" href="https://github.com/joesdu/wow-ui/blob/main/docs/WOWUI_SYNTAX.md" target="_blank" rel="noopener">
-            <div>
-              <div class="doc-card-top">
-                <h3 data-i18n="docs.d4.t">.wowui 语法与诊断规范</h3>
-                <span class="doc-arrow" aria-hidden="true">&nearr;</span>
-              </div>
-              <p data-i18n="docs.d4.d">C+D @component、经典三段式、LESS/SVG 导入、插槽契约与 WOW001–WOW031 诊断表。</p>
-            </div>
-            <span class="doc-path">docs/WOWUI_SYNTAX.md</span>
-          </a>
-
-          <a class="doc-card" href="https://github.com/joesdu/wow-ui/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">
-            <div>
-              <div class="doc-card-top">
-                <h3 data-i18n="docs.d5.t">框架架构设计</h3>
-                <span class="doc-arrow" aria-hidden="true">&nearr;</span>
-              </div>
-              <p data-i18n="docs.d5.d">深入剖析 NodeArena、Signal DAG、Design Token 引擎、纯 C# 布局与统一 DisplayList IR。</p>
-            </div>
-            <span class="doc-path">docs/ARCHITECTURE.md</span>
-          </a>
-
-          <a class="doc-card" href="https://github.com/joesdu/wow-ui/blob/main/docs/COMPONENTS.md" target="_blank" rel="noopener">
-            <div>
-              <div class="doc-card-top">
-                <h3 data-i18n="docs.d6.t">组件库与 Design Token</h3>
-                <span class="doc-arrow" aria-hidden="true">&nearr;</span>
-              </div>
-              <p data-i18n="docs.d6.d">基础控件原语、Ant Design 全量 70 组件目录、57 组组件 Token 与 Lucide 图标指南。</p>
-            </div>
-            <span class="doc-path">docs/COMPONENTS.md</span>
-          </a>
-
-          <a class="doc-card" href="https://github.com/joesdu/wow-ui/blob/main/docs/CROSS_PLATFORM.md" target="_blank" rel="noopener">
-            <div>
-              <div class="doc-card-top">
-                <h3 data-i18n="docs.d7.t">六端跨平台构建指南</h3>
-                <span class="doc-arrow" aria-hidden="true">&nearr;</span>
-              </div>
-              <p data-i18n="docs.d7.d">Windows / macOS / Linux / Android / iOS / WebAssembly 图形与窗口后端实现及验证边界。</p>
-            </div>
-            <span class="doc-path">docs/CROSS_PLATFORM.md</span>
-          </a>
-
-          <a class="doc-card" href="https://github.com/joesdu/wow-ui/blob/main/docs/BENCHMARKS_AND_AOT.md" target="_blank" rel="noopener">
-            <div>
-              <div class="doc-card-top">
-                <h3 data-i18n="docs.d8.t">性能基准与 AOT 预算</h3>
-                <span class="doc-arrow" aria-hidden="true">&nearr;</span>
-              </div>
-              <p data-i18n="docs.d8.d">BenchmarkDotNet 复现命令、ZeroAlloc 自动化门禁、冷启动阶段拆分与 Speed/Size 实测。</p>
-            </div>
-            <span class="doc-path">docs/BENCHMARKS_AND_AOT.md</span>
-          </a>
-
-          <a class="doc-card" href="https://github.com/joesdu/wow-ui/blob/main/docs/VERSIONING.md" target="_blank" rel="noopener">
-            <div>
-              <div class="doc-card-top">
-                <h3 data-i18n="docs.d9.t">版本策略与 34 包拓扑</h3>
-                <span class="doc-arrow" aria-hidden="true">&nearr;</span>
-              </div>
-              <p data-i18n="docs.d9.d">SemVer 2.0 承诺、34 个锁步 NuGet 包依赖分层图、符号包与发布验收清单。</p>
-            </div>
-            <span class="doc-path">docs/VERSIONING.md</span>
-          </a>
-        </div>
-
-        <div class="cta-banner" data-reveal>
-          <div>
-            <h2 data-i18n="cta.title">准备好用 C# 15 构建原生 GPU 界面了吗？</h2>
-            <p data-i18n="cta.desc">零安装体验浏览器 Skwasm Playground，或通过 dotnet new install WowUI.Templates 在本地创建你的第一个 Native AOT 应用。</p>
-          </div>
-          <div class="cta-banner-actions">
-            <a class="btn btn-primary" href="./playground/" data-i18n="hero.ctaPrimary">体验 Skwasm Playground</a>
-            <a class="btn btn-secondary" href="https://github.com/joesdu/wow-ui/releases" target="_blank" rel="noopener" data-i18n="cta.releases">GitHub Releases &nearr;</a>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
-
+  <!-- ======================================================================
+       Section 6: 5-Column Architectural Footer
+       ====================================================================== -->
   <footer class="site-footer">
-    <div class="container footer-inner">
-      <div style="display:flex;align-items:center;gap:12px;">
-        <img src="layers.svg" width="22" height="22" alt="">
-        <span><strong style="color:var(--text);">WowUI</strong> &middot; <span data-i18n="footer.tag">基于 .NET 11 / C# 15 的原生 GPU 声明式 UI 框架 · MIT License</span></span>
+    <div class="wrap">
+      <div class="footer-brand-block">
+        <a class="brand-link" href="./">
+          <img src="layers.svg" width="26" height="26" alt="">
+          <span>Wow<span class="accent">UI</span></span>
+        </a>
+        <p class="footer-tagline" data-zh="面向 .NET 11 的原生 GPU 声明式 UI 框架。编写 .wowui 与 C# 15，以零反射 Native AOT 与统一渲染后端直达六端。" data-en="Native GPU declarative UI framework for .NET 11. Write .wowui & C# 15, ship zero-reflection Native AOT across six platforms.">
+          面向 .NET 11 的原生 GPU 声明式 UI 框架。<strong>编写 .wowui 与 C# 15，以零反射 Native AOT 直达六端。</strong>
+        </p>
+        <div class="footer-badges">
+          <span class="footer-badge">Native AOT</span>
+          <span class="footer-badge">NImpeller + Skwasm</span>
+          <span class="footer-badge" data-zh="零 VDOM Diff" data-en="Zero VDOM Diff">零 VDOM Diff</span>
+          <span class="footer-badge">AntDesign + ArcDesign</span>
+        </div>
       </div>
-      <div class="footer-links">
-        <a href="./playground/">Playground</a>
-        <a href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/joesdu/wow-ui/releases" target="_blank" rel="noopener">Releases</a>
-        <a href="https://github.com/joesdu/wow-ui/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
-        <a href="https://github.com/joesdu/wow-ui/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+
+      <div class="footer-columns">
+        <div class="footer-col">
+          <h4 data-zh="开始使用" data-en="Start">开始使用</h4>
+          <ul>
+            <li><a href="docs.html#/getting-started" data-zh="快速上手" data-en="Getting Started">快速上手</a></li>
+            <li><a href="docs.html#/tutorial-readme" data-zh="10 章中文教程" data-en="10-Chapter Tutorial">10 章中文教程</a></li>
+            <li><a href="samples.html" data-zh="运行示例" data-en="Samples">运行示例</a></li>
+            <li><a href="./playground/" data-zh="Skwasm Playground" data-en="Skwasm Playground">Skwasm Playground</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4 data-zh="核心指南" data-en="Core Guides">核心指南</h4>
+          <ul>
+            <li><a href="docs.html#/syntax" data-zh=".wowui 组件语法" data-en=".wowui Syntax">.wowui 组件语法</a></li>
+            <li><a href="docs.html#/tutorial-06" data-zh="Signal / R3 / MVVM" data-en="Signal / R3 / MVVM">Signal / R3 / MVVM</a></li>
+            <li><a href="docs.html#/tutorial-07" data-zh="Design Token 与样式" data-en="Design Tokens & CSS">Design Token 与样式</a></li>
+            <li><a href="docs.html#/tutorial-09" data-zh="Flexbox 与 Grid 布局" data-en="Flexbox & Grid Layout">Flexbox 与 Grid 布局</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4 data-zh="组件与生态" data-en="Ecosystem">组件与生态</h4>
+          <ul>
+            <li><a href="components.html" data-zh="8 大组件库目录" data-en="Component Directory">8 大组件库目录</a></li>
+            <li><a href="docs.html#/lucide-icons" data-zh="Lucide 2,199 图标" data-en="Lucide 2,199 Icons">Lucide 2,199 图标</a></li>
+            <li><a href="ecosystem.html" data-zh="VS / VS Code 插件" data-en="IDE Extensions">VS / VS Code 插件</a></li>
+            <li><a href="tour.html" data-zh="引擎交互导览" data-en="Engine Tour">引擎交互导览</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4 data-zh="引擎与跨平台" data-en="Engine & Platforms">引擎与跨平台</h4>
+          <ul>
+            <li><a href="docs.html#/architecture" data-zh="架构设计蓝图" data-en="Architecture">架构设计蓝图</a></li>
+            <li><a href="docs.html#/cross-platform" data-zh="六端跨平台矩阵" data-en="Six-Platform Guide">六端跨平台矩阵</a></li>
+            <li><a href="docs.html#/benchmarks-aot" data-zh="性能基准与 AOT 预算" data-en="Benchmarks & AOT">性能基准与 AOT 预算</a></li>
+            <li><a href="docs.html#/versioning" data-zh="34 个 NuGet 包拓扑" data-en="34 NuGet Packages">34 个 NuGet 包拓扑</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4 data-zh="开发者与 AI 资源" data-en="Developers & AI">开发者与 AI 资源</h4>
+          <ul>
+            <li><a href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener" data-zh="GitHub 仓库 ↗" data-en="GitHub Repository ↗">GitHub 仓库 ↗</a></li>
+            <li><a href="docs.html#/changelog" data-zh="更新日志 (v0.1.1)" data-en="Changelog (v0.1.1)">更新日志 (v0.1.1)</a></li>
+            <li><a href="docs.html#/ai-guide" data-zh="AI-First 开发指南" data-en="AI-First Guide">AI-First 开发指南</a></li>
+            <li><a href="llms.txt" target="_blank" rel="noopener">llms.txt (AI Index)</a></li>
+            <li><a href="llms-full.txt" target="_blank" rel="noopener">llms-full.txt (Full Docs)</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <div class="footer-bottom-left">
+          <span>© 2026 WowUI · MIT License</span>
+          <span class="footer-meta-pill">.NET 11 · C# 15 · Native AOT · v0.1.1</span>
+        </div>
+
+        <button type="button" class="nav-icon-btn" data-theme-toggle>
+          <svg class="ic-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="ic-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+          <span data-theme-label>浅色纸面</span>
+        </button>
       </div>
     </div>
   </footer>
 
-  <script>
-    (() => {
-      document.documentElement.classList.add('js-ready');
-
-      const I18N = {
-        zh: {
-          pageTitle: 'WowUI · .NET 11 原生 GPU 声明式 UI 框架',
-          skip: '跳转到主内容',
-          'nav.features': '核心特性',
-          'nav.syntax': '代码体验',
-          'nav.architecture': '渲染管线',
-          'nav.ecosystem': '组件生态',
-          'nav.benchmarks': '性能基线',
-          'nav.quickstart': '快速上手',
-          'nav.playground': '在线 Playground',
-          'hero.title1': '一套声明式界面，',
-          'hero.title2': '六端原生 GPU 渲染。',
-          'hero.lead': '使用 <strong>.wowui 单文件组件</strong> 或纯 C# 15 构建现代跨平台界面。Roslyn 编译期生成零反射保留树与细粒度 Signal 绑定，五端直连 <strong>NImpeller</strong> 消除着色器卡顿，浏览器端由 <strong>Skwasm</strong> 同源驱动。',
-          'hero.ctaPrimary': '体验 Skwasm Playground',
-          'hero.ctaSecondary': '快速上手',
-          'hero.ctaGithub': '查看源码',
-          'hero.emblemAlt': 'WowUI 三层等轴架构图：声明式 .wowui 组件层、纯 C# 布局引擎层与原生 GPU 渲染层',
-          'hero.m1': '稳态渲染帧分配',
-          'hero.m2': '万节点全局换肤',
-          'hero.m3': '锁步 NuGet 生态',
-          'hero.m4': '全目标 Native AOT',
-          'feat.kicker': '01 / CORE ARCHITECTURE',
-          'feat.title': '为 Native AOT 与 120fps 而生',
-          'feat.desc': '从编译器、数据布局到原生着色器管线全栈自研，融合前端声明式开发体验与 C# 15 系统级性能边界。',
-          'feat.c1.title': '编译期 .wowui 单文件组件 — 零 VDOM、零反射',
-          'feat.c1.desc': '在编译期直接将 @component 模板、<style scoped lang="less"> 与本地 .svg 降级为静态保留树（Retained Tree）和精准 EffectSlot 绑定槽；同时兼容三段式模板、.wowui.cs 代码后置与纯 C# Ui.* 构建。',
-          'feat.c2.title': 'NImpeller + Skwasm 统一渲染 IR',
-          'feat.c2.desc': '五大原生端基于 Avalonia.NImpeller 预编译 AOT 着色器消除首帧卡顿；浏览器端消费同一套 DisplayList IR 接入 Skwasm，桌面 AOT 产物严禁引入 SkiaSharp。',
-          'feat.c3.title': 'Ant Design 级三层 Design Token 引擎',
-          'feat.c3.desc': 'Seed → Algorithm (Default/Dark/Compact) → Map → Alias → Component 自动派生，按 ThemeHash 共享 4 字节样式表句柄，跳过 Web 字符串拼接与 CSSOM 解析。',
-          'feat.c4.title': '面向数据 NodeArena 与纯 C# Flexbox / Grid 引擎',
-          'feat.c4.desc': '以 4 字节代际句柄 NodeId 索引连续结构体分表，彻底释放 CPU Cache 局部性。原生实现 W3C Flexbox L1、CSS Grid L1、Positioned L3、9-slot 测量缓存与完整 RTL 镜像，零 FFI 跨边界文本测量往返开销。',
-          'feat.c5.title': '单核多前端响应式：Signal + R3 + MVVM + Rx',
-          'feat.c5.desc': '底层 Push-Pull 版本号 Signal<T> / Computed<T> 彻底消除菱形依赖毛刺；原生零反射适配 CommunityToolkit.Mvvm 多段路径与异步命令，首选 WowUI.Reactive.R3 并完整兼容 Rx.NET。',
-          'feat.c6.title': '双 IDE 实时预览、亚 100ms 热重载与 F12 调试器',
-          'feat.c6.desc': '5.32 MB Native AOT wowui-lsp 与双模分栏预览同时支持 Visual Studio 2022/2026 与 VS Code；一行 UseDeveloperTools() 启用应用内/远程 Chrome F12 面板与双路径热重载，Release 自动零字节裁剪。',
-          'syn.kicker': '02 / DEVELOPER EXPERIENCE',
-          'syn.title': '像写现代前端一样优雅，跑出原生 C# 的极致速度',
-          'syn.desc': '左侧浏览真实 .wowui 组件、通用主机与响应式代码；右侧实时切换 Design Token 主题、紧凑密度与 Signal 状态，直观感受零 VDOM 细粒度更新路径。',
-          'syn.codeNote': '编译期生成 *.wowui.g.cs · 0 运行时模板解析 · 0 反射',
-          'syn.specLink': '完整语法规范 ↗',
-          'common.copy': '复制',
-          'common.copied': '已复制 ✓',
-          'sim.title': '实时 Token & Signal 交互模拟',
-          'sim.cardTitle': 'TaskBoard 组件实例',
-          'sim.placeholder': '输入任务测试 Keyed LIS 列表...',
-          'sim.addBtn': '添加',
-          'sim.launch': '启动真实 .NET 11 Skwasm WASM Playground',
-          'arch.kicker': '03 / SIX-STAGE GPU PIPELINE',
-          'arch.title': '按需驱动的六阶段 GPU 渲染管线',
-          'arch.desc': '面向 120fps（8.33 ms 帧预算）与静止界面 0% CPU 休眠设计。点击下方任意阶段查看核心机制、线程分工与脏标记裁剪策略。',
-          'arch.metaOwner': '执行域 / 线程',
-          'arch.metaTypes': '关键模块',
-          'arch.metaOpt': '核心保障',
-          'stage.0.name': 'Vsync 与输入',
-          'stage.1.name': 'HitTest 与冒泡',
-          'stage.2.name': 'Reactive Flush',
-          'stage.3.name': '增量 Style & Layout',
-          'stage.4.name': 'DisplayList IR',
-          'stage.5.name': '光栅化与呈现',
-          'dirty.fast.title': '跳过布局与重录（合成器快车道）',
-          'dirty.fast.desc': 'style:translateX、style:translateY、opacity 等属性直接写入 InlineStyleSlot，仅更新合成层变换矩阵，动画与滚动丝滑无重排。',
-          'dirty.paint.title': '零重排，仅重录受影响边界',
-          'dirty.paint.desc': '颜色、渐变、阴影与全局 Light/Dark 换肤只标脏绘制通道，完全跳过 Flexbox / Grid 计算，万节点换肤耗时 1.153 ms / 0 B。',
-          'dirty.layout.title': '严格止步于 RelayoutBoundary',
-          'dirty.layout.desc': '尺寸或间距变更向上冒泡至最近的 RelayoutBoundary 即截断，配合 9-slot 测量缓存，万节点局部重排仅需 10.11 μs。',
-          'eco.kicker': '04 / ECOSYSTEM · 34 NUGET PACKAGES',
-          'eco.title': '开箱即用的原生 GPU 组件与图标全生态',
-          'eco.desc': '全部 34 个 NuGet 包采用锁步 SemVer 版本（v0.1.1），按需自由组合，全系接入 Design Token、SemanticsTree 无障碍树与 Native AOT Tree-Shaking。',
-          'eco.u.antd': '组件 / 102 文件',
-          'eco.d.antd': '完整覆盖 Ant Design 7 大分类，57 组 [DesignToken]、86 矢量图标、纯 C# QRCode 与跨平台无边框标题栏。',
-          'eco.u.arc': '现代组件',
-          'eco.d.arc': '新一代 C+D 组件体系，OKLCH 8 强调色，覆盖 Dock、Workflow 画布、EditorsPro、AI 与 Blocks。',
-          'eco.u.mob': '移动组件',
-          'eco.d.mob': '面向 Android 与 iOS 触控手势与安全区域优化的完整移动端原生组件库。',
-          'eco.u.charts': 'GPU 图表',
-          'eco.d.charts': '全矢量原生 GPU 渲染图表与悬停交互提示，覆盖折线、柱状、雷达、桑基、极坐标等场景。',
-          'eco.u.x': 'AI 组件',
-          'eco.d.x': '面向 AI 应用的流式会话组件、XChatController、XSender 与智能体交互原语。',
-          'eco.u.web3': 'Web3 组件',
-          'eco.d.web3': 'Web3ConfigProvider、多链钱包连接、地址与资产卡片等 dApp 原生组件。',
-          'eco.u.lucide': '图标 + 325 别名',
-          'eco.d.lucide': '同步 Lucide v1.94.0 全部原生 GPU 矢量路径，currentColor 自动跟随，三层 AOT Tree-Shaking。',
-          'eco.u.md': '流式文档引擎',
-          'eco.d.md': '零第三方依赖增量 Markdown、17 语言代码高亮、纯 C# LaTeX 公式与原生矢量 Mermaid 图表。',
-          'eco.i1': '一站式通用主机（DI / 配置 / 多窗口 / 原生文件对话框 / 系统拖放 / i18n），自动传递编译器分析器。',
-          'eco.i2': '零反射静态路由表、路径与查询参数提取、嵌套 <RouterOutlet /> 与异步导航守卫。',
-          'eco.i3': '惯性物理滚动、10 万项变高 Fenwick 虚拟列表、12 方位 Portal 浮层栈与 UAX #29 + IME 文本编辑。',
-          'eco.i4': '亚 100ms 样式热替换 + MetadataUpdate 重挂载 + F12 原生/远程调试器，Release 零字节裁剪。',
-          'bench.kicker': '05 / MEASURED BASELINES',
-          'bench.title': '全链路实测性能与 Native AOT 门禁',
-          'bench.desc': '基准数据采集自 .NET 11.0.1（win-x64 RyuJIT AVX2 / Native AOT，BenchmarkDotNet v0.14.0），稳态零分配与 AOT 体积/冷启动由 CI 持续守护。',
-          'bench.k1': '万节点增量重排',
-          'bench.k2': '万节点单脏样式重算',
-          'bench.k3': '万节点 Light ↔ Dark 换肤',
-          'bench.k4': '稳态帧零分配回归门禁',
-          'bench.p1.title': '核心引擎微基准（相对 8.33 ms 120fps 预算）',
-          'bench.p2.title': 'Native AOT 体积与冷启动基线（win-x64）',
-          'bench.r1': 'Flexbox 全量布局（10,000 节点）',
-          'bench.r2': '样式全量解析（10,000 节点）',
-          'bench.r3': '全局 Light ↔ Dark 换肤（10,000 节点）',
-          'bench.r4': 'CSS Grid 布局（1,000 单元格，10×100）',
-          'bench.r5': '局部增量重排（RelayoutBoundary / 10k）',
-          'bench.r6': '虚拟列表 100,000 项变高 Fenwick 滚动步进',
-          'bench.th.target': '目标应用',
-          'bench.th.size': '可部署体积*',
-          'bench.th.ttff': '5 轮中位启动',
-          'bench.th.warn': 'IL 告警',
-          'bench.aotFoot': '* 桌面可部署体积均包含原生 impeller.dll（6.56 MB），全部远低于 300 ms 预算上限。',
-          'bench.reportLink': '完整基准报告 ↗',
-          'qs.kicker': '06 / QUICK START & TOOLING',
-          'qs.title': '三行命令启动你的首个原生 GPU 应用',
-          'qs.desc': '通过官方 WowUI.Templates 脚手架创建桌面、移动或 WebAssembly 工程，并配套 Visual Studio 与 VS Code 官方扩展获得完整智能感知与实时预览。',
-          'qs.t1': '最小原生 GPU 桌面应用 + DI + --fps',
-          'qs.t2': 'Ant Design + Router + F12 热重载',
-          'qs.t3': 'Arc Design（OKLCH 强调色 + 紧凑主题）',
-          'qs.t4': 'Android / iOS 移动与 Skwasm 浏览器模板',
-          'qs.vs': '内嵌 Native AOT wowui-lsp 与 wowui-preview-host，双击 .vsix 安装即享 TextMate 高亮、LSP v2 自动 @using / 格式化 / F2 重命名及可拖拽四向分屏实时预览。',
-          'qs.dlVsix': '前往 GitHub Releases 下载 VSIX ↗',
-          'qs.vsc': '三平台预编译 VSIX，支持编辑器标题栏一键分栏开启双模实时交互预览、亚 50ms 样式热修补、主题/视口切换及 Inspect 盒模型点击跳转源码。',
-          'qs.vscDoc': '查看 VS Code 扩展指南 ↗',
-          'qs.f12Title': '应用内 F12 DevTools & 热重载',
-          'qs.f12Desc': '调用 builder.UseDeveloperTools() 后，按 F12 打开 100% 由 WowUI 自身绘制的调试面板，支持 65+ CSS 热改、盒模型叠加、64 步 Undo/Redo 与 6 阶段帧火焰图。',
-          'docs.kicker': '07 / DOCUMENTATION',
-          'docs.title': '完整工程文档与实战教程',
-          'docs.desc': '从零基础 10 章中文教程、语法诊断规范到六端跨平台构建细则与版本承诺，所有设计决策公开透明。',
-          'docs.d1.t': '在线 Skwasm Playground',
-          'docs.d1.d': '浏览器零安装直接体验真实 Skia WASM 渲染、亮暗切换、RTL、拖放与 F12 盒模型。',
-          'docs.d2.t': '从入门到精通教程（10 章）',
-          'docs.d2.d': '循序渐进掌握环境准备、.wowui 组件、响应式状态、复杂布局、路由与 AOT 发布。',
-          'docs.d3.t': '快速上手参考',
-          'docs.d3.d': '宿主配置、手动渲染循环、NuGet 集成、热重载、F12 调试器与 Native AOT 发布事项。',
-          'docs.d4.t': '.wowui 语法与诊断规范',
-          'docs.d4.d': 'C+D @component、经典三段式、LESS/SVG 导入、插槽契约与 WOW001–WOW031 诊断表。',
-          'docs.d5.t': '框架架构设计',
-          'docs.d5.d': '深入剖析 NodeArena、Signal DAG、Design Token 引擎、纯 C# 布局与统一 DisplayList IR。',
-          'docs.d6.t': '组件库与 Design Token',
-          'docs.d6.d': '基础控件原语、Ant Design 全量 70 组件目录、57 组组件 Token 与 Lucide 图标指南。',
-          'docs.d7.t': '六端跨平台构建指南',
-          'docs.d7.d': 'Windows / macOS / Linux / Android / iOS / WebAssembly 图形与窗口后端实现及验证边界。',
-          'docs.d8.t': '性能基准与 AOT 预算',
-          'docs.d8.d': 'BenchmarkDotNet 复现命令、ZeroAlloc 自动化门禁、冷启动阶段拆分与 Speed/Size 实测。',
-          'docs.d9.t': '版本策略与 34 包拓扑',
-          'docs.d9.d': 'SemVer 2.0 承诺、34 个锁步 NuGet 包依赖分层图、符号包与发布验收清单。',
-          'cta.title': '准备好用 C# 15 构建原生 GPU 界面了吗？',
-          'cta.desc': '零安装体验浏览器 Skwasm Playground，或通过 dotnet new install WowUI.Templates 在本地创建你的第一个 Native AOT 应用。',
-          'cta.releases': 'GitHub Releases ↗',
-          'footer.tag': '基于 .NET 11 / C# 15 的原生 GPU 声明式 UI 框架 · MIT License'
-        },
-        en: {
-          pageTitle: 'WowUI · Native GPU Declarative UI Framework for .NET 11',
-          skip: 'Skip to main content',
-          'nav.features': 'Features',
-          'nav.syntax': 'Syntax',
-          'nav.architecture': 'Pipeline',
-          'nav.ecosystem': 'Ecosystem',
-          'nav.benchmarks': 'Benchmarks',
-          'nav.quickstart': 'Quick Start',
-          'nav.playground': 'Playground',
-          'hero.title1': 'One Declarative UI.',
-          'hero.title2': 'Six Native GPU Platforms.',
-          'hero.lead': 'Author cross-platform interfaces with <strong>.wowui single-file components</strong> or pure C# 15. Compiled by Roslyn into a zero-reflection Retained Tree, rendered natively via <strong>NImpeller</strong> across 5 OSes and <strong>Skwasm</strong> in the browser.',
-          'hero.ctaPrimary': 'Launch Skwasm Playground',
-          'hero.ctaSecondary': 'Quick Start',
-          'hero.ctaGithub': 'View on GitHub',
-          'hero.emblemAlt': 'WowUI isometric 3-layer architecture diagram: declarative .wowui components, pure C# layout engine, and native GPU rasterization',
-          'hero.m1': 'Steady-State Frame Alloc',
-          'hero.m2': '10k-Node Theme Switch',
-          'hero.m3': 'Lockstep NuGet Packages',
-          'hero.m4': 'Native AOT IL Warnings',
-          'feat.kicker': '01 / CORE ARCHITECTURE',
-          'feat.title': 'Engineered for Native AOT and 120fps',
-          'feat.desc': 'Built from the compiler, data layout, and shader pipeline up—uniting modern declarative ergonomics with C# 15 native performance.',
-          'feat.c1.title': 'Compiled .wowui Components — Zero VDOM, Zero Reflection',
-          'feat.c1.desc': 'Roslyn incrementally lowers @component templates, scoped LESS, and local .svg assets into a static Retained Tree with fine-grained EffectSlots—interoperable with 3-section SFCs, .wowui.cs code-behind, and pure C# Ui.*.',
-          'feat.c2.title': 'Unified DisplayList IR: NImpeller + Skwasm',
-          'feat.c2.desc': 'All 5 native targets render via Avalonia.NImpeller with AOT-precompiled shaders for zero Shader Jank; WebAssembly consumes the identical DisplayList IR via Skwasm, while desktop AOT builds strictly exclude SkiaSharp.',
-          'feat.c3.title': 'Ant Design-Grade 3-Layer Design Token Engine',
-          'feat.c3.desc': 'Seed → Algorithm (Default/Dark/Compact) → Map → Alias → Component derivation with ThemeHash stylesheet caching—skipping CSS-in-JS string concatenation and CSSOM reparsing.',
-          'feat.c4.title': 'Data-Oriented NodeArena & Pure C# Flexbox / Grid',
-          'feat.c4.desc': '4-byte generational NodeId handles index contiguous SoA tables for cache locality. Built-in W3C Flexbox L1, CSS Grid L1, Positioned L3, 9-slot measure cache, and RTL mirroring with zero FFI text-measurement ping-pong.',
-          'feat.c5.title': 'Single-Kernel Reactivity: Signal + R3 + MVVM + Rx',
-          'feat.c5.desc': 'Glitch-free push-pull Signal<T> / Computed<T> DAG at the core, with zero-reflection CommunityToolkit.Mvvm path observers, R3 as the primary AOT/WASM stream adapter, and full Rx.NET compatibility.',
-          'feat.c6.title': 'Dual-IDE Live Preview, Sub-100ms Hot Reload & F12 DevTools',
-          'feat.c6.desc': 'A shared 5.32 MB Native AOT wowui-lsp and split-pane Live Preview power Visual Studio 2022/2026 & VS Code. One-line UseDeveloperTools() activates in-app/remote F12 DevTools and trims to 0 bytes in Release.',
-          'syn.kicker': '02 / DEVELOPER EXPERIENCE',
-          'syn.title': 'Frontend Ergonomics, Native C# Speed',
-          'syn.desc': 'Inspect real .wowui components, host wiring, and reactive bindings on the left—then toggle Design Token algorithms, compact density, and Signal mutations live on the right.',
-          'syn.codeNote': 'Compiles to *.wowui.g.cs · 0 Runtime Parsing · 0 Reflection',
-          'syn.specLink': 'Full Syntax Spec ↗',
-          'common.copy': 'Copy',
-          'common.copied': 'Copied ✓',
-          'sim.title': 'Live Token & Signal Simulator',
-          'sim.cardTitle': 'TaskBoard Instance',
-          'sim.placeholder': 'Add a task to test Keyed LIS list...',
-          'sim.addBtn': 'Add',
-          'sim.launch': 'Launch Real .NET 11 Skwasm WASM Playground',
-          'arch.kicker': '03 / SIX-STAGE GPU PIPELINE',
-          'arch.title': 'On-Demand Six-Stage GPU Frame Pipeline',
-          'arch.desc': 'Built for 120fps (8.33 ms frame budget) and 0% idle CPU. Select any stage below to inspect thread ownership, key modules, and dirty-flag pruning.',
-          'arch.metaOwner': 'Execution / Thread',
-          'arch.metaTypes': 'Key Modules',
-          'arch.metaOpt': 'Key Guarantee',
-          'stage.0.name': 'Vsync & Input',
-          'stage.1.name': 'HitTest & Bubble',
-          'stage.2.name': 'Reactive Flush',
-          'stage.3.name': 'Style & Layout',
-          'stage.4.name': 'DisplayList IR',
-          'stage.5.name': 'Raster & Present',
-          'dirty.fast.title': 'Skip Layout & Paint (Compositor Fast Path)',
-          'dirty.fast.desc': 'style:translateX, style:translateY, and opacity write directly into InlineStyleSlot, updating only compositor transforms for silky 120fps motion.',
-          'dirty.paint.title': 'Zero Relayout, Dirty Boundary Repaint Only',
-          'dirty.paint.desc': 'Color, gradient, shadow, and global Light/Dark switches mark PaintOnly—bypassing Flexbox/Grid completely (10k-node switch in 1.153 ms / 0 B).',
-          'dirty.layout.title': 'Halts Cleanly at RelayoutBoundary',
-          'dirty.layout.desc': 'Size and spacing mutations bubble up only to the nearest RelayoutBoundary, pairing with a 9-slot measure cache for 10.11 μs partial relayouts.',
-          'eco.kicker': '04 / ECOSYSTEM · 34 NUGET PACKAGES',
-          'eco.title': 'Complete Native GPU Component & Icon Ecosystem',
-          'eco.desc': 'All 34 NuGet packages ship in lockstep SemVer (v0.1.1)—mix and match freely with full Design Token, SemanticsTree accessibility, and Native AOT tree-shaking.',
-          'eco.u.antd': 'components / 102 files',
-          'eco.d.antd': 'Full 7-category Ant Design library with 57 [DesignToken] groups, 86 vector icons, pure C# QRCode, and cross-platform frameless title bar.',
-          'eco.u.arc': 'modern components',
-          'eco.d.arc': 'Modern C+D design system with 8 OKLCH accents covering Dock, Workflow canvas, EditorsPro, AI, and Blocks.',
-          'eco.u.mob': 'mobile components',
-          'eco.d.mob': 'Touch-first mobile component suite tuned for Android & iOS gestures and safe areas.',
-          'eco.u.charts': 'GPU charts',
-          'eco.d.charts': 'Native GPU vector charts with hover tooltips across line, bar, pie, radar, Sankey, polar, and more.',
-          'eco.u.x': 'AI components',
-          'eco.d.x': 'Streaming Agent chat UI, XChatController, XSender, and conversational AI primitives.',
-          'eco.u.web3': 'Web3 components',
-          'eco.d.web3': 'Web3ConfigProvider, multi-chain wallet connect, address displays, and dApp asset cards.',
-          'eco.u.lucide': 'icons + 325 aliases',
-          'eco.d.lucide': 'Complete Lucide v1.94.0 native GPU vector paths with currentColor inheritance and 3-tier AOT tree-shaking.',
-          'eco.u.md': 'streaming engine',
-          'eco.d.md': 'Zero-dependency streaming Markdown, 17-language code highlighting, pure C# LaTeX math, and GPU Mermaid diagrams.',
-          'eco.i1': 'One-package generic hosts (DI, config, multi-window, native file dialogs, OS Drag & Drop, i18n) with transitive compiler analyzer.',
-          'eco.i2': 'Zero-reflection static route tables, path/query extraction, nested <RouterOutlet />, and async navigation guards.',
-          'eco.i3': 'Inertia scroll physics, 100k-item variable-height Fenwick VirtualList, 12-placement Portal overlays, and UAX #29 + IME text editing.',
-          'eco.i4': 'Sub-100ms style hot-patch + MetadataUpdate remount + native/remote F12 DevTools—trimmed to 0 bytes in Release.',
-          'bench.kicker': '05 / MEASURED BASELINES',
-          'bench.title': 'Every Metric Verified by Automated Benchmarks & Gates',
-          'bench.desc': 'Measured on .NET 11.0.1 (win-x64 RyuJIT AVX2 / Native AOT, BenchmarkDotNet v0.14.0) with continuous CI ZeroAlloc and AOT budget enforcement.',
-          'bench.k1': '10k-Node Partial Relayout',
-          'bench.k2': '10k-Node Single-Node Style',
-          'bench.k3': '10k-Node Light ↔ Dark Switch',
-          'bench.k4': 'Steady-State Allocation Gate',
-          'bench.p1.title': 'Core Microbenchmarks (vs. 8.33 ms 120fps Budget)',
-          'bench.p2.title': 'Native AOT Footprint & Cold Start (win-x64)',
-          'bench.r1': 'Flexbox Full Layout (10,000 nodes)',
-          'bench.r2': 'Full Style Resolve (10,000 nodes)',
-          'bench.r3': 'Global Light ↔ Dark Switch (10,000 nodes)',
-          'bench.r4': 'CSS Grid Layout (1,000 cells, 10×100)',
-          'bench.r5': 'Incremental Relayout (RelayoutBoundary / 10k)',
-          'bench.r6': 'VirtualList 100k Variable-Height Fenwick Step',
-          'bench.th.target': 'Target App',
-          'bench.th.size': 'Deployable Size*',
-          'bench.th.ttff': '5-Run Median',
-          'bench.th.warn': 'IL Warns',
-          'bench.aotFoot': '* Desktop deployable totals include native impeller.dll (6.56 MB); all targets stay well under the 300 ms budget.',
-          'bench.reportLink': 'Full Benchmark Report ↗',
-          'qs.kicker': '06 / QUICK START & TOOLING',
-          'qs.title': 'Launch Your First Native GPU App in Three Commands',
-          'qs.desc': 'Scaffold desktop, mobile, or WebAssembly apps with WowUI.Templates and pair them with official Visual Studio & VS Code extensions.',
-          'qs.t1': 'Minimal native GPU desktop + DI + --fps',
-          'qs.t2': 'Ant Design + Router + F12 Hot Reload',
-          'qs.t3': 'Arc Design (OKLCH accents + Compact)',
-          'qs.t4': 'Android / iOS mobile & Skwasm browser',
-          'qs.vs': 'Bundles Native AOT wowui-lsp & wowui-preview-host. Double-click the .vsix for TextMate highlighting, LSP v2 auto-@using / formatting / F2 rename, and 4-dock Live Preview.',
-          'qs.dlVsix': 'Download VSIX from GitHub Releases ↗',
-          'qs.vsc': 'Prebuilt VSIXs for Windows, Linux, and macOS ARM64 with side/bottom Live Preview, sub-50ms style hot-patching, theme/viewport switching, and click-to-source box inspection.',
-          'qs.vscDoc': 'VS Code Extension Guide ↗',
-          'qs.f12Title': 'In-App F12 DevTools & Hot Reload',
-          'qs.f12Desc': 'Call builder.UseDeveloperTools() and press F12 to open a 100% WowUI-rendered inspector with 65+ live CSS edits, box-model overlays, 64-step Undo/Redo, and 6-stage flamegraphs.',
-          'docs.kicker': '07 / DOCUMENTATION',
-          'docs.title': 'Comprehensive Engineering Docs & Tutorials',
-          'docs.desc': 'From a 10-chapter hands-on tutorial and syntax diagnostics to 6-platform build guides and SemVer packaging contracts.',
-          'docs.d1.t': 'Online Skwasm Playground',
-          'docs.d1.d': 'Zero-install live Skia WASM canvas with theme switching, RTL, Drag & Drop, and F12 box-model overlay.',
-          'docs.d2.t': '10-Chapter Tutorial (ZH)',
-          'docs.d2.d': 'Step-by-step guide covering setup, .wowui components, signals, Flexbox/Grid, routing, and Native AOT.',
-          'docs.d3.t': 'Getting Started Reference',
-          'docs.d3.d': 'Host builders, manual loops, NuGet integration, Hot Reload, F12 DevTools, and AOT publishing.',
-          'docs.d4.t': '.wowui Syntax & Diagnostics',
-          'docs.d4.d': 'C+D @component, classic 3-section, LESS/SVG imports, slots, and WOW001–WOW031 diagnostics.',
-          'docs.d5.t': 'Architecture Design',
-          'docs.d5.d': 'Deep dive into NodeArena SoA, Signal DAG, Design Token engine, pure C# layout, and DisplayList IR.',
-          'docs.d6.t': 'Components & Design Tokens',
-          'docs.d6.d': 'Control primitives, 70 Ant Design components, 57 component tokens, and Lucide 2,199-icon guide.',
-          'docs.d7.t': 'Six-Platform Build Guide',
-          'docs.d7.d': 'Windows, macOS, Linux, Android, iOS, and WebAssembly backends plus honest verification matrices.',
-          'docs.d8.t': 'Benchmarks & AOT Budgets',
-          'docs.d8.d': 'BenchmarkDotNet reproduction, ZeroAlloc gates, cold-start breakdown, and Speed vs. Size numbers.',
-          'docs.d9.t': 'Versioning & 34-Package Map',
-          'docs.d9.d': 'SemVer 2.0 guarantees, 34 lockstep NuGet dependency graph, symbol packages, and release checklist.',
-          'cta.title': 'Ready to Build Native GPU Interfaces in C# 15?',
-          'cta.desc': 'Try the zero-install Skwasm Playground in your browser, or install WowUI.Templates locally to launch your first Native AOT app.',
-          'cta.releases': 'GitHub Releases ↗',
-          'footer.tag': 'Native GPU Declarative UI Framework for .NET 11 / C# 15 · MIT License'
-        }
-      };
-
-      const STAGES = {
-        zh: [
-          {
-            title: '01 · Vsync Tick 与原生系统输入',
-            desc: '各端纯原生窗口（Win32 HWND、Cocoa NSView、Wayland/X11、Android Choreographer、iOS CADisplayLink、Browser rAF）合并连续指针移动事件，将键鼠、触控、IME 预编辑与系统文件拖放按帧精准注入窗口会话。',
-            owner: 'Native PAL → UI Thread',
-            types: 'DesktopPlatformHost · InputServicesAmbient',
-            opt: 'Idle CPU = 0%（无脏标记直接休眠）'
-          },
-          {
-            title: '02 · 逆绘制序 HitTest 与事件冒泡',
-            desc: '按视觉层级逆序命中测试（含 Positioned z-index 与 overflow 裁剪区域），精准触发捕获/冒泡事件并按位掩码 O(1) 刷新 :hover、:active、:focus 与拖拽状态，无样式变化时不触发重绘。',
-            owner: 'UI Thread (Native AOT)',
-            types: 'NodeArena.HitTest · FocusManager · DragDropCoordinator',
-            opt: '位掩码 O(1) 伪类判定，零冗余帧请求'
-          },
-          {
-            title: '03 · Reactive Flush（拓扑合帧求值）',
-            desc: '按依赖拓扑序批量求值 Glitch-Free Push-Pull Signal DAG、R3 帧调度器流与动画插值器，每个菱形下游节点单帧最多重算一次，直接通过 EffectSlot 写入目标节点字段。',
-            owner: 'UI Thread (Per-Window Scheduler)',
-            types: 'ReactiveScheduler · Signal<T> · Computed<T> · WowUiR3FrameProvider',
-            opt: '菱形无毛刺 · 0 B 稳态托管分配'
-          },
-          {
-            title: '04 · 增量样式解析与纯 C# 布局计算',
-            desc: '仅遍历脏子树：样式引擎按 ThemeHash 复用共享样式表并叠加 InlineStyleSlot；纯 C# Flexbox / Grid / Positioned 引擎结合 9-slot 测量缓存与 RelayoutBoundary 截断重排传播。',
-            owner: 'UI Thread (Pure C#)',
-            types: 'StyleResolver · FlexLayoutEngine · GridLayoutEngine',
-            opt: '万节点局部重排 10.11 μs / 单脏样式 2.94 μs'
-          },
-          {
-            title: '05 · 录制不可变 DisplayList IR',
-            desc: '仅重录标脏的 RepaintBoundary 区域为跨平台统一 DisplayList 指令流（圆角、单边边框、高斯阴影、渐变、SVG 矢量路径、文本段落与纹理），滚动容器子项零重录。',
-            owner: 'UI Thread → Immutable Handoff',
-            types: 'RenderFramePipeline · DisplayList · RepaintBoundary',
-            opt: '不可变缓存复用 · 统一五端原生与 WASM'
-          },
-          {
-            title: '06 · 双线程光栅化与 GPU 呈现',
-            desc: 'UI 线程交接 DisplayList 后立即返回；独立 Raster 线程提交至 NImpeller（Vulkan / Metal / GLES 预编译 AOT 着色器）或浏览器 Skwasm 画布，消除首帧着色器卡顿并完成 Swapchain Present。',
-            owner: 'Raster Thread → GPU',
-            types: 'ImpellerRenderBackend · SkiaWasmRenderBackend',
-            opt: 'DualThreadPipelined · Zero Shader Jank'
-          }
-        ],
-        en: [
-          {
-            title: '01 · Vsync Tick & Native OS Input',
-            desc: 'Pure native hosts (Win32 HWND, Cocoa NSView, Wayland/X11, Android Choreographer, iOS CADisplayLink, Browser rAF) coalesce high-frequency pointer moves and inject keyboard, touch, IME composition, and OS file drops per frame.',
-            owner: 'Native PAL → UI Thread',
-            types: 'DesktopPlatformHost · InputServicesAmbient',
-            opt: 'Idle CPU = 0% (On-Demand Wakeup)'
-          },
-          {
-            title: '02 · Reverse-Order HitTest & Event Routing',
-            desc: 'Performs z-order and overflow-clip-aware hit-testing, dispatches capture/bubble events, and updates :hover/:active/:focus/drag bitmasks in O(1)—skipping frame requests when visual state is unchanged.',
-            owner: 'UI Thread (Native AOT)',
-            types: 'NodeArena.HitTest · FocusManager · DragDropCoordinator',
-            opt: 'O(1) Bitmask Pseudo-States · No Redundant Frames'
-          },
-          {
-            title: '03 · Reactive Flush (Topological Evaluation)',
-            desc: 'Flushes the Glitch-Free Push-Pull Signal DAG, R3 frame providers, and animation tickers in topological order so diamond dependencies evaluate at most once per frame and patch EffectSlots directly.',
-            owner: 'UI Thread (Per-Window Scheduler)',
-            types: 'ReactiveScheduler · Signal<T> · Computed<T> · WowUiR3FrameProvider',
-            opt: 'Glitch-Free Diamond DAG · 0 B Steady Alloc'
-          },
-          {
-            title: '04 · Incremental Style & Pure C# Layout',
-            desc: 'Traverses dirty subtrees only: StyleResolver reuses ThemeHash shared handles plus InlineStyleSlots, while pure C# Flexbox/Grid/Positioned engines prune relayouts at RelayoutBoundary with a 9-slot measure cache.',
-            owner: 'UI Thread (Pure C#)',
-            types: 'StyleResolver · FlexLayoutEngine · GridLayoutEngine',
-            opt: '10.11 μs Partial Relayout · 2.94 μs Dirty Style'
-          },
-          {
-            title: '05 · Immutable DisplayList IR Recording',
-            desc: 'Re-records only dirty RepaintBoundary layers into a platform-agnostic DisplayList IR (rounded borders, shadows, gradients, GPU vector paths, cached paragraphs, and textures) with zero child re-recording on scroll.',
-            owner: 'UI Thread → Immutable Handoff',
-            types: 'RenderFramePipeline · DisplayList · RepaintBoundary',
-            opt: 'Immutable Layer Cache · Shared Native & WASM IR'
-          },
-          {
-            title: '06 · Dual-Thread Rasterization & Present',
-            desc: 'UI thread hands off the immutable DisplayList to a dedicated Raster thread targeting NImpeller (precompiled AOT shaders over Vulkan/Metal/GLES) or browser Skwasm for jank-free Swapchain presentation.',
-            owner: 'Raster Thread → GPU',
-            types: 'ImpellerRenderBackend · SkiaWasmRenderBackend',
-            opt: 'DualThreadPipelined · Zero Shader Jank'
-          }
-        ]
-      };
-
-      let currentLang = (() => {
-        try {
-          const saved = localStorage.getItem('wowui-lang');
-          if (saved === 'en' || saved === 'zh') return saved;
-        } catch {}
-        return 'zh';
-      })();
-
-      let activeStage = 0;
-
-      function applyLanguage(lang) {
-        currentLang = lang;
-        const dict = I18N[lang] || I18N.zh;
-        document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
-        document.title = dict.pageTitle;
-
-        document.querySelectorAll('[data-i18n]').forEach((el) => {
-          const key = el.getAttribute('data-i18n');
-          if (dict[key] !== undefined) el.textContent = dict[key];
-        });
-
-        document.querySelectorAll('[data-i18n-html]').forEach((el) => {
-          const key = el.getAttribute('data-i18n-html');
-          if (dict[key] !== undefined) el.innerHTML = dict[key];
-        });
-
-        document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
-          const key = el.getAttribute('data-i18n-placeholder');
-          if (dict[key] !== undefined) el.setAttribute('placeholder', dict[key]);
-        });
-
-        document.querySelectorAll('[data-i18n-alt]').forEach((el) => {
-          const key = el.getAttribute('data-i18n-alt');
-          if (dict[key] !== undefined) el.setAttribute('alt', dict[key]);
-        });
-
-        document.querySelectorAll('.lang-btn').forEach((btn) => {
-          btn.setAttribute('aria-pressed', btn.dataset.lang === lang ? 'true' : 'false');
-        });
-
-        renderStage(activeStage);
-
-        try { localStorage.setItem('wowui-lang', lang); } catch {}
-      }
-
-      document.querySelectorAll('.lang-btn').forEach((btn) => {
-        btn.addEventListener('click', () => applyLanguage(btn.dataset.lang));
-      });
-
-      // Sticky header shadow
-      const header = document.getElementById('site-header');
-      const onScroll = () => header.classList.toggle('scrolled', window.scrollY > 12);
-      window.addEventListener('scroll', onScroll, { passive: true });
-      onScroll();
-
-      // Mobile menu drawer
-      const menuBtn = document.getElementById('menu-toggle');
-      const drawer = document.getElementById('mobile-drawer');
-      menuBtn.addEventListener('click', () => {
-        const open = drawer.classList.toggle('open');
-        menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      });
-      drawer.querySelectorAll('a').forEach((link) => {
-        link.addEventListener('click', () => {
-          drawer.classList.remove('open');
-          menuBtn.setAttribute('aria-expanded', 'false');
-        });
-      });
-
-      // Generic tab controller
-      function bindTabs(selector, attr) {
-        const tabs = Array.from(document.querySelectorAll(selector));
-        tabs.forEach((tab) => {
-          tab.addEventListener('click', () => {
-            const targetId = tab.getAttribute(attr);
-            tabs.forEach((t) => {
-              const isSelected = t === tab;
-              t.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-              const panel = document.getElementById(t.getAttribute(attr));
-              if (panel) panel.hidden = !isSelected;
-            });
-          });
-        });
-      }
-      bindTabs('[data-code-tab]', 'data-code-tab');
-      bindTabs('[data-qs-tab]', 'data-qs-tab');
-
-      // Copy buttons
-      document.querySelectorAll('[data-copy-target]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const mode = btn.getAttribute('data-copy-target');
-          const container = mode === 'active-code'
-            ? document.querySelector('.code-panel:not([hidden])')
-            : document.querySelector('.terminal-body:not([hidden])');
-          if (!container) return;
-          const raw = container.innerText
-            .split('\n')
-            .map((line) => line.replace(/^\$\s+/, ''))
-            .join('\n')
-            .trim();
-          try {
-            await navigator.clipboard.writeText(raw);
-            const label = btn.querySelector('span');
-            btn.classList.add('copied');
-            if (label) label.textContent = I18N[currentLang]['common.copied'];
-            setTimeout(() => {
-              btn.classList.remove('copied');
-              if (label) label.textContent = I18N[currentLang]['common.copy'];
-            }, 1600);
-          } catch {}
-        });
-      });
-
-      // Pipeline stage inspector
-      const stageBtns = Array.from(document.querySelectorAll('[data-stage]'));
-      function renderStage(idx) {
-        activeStage = idx;
-        const list = STAGES[currentLang] || STAGES.zh;
-        const item = list[idx] || list[0];
-        stageBtns.forEach((b, i) => b.setAttribute('aria-selected', i === idx ? 'true' : 'false'));
-        document.getElementById('stage-detail-title').textContent = item.title;
-        document.getElementById('stage-detail-desc').textContent = item.desc;
-        document.getElementById('stage-detail-owner').textContent = item.owner;
-        document.getElementById('stage-detail-types').textContent = item.types;
-        document.getElementById('stage-detail-opt').textContent = item.opt;
-      }
-      stageBtns.forEach((btn) => {
-        btn.addEventListener('click', () => renderStage(Number(btn.dataset.stage)));
-      });
-
-      // Interactive Live Design Token & Signal Simulator
-      const simStage = document.getElementById('sim-stage');
-      const simList = document.getElementById('sim-list');
-      const simForm = document.getElementById('sim-form');
-      const simInput = document.getElementById('sim-input');
-      const simCounterBtn = document.getElementById('sim-counter-btn');
-      const simModeBtn = document.getElementById('sim-mode-btn');
-      const simCompactBtn = document.getElementById('sim-compact-btn');
-      const simTelemetry = document.getElementById('sim-telemetry-text');
-      const simHashEl = document.getElementById('sim-hash');
-      const tokPrimary = document.getElementById('tok-primary');
-      const tokAlg = document.getElementById('tok-alg');
-      const tokPad = document.getElementById('tok-pad');
-      const tokRad = document.getElementById('tok-rad');
-
-      const simState = {
-        dark: true,
-        compact: false,
-        color: '#6afad1',
-        ink: '#041522',
-        clicks: 0,
-        tasks: ['Design Token Engine', 'NImpeller Vulkan / Metal', 'Native AOT 0 IL Warns']
-      };
-
-      function computeThemeHash() {
-        const key = `${simState.dark ? 'D' : 'L'}-${simState.compact ? 'C' : 'N'}-${simState.color}`;
-        let h = 2166136261;
-        for (let i = 0; i < key.length; i++) {
-          h ^= key.charCodeAt(i);
-          h = Math.imul(h, 16777619);
-        }
-        return '#' + (h >>> 0).toString(16).toUpperCase().slice(0, 4).padStart(4, '0');
-      }
-
-      function setTelemetry(msg) {
-        simTelemetry.textContent = msg;
-      }
-
-      function renderSim() {
-        simStage.classList.toggle('light', !simState.dark);
-        simStage.classList.toggle('compact', simState.compact);
-        simStage.style.setProperty('--sim-primary', simState.color);
-        simStage.style.setProperty('--sim-primary-ink', simState.ink);
-
-        simModeBtn.textContent = simState.dark ? 'Dark' : 'Light';
-        simModeBtn.setAttribute('aria-pressed', simState.dark ? 'true' : 'false');
-        simCompactBtn.setAttribute('aria-pressed', simState.compact ? 'true' : 'false');
-        simCounterBtn.textContent = `Signal +1 (${simState.clicks})`;
-
-        tokPrimary.textContent = simState.color.toUpperCase();
-        tokAlg.textContent = (simState.dark ? 'Dark' : 'Default') + (simState.compact ? ' + Compact' : '');
-        tokPad.textContent = simState.compact ? '12px' : '18px';
-        tokRad.textContent = simState.compact ? '8px' : '12px';
-        simHashEl.textContent = `ThemeHash ${computeThemeHash()}`;
-
-        simList.innerHTML = '';
-        const shift = simState.clicks % 2 === 1;
-        simState.tasks.forEach((task, idx) => {
-          const li = document.createElement('li');
-          li.className = 'sim-item';
-          if (shift) li.style.transform = 'translateX(4px)';
-
-          const left = document.createElement('span');
-          const num = document.createElement('span');
-          num.className = 'sim-item-idx';
-          num.textContent = `#${idx + 1}`;
-          left.appendChild(num);
-          left.appendChild(document.createTextNode(task));
-
-          const del = document.createElement('button');
-          del.type = 'button';
-          del.className = 'sim-del';
-          del.textContent = '×';
-          del.setAttribute('aria-label', `Remove ${task}`);
-          del.addEventListener('click', () => {
-            simState.tasks.splice(idx, 1);
-            renderSim();
-            setTelemetry(`Signal<List> → Keyed LIS Reconciler · 1 node freed · 0 VDOM`);
-          });
-
-          li.appendChild(left);
-          li.appendChild(del);
-          simList.appendChild(li);
-        });
-      }
-
-      simModeBtn.addEventListener('click', () => {
-        simState.dark = !simState.dark;
-        renderSim();
-        setTelemetry(`ThemeSwitch → ${simState.dark ? 'Dark' : 'Default'} · PaintOnly · 1.153 ms / 0 B`);
-      });
-
-      simCompactBtn.addEventListener('click', () => {
-        simState.compact = !simState.compact;
-        renderSim();
-        setTelemetry(`Algorithm → ${simState.compact ? 'Compact' : 'Default'} · RelayoutBoundary · 1.216 ms / 0 B`);
-      });
-
-      document.querySelectorAll('.swatch').forEach((sw) => {
-        sw.addEventListener('click', () => {
-          simState.color = sw.dataset.color;
-          simState.ink = sw.dataset.ink;
-          document.querySelectorAll('.swatch').forEach((s) => s.setAttribute('aria-pressed', s === sw ? 'true' : 'false'));
-          renderSim();
-          setTelemetry(`SeedToken.ColorPrimary = ${simState.color.toUpperCase()} · StyleSheetHandle shared`);
-        });
-      });
-
-      simCounterBtn.addEventListener('click', () => {
-        simState.clicks++;
-        renderSim();
-        setTelemetry(`Signal<int> (${simState.clicks}) → EffectSlot + style:translateX (CompositorOnly · 0 B)`);
-      });
-
-      simForm.addEventListener('submit', (ev) => {
-        ev.preventDefault();
-        const val = simInput.value.trim();
-        if (!val) return;
-        simState.tasks = [...simState.tasks.slice(-4), val];
-        simInput.value = '';
-        renderSim();
-        setTelemetry(`Signal<List> → Keyed LIS append · 1 Retained node added · 0 VDOM Diff`);
-      });
-
-      renderSim();
-      applyLanguage(currentLang);
-
-      // Scroll reveal observer
-      const revealNodes = document.querySelectorAll('[data-reveal]');
-      if ('IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        const io = new IntersectionObserver((entries) => {
-          entries.forEach((entry) => {
-            if (entry.isIntersecting) {
-              entry.target.classList.add('in-view');
-              io.unobserve(entry.target);
-            }
-          });
-        }, { threshold: 0.08, rootMargin: '0px 0px -30px 0px' });
-        revealNodes.forEach((n) => io.observe(n));
-      } else {
-        revealNodes.forEach((n) => n.classList.add('in-view'));
-      }
-    })();
-  </script>
+  <script src="assets/site-core.js"></script>
+  <script src="assets/home-fx.js"></script>
 </body>
 </html>

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>组件目录 — WowUI 8 大原生 GPU 组件与图标生态</title>
+  <meta name="description" content="浏览 WowUI 全部 8 大原生 GPU 组件与图标库：AntDesign (70)、ArcDesign (276)、Mobile (69)、Charts (42)、AI X (16)、Web3 (12)、LiveMarkdown 与 Lucide (2,199)。">
+  <link rel="icon" type="image/svg+xml" href="layers.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>(function(){try{var t=localStorage.getItem('wowui-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header class="site-nav">
+    <div class="wrap site-nav-inner">
+      <div class="nav-left">
+        <a class="brand-link" href="./"><img src="layers.svg" width="26" height="26" alt=""><span>Wow<span class="accent">UI</span></span></a>
+        <nav class="nav-menu">
+          <a class="nav-link" href="docs.html" data-zh="文档" data-en="Docs">文档</a>
+          <a class="nav-link is-active" href="components.html" data-zh="组件" data-en="Components">组件</a>
+          <a class="nav-link" href="samples.html" data-zh="示例" data-en="Samples">示例</a>
+          <a class="nav-link" href="ecosystem.html" data-zh="生态" data-en="Ecosystem">生态</a>
+          <a class="nav-link" href="tour.html" data-zh="引擎导览" data-en="Tour">引擎导览</a>
+          <a class="nav-link" href="./playground/" data-zh="Playground ↗" data-en="Playground ↗">Playground ↗</a>
+        </nav>
+      </div>
+      <div class="nav-right">
+        <button type="button" class="search-trigger" data-search-open><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="search-label" data-zh="搜索" data-en="Search">搜索</span><span class="kbd-pill">⌘K</span></button>
+        <button type="button" class="nav-icon-btn" data-lang-toggle><span data-lang-label>中</span></button>
+        <button type="button" class="nav-icon-btn" data-theme-toggle><svg class="ic-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><svg class="ic-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+        <a class="github-pill" href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg><span class="gh-tag" data-gh-stars>v0.1.1</span></a>
+        <button type="button" class="nav-icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-label="Menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <nav class="mobile-nav-drawer" id="mobile-nav-drawer">
+    <a href="./">首页</a><a href="docs.html">文档</a><a href="components.html">组件</a><a href="samples.html">示例</a><a href="ecosystem.html">生态</a><a href="tour.html">引擎导览</a><a href="./playground/">Playground</a>
+  </nav>
+
+  <main class="sub-main">
+    <div class="wrap-sub">
+      <div class="sub-hero">
+        <div>
+          <span class="kicker-badge">CATALOG · 8 LIBRARIES · 2,199 ICONS</span>
+          <h1 data-zh="原生 GPU 组件生态目录" data-en="Native GPU Component Catalog">原生 GPU 组件生态目录</h1>
+          <p data-zh="全部基于 C+D .wowui 与纯 C# DeclarativeComponent 双向互操作，原生接入 SemanticsTree 无障碍、Design Token 换肤与零反射 Native AOT 裁剪。" data-en="All 8 libraries built on .wowui & pure-C# interop with SemanticsTree accessibility, Design Tokens, and zero-reflection Native AOT tree-shaking.">全部基于 C+D .wowui 与纯 C# DeclarativeComponent 双向互操作，原生接入 SemanticsTree 无障碍、Design Token 换肤与零反射 Native AOT 裁剪。</p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a class="btn btn-primary" href="docs.html#/components" data-zh="阅读完整组件文档 →" data-en="Full Component Docs →">阅读完整组件文档 →</a>
+          <a class="btn btn-secondary" href="./playground/" data-zh="在线体验 Skwasm ↗" data-en="Try Skwasm Live ↗">在线体验 Skwasm ↗</a>
+        </div>
+      </div>
+
+      <div class="filter-toolbar">
+        <div class="filter-pills" id="stack-pills"></div>
+        <div class="search-box-inline">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ink-4);"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="text" id="comp-search" data-zh="搜索组件名、类型或包名..." data-en="Filter component, type, or package..." placeholder="搜索组件名、类型或包名..." />
+        </div>
+      </div>
+
+      <section class="cards-grid-3" id="comp-grid"></section>
+    </div>
+  </main>
+
+  <!-- Code Snippet Preview Modal -->
+  <div class="modal-backdrop" id="snippet-modal" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
+        <div>
+          <span class="tag mint" id="modal-pkg"></span>
+          <h2 id="modal-title" style="margin:8px 0 4px;font-size:21px;"></h2>
+          <p id="modal-desc" style="margin:0;font-size:13.5px;color:var(--ink-2);"></p>
+        </div>
+        <button type="button" class="cmd-close" id="modal-close" aria-label="Close">✕</button>
+      </div>
+      <div class="tag-row" id="modal-types" style="margin-top:14px;"></div>
+      <div class="md-code-block" style="margin-top:16px;border-radius:12px;border:1px solid var(--code-border);background:var(--code-bg);overflow:hidden;">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--code-header);border-bottom:1px solid var(--code-border);font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);">
+          <span>.wowui / C#</span>
+          <button type="button" class="nav-icon-btn" style="height:26px;font-size:11.5px;" id="modal-copy" data-zh="复制代码" data-en="Copy">复制代码</button>
+        </div>
+        <pre style="margin:0;padding:16px;overflow-x:auto;font-family:var(--font-mono);font-size:13px;line-height:1.68;"><code id="modal-code"></code></pre>
+      </div>
+      <div style="margin-top:18px;display:flex;justify-content:flex-end;gap:10px;">
+        <a class="btn btn-primary" style="height:38px;font-size:13.5px;" id="modal-doc-link" href="docs.html#/components" data-zh="查看完整文档 →" data-en="Open Documentation →">查看完整文档 →</a>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-bottom" style="margin-top:0;padding-top:0;border-top:0;">
+        <div class="footer-bottom-left">
+          <a class="brand-link" href="./"><img src="layers.svg" width="22" height="22" alt=""><span>Wow<span class="accent">UI</span></span></a>
+          <span>© 2026 WowUI · MIT License</span>
+        </div>
+        <div style="display:flex;gap:14px;align-items:center;">
+          <a href="docs.html" style="color:var(--ink-2);" data-zh="文档中心" data-en="Docs">文档中心</a>
+          <a href="llms.txt" style="color:var(--ink-2);">llms.txt</a>
+          <button type="button" class="nav-icon-btn" data-theme-toggle><span data-theme-label>浅色纸面</span></button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/catalog-data.js"></script>
+  <script src="assets/site-core.js"></script>
+  <script>
+    (function () {
+      const cat = window.WOWUI_CATALOG;
+      const pillsEl = document.getElementById('stack-pills');
+      const gridEl = document.getElementById('comp-grid');
+      const searchEl = document.getElementById('comp-search');
+      const modal = document.getElementById('snippet-modal');
+      let activeStack = (location.hash || '').replace('#', '') || 'all';
+      if (!cat.stacks.some(s => s.id === activeStack)) activeStack = 'all';
+      let query = '';
+      let currentSnippet = '';
+
+      function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+      const isEn = () => window.WowUISite && window.WowUISite.getLang() === 'en';
+
+      function renderPills() {
+        const en = isEn();
+        pillsEl.innerHTML = cat.stacks.map(s => `
+          <button type="button" class="filter-pill${s.id === activeStack ? ' is-active' : ''}" data-stack="${s.id}">
+            <span>${esc(en ? s.labelEn : s.label)}</span>
+          </button>`).join('');
+        pillsEl.querySelectorAll('[data-stack]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            activeStack = btn.getAttribute('data-stack');
+            renderPills();
+            renderGrid();
+          });
+        });
+      }
+
+      function renderGrid() {
+        const en = isEn();
+        const q = query.toLowerCase();
+        const list = cat.components.filter(c => {
+          if (activeStack !== 'all' && c.stack !== activeStack) return false;
+          if (!q) return true;
+          return `${c.name} ${c.nameEn} ${c.pkg} ${c.desc} ${c.descEn} ${c.types.join(' ')}`.toLowerCase().includes(q);
+        });
+
+        if (!list.length) {
+          gridEl.innerHTML = `<div style="grid-column:1/-1;padding:48px 0;text-align:center;color:var(--ink-3);">${en ? 'No matching component group.' : '未找到匹配的组件分类。'}</div>`;
+          return;
+        }
+
+        gridEl.innerHTML = list.map(c => `
+          <article class="card">
+            <div class="card-head">
+              <span class="tag mint">${esc(c.pkg)}</span>
+              <a href="${c.doc}" style="font-size:12.5px;color:var(--link);">${en ? 'Docs ↗' : '文档 ↗'}</a>
+            </div>
+            <h3>${esc(en ? c.nameEn : c.name)}</h3>
+            <p>${esc(en ? c.descEn : c.desc)}</p>
+            <div class="tag-row">
+              ${c.types.slice(0, 6).map(t => `<span class="tag">${esc(t)}</span>`).join('')}
+            </div>
+            <div style="margin-top:auto;padding-top:8px;display:flex;justify-content:space-between;align-items:center;">
+              <button type="button" class="arrow-link" style="border:0;background:transparent;padding:0;cursor:pointer;" data-open-snippet="${c.id}">
+                <span>${en ? 'View Code Example' : '查看代码示例'}</span>
+                <span class="arr">→</span>
+              </button>
+            </div>
+          </article>`).join('');
+
+        gridEl.querySelectorAll('[data-open-snippet]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const item = cat.components.find(x => x.id === btn.getAttribute('data-open-snippet'));
+            if (!item) return;
+            const en2 = isEn();
+            document.getElementById('modal-pkg').textContent = item.pkg;
+            document.getElementById('modal-title').textContent = en2 ? item.nameEn : item.name;
+            document.getElementById('modal-desc').textContent = en2 ? item.descEn : item.desc;
+            document.getElementById('modal-types').innerHTML = item.types.map(t => `<span class="tag cobalt">${esc(t)}</span>`).join('');
+            currentSnippet = item.snippet;
+            document.getElementById('modal-code').innerHTML = window.WowUISite.highlightCode(item.snippet, 'wowui');
+            document.getElementById('modal-doc-link').setAttribute('href', item.doc);
+            modal.classList.add('open');
+          });
+        });
+      }
+
+      document.getElementById('modal-close').addEventListener('click', () => modal.classList.remove('open'));
+      modal.addEventListener('click', e => { if (e.target === modal) modal.classList.remove('open'); });
+      document.getElementById('modal-copy').addEventListener('click', () => window.WowUISite.copyText(currentSnippet));
+      searchEl.addEventListener('input', () => { query = searchEl.value.trim(); renderGrid(); });
+      window.addEventListener('wowui:langchange', () => { renderPills(); renderGrid(); });
+      renderPills();
+      renderGrid();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WowUI 文档中心 — 教程、语法、组件与架构参考</title>
+  <meta name="description" content="WowUI 官方文档中心：10 章中文实战教程、.wowui 语法规范、8 大组件库与 57 组 Design Token、六端跨平台构建、性能微基准与 AI 上下文。">
+  <link rel="icon" type="image/svg+xml" href="layers.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('wowui-theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="assets/docs.css">
+</head>
+<body class="page-docs">
+  <!-- Docs Custom Top Bar -->
+  <header class="site-nav">
+    <div style="width:100%;padding:0 20px;" class="site-nav-inner">
+      <div class="nav-left">
+        <a class="brand-link" href="./" aria-label="WowUI Home">
+          <img src="layers.svg" width="24" height="24" alt="">
+          <span>Wow<span class="accent">UI</span></span>
+          <span class="brand-docs-tag">Docs</span>
+        </a>
+
+        <nav class="nav-menu" aria-label="Docs Navigation">
+          <a class="nav-link is-active" href="docs.html" data-zh="文档" data-en="Docs">文档</a>
+          <a class="nav-link" href="components.html" data-zh="组件" data-en="Components">组件</a>
+          <a class="nav-link" href="samples.html" data-zh="示例" data-en="Samples">示例</a>
+          <a class="nav-link" href="ecosystem.html" data-zh="生态" data-en="Ecosystem">生态</a>
+          <a class="nav-link" href="tour.html" data-zh="引擎导览" data-en="Tour">引擎导览</a>
+          <a class="nav-link" href="./playground/" target="_blank" rel="noopener">
+            <span data-zh="Playground ↗" data-en="Playground ↗">Playground ↗</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="nav-right">
+        <a class="github-pill" href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+          </svg>
+          <span class="gh-tag" data-gh-stars>v0.1.1</span>
+        </a>
+
+        <button type="button" class="search-trigger" data-search-open aria-label="Search Docs">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+          </svg>
+          <span class="search-label" data-zh="搜索文档" data-en="Search Docs">搜索文档</span>
+          <span class="kbd-pill">⌘K</span>
+        </button>
+
+        <button type="button" class="nav-icon-btn" data-lang-toggle aria-label="Switch Language">
+          <span data-lang-label>中</span>
+        </button>
+
+        <button type="button" class="nav-icon-btn" data-theme-toggle aria-label="Toggle Theme">
+          <svg class="ic-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="ic-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+          <span class="search-label" data-theme-label>浅色纸面</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Docs Sidebar Bar -->
+  <div class="docs-mobile-bar">
+    <button type="button" class="nav-icon-btn" id="docs-mobile-toggle">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      <span data-zh="文档目录" data-en="Menu">文档目录</span>
+    </button>
+    <span id="docs-mobile-current" style="font-size:13px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">WowUI Docs</span>
+  </div>
+
+  <!-- 3-Column Documentation Shell -->
+  <div class="docs-shell is-landing" id="docs-shell">
+    <!-- Left Sidebar -->
+    <aside class="docs-sidebar" id="docs-sidebar" aria-label="Documentation Sidebar">
+      <div class="docs-sb-top">
+        <div class="docs-sb-filter">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ink-4);flex:0 0 auto;">
+            <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+          </svg>
+          <input type="text" id="docs-sidebar-filter"
+                 data-zh="筛选标题或路径" data-en="Filter title or slug"
+                 placeholder="筛选标题或路径" autocomplete="off" spellcheck="false" />
+        </div>
+
+        <div class="docs-sb-shortcuts">
+          <a class="docs-sb-quick is-active" href="#/" id="sb-home-link">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+            <span data-zh="文档首页" data-en="Docs Home">文档首页</span>
+          </a>
+          <a class="docs-sb-quick" href="components.html">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span data-zh="组件目录" data-en="Components">组件目录</span>
+          </a>
+        </div>
+
+        <div class="docs-channel-bar" role="group" aria-label="Channel Filter">
+          <button type="button" class="docs-ch-pill is-active" data-channel="all" data-zh="全部" data-en="All">全部</button>
+          <button type="button" class="docs-ch-pill" data-channel="guide" data-zh="指南" data-en="Guides">指南</button>
+          <button type="button" class="docs-ch-pill" data-channel="tutorial" data-zh="教程" data-en="Tutorial">教程</button>
+          <button type="button" class="docs-ch-pill" data-channel="components" data-zh="组件" data-en="Controls">组件</button>
+          <button type="button" class="docs-ch-pill" data-channel="arch" data-zh="架构" data-en="Arch">架构</button>
+        </div>
+      </div>
+
+      <nav class="docs-sb-scroll" id="docs-sidebar-tree"></nav>
+
+      <div class="docs-sb-ai">
+        <span class="docs-sb-ai-label">✦ AI</span>
+        <a href="llms.txt" target="_blank" rel="noopener">llms.txt</a>
+        <a href="llms-full.txt" target="_blank" rel="noopener">llms-full.txt</a>
+        <a href="#/ai-guide" data-zh="指南" data-en="Guide">指南</a>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="docs-content-col" id="docs-main">
+      <div style="padding:48px 0;color:var(--ink-3);" data-zh="正在加载文档目录..." data-en="Loading documentation...">正在加载文档目录...</div>
+    </main>
+
+    <!-- Right Rail TOC -->
+    <aside class="docs-toc" id="docs-toc" aria-label="On This Page" style="display:none;">
+      <div class="docs-toc-head">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--link);">
+          <path d="M4 6h16M4 12h12M4 18h8"/>
+        </svg>
+        <span data-zh="本页内容" data-en="On This Page">本页内容</span>
+      </div>
+      <ul class="docs-toc-list" id="docs-toc-list"></ul>
+      <button type="button" class="docs-top-btn" id="docs-scroll-top">
+        <span>↑</span>
+        <span data-zh="回到顶部" data-en="Back to top">回到顶部</span>
+      </button>
+    </aside>
+  </div>
+
+  <script src="assets/site-core.js"></script>
+  <script src="assets/docs-app.js"></script>
+</body>
+</html>
