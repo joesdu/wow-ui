@@ -204,6 +204,10 @@ internal struct PendingLengthValues
     public bool HasPadding;
     public bool HasMargin;
     public bool HasBorder;
+    public bool HasBorderTop;
+    public bool HasBorderRight;
+    public bool HasBorderBottom;
+    public bool HasBorderLeft;
     public bool HasBorderRadius;
 
     public CssLength Width;
@@ -212,6 +216,10 @@ internal struct PendingLengthValues
     public CssEdgeInsets Padding;
     public CssEdgeInsets Margin;
     public CssEdgeInsets Border;
+    public CssLength BorderTop;
+    public CssLength BorderRight;
+    public CssLength BorderBottom;
+    public CssLength BorderLeft;
     public CssLength BorderRadius;
 
     public RelativeLengthDeps Deps;
@@ -295,6 +303,16 @@ internal struct PendingLengthValues
             target.Border = Border.ResolveBoxSpacing(in widthCtx);
         }
 
+        if (HasBorderTop || HasBorderRight || HasBorderBottom || HasBorderLeft)
+        {
+            var b = target.Border;
+            target.Border = new EdgeInsets(
+                Top: HasBorderTop ? BorderTop.Resolve(in widthCtx) : b.Top,
+                Right: HasBorderRight ? BorderRight.Resolve(in widthCtx) : b.Right,
+                Bottom: HasBorderBottom ? BorderBottom.Resolve(in widthCtx) : b.Bottom,
+                Left: HasBorderLeft ? BorderLeft.Resolve(in widthCtx) : b.Left);
+        }
+
         if (HasBorderRadius)
         {
             target.BorderRadius = BorderRadius.Resolve(in widthCtx);
@@ -315,7 +333,9 @@ internal enum InheritedPropertyFlags : byte
     LineHeight = 1 << 3,
     FontFamily = 1 << 4,
     Direction = 1 << 5,
-    All = Color | FontSize | FontWeight | LineHeight | FontFamily | Direction
+    TextAlign = 1 << 6,
+    WhiteSpace = 1 << 7,
+    All = Color | FontSize | FontWeight | LineHeight | FontFamily | Direction | TextAlign | WhiteSpace
 }
 
 /// <summary>
@@ -329,6 +349,8 @@ internal struct InheritedStyle
     public float LineHeight;
     public ushort FontFamilyAtom;
     public LayoutDirection Direction;
+    public CssTextAlign TextAlign;
+    public CssWhiteSpace WhiteSpace;
 
     public static InheritedStyle Default => new()
     {
@@ -337,7 +359,9 @@ internal struct InheritedStyle
         FontWeight = ComputedStyle.DefaultFontWeight,
         LineHeight = ComputedStyle.DefaultLineHeight,
         FontFamilyAtom = 0,
-        Direction = LayoutDirection.Ltr
+        Direction = LayoutDirection.Ltr,
+        TextAlign = CssTextAlign.Unset,
+        WhiteSpace = CssWhiteSpace.Normal
     };
 
     public static InheritedStyle FromComputed(in ComputedStyle style) => new()
@@ -347,7 +371,9 @@ internal struct InheritedStyle
         FontWeight = style.FontWeight,
         LineHeight = style.LineHeight,
         FontFamilyAtom = style.FontFamilyAtom,
-        Direction = style.Direction
+        Direction = style.Direction,
+        TextAlign = style.TextAlign,
+        WhiteSpace = style.WhiteSpace
     };
 }
 
@@ -408,6 +434,21 @@ public struct ComputedStyle
     /// <summary>Multi-layer CSS <c>box-shadow</c> token resolved from stylesheet rules or inline overrides.</summary>
     public BoxShadowToken BoxShadow;
 
+    /// <summary>Optional per-side border color overrides (<c>border-top-color</c> / <c>right</c> / <c>bottom</c> / <c>left</c>).</summary>
+    public SideBorderColors SideBorderColors;
+
+    /// <summary>Inherited CSS <c>text-align</c> value.</summary>
+    public CssTextAlign TextAlign;
+
+    /// <summary>Inherited CSS <c>white-space</c> value.</summary>
+    public CssWhiteSpace WhiteSpace;
+
+    /// <summary>Non-inherited CSS <c>text-overflow</c> value (<c>clip</c> or <c>ellipsis</c>).</summary>
+    public CssTextOverflow TextOverflow;
+
+    /// <summary>Optional CSS gradient background expression (<c>linear-gradient(...)</c> / <c>radial-gradient(...)</c>).</summary>
+    public string? BackgroundGradientCss;
+
     /// <summary>Initial CSS default values before any inheritance, stylesheet rule, or inline override is applied.</summary>
     public static ComputedStyle Default => new()
     {
@@ -429,6 +470,8 @@ public struct ComputedStyle
         LineHeight = inherited.LineHeight,
         FontFamilyAtom = inherited.FontFamilyAtom,
         Direction = inherited.Direction,
+        TextAlign = inherited.TextAlign,
+        WhiteSpace = inherited.WhiteSpace,
         Opacity = NodeVisualStyle.Default.Opacity,
         ScaleX = 1f,
         ScaleY = 1f,
@@ -1431,6 +1474,64 @@ internal sealed class ArenaStyleState
         return false;
     }
 
+    public bool TryGetSideBorderColors(NodeId node, out SideBorderColors colors)
+    {
+        var idx = node.Index;
+        if (idx < _generations.Length && _generations[idx] == node.Generation && _hasComputed[idx])
+        {
+            var sc = _computed[idx].SideBorderColors;
+            if (sc.HasAnyOverride)
+            {
+                colors = sc;
+                return true;
+            }
+        }
+        colors = default;
+        return false;
+    }
+
+    public bool TryGetComputedTextStyle(
+        NodeId node,
+        out CssTextAlign textAlign,
+        out CssWhiteSpace whiteSpace,
+        out CssTextOverflow textOverflow)
+    {
+        var idx = node.Index;
+        if (idx < _generations.Length && _generations[idx] == node.Generation && _hasComputed[idx])
+        {
+            ref var c = ref _computed[idx];
+            if (c.TextAlign != CssTextAlign.Unset
+                || c.WhiteSpace != CssWhiteSpace.Normal
+                || c.TextOverflow != CssTextOverflow.Clip)
+            {
+                textAlign = c.TextAlign;
+                whiteSpace = c.WhiteSpace;
+                textOverflow = c.TextOverflow;
+                return true;
+            }
+        }
+        textAlign = CssTextAlign.Unset;
+        whiteSpace = CssWhiteSpace.Normal;
+        textOverflow = CssTextOverflow.Clip;
+        return false;
+    }
+
+    public bool TryGetComputedBackgroundGradient(NodeId node, out string? cssGradient)
+    {
+        var idx = node.Index;
+        if (idx < _generations.Length && _generations[idx] == node.Generation && _hasComputed[idx])
+        {
+            var grad = _computed[idx].BackgroundGradientCss;
+            if (!string.IsNullOrEmpty(grad))
+            {
+                cssGradient = grad;
+                return true;
+            }
+        }
+        cssGradient = null;
+        return false;
+    }
+
     public ComputedStyle GetPreviousComputedOrArena(NodeArena arena, NodeId node, int slot)
         => _hasComputed[slot] ? _computed[slot] : ComputedStyle.FromArena(arena, node);
 
@@ -1520,6 +1621,8 @@ internal sealed class ArenaStyleState
             if ((ruleExplicit & InheritedPropertyFlags.LineHeight) == 0) _ruleComputed[idx].LineHeight = inherited.LineHeight;
             if ((ruleExplicit & InheritedPropertyFlags.FontFamily) == 0) _ruleComputed[idx].FontFamilyAtom = inherited.FontFamilyAtom;
             if ((ruleExplicit & InheritedPropertyFlags.Direction) == 0) _ruleComputed[idx].Direction = inherited.Direction;
+            if ((ruleExplicit & InheritedPropertyFlags.TextAlign) == 0) _ruleComputed[idx].TextAlign = inherited.TextAlign;
+            if ((ruleExplicit & InheritedPropertyFlags.WhiteSpace) == 0) _ruleComputed[idx].WhiteSpace = inherited.WhiteSpace;
         }
 
         if (inlineStyle is null)
@@ -1723,6 +1826,34 @@ internal sealed class ArenaStyleState
             }
         }
 
+        if ((passMask & InheritedPropertyFlags.TextAlign) != 0)
+        {
+            if (next.TextAlign != sourceStyle.TextAlign)
+            {
+                next.TextAlign = sourceStyle.TextAlign;
+                dirty |= DirtyFlags.Paint;
+                impact |= StyleChangeImpact.PaintOnly;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.TextAlign) != 0)
+            {
+                _ruleComputed[idx].TextAlign = sourceStyle.TextAlign;
+            }
+        }
+
+        if ((passMask & InheritedPropertyFlags.WhiteSpace) != 0)
+        {
+            if (next.WhiteSpace != sourceStyle.WhiteSpace)
+            {
+                next.WhiteSpace = sourceStyle.WhiteSpace;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.WhiteSpace) != 0)
+            {
+                _ruleComputed[idx].WhiteSpace = sourceStyle.WhiteSpace;
+            }
+        }
+
         if (hasEmDependency)
         {
             // Re-resolve pending em-based lengths against the updated font size (and mark Style dirty if font-size itself used em).
@@ -1843,6 +1974,8 @@ internal sealed class ArenaStyleState
         if (previous.LineHeight != next.LineHeight) changed |= InheritedPropertyFlags.LineHeight;
         if (previous.FontFamilyAtom != next.FontFamilyAtom) changed |= InheritedPropertyFlags.FontFamily;
         if (previous.Direction != next.Direction) changed |= InheritedPropertyFlags.Direction;
+        if (previous.TextAlign != next.TextAlign) changed |= InheritedPropertyFlags.TextAlign;
+        if (previous.WhiteSpace != next.WhiteSpace) changed |= InheritedPropertyFlags.WhiteSpace;
         return changed;
     }
 

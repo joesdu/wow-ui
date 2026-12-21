@@ -81,11 +81,34 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private readonly Dictionary<uint, TextParagraphStyle> _nodeTextStyles = new();
     private readonly Dictionary<string, TextParagraphStyle> _fontFamilyStyleCache = new(StringComparer.Ordinal);
     private readonly Dictionary<(string FontFamily, TextParagraphStyle BaseStyle), TextParagraphStyle> _fontFamilyAlignedStyleCache = new();
+    private List<CssTextStyleCacheEntry>? _cssTextStyleCache;
+    private List<CssGradientCacheEntry>? _cssGradientCache;
+
+    private readonly struct CssGradientCacheEntry(string css, GradientBrush? brush)
+    {
+        public readonly string Css = css;
+        public readonly GradientBrush? Brush = brush;
+    }
+
+    private readonly struct CssTextStyleCacheEntry(
+        TextParagraphStyle? baseStyle,
+        TextAlignment alignment,
+        uint maxLines,
+        bool ellipsis,
+        TextParagraphStyle resolved)
+    {
+        public readonly TextParagraphStyle? BaseStyle = baseStyle;
+        public readonly TextAlignment Alignment = alignment;
+        public readonly uint MaxLines = maxLines;
+        public readonly bool Ellipsis = ellipsis;
+        public readonly TextParagraphStyle Resolved = resolved;
+    }
     private readonly Dictionary<uint, NodeClipSpec> _nodeClips = new();
     private readonly Dictionary<uint, NodeTransformSpec> _nodeTransforms = new();
     private readonly Dictionary<uint, BoxShadowEffect[]> _nodeBoxShadows = new();
     private readonly Dictionary<uint, GradientBrush> _nodeGradients = new();
     private readonly Dictionary<uint, NodeImageSpec> _nodeImages = new();
+    private AsyncImageLoader? _imageLoader;
     private readonly HashSet<uint> _baselineAlignedRows = new();
     private readonly List<uint> _retiredBoundaryIds = new();
     private readonly List<uint> _pruneScratch = new();
@@ -108,7 +131,6 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private int _lastActiveNodes;
     private long _lastSeenReactiveNotifications;
     private long _lastSeenImageRegistryVersion;
-    private AsyncImageLoader? _imageLoader;
     private AnimationController? _animations;
     private TimeProvider? _animationClock;
     private bool _manualActiveAnimations;
@@ -627,28 +649,6 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     public NodeImageSpec? GetNodeImage(NodeId node)
         => !node.IsNone && _arena.IsAlive(node) && _nodeImages.TryGetValue(node.RawValue, out var spec) ? spec : null;
 
-    public RenderFramePipeline(
-        NodeArena arena,
-        ReactiveScheduler reactive,
-        FlexLayoutEngine layout,
-        IRenderBackend backend,
-        ImageSourceRegistry? imageRegistry = null,
-        AnimationController? animations = null)
-    {
-        _arena = arena;
-        _reactive = reactive;
-        _layout = layout;
-        _backend = backend;
-        Images = imageRegistry ?? new ImageSourceRegistry();
-        _lastSeenReactiveNotifications = reactive.TotalNotifications;
-        _lastSeenImageRegistryVersion = Images.MutationVersion;
-
-        if (_layout.TextMeasurer is EstimatedTextMeasurer && _backend.TextMeasurer is { } backendMeasurer)
-        {
-            _layout.TextMeasurer = backendMeasurer;
-        }
-
-        if (animations is not null)
     /// <summary>Default single-flight asynchronous image loader bound to <see cref="Images"/> and this pipeline's wake hook.</summary>
     public AsyncImageLoader ImageLoader
         => _imageLoader ??= new AsyncImageLoader(Images, dispatcher: null, onImageReady: RequestFrame);
@@ -673,9 +673,33 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
     }
 
+    public RenderFramePipeline(
+        NodeArena arena,
+        ReactiveScheduler reactive,
+        FlexLayoutEngine layout,
+        IRenderBackend backend,
+        ImageSourceRegistry? imageRegistry = null,
+        AnimationController? animations = null)
+    {
+        _arena = arena;
+        _reactive = reactive;
+        _layout = layout;
+        _backend = backend;
+        Images = imageRegistry ?? new ImageSourceRegistry();
+        _lastSeenReactiveNotifications = reactive.TotalNotifications;
+        _lastSeenImageRegistryVersion = Images.MutationVersion;
+
+        if (_layout.TextMeasurer is EstimatedTextMeasurer && _backend.TextMeasurer is { } backendMeasurer)
+        {
+            _layout.TextMeasurer = backendMeasurer;
+        }
+
+        if (animations is not null)
         {
             Animations = animations;
         }
+
+        NodeImageBinding.AttachPipeline(arena, this);
     }
 
     void IAnimationTransformSink.OnCompositorTransformChanged(NodeId node, in NodeCompositorTransform transform)
@@ -698,8 +722,6 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     public void RequestFrame() => Interlocked.Exchange(ref _frameRequested, 1);
 
     /// <summary>Waits for any in-flight pipelined frames on the render backend to finish presenting.</summary>
-
-        NodeImageBinding.AttachPipeline(arena, this);
     public void Flush() => _backend.Flush();
 
     /// <summary>Returns true if a frame currently has pending reactive updates, dirty nodes, overlay/explicit requests, viewport changes, or active animations.</summary>
@@ -1152,6 +1174,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 _nodeImages.Remove(_pruneScratch[i]);
             }
         }
+
+        NodeImageBinding.PruneDeadEntries(_arena);
     }
 
     private LayoutRect ComputeSaveLayerBounds(
@@ -1174,8 +1198,6 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         var clipsChildren = false;
         if (_nodeClips.Count > 0
             && _nodeClips.TryGetValue(node.RawValue, out var clipSpec)
-
-        NodeImageBinding.PruneDeadEntries(_arena);
             && clipSpec.Enabled
             && clipSpec.Operation == ClipOperation.Intersect)
         {
@@ -1604,8 +1626,17 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 target.DrawRect(borderBox, visual.BackgroundRgba);
         }
 
-        // 3. Linear or radial gradient background
-        if (_nodeGradients.Count > 0 && _nodeGradients.TryGetValue(node.RawValue, out var nodeGradient))
+        // 3. Linear or radial gradient background (explicit API override or CSS linear-gradient/radial-gradient)
+        GradientBrush? nodeGradient = null;
+        if (_nodeGradients.Count > 0 && _nodeGradients.TryGetValue(node.RawValue, out var explicitGrad))
+        {
+            nodeGradient = explicitGrad;
+        }
+        else if (StyleResolver.TryGetComputedBackgroundGradient(_arena, node, out var cssGrad) && !string.IsNullOrEmpty(cssGrad))
+        {
+            nodeGradient = ResolveCachedCssGradient(cssGrad);
+        }
+        if (nodeGradient is not null)
         {
             target.DrawGradientRRect(borderBox, visual.BorderRadius, nodeGradient);
         }
@@ -1691,9 +1722,9 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             }
         }
 
-        if ((visual.BorderColorRgba >> 24) != 0 && box.Border.Top > 0f)
+        if (box.Border.Top > 0f || box.Border.Right > 0f || box.Border.Bottom > 0f || box.Border.Left > 0f)
         {
-            target.DrawBorderRRect(borderBox, visual.BorderRadius, box.Border.Top, visual.BorderColorRgba);
+            RecordNodeBorder(node, target, in borderBox, in box.Border, visual.BorderRadius, visual.BorderColorRgba);
         }
 
         var pushedClip = false;
@@ -1783,6 +1814,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 {
                     effectiveStyle = ApplyNodeFontFamily(effectiveStyle, nodeFontFamily);
                 }
+            }
+
+            if (StyleResolver.TryGetComputedTextStyle(_arena, node, out var cssTextAlign, out var cssWhiteSpace, out var cssTextOverflow))
+            {
+                effectiveStyle = ApplyCssTextStyle(node, effectiveStyle, nodeTextStyle, cssTextAlign, cssWhiteSpace, cssTextOverflow);
             }
 
             var hasInputState = false;
@@ -2702,6 +2738,227 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             DecorationColorRgba = source.DecorationColorRgba,
             Spans = source.Spans
         }.CreateImmutableSnapshot();
+
+    private GradientBrush? ResolveCachedCssGradient(string cssGradient)
+    {
+        var cache = _cssGradientCache;
+        if (cache is not null)
+        {
+            for (var i = 0; i < cache.Count; i++)
+            {
+                if (string.Equals(cache[i].Css, cssGradient, StringComparison.Ordinal))
+                {
+                    return cache[i].Brush;
+                }
+            }
+        }
+
+        GradientBrush? parsed = null;
+        if (CssGradientParser.TryParse(cssGradient, out var brush) && brush is not null)
+        {
+            parsed = brush.CreateImmutableSnapshot();
+        }
+
+        if (cache is null)
+        {
+            cache = new List<CssGradientCacheEntry>(4);
+            _cssGradientCache = cache;
+        }
+        if (cache.Count < 64)
+        {
+            cache.Add(new CssGradientCacheEntry(cssGradient, parsed));
+        }
+        return parsed;
+    }
+
+    private void RecordNodeBorder(
+        NodeId node,
+        DisplayList target,
+        in LayoutRect borderBox,
+        in EdgeInsets border,
+        float borderRadius,
+        uint fallbackBorderColorRgba)
+    {
+        uint topColor;
+        uint rightColor;
+        uint bottomColor;
+        uint leftColor;
+        if (StyleResolver.TryGetSideBorderColors(_arena, node, out var sideColors))
+        {
+            topColor = sideColors.ResolveTop(fallbackBorderColorRgba);
+            rightColor = sideColors.ResolveRight(fallbackBorderColorRgba);
+            bottomColor = sideColors.ResolveBottom(fallbackBorderColorRgba);
+            leftColor = sideColors.ResolveLeft(fallbackBorderColorRgba);
+        }
+        else
+        {
+            topColor = fallbackBorderColorRgba;
+            rightColor = fallbackBorderColorRgba;
+            bottomColor = fallbackBorderColorRgba;
+            leftColor = fallbackBorderColorRgba;
+        }
+
+        // Fast path: uniform 4-sided border with identical visible color uses single rounded-rect stroke command.
+        if (border.Top > 0f
+            && border.Top == border.Right
+            && border.Top == border.Bottom
+            && border.Top == border.Left
+            && topColor == rightColor
+            && topColor == bottomColor
+            && topColor == leftColor)
+        {
+            if ((topColor >> 24) != 0)
+            {
+                target.DrawBorderRRect(borderBox, borderRadius, border.Top, topColor);
+            }
+            return;
+        }
+
+        var drawTop = border.Top > 0f && (topColor >> 24) != 0;
+        var drawRight = border.Right > 0f && (rightColor >> 24) != 0;
+        var drawBottom = border.Bottom > 0f && (bottomColor >> 24) != 0;
+        var drawLeft = border.Left > 0f && (leftColor >> 24) != 0;
+        if (!drawTop && !drawRight && !drawBottom && !drawLeft)
+        {
+            return;
+        }
+
+        var clipRounded = borderRadius > 0f;
+        if (clipRounded)
+        {
+            target.PushClipRRect(borderBox, borderRadius, ClipOperation.Intersect);
+        }
+
+        if (drawTop)
+        {
+            target.DrawRect(new LayoutRect(borderBox.X, borderBox.Y, borderBox.Width, border.Top), topColor);
+        }
+        if (drawBottom)
+        {
+            target.DrawRect(
+                new LayoutRect(borderBox.X, borderBox.Bottom - border.Bottom, borderBox.Width, border.Bottom),
+                bottomColor);
+        }
+
+        var sideTop = borderBox.Y + border.Top;
+        var sideHeight = MathF.Max(0f, borderBox.Height - border.Top - border.Bottom);
+        if (sideHeight > 0f)
+        {
+            if (drawLeft)
+            {
+                target.DrawRect(new LayoutRect(borderBox.X, sideTop, border.Left, sideHeight), leftColor);
+            }
+            if (drawRight)
+            {
+                target.DrawRect(new LayoutRect(borderBox.Right - border.Right, sideTop, border.Right, sideHeight), rightColor);
+            }
+        }
+
+        if (clipRounded)
+        {
+            target.PopClip();
+        }
+    }
+
+    private TextParagraphStyle ApplyCssTextStyle(
+        NodeId node,
+        TextParagraphStyle? effectiveStyle,
+        TextParagraphStyle? explicitNodeTextStyle,
+        CssTextAlign cssTextAlign,
+        CssWhiteSpace cssWhiteSpace,
+        CssTextOverflow cssTextOverflow)
+    {
+        var alignment = effectiveStyle?.Alignment ?? TextAlignment.Left;
+        if (explicitNodeTextStyle is null && cssTextAlign != CssTextAlign.Unset)
+        {
+            var isRtl = _arena.GetLayoutSpec(node).Direction == LayoutDirection.Rtl;
+            alignment = cssTextAlign switch
+            {
+                CssTextAlign.Left => TextAlignment.Left,
+                CssTextAlign.Center => TextAlignment.Center,
+                CssTextAlign.Right => TextAlignment.Right,
+                CssTextAlign.Justify => TextAlignment.Justify,
+                CssTextAlign.Start => isRtl ? TextAlignment.Right : TextAlignment.Left,
+                CssTextAlign.End => isRtl ? TextAlignment.Left : TextAlignment.Right,
+                _ => alignment
+            };
+        }
+
+        var maxLines = effectiveStyle?.MaxLines ?? 0;
+        if (maxLines == 0 && (cssWhiteSpace == CssWhiteSpace.NoWrap || cssTextOverflow == CssTextOverflow.Ellipsis))
+        {
+            maxLines = 1;
+        }
+
+        var wantsEllipsis = cssTextOverflow == CssTextOverflow.Ellipsis && string.IsNullOrEmpty(effectiveStyle?.Ellipsis);
+        var hasEffectiveEllipsis = wantsEllipsis || !string.IsNullOrEmpty(effectiveStyle?.Ellipsis);
+
+        if (effectiveStyle is not null
+            && effectiveStyle.Alignment == alignment
+            && effectiveStyle.MaxLines == maxLines
+            && !wantsEllipsis)
+        {
+            return effectiveStyle;
+        }
+
+        var cache = _cssTextStyleCache;
+        if (cache is not null)
+        {
+            for (var i = 0; i < cache.Count; i++)
+            {
+                var entry = cache[i];
+                if (ReferenceEquals(entry.BaseStyle, effectiveStyle)
+                    && entry.Alignment == alignment
+                    && entry.MaxLines == maxLines
+                    && entry.Ellipsis == hasEffectiveEllipsis)
+                {
+                    return entry.Resolved;
+                }
+            }
+        }
+
+        TextParagraphStyle created;
+        if (effectiveStyle is null)
+        {
+            created = new TextParagraphStyle
+            {
+                Alignment = alignment,
+                MaxLines = maxLines,
+                Ellipsis = wantsEllipsis ? "…" : null
+            }.CreateImmutableSnapshot();
+        }
+        else
+        {
+            created = new TextParagraphStyle
+            {
+                FontWeight = effectiveStyle.FontWeight,
+                FontStyle = effectiveStyle.FontStyle,
+                LineHeight = effectiveStyle.LineHeight,
+                MaxLines = maxLines,
+                Ellipsis = wantsEllipsis ? "…" : effectiveStyle.Ellipsis,
+                FontFamily = effectiveStyle.FontFamily,
+                FontFallbackChain = effectiveStyle.FontFallbackChain,
+                Alignment = alignment,
+                BaselineAlignment = effectiveStyle.BaselineAlignment,
+                TargetBaselineOffset = effectiveStyle.TargetBaselineOffset,
+                Decorations = effectiveStyle.Decorations,
+                DecorationColorRgba = effectiveStyle.DecorationColorRgba,
+                Spans = effectiveStyle.Spans
+            }.CreateImmutableSnapshot();
+        }
+
+        // Keep cache compact and allocation-free on steady-state frames.
+        if (cache is null)
+        {
+            cache = new List<CssTextStyleCacheEntry>(8);
+            _cssTextStyleCache = cache;
+        }
+        if (cache.Count < 64)
+        {
+            cache.Add(new CssTextStyleCacheEntry(effectiveStyle, alignment, maxLines, hasEffectiveEllipsis, created));
+        }
+        return created;
+    }
 
     private static double ElapsedMs(long start, long end)
         => (end - start) * 1000.0 / Stopwatch.Frequency;

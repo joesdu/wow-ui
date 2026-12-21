@@ -161,6 +161,24 @@ internal static class CssValueCatalog
         Add("grid-row-start", "Starting CSS Grid row line or span.", "auto | <line> | span <n>", GridLineKeywords);
         Add("grid-row-end", "Ending CSS Grid row line or span.", "auto | <line> | span <n>", GridLineKeywords);
 
+        // Per-side borders, gradients & text overflow/alignment
+        Add("border-top", "Shorthand for top border width, style, and color.", "<width> <style> <color> | none", ["none", "solid", "1px solid"], color: true, length: true);
+        Add("border-right", "Shorthand for right border width, style, and color.", "<width> <style> <color> | none", ["none", "solid", "1px solid"], color: true, length: true);
+        Add("border-bottom", "Shorthand for bottom border width, style, and color.", "<width> <style> <color> | none", ["none", "solid", "1px solid"], color: true, length: true);
+        Add("border-left", "Shorthand for left border width, style, and color.", "<width> <style> <color> | none", ["none", "solid", "1px solid"], color: true, length: true);
+        Add("border-top-width", "Width of the top border edge.", "<length>", Empty, length: true);
+        Add("border-right-width", "Width of the right border edge.", "<length>", Empty, length: true);
+        Add("border-bottom-width", "Width of the bottom border edge.", "<length>", Empty, length: true);
+        Add("border-left-width", "Width of the left border edge.", "<length>", Empty, length: true);
+        Add("border-top-color", "Color of the top border edge.", "<color> | {token.*}", Empty, color: true);
+        Add("border-right-color", "Color of the right border edge.", "<color> | {token.*}", Empty, color: true);
+        Add("border-bottom-color", "Color of the bottom border edge.", "<color> | {token.*}", Empty, color: true);
+        Add("border-left-color", "Color of the left border edge.", "<color> | {token.*}", Empty, color: true);
+        Add("background-image", "Linear or radial gradient background.", "none | linear-gradient(...) | radial-gradient(...)", ["none", "linear-gradient(135deg, #1677ff, #722ed1)", "radial-gradient(circle, #1677ff, #003eb3)"], color: true);
+        Add("text-align", "Horizontal alignment of inline text content.", "left | center | right | start | end | justify", ["left", "center", "right", "start", "end", "justify"]);
+        Add("white-space", "Line wrapping behavior for text content.", "normal | nowrap | pre | pre-wrap | pre-line", ["normal", "nowrap", "pre", "pre-wrap", "pre-line"]);
+        Add("text-overflow", "Truncation indicator when single-line text overflows its box.", "clip | ellipsis", ["clip", "ellipsis"]);
+
         // Ensure every property in CssPropertyCatalog has an entry even if new ones are added later.
         foreach (var prop in CssPropertyCatalog.AllSupportedPropertyNames)
         {

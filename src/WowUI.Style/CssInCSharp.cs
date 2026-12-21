@@ -101,16 +101,37 @@ public sealed class StyleDeclaration
     private const ulong BitAnimation = 1UL << 33;
     private const ulong BitFontFamily = 1UL << 34;
     private const ulong BitDirection = 1UL << 35;
+    private const ulong BitBorderTop = 1UL << 36;
+    private const ulong BitBorderRight = 1UL << 37;
+    private const ulong BitBorderBottom = 1UL << 38;
+    private const ulong BitBorderLeft = 1UL << 39;
+    private const ulong BitBorderTopLength = 1UL << 40;
+    private const ulong BitBorderRightLength = 1UL << 41;
+    private const ulong BitBorderBottomLength = 1UL << 42;
+    private const ulong BitBorderLeftLength = 1UL << 43;
+    private const ulong BitBorderTopColor = 1UL << 44;
+    private const ulong BitBorderRightColor = 1UL << 45;
+    private const ulong BitBorderBottomColor = 1UL << 46;
+    private const ulong BitBorderLeftColor = 1UL << 47;
+    private const ulong BitTextAlign = 1UL << 48;
+    private const ulong BitWhiteSpace = 1UL << 49;
+    private const ulong BitTextOverflow = 1UL << 50;
+    private const ulong BitBackgroundGradient = 1UL << 51;
 
     private const ulong LayoutGroupMask =
         BitIsFlexRow | BitWidth | BitWidthLength | BitHeight | BitHeightLength |
         BitGap | BitGapLength | BitFlexGrow | BitPadding | BitPaddingLength |
         BitMargin | BitMarginLength | BitBorder | BitBorderLength |
-        BitJustifyContent | BitAlignItems | BitDirection;
+        BitBorderTop | BitBorderRight | BitBorderBottom | BitBorderLeft |
+        BitBorderTopLength | BitBorderRightLength | BitBorderBottomLength | BitBorderLeftLength |
+        BitJustifyContent | BitAlignItems | BitDirection | BitWhiteSpace;
 
     private const ulong VisualGroupMask =
-        BitBackground | BitBorderColor | BitColor | BitBorderRadius | BitBorderRadiusLength |
+        BitBackground | BitBackgroundGradient | BitBorderColor |
+        BitBorderTopColor | BitBorderRightColor | BitBorderBottomColor | BitBorderLeftColor |
+        BitColor | BitBorderRadius | BitBorderRadiusLength |
         BitFontSize | BitFontSizeLength | BitFontWeight | BitLineHeight | BitFontFamily |
+        BitTextAlign | BitTextOverflow |
         BitOpacity | BitTranslateX | BitTranslateY | BitScaleX | BitScaleY | BitRotationDeg | BitBoxShadow;
 
     private const ulong MotionGroupMask = BitTransitions | BitAnimation;
@@ -150,6 +171,22 @@ public sealed class StyleDeclaration
     private Optional<byte> _alignItems;
     private Optional<LayoutDirection> _direction;
     private Optional<BoxShadowToken> _boxShadow;
+    private Optional<float> _borderTop;
+    private Optional<float> _borderRight;
+    private Optional<float> _borderBottom;
+    private Optional<float> _borderLeft;
+    private Optional<CssLength> _borderTopLength;
+    private Optional<CssLength> _borderRightLength;
+    private Optional<CssLength> _borderBottomLength;
+    private Optional<CssLength> _borderLeftLength;
+    private Optional<ColorRgba> _borderTopColor;
+    private Optional<ColorRgba> _borderRightColor;
+    private Optional<ColorRgba> _borderBottomColor;
+    private Optional<ColorRgba> _borderLeftColor;
+    private Optional<CssTextAlign> _textAlign;
+    private Optional<CssWhiteSpace> _whiteSpace;
+    private Optional<CssTextOverflow> _textOverflow;
+    private Optional<string?> _backgroundGradientCss;
     private TransitionSpec[]? _transitions;
     private Optional<AnimationSpec> _animation;
 
@@ -217,6 +254,22 @@ public sealed class StyleDeclaration
     public Optional<LayoutDirection> Direction { get => _direction; set { _direction = value; UpdateMask(BitDirection, value.HasValue); } }
 
     public Optional<BoxShadowToken> BoxShadow { get => _boxShadow; set { _boxShadow = value; UpdateMask(BitBoxShadow, value.HasValue); } }
+    public Optional<float> BorderTop { get => _borderTop; set { _borderTop = value; UpdateMask(BitBorderTop, value.HasValue); } }
+    public Optional<float> BorderRight { get => _borderRight; set { _borderRight = value; UpdateMask(BitBorderRight, value.HasValue); } }
+    public Optional<float> BorderBottom { get => _borderBottom; set { _borderBottom = value; UpdateMask(BitBorderBottom, value.HasValue); } }
+    public Optional<float> BorderLeft { get => _borderLeft; set { _borderLeft = value; UpdateMask(BitBorderLeft, value.HasValue); } }
+    public Optional<CssLength> BorderTopLength { get => _borderTopLength; set { _borderTopLength = value; UpdateMask(BitBorderTopLength, value.HasValue); } }
+    public Optional<CssLength> BorderRightLength { get => _borderRightLength; set { _borderRightLength = value; UpdateMask(BitBorderRightLength, value.HasValue); } }
+    public Optional<CssLength> BorderBottomLength { get => _borderBottomLength; set { _borderBottomLength = value; UpdateMask(BitBorderBottomLength, value.HasValue); } }
+    public Optional<CssLength> BorderLeftLength { get => _borderLeftLength; set { _borderLeftLength = value; UpdateMask(BitBorderLeftLength, value.HasValue); } }
+    public Optional<ColorRgba> BorderTopColor { get => _borderTopColor; set { _borderTopColor = value; UpdateMask(BitBorderTopColor, value.HasValue); } }
+    public Optional<ColorRgba> BorderRightColor { get => _borderRightColor; set { _borderRightColor = value; UpdateMask(BitBorderRightColor, value.HasValue); } }
+    public Optional<ColorRgba> BorderBottomColor { get => _borderBottomColor; set { _borderBottomColor = value; UpdateMask(BitBorderBottomColor, value.HasValue); } }
+    public Optional<ColorRgba> BorderLeftColor { get => _borderLeftColor; set { _borderLeftColor = value; UpdateMask(BitBorderLeftColor, value.HasValue); } }
+    public Optional<CssTextAlign> TextAlign { get => _textAlign; set { _textAlign = value; UpdateMask(BitTextAlign, value.HasValue); } }
+    public Optional<CssWhiteSpace> WhiteSpace { get => _whiteSpace; set { _whiteSpace = value; UpdateMask(BitWhiteSpace, value.HasValue); } }
+    public Optional<CssTextOverflow> TextOverflow { get => _textOverflow; set { _textOverflow = value; UpdateMask(BitTextOverflow, value.HasValue); } }
+    public Optional<string?> BackgroundGradientCss { get => _backgroundGradientCss; set { _backgroundGradientCss = value; UpdateMask(BitBackgroundGradient, value.HasValue); } }
 
     /// <summary>Declarative CSS <c>transition</c> list applied to matching nodes.</summary>
     public IReadOnlyList<TransitionSpec>? Transitions
@@ -348,6 +401,22 @@ public sealed class StyleDeclaration
         _alignItems = source._alignItems;
         _direction = source._direction;
         _boxShadow = source._boxShadow;
+        _borderTop = source._borderTop;
+        _borderRight = source._borderRight;
+        _borderBottom = source._borderBottom;
+        _borderLeft = source._borderLeft;
+        _borderTopLength = source._borderTopLength;
+        _borderRightLength = source._borderRightLength;
+        _borderBottomLength = source._borderBottomLength;
+        _borderLeftLength = source._borderLeftLength;
+        _borderTopColor = source._borderTopColor;
+        _borderRightColor = source._borderRightColor;
+        _borderBottomColor = source._borderBottomColor;
+        _borderLeftColor = source._borderLeftColor;
+        _textAlign = source._textAlign;
+        _whiteSpace = source._whiteSpace;
+        _textOverflow = source._textOverflow;
+        _backgroundGradientCss = source._backgroundGradientCss;
         _transitions = source._transitions;
         _animation = source._animation;
     }
@@ -439,13 +508,105 @@ public sealed class StyleDeclaration
             {
                 target.Border = _border.Value;
                 pending.HasBorder = false;
+                pending.HasBorderTop = false;
+                pending.HasBorderRight = false;
+                pending.HasBorderBottom = false;
+                pending.HasBorderLeft = false;
             }
             else if ((mask & BitBorderLength) != 0u)
             {
                 pending.Border = _borderLength.Value;
                 pending.HasBorder = true;
+                pending.HasBorderTop = false;
+                pending.HasBorderRight = false;
+                pending.HasBorderBottom = false;
+                pending.HasBorderLeft = false;
                 pending.HasAny = true;
                 pending.Deps |= PendingLengthValues.TrackDeps(_borderLength.Value);
+            }
+
+            if ((mask & BitBorderTop) != 0UL)
+            {
+                target.Border = target.Border with { Top = _borderTop.Value };
+                if (pending.HasBorder)
+                {
+                    pending.BorderTop = CssLength.Px(_borderTop.Value);
+                    pending.HasBorderTop = true;
+                }
+                else
+                {
+                    pending.HasBorderTop = false;
+                }
+            }
+            else if ((mask & BitBorderTopLength) != 0UL)
+            {
+                pending.BorderTop = _borderTopLength.Value;
+                pending.HasBorderTop = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_borderTopLength.Value);
+            }
+
+            if ((mask & BitBorderRight) != 0UL)
+            {
+                target.Border = target.Border with { Right = _borderRight.Value };
+                if (pending.HasBorder)
+                {
+                    pending.BorderRight = CssLength.Px(_borderRight.Value);
+                    pending.HasBorderRight = true;
+                }
+                else
+                {
+                    pending.HasBorderRight = false;
+                }
+            }
+            else if ((mask & BitBorderRightLength) != 0UL)
+            {
+                pending.BorderRight = _borderRightLength.Value;
+                pending.HasBorderRight = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_borderRightLength.Value);
+            }
+
+            if ((mask & BitBorderBottom) != 0UL)
+            {
+                target.Border = target.Border with { Bottom = _borderBottom.Value };
+                if (pending.HasBorder)
+                {
+                    pending.BorderBottom = CssLength.Px(_borderBottom.Value);
+                    pending.HasBorderBottom = true;
+                }
+                else
+                {
+                    pending.HasBorderBottom = false;
+                }
+            }
+            else if ((mask & BitBorderBottomLength) != 0UL)
+            {
+                pending.BorderBottom = _borderBottomLength.Value;
+                pending.HasBorderBottom = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_borderBottomLength.Value);
+            }
+
+            if ((mask & BitBorderLeft) != 0UL)
+            {
+                target.Border = target.Border with { Left = _borderLeft.Value };
+                if (pending.HasBorder)
+                {
+                    pending.BorderLeft = CssLength.Px(_borderLeft.Value);
+                    pending.HasBorderLeft = true;
+                }
+                else
+                {
+                    pending.HasBorderLeft = false;
+                }
+            }
+            else if ((mask & BitBorderLeftLength) != 0UL)
+            {
+                pending.BorderLeft = _borderLeftLength.Value;
+                pending.HasBorderLeft = true;
+                pending.HasAny = true;
+                pending.Deps |= PendingLengthValues.TrackDeps(_borderLeftLength.Value);
             }
 
             if ((mask & BitJustifyContent) != 0u) target.JustifyContent = _justifyContent.Value;
@@ -455,12 +616,39 @@ public sealed class StyleDeclaration
                 target.Direction = _direction.Value;
                 explicitInherited |= InheritedPropertyFlags.Direction;
             }
+            if ((mask & BitWhiteSpace) != 0UL)
+            {
+                target.WhiteSpace = _whiteSpace.Value;
+                explicitInherited |= InheritedPropertyFlags.WhiteSpace;
+            }
         }
 
         if ((mask & VisualGroupMask) != 0u)
         {
-            if ((mask & BitBackground) != 0u) target.BackgroundRgba = _background.Value.Packed;
-            if ((mask & BitBorderColor) != 0u) target.BorderColorRgba = _borderColor.Value.Packed;
+            if ((mask & BitBackground) != 0u)
+            {
+                target.BackgroundRgba = _background.Value.Packed;
+                target.BackgroundGradientCss = null;
+            }
+            if ((mask & BitBackgroundGradient) != 0UL)
+            {
+                target.BackgroundGradientCss = _backgroundGradientCss.Value;
+            }
+            if ((mask & BitBorderColor) != 0u)
+            {
+                target.BorderColorRgba = _borderColor.Value.Packed;
+                target.SideBorderColors = default;
+            }
+            if ((mask & BitBorderTopColor) != 0UL) target.SideBorderColors = target.SideBorderColors.WithTop(_borderTopColor.Value.Packed);
+            if ((mask & BitBorderRightColor) != 0UL) target.SideBorderColors = target.SideBorderColors.WithRight(_borderRightColor.Value.Packed);
+            if ((mask & BitBorderBottomColor) != 0UL) target.SideBorderColors = target.SideBorderColors.WithBottom(_borderBottomColor.Value.Packed);
+            if ((mask & BitBorderLeftColor) != 0UL) target.SideBorderColors = target.SideBorderColors.WithLeft(_borderLeftColor.Value.Packed);
+            if ((mask & BitTextAlign) != 0UL)
+            {
+                target.TextAlign = _textAlign.Value;
+                explicitInherited |= InheritedPropertyFlags.TextAlign;
+            }
+            if ((mask & BitTextOverflow) != 0UL) target.TextOverflow = _textOverflow.Value;
             if ((mask & BitColor) != 0u)
             {
                 target.TextColorRgba = _color.Value.Packed;
@@ -1060,9 +1248,45 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
         public RuleBuilder Border(CssLength width, ColorRgba color) { _decl.BorderLength = CssEdgeInsets.All(width); _decl.Border = Optional<EdgeInsets>.None; _decl.BorderColor = color; return this; }
         public RuleBuilder BorderWidth(float width) { _decl.Border = EdgeInsets.All(width); _decl.BorderLength = Optional<CssEdgeInsets>.None; return this; }
         public RuleBuilder BorderWidth(CssLength width) { _decl.BorderLength = CssEdgeInsets.All(width); _decl.Border = Optional<EdgeInsets>.None; return this; }
-        public RuleBuilder Background(ColorRgba color) { _decl.Background = color; return this; }
+        public RuleBuilder BorderWidth(EdgeInsets insets) { _decl.Border = insets; _decl.BorderLength = Optional<CssEdgeInsets>.None; return this; }
+        public RuleBuilder BorderWidth(CssEdgeInsets insets) { _decl.BorderLength = insets; _decl.Border = Optional<EdgeInsets>.None; return this; }
+        public RuleBuilder BorderTop(float width, ColorRgba color) { _decl.BorderTop = width; _decl.BorderTopLength = Optional<CssLength>.None; _decl.BorderTopColor = color; return this; }
+        public RuleBuilder BorderTop(CssLength width, ColorRgba color) { _decl.BorderTopLength = width; _decl.BorderTop = Optional<float>.None; _decl.BorderTopColor = color; return this; }
+        public RuleBuilder BorderTopWidth(float width) { _decl.BorderTop = width; _decl.BorderTopLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder BorderTopWidth(CssLength width) { _decl.BorderTopLength = width; _decl.BorderTop = Optional<float>.None; return this; }
+        public RuleBuilder BorderTopColor(ColorRgba color) { _decl.BorderTopColor = color; return this; }
+        public RuleBuilder BorderRight(float width, ColorRgba color) { _decl.BorderRight = width; _decl.BorderRightLength = Optional<CssLength>.None; _decl.BorderRightColor = color; return this; }
+        public RuleBuilder BorderRight(CssLength width, ColorRgba color) { _decl.BorderRightLength = width; _decl.BorderRight = Optional<float>.None; _decl.BorderRightColor = color; return this; }
+        public RuleBuilder BorderRightWidth(float width) { _decl.BorderRight = width; _decl.BorderRightLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder BorderRightWidth(CssLength width) { _decl.BorderRightLength = width; _decl.BorderRight = Optional<float>.None; return this; }
+        public RuleBuilder BorderRightColor(ColorRgba color) { _decl.BorderRightColor = color; return this; }
+        public RuleBuilder BorderBottom(float width, ColorRgba color) { _decl.BorderBottom = width; _decl.BorderBottomLength = Optional<CssLength>.None; _decl.BorderBottomColor = color; return this; }
+        public RuleBuilder BorderBottom(CssLength width, ColorRgba color) { _decl.BorderBottomLength = width; _decl.BorderBottom = Optional<float>.None; _decl.BorderBottomColor = color; return this; }
+        public RuleBuilder BorderBottomWidth(float width) { _decl.BorderBottom = width; _decl.BorderBottomLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder BorderBottomWidth(CssLength width) { _decl.BorderBottomLength = width; _decl.BorderBottom = Optional<float>.None; return this; }
+        public RuleBuilder BorderBottomColor(ColorRgba color) { _decl.BorderBottomColor = color; return this; }
+        public RuleBuilder BorderLeft(float width, ColorRgba color) { _decl.BorderLeft = width; _decl.BorderLeftLength = Optional<CssLength>.None; _decl.BorderLeftColor = color; return this; }
+        public RuleBuilder BorderLeft(CssLength width, ColorRgba color) { _decl.BorderLeftLength = width; _decl.BorderLeft = Optional<float>.None; _decl.BorderLeftColor = color; return this; }
+        public RuleBuilder BorderLeftWidth(float width) { _decl.BorderLeft = width; _decl.BorderLeftLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder BorderLeftWidth(CssLength width) { _decl.BorderLeftLength = width; _decl.BorderLeft = Optional<float>.None; return this; }
+        public RuleBuilder BorderLeftColor(ColorRgba color) { _decl.BorderLeftColor = color; return this; }
+        public RuleBuilder Background(ColorRgba color) { _decl.Background = color; _decl.BackgroundGradientCss = Optional<string?>.None; return this; }
+        public RuleBuilder BackgroundGradient(string? cssGradient) { _decl.BackgroundGradientCss = cssGradient; return this; }
         public RuleBuilder BorderColor(ColorRgba color) { _decl.BorderColor = color; return this; }
         public RuleBuilder Color(ColorRgba color) { _decl.Color = color; return this; }
+        public RuleBuilder TextAlign(CssTextAlign align) { _decl.TextAlign = align; return this; }
+        public RuleBuilder TextAlignLeft() { _decl.TextAlign = CssTextAlign.Left; return this; }
+        public RuleBuilder TextAlignCenter() { _decl.TextAlign = CssTextAlign.Center; return this; }
+        public RuleBuilder TextAlignRight() { _decl.TextAlign = CssTextAlign.Right; return this; }
+        public RuleBuilder TextAlignStart() { _decl.TextAlign = CssTextAlign.Start; return this; }
+        public RuleBuilder TextAlignEnd() { _decl.TextAlign = CssTextAlign.End; return this; }
+        public RuleBuilder TextAlignJustify() { _decl.TextAlign = CssTextAlign.Justify; return this; }
+        public RuleBuilder WhiteSpace(CssWhiteSpace mode) { _decl.WhiteSpace = mode; return this; }
+        public RuleBuilder WhiteSpaceNormal() { _decl.WhiteSpace = CssWhiteSpace.Normal; return this; }
+        public RuleBuilder WhiteSpaceNoWrap() { _decl.WhiteSpace = CssWhiteSpace.NoWrap; return this; }
+        public RuleBuilder TextOverflow(CssTextOverflow mode) { _decl.TextOverflow = mode; return this; }
+        public RuleBuilder TextOverflowClip() { _decl.TextOverflow = CssTextOverflow.Clip; return this; }
+        public RuleBuilder TextOverflowEllipsis() { _decl.TextOverflow = CssTextOverflow.Ellipsis; return this; }
         public RuleBuilder BorderRadius(float px) { _decl.BorderRadius = px; _decl.BorderRadiusLength = Optional<CssLength>.None; return this; }
         public RuleBuilder BorderRadius(CssLength radius) { _decl.BorderRadiusLength = radius; _decl.BorderRadius = Optional<float>.None; return this; }
         public RuleBuilder FontSize(float px) { _decl.FontSize = px; _decl.FontSizeLength = Optional<CssLength>.None; return this; }
@@ -3377,6 +3601,46 @@ public static class StyleResolver
         return false;
     }
 
+    /// <summary>Zero-allocation lookup returning per-side border color overrides when set on <paramref name="node"/>.</summary>
+    public static bool TryGetSideBorderColors(NodeArena arena, NodeId node, out SideBorderColors colors)
+    {
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            return arenaState.TryGetSideBorderColors(node, out colors);
+        }
+        colors = default;
+        return false;
+    }
+
+    /// <summary>Zero-allocation lookup returning non-default CSS <c>text-align</c>, <c>white-space</c>, and <c>text-overflow</c> values on <paramref name="node"/>.</summary>
+    public static bool TryGetComputedTextStyle(
+        NodeArena arena,
+        NodeId node,
+        out CssTextAlign textAlign,
+        out CssWhiteSpace whiteSpace,
+        out CssTextOverflow textOverflow)
+    {
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            return arenaState.TryGetComputedTextStyle(node, out textAlign, out whiteSpace, out textOverflow);
+        }
+        textAlign = CssTextAlign.Unset;
+        whiteSpace = CssWhiteSpace.Normal;
+        textOverflow = CssTextOverflow.Clip;
+        return false;
+    }
+
+    /// <summary>Zero-allocation lookup returning the CSS gradient background string (<c>linear-gradient(...)</c> / <c>radial-gradient(...)</c>) on <paramref name="node"/>, if any.</summary>
+    public static bool TryGetComputedBackgroundGradient(NodeArena arena, NodeId node, out string? cssGradient)
+    {
+        if (ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null)
+        {
+            return arenaState.TryGetComputedBackgroundGradient(node, out cssGradient);
+        }
+        cssGradient = null;
+        return false;
+    }
+
     /// <summary>
     /// Attaches (or detaches when <see langword="null"/>) an <see cref="AnimationController"/> to <paramref name="arena"/>
     /// so stylesheet rules declaring <c>transition</c> or <c>animation</c> drive automatically on style changes.
@@ -3626,10 +3890,26 @@ public static class StyleResolver
             visual.BackgroundRgba = next.BackgroundRgba;
             impact |= StyleChangeImpact.PaintOnly;
         }
+        if (!string.Equals(previous.BackgroundGradientCss, next.BackgroundGradientCss, StringComparison.Ordinal))
+        {
+            impact |= StyleChangeImpact.PaintOnly;
+        }
         if ((skipProperties & AnimatableProperty.BorderColor) == 0 && visual.BorderColorRgba != next.BorderColorRgba)
         {
             visual.BorderColorRgba = next.BorderColorRgba;
             impact |= StyleChangeImpact.PaintOnly;
+        }
+        if (previous.SideBorderColors != next.SideBorderColors)
+        {
+            impact |= StyleChangeImpact.PaintOnly;
+        }
+        if (previous.TextAlign != next.TextAlign || previous.TextOverflow != next.TextOverflow)
+        {
+            impact |= StyleChangeImpact.PaintOnly;
+        }
+        if (previous.WhiteSpace != next.WhiteSpace)
+        {
+            impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
         }
         if ((skipProperties & AnimatableProperty.Color) == 0 && visual.TextColorRgba != next.TextColorRgba)
         {

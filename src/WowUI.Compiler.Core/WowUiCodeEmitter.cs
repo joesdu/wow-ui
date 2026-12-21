@@ -4703,8 +4703,74 @@ public static class WowUiCodeEmitter
                     }
                 }
             }
+            else if (p == "border-top" || p == "border-right" || p == "border-bottom" || p == "border-left")
+            {
+                if (CssPropertyCatalog.TryParseBorderShorthand(v, out var bwExpr, out var bcExpr))
+                {
+                    var sidePrefix = p switch
+                    {
+                        "border-top" => ".BorderTop",
+                        "border-right" => ".BorderRight",
+                        "border-bottom" => ".BorderBottom",
+                        _ => ".BorderLeft"
+                    };
+                    if (bwExpr != null && bcExpr != null)
+                    {
+                        declSb.Append(sidePrefix).Append('(').Append(bwExpr).Append(", ").Append(bcExpr).Append(')');
+                    }
+                    else if (bwExpr != null)
+                    {
+                        declSb.Append(sidePrefix).Append("Width(").Append(bwExpr).Append(')');
+                    }
+                    else if (bcExpr != null)
+                    {
+                        declSb.Append(sidePrefix).Append("Color(").Append(bcExpr).Append(')');
+                    }
+                }
+            }
+            else if (p == "border-top-width") AppendCssCall(declSb, ".BorderTopWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
+            else if (p == "border-right-width") AppendCssCall(declSb, ".BorderRightWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
+            else if (p == "border-bottom-width") AppendCssCall(declSb, ".BorderBottomWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
+            else if (p == "border-left-width") AppendCssCall(declSb, ".BorderLeftWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
+            else if (p == "border-top-color") AppendCssCall(declSb, ".BorderTopColor(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
+            else if (p == "border-right-color") AppendCssCall(declSb, ".BorderRightColor(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
+            else if (p == "border-bottom-color") AppendCssCall(declSb, ".BorderBottomColor(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
+            else if (p == "border-left-color") AppendCssCall(declSb, ".BorderLeftColor(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
             else if (p == "border-radius") AppendCssCall(declSb, ".BorderRadius(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
             else if (p == "font-family") AppendCssCall(declSb, ".FontFamily(", ruleFilePath, v, ToFontFamilyExpr(v), d.ValueSpan);
+            else if (p == "text-align")
+            {
+                if (CssPropertyCatalog.TryMapTextAlign(v, out var alignEnum))
+                {
+                    declSb.Append(".TextAlign(").Append(alignEnum).Append(')');
+                }
+                else if (IsSingleBraceExpression(v))
+                {
+                    AppendCssCall(declSb, ".TextAlign(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                }
+            }
+            else if (p == "white-space")
+            {
+                if (CssPropertyCatalog.TryMapWhiteSpace(v, out var wsEnum))
+                {
+                    declSb.Append(".WhiteSpace(").Append(wsEnum).Append(')');
+                }
+                else if (IsSingleBraceExpression(v))
+                {
+                    AppendCssCall(declSb, ".WhiteSpace(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                }
+            }
+            else if (p == "text-overflow")
+            {
+                if (CssPropertyCatalog.TryMapTextOverflow(v, out var ovEnum))
+                {
+                    declSb.Append(".TextOverflow(").Append(ovEnum).Append(')');
+                }
+                else if (IsSingleBraceExpression(v))
+                {
+                    AppendCssCall(declSb, ".TextOverflow(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                }
+            }
             else if (p == "direction")
             {
                 if (string.Equals(v, "ltr", StringComparison.OrdinalIgnoreCase))
@@ -4724,9 +4790,42 @@ public static class WowUiCodeEmitter
             else if (p == "font-weight") AppendCssCall(declSb, ".FontWeight(", ruleFilePath, v, ToFontWeightExpr(v), d.ValueSpan);
             else if (p == "line-height") AppendCssCall(declSb, ".LineHeight(", ruleFilePath, v, ToLineHeightExpr(v), d.ValueSpan);
             else if (p == "opacity") AppendCssCall(declSb, ".Opacity(", ruleFilePath, v, ToFloatExpr(v), d.ValueSpan);
-            else if (p == "background" || p == "background-color") AppendCssCall(declSb, ".Background(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
+            else if (p == "background")
+            {
+                if (CssPropertyCatalog.IsGradientFunction(v) && CssPropertyCatalog.TryParseBackgroundGradient(v, out var gradExpr))
+                {
+                    declSb.Append(".BackgroundGradient(").Append(gradExpr).Append(')');
+                }
+                else
+                {
+                    AppendCssCall(declSb, ".Background(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
+                }
+            }
+            else if (p == "background-image")
+            {
+                if (CssPropertyCatalog.TryParseBackgroundGradient(v, out var gradExpr))
+                {
+                    declSb.Append(".BackgroundGradient(").Append(gradExpr).Append(')');
+                }
+                else if (IsSingleBraceExpression(v))
+                {
+                    AppendCssCall(declSb, ".BackgroundGradient(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                }
+            }
+            else if (p == "background-color") AppendCssCall(declSb, ".Background(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
             else if (p == "border-color") AppendCssCall(declSb, ".BorderColor(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
-            else if (p == "border-width") AppendCssCall(declSb, ".BorderWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
+            else if (p == "border-width")
+            {
+                var bwTokens = SplitTopLevelWhitespace(v);
+                if (!IsSingleBraceExpression(v) && bwTokens.Count > 1)
+                {
+                    AppendCssCall(declSb, ".BorderWidth(", ruleFilePath, v, ToBoxSpacingExpr(v), d.ValueSpan);
+                }
+                else
+                {
+                    AppendCssCall(declSb, ".BorderWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
+                }
+            }
             else if (p == "color") AppendCssCall(declSb, ".Color(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
             else if (p == "box-shadow")
             {

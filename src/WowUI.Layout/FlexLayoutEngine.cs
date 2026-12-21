@@ -2450,7 +2450,13 @@ public sealed class FlexLayoutEngine
         var text = arena.GetText(node) ?? string.Empty;
         ref var visual = ref arena.GetVisualStyle(node);
         var fontFamily = visual.FontFamilyAtom != 0 ? FontFamilyAtomRegistry.Resolve(visual.FontFamilyAtom) : null;
-        var req = new TextMeasureRequest(text, visual.FontSize, maxWidth, FontFamily: fontFamily);
+        var effectiveMaxWidth = maxWidth;
+        if (StyleResolver.TryGetComputedTextStyle(arena, node, out _, out var whiteSpace, out var textOverflow)
+            && (whiteSpace == CssWhiteSpace.NoWrap || textOverflow == CssTextOverflow.Ellipsis))
+        {
+            effectiveMaxWidth = float.PositiveInfinity;
+        }
+        var req = new TextMeasureRequest(text, visual.FontSize, effectiveMaxWidth, FontFamily: fontFamily);
         return _textMeasurer.Measure(in req);
     }
 

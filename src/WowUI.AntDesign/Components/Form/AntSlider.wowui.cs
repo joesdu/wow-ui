@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -8,6 +9,7 @@ namespace WowUI.AntDesign;
 /// <summary>
 /// Ant Design v5 Slider (<c>AntSlider.wowui</c> + <c>AntSlider.wowui.cs</c>)
 /// supporting single &amp; dual-handle range values, horizontal &amp; vertical orientation,
+/// fixed (<see cref="TrackLengthPx"/>) or adaptive parent-width (<c>TrackLengthPx = null</c>) layout,
 /// step snapping, marks, pointer dragging, and keyboard Left/Right/Home/End navigation.
 /// </summary>
 public partial class AntSlider
@@ -18,6 +20,10 @@ public partial class AntSlider
     private readonly ScopedState<(float Start, float End)> _rangeValue = new((0f, 50f));
     private NodeId _sliderNode = NodeId.None;
     private NodeId _railNode = NodeId.None;
+    private NodeId _trackNode = NodeId.None;
+    private NodeId _startHandleNode = NodeId.None;
+    private NodeId _endHandleNode = NodeId.None;
+    private NodeId _marksNode = NodeId.None;
     private int _activeDragHandle = -1; // 0 = start handle, 1 = end/single handle
     private int _capturedPointerId = -1;
 
@@ -38,6 +44,37 @@ public partial class AntSlider
     /// <summary>Root slider node.</summary>
     public NodeId SliderNode => _sliderNode;
 
+    /// <summary>Inner rail node whose laid-out length drives adaptive slider dragging.</summary>
+    public NodeId RailNode => _railNode;
+
+    /// <summary>True when <see cref="TrackLengthPx"/> is <see langword="null"/> and the rail adapts to its parent container's width/height.</summary>
+    public bool IsAdaptiveLength => !TrackLengthPx.HasValue;
+
+    /// <summary>
+    /// Effective rail length in logical pixels: returns the actual laid-out rail width/height when available
+    /// in adaptive mode, or the configured <see cref="TrackLengthPx"/> (default 240px fallback before first layout).
+    /// </summary>
+    public float EffectiveTrackLengthPx
+    {
+        get
+        {
+            if (TrackLengthPx is { } fixedLen)
+            {
+                return MathF.Max(32f, fixedLen);
+            }
+            if (MountedArena is { } arena && !_railNode.IsNone && arena.IsAlive(_railNode))
+            {
+                var box = arena.GetBoxModel(_railNode).BorderBox;
+                var measured = Vertical ? box.Height : box.Width;
+                if (measured > 1f)
+                {
+                    return measured;
+                }
+            }
+            return 240f;
+        }
+    }
+
     /// <summary>Effective single value clamped to <c>[Min, Max]</c>.</summary>
     public float CurrentValue => SnapAndClamp(Value ?? _uncontrolledValue.Value);
 
@@ -47,21 +84,10 @@ public partial class AntSlider
     private float EffectiveMin => MathF.Min(Min, Max);
     private float EffectiveMax => MathF.Max(Min, Max);
     private float Span => MathF.Max(0.0001f, EffectiveMax - EffectiveMin);
-    private float RailWidth => Vertical ? 4f : MathF.Max(32f, TrackLengthPx);
-    private float RailHeight => Vertical ? MathF.Max(32f, TrackLengthPx) : 4f;
     private float StartRatio => Range ? Math.Clamp((CurrentRange.Start - EffectiveMin) / Span, 0f, 1f) : 0f;
     private float EndRatio => Range
         ? Math.Clamp((CurrentRange.End - EffectiveMin) / Span, 0f, 1f)
         : Math.Clamp((CurrentValue - EffectiveMin) / Span, 0f, 1f);
-
-    private float TrackOffsetX => Vertical ? 0f : StartRatio * RailWidth;
-    private float TrackOffsetY => Vertical ? (1f - EndRatio) * RailHeight : 0f;
-    private float TrackWidth => Vertical ? 4f : MathF.Max(0f, (EndRatio - StartRatio) * RailWidth);
-    private float TrackHeight => Vertical ? MathF.Max(0f, (EndRatio - StartRatio) * RailHeight) : 4f;
-    private float StartHandleX => Vertical ? 0f : StartRatio * RailWidth;
-    private float StartHandleY => Vertical ? (1f - StartRatio) * RailHeight : 0f;
-    private float EndHandleX => Vertical ? 0f : EndRatio * RailWidth;
-    private float EndHandleY => Vertical ? (1f - EndRatio) * RailHeight : 0f;
     private bool HasMarks => Marks is { Count: > 0 };
 
     internal IReadOnlyList<SliderMarkEntry> MarkEntries
@@ -69,11 +95,12 @@ public partial class AntSlider
         get
         {
             if (Marks is null || Marks.Count == 0) return Array.Empty<SliderMarkEntry>();
+            var railLength = EffectiveTrackLengthPx;
             var list = new List<SliderMarkEntry>(Marks.Count);
             foreach (var kv in Marks)
             {
                 var ratio = Math.Clamp((kv.Key - EffectiveMin) / Span, 0f, 1f);
-                list.Add(new SliderMarkEntry(kv.Key.ToString(CultureInfo.InvariantCulture), kv.Key, kv.Value, ratio * RailWidth));
+                list.Add(new SliderMarkEntry(kv.Key.ToString(CultureInfo.InvariantCulture), kv.Key, kv.Value, ratio * railLength));
             }
             list.Sort((a, b) => a.Value.CompareTo(b.Value));
             return list;
@@ -87,6 +114,7 @@ public partial class AntSlider
         var next = SnapAndClamp(value);
         if (MathF.Abs(next - CurrentValue) < 0.0001f) return;
         if (!Value.HasValue) _uncontrolledValue.Value = next;
+        if (MountedArena is { } arena) SyncSliderGeometry(arena, StartRatio, EndRatio);
         OnChange?.Invoke(next);
     }
 
@@ -96,6 +124,7 @@ public partial class AntSlider
         if (Disabled) return;
         var next = NormalizeRange((start, end));
         if (_controlledRange is null) _rangeValue.Value = next;
+        if (MountedArena is { } arena) SyncSliderGeometry(arena, StartRatio, EndRatio);
         OnRangeChange?.Invoke(next);
     }
 
@@ -164,12 +193,22 @@ public partial class AntSlider
                 if (arena.IsAlive(slider)) arena.RemoveEventListener(slider, EventKind.LostPointerCapture, OnLostCapture);
             }));
         }
+
         var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
         disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
         {
+            // Track all reactive layout/value dependencies so rail, track, handles, and semantics update together.
+            _ = Vertical;
+            _ = TrackLengthPx;
+            _ = Included;
+            _ = Range;
+            var startRatio = StartRatio;
+            var endRatio = EndRatio;
+            SyncSliderGeometry(arena, startRatio, endRatio);
+
             var valText = Range
-                ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.##}..{1:0.##}", CurrentRange.Start, CurrentRange.End)
-                : string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.##}", CurrentValue);
+                ? string.Format(CultureInfo.InvariantCulture, "{0:0.##}..{1:0.##}", CurrentRange.Start, CurrentRange.End)
+                : string.Format(CultureInfo.InvariantCulture, "{0:0.##}", CurrentValue);
             ApplyRootSemantics(
                 arena,
                 rootNode,
@@ -179,6 +218,7 @@ public partial class AntSlider
                 isEnabled: !Disabled,
                 isFocusable: !Disabled);
         }, scheduler));
+
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 
@@ -186,6 +226,87 @@ public partial class AntSlider
     {
         var token = SliderToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        SyncSliderGeometry(arena, StartRatio, EndRatio);
+    }
+
+    private void SyncSliderGeometry(NodeArena arena, float startRatio, float endRatio)
+    {
+        var vertical = Vertical;
+        var fixedLength = TrackLengthPx;
+
+        if (!_railNode.IsNone && arena.IsAlive(_railNode))
+        {
+            ref var railExt = ref LayoutStyleTable.Edit(arena, _railNode);
+            if (vertical)
+            {
+                railExt.Width = LayoutLength.Px(4f);
+                railExt.Height = fixedLength.HasValue
+                    ? LayoutLength.Px(MathF.Max(32f, fixedLength.Value))
+                    : LayoutLength.Percent(100f);
+            }
+            else
+            {
+                railExt.Width = fixedLength.HasValue
+                    ? LayoutLength.Px(MathF.Max(32f, fixedLength.Value))
+                    : LayoutLength.Percent(100f);
+                railExt.Height = LayoutLength.Px(4f);
+            }
+            arena.MarkDirty(_railNode, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
+
+        if (!_trackNode.IsNone && arena.IsAlive(_trackNode))
+        {
+            ref var trackExt = ref LayoutStyleTable.Edit(arena, _trackNode);
+            trackExt.Position = PositionType.Absolute;
+            var spanPct = MathF.Max(0f, (endRatio - startRatio) * 100f);
+            if (vertical)
+            {
+                trackExt.InsetLeft = LayoutLength.Px(0f);
+                trackExt.InsetTop = LayoutLength.Percent((1f - endRatio) * 100f);
+                trackExt.Width = LayoutLength.Px(4f);
+                trackExt.Height = LayoutLength.Percent(spanPct);
+            }
+            else
+            {
+                trackExt.InsetLeft = LayoutLength.Percent(startRatio * 100f);
+                trackExt.InsetTop = LayoutLength.Px(0f);
+                trackExt.Width = LayoutLength.Percent(spanPct);
+                trackExt.Height = LayoutLength.Px(4f);
+            }
+            arena.MarkDirty(_trackNode, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
+
+        ApplyHandleGeometry(arena, _startHandleNode, startRatio, vertical);
+        ApplyHandleGeometry(arena, _endHandleNode, endRatio, vertical);
+
+        if (!_marksNode.IsNone && arena.IsAlive(_marksNode))
+        {
+            ref var marksExt = ref LayoutStyleTable.Edit(arena, _marksNode);
+            marksExt.Width = fixedLength.HasValue
+                ? LayoutLength.Px(MathF.Max(32f, fixedLength.Value))
+                : LayoutLength.Percent(100f);
+            arena.MarkDirty(_marksNode, DirtyFlags.Layout | DirtyFlags.Paint);
+        }
+    }
+
+    private static void ApplyHandleGeometry(NodeArena arena, NodeId handleNode, float ratio, bool vertical)
+    {
+        if (handleNode.IsNone || !arena.IsAlive(handleNode)) return;
+        ref var ext = ref LayoutStyleTable.Edit(arena, handleNode);
+        ext.Position = PositionType.Absolute;
+        if (vertical)
+        {
+            ext.InsetLeft = LayoutLength.Px(-4f);
+            ext.InsetTop = LayoutLength.Percent((1f - ratio) * 100f);
+            StyleResolver.SetInlineStyle(arena, handleNode, new StyleDeclaration { TranslateX = 0f, TranslateY = -6f });
+        }
+        else
+        {
+            ext.InsetLeft = LayoutLength.Percent(ratio * 100f);
+            ext.InsetTop = LayoutLength.Px(-4f);
+            StyleResolver.SetInlineStyle(arena, handleNode, new StyleDeclaration { TranslateX = -6f, TranslateY = 0f });
+        }
+        arena.MarkDirty(handleNode, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
     private float SnapAndClamp(float v)
@@ -219,10 +340,10 @@ public partial class AntSlider
         var box = OverlayPositioner.ComputeNodeViewportRect(arena, target);
         if (Vertical)
         {
-            var len = box.Height > 1f ? box.Height : RailHeight;
+            var len = box.Height > 1f ? box.Height : EffectiveTrackLengthPx;
             return 1f - Math.Clamp((evt.PointerY - box.Y) / len, 0f, 1f);
         }
-        var w = box.Width > 1f ? box.Width : RailWidth;
+        var w = box.Width > 1f ? box.Width : EffectiveTrackLengthPx;
         return Math.Clamp((evt.PointerX - box.X) / w, 0f, 1f);
     }
 

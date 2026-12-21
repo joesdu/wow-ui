@@ -24,16 +24,32 @@ public static class CssPropertyCatalog
         "padding",
         "margin",
         "border",
+        "border-top",
+        "border-right",
+        "border-bottom",
+        "border-left",
         "border-width",
+        "border-top-width",
+        "border-right-width",
+        "border-bottom-width",
+        "border-left-width",
         "border-color",
+        "border-top-color",
+        "border-right-color",
+        "border-bottom-color",
+        "border-left-color",
         "border-radius",
         "background",
         "background-color",
+        "background-image",
         "color",
         "font-family",
         "font-size",
         "font-weight",
         "line-height",
+        "text-align",
+        "white-space",
+        "text-overflow",
         "direction",
         "opacity",
         "box-shadow",
@@ -351,7 +367,26 @@ public static class CssPropertyCatalog
             case "grid-row-end":
                 return TryParseGridLinePlacement(raw, out _) ? null : "expected 'auto', a non-zero line integer, or 'span <n>'.";
             case "border":
+            case "border-top":
+            case "border-right":
+            case "border-bottom":
+            case "border-left":
                 return TryParseBorderShorthand(raw, out _, out _) ? null : "expected '<width> <style> <color>' or 'none'.";
+            case "background":
+                return IsGradientFunction(raw)
+                    ? (TryParseBackgroundGradient(raw, out _) ? null : "expected a valid 'linear-gradient(...)' or 'radial-gradient(...)' expression.")
+                    : null;
+            case "background-image":
+                return string.Equals(raw, "none", StringComparison.OrdinalIgnoreCase)
+                    || TryParseBackgroundGradient(raw, out _)
+                    ? null
+                    : "expected 'none', 'linear-gradient(...)', or 'radial-gradient(...)'.";
+            case "text-align":
+                return TryMapTextAlign(raw, out _) ? null : "expected 'left', 'center', 'right', 'start', 'end', or 'justify'.";
+            case "white-space":
+                return TryMapWhiteSpace(raw, out _) ? null : "expected 'normal', 'nowrap', 'pre', 'pre-wrap', or 'pre-line'.";
+            case "text-overflow":
+                return TryMapTextOverflow(raw, out _) ? null : "expected 'clip' or 'ellipsis'.";
             case "box-shadow":
                 return TryParseBoxShadow(raw, out _, out _) ? null : "expected 'none' or 1-3 '<offset-x> <offset-y> [blur [spread]] [color] [inset]' layers.";
             case "font-family":
@@ -465,6 +500,163 @@ public static class CssPropertyCatalog
         }
         enumExpr = string.Empty;
         return false;
+    }
+
+    /// <summary>Maps a CSS <c>text-align</c> keyword to its <c>WowUI.Style.CssTextAlign</c> expression.</summary>
+    public static bool TryMapTextAlign(string raw, out string enumExpr)
+    {
+        if (string.Equals(raw, "left", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssTextAlign.Left"; return true; }
+        if (string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssTextAlign.Center"; return true; }
+        if (string.Equals(raw, "right", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssTextAlign.Right"; return true; }
+        if (string.Equals(raw, "start", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssTextAlign.Start"; return true; }
+        if (string.Equals(raw, "end", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssTextAlign.End"; return true; }
+        if (string.Equals(raw, "justify", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssTextAlign.Justify"; return true; }
+        enumExpr = string.Empty;
+        return false;
+    }
+
+    /// <summary>Maps a CSS <c>white-space</c> keyword to its <c>WowUI.Style.CssWhiteSpace</c> expression.</summary>
+    public static bool TryMapWhiteSpace(string raw, out string enumExpr)
+    {
+        if (string.Equals(raw, "normal", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssWhiteSpace.Normal"; return true; }
+        if (string.Equals(raw, "nowrap", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssWhiteSpace.NoWrap"; return true; }
+        if (string.Equals(raw, "pre", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssWhiteSpace.Pre"; return true; }
+        if (string.Equals(raw, "pre-wrap", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssWhiteSpace.PreWrap"; return true; }
+        if (string.Equals(raw, "pre-line", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssWhiteSpace.PreLine"; return true; }
+        enumExpr = string.Empty;
+        return false;
+    }
+
+    /// <summary>Maps a CSS <c>text-overflow</c> keyword to its <c>WowUI.Style.CssTextOverflow</c> expression.</summary>
+    public static bool TryMapTextOverflow(string raw, out string enumExpr)
+    {
+        if (string.Equals(raw, "clip", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssTextOverflow.Clip"; return true; }
+        if (string.Equals(raw, "ellipsis", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Style.CssTextOverflow.Ellipsis"; return true; }
+        enumExpr = string.Empty;
+        return false;
+    }
+
+    /// <summary>Returns <see langword="true"/> when <paramref name="raw"/> starts with a CSS linear/radial gradient function.</summary>
+    public static bool IsGradientFunction(string raw)
+    {
+        var t = raw.Trim();
+        return t.StartsWith("linear-gradient(", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("repeating-linear-gradient(", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("radial-gradient(", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("repeating-radial-gradient(", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Validates a CSS <c>linear-gradient(...)</c> / <c>radial-gradient(...)</c> declaration (including interpolated
+    /// <c>{token.*}</c> color slots) and formats a C# string expression for <c>RuleBuilder.BackgroundGradient(...)</c>.
+    /// </summary>
+    public static bool TryParseBackgroundGradient(string raw, out string emittedStringExpr)
+    {
+        emittedStringExpr = string.Empty;
+        var t = raw.Trim();
+        if (string.Equals(t, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            emittedStringExpr = "null";
+            return true;
+        }
+
+        if (!IsGradientFunction(t) || t[t.Length - 1] != ')')
+        {
+            return false;
+        }
+
+        var openIdx = t.IndexOf('(');
+        if (openIdx < 0 || openIdx >= t.Length - 2)
+        {
+            return false;
+        }
+
+        // Verify balanced parentheses and braces across the entire gradient call.
+        var parenDepth = 0;
+        var braceDepth = 0;
+        var hasInterpolation = false;
+        for (var i = openIdx; i < t.Length; i++)
+        {
+            var ch = t[i];
+            if (ch == '{') { braceDepth++; hasInterpolation = true; }
+            else if (ch == '}') { braceDepth--; if (braceDepth < 0) return false; }
+            else if (braceDepth == 0)
+            {
+                if (ch == '(') parenDepth++;
+                else if (ch == ')')
+                {
+                    parenDepth--;
+                    if (parenDepth < 0) return false;
+                    if (parenDepth == 0 && i != t.Length - 1) return false;
+                }
+            }
+        }
+        if (parenDepth != 0 || braceDepth != 0)
+        {
+            return false;
+        }
+
+        var inner = t.Substring(openIdx + 1, t.Length - openIdx - 2).Trim();
+        var args = SplitTopLevelCommas(inner);
+        if (args.Count < 2)
+        {
+            return false;
+        }
+
+        if (!hasInterpolation)
+        {
+            emittedStringExpr = "\"" + EscapeCSharpString(t) + "\"";
+            return true;
+        }
+
+        // Build C# string interpolation formatting each {expr} via CssValueFormatter.FormatColor(...)
+        var sb = new StringBuilder(t.Length + 64);
+        sb.Append("$\"");
+        var pos = 0;
+        while (pos < t.Length)
+        {
+            var ch = t[pos];
+            if (ch == '{')
+            {
+                var end = pos + 1;
+                var depth = 1;
+                while (end < t.Length && depth > 0)
+                {
+                    if (t[end] == '{') depth++;
+                    else if (t[end] == '}') depth--;
+                    end++;
+                }
+                if (depth != 0) return false;
+                var expr = t.Substring(pos + 1, end - pos - 2).Trim();
+                if (expr.Length == 0) return false;
+                sb.Append("{(global::WowUI.Style.CssValueFormatter.FormatColor(").Append(expr).Append("))}");
+                pos = end;
+                continue;
+            }
+            if (ch == '\\') sb.Append("\\\\");
+            else if (ch == '"') sb.Append("\\\"");
+            else if (ch == '}') sb.Append("}}");
+            else sb.Append(ch);
+            pos++;
+        }
+        sb.Append('"');
+        emittedStringExpr = sb.ToString();
+        return true;
+    }
+
+    private static string EscapeCSharpString(string value)
+    {
+        var sb = new StringBuilder(value.Length + 8);
+        for (var i = 0; i < value.Length; i++)
+        {
+            var ch = value[i];
+            if (ch == '\\') sb.Append("\\\\");
+            else if (ch == '"') sb.Append("\\\"");
+            else if (ch == '\r') sb.Append("\\r");
+            else if (ch == '\n') sb.Append("\\n");
+            else sb.Append(ch);
+        }
+        return sb.ToString();
     }
 
     public static bool TryMapDisplay(string raw, out string enumExpr)

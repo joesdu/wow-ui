@@ -14,7 +14,7 @@
   bool Vertical = false,
   bool Disabled = false,
   bool Included = true,
-  float TrackLengthPx = 240f,
+  float? TrackLengthPx = 240f,
   Action<float>? OnChange,
   Action<(float Start, float End)>? OnRangeChange,
   Action<float>? OnChangeComplete
@@ -23,6 +23,7 @@
     <div ref={_sliderNode}
          class="ant-slider"
          class:ant-slider-vertical={Vertical}
+         class:ant-slider-adaptive={IsAdaptiveLength}
          class:ant-slider-disabled={Disabled}
          state:disabled={Disabled}
          tabindex={Disabled ? -1 : 0}
@@ -30,21 +31,17 @@
          onPointerMove={HandlePointerMove}
          onPointerUp={HandlePointerUp}
          onKeyDown={HandleKeyDown}>
-      <div ref={_railNode} class="ant-slider-rail" style:width={RailWidth} style:height={RailHeight}>
+      <div ref={_railNode} class="ant-slider-rail">
         @if (Included) {
-          <div class="ant-slider-track"
-               style:translateX={TrackOffsetX}
-               style:translateY={TrackOffsetY}
-               style:width={TrackWidth}
-               style:height={TrackHeight} />
+          <div ref={_trackNode} class="ant-slider-track" />
         }
         @if (Range) {
-          <div class="ant-slider-handle" style:translateX={StartHandleX} style:translateY={StartHandleY} />
+          <div ref={_startHandleNode} class="ant-slider-handle" />
         }
-        <div class="ant-slider-handle" style:translateX={EndHandleX} style:translateY={EndHandleY} />
+        <div ref={_endHandleNode} class="ant-slider-handle" />
       </div>
       @if (HasMarks) {
-        <div class="ant-slider-marks" style:width={RailWidth}>
+        <div ref={_marksNode} class="ant-slider-marks">
           @for (var mark in MarkEntries; key: mark.Key) {
             <text class="ant-slider-mark-text" style:translateX={mark.OffsetX}>{mark.Label}</text>
           }
@@ -63,6 +60,19 @@
   &.ant-slider-vertical {
     flex-direction: row;
     padding: 6px 10px;
+  }
+
+  &.ant-slider-adaptive {
+    flex-grow: 1;
+    width: 100%;
+    min-width: 32px;
+
+    &.ant-slider-vertical {
+      width: auto;
+      height: 100%;
+      min-width: 0px;
+      min-height: 32px;
+    }
   }
 
   &.ant-slider-disabled {
@@ -91,7 +101,7 @@
 .ant-slider-handle {
   position: absolute;
   top: -4px;
-  left: -6px;
+  left: 0px;
   width: {token.HandleSize};
   height: {token.HandleSize};
   border-radius: 999px;
