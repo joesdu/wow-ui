@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using WowUI.Core;
 
 namespace WowUI.Rendering.Abstractions;
@@ -14,6 +15,7 @@ public sealed class AsyncImageLoader
     private readonly IImageDecoder _decoder;
     private readonly IUiDispatcher? _dispatcher;
     private readonly Action? _onImageReady;
+    private readonly Func<Uri, CancellationToken, ValueTask<byte[]>>? _httpFetcher;
     private readonly ConcurrentDictionary<ImageKey, Task<DecodedImage>> _inFlight = new();
     private long _cacheHits;
     private long _totalLoads;
@@ -23,14 +25,19 @@ public sealed class AsyncImageLoader
         ImageSourceRegistry registry,
         IImageDecoder? decoder = null,
         IUiDispatcher? dispatcher = null,
-        Action? onImageReady = null)
+        Action? onImageReady = null,
+        Func<Uri, CancellationToken, ValueTask<byte[]>>? httpFetcher = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _registry = registry;
         _decoder = decoder ?? SimdCodecsImageDecoder.Default;
         _dispatcher = dispatcher;
         _onImageReady = onImageReady;
+        _httpFetcher = httpFetcher;
     }
+
+    /// <summary>Backing <see cref="ImageSourceRegistry"/> receiving decoded bitmaps.</summary>
+    public ImageSourceRegistry Registry => _registry;
 
     /// <summary>Number of currently active background image fetch/decode operations.</summary>
     public int InFlightCount => _inFlight.Count;
@@ -55,6 +62,88 @@ public sealed class AsyncImageLoader
             key,
             async ct => await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// Asynchronously loads and decodes an image from a local file path, <c>file://</c> URI,
+    /// <c>http://</c>/<c>https://</c> URL, or <c>data:</c> URI, registering the result under <paramref name="key"/>.
+    /// Returns synchronously when <paramref name="key"/> is already cached in <see cref="Registry"/>.
+    /// </summary>
+    public ValueTask<DecodedImage> LoadFromSourceAsync(
+        ImageKey key,
+        string source,
+        CancellationToken cancellationToken = default)
+    {
+        if (key.IsNone) throw new ArgumentException("ImageKey cannot be None.", nameof(key));
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<DecodedImage>(cancellationToken);
+        }
+
+        if (_registry.TryGet(key, out var cached, out _) && cached is not null)
+        {
+            Interlocked.Increment(ref _cacheHits);
+            return ValueTask.FromResult(cached);
+        }
+
+        var trimmed = source.Trim();
+        if (trimmed.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            return LoadAsync(key, _ => ValueTask.FromResult(DecodeDataUriBytes(trimmed)), cancellationToken);
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return LoadFromUriAsync(key, uri, cancellationToken);
+        }
+
+        return LoadFromFileAsync(key, trimmed, cancellationToken);
+    }
+
+    /// <summary>
+    /// Asynchronously loads and decodes an image from an absolute <see cref="Uri"/> (<c>http</c>, <c>https</c>,
+    /// <c>file</c>, or <c>data</c>), registering the result under <paramref name="key"/>.
+    /// </summary>
+    public ValueTask<DecodedImage> LoadFromUriAsync(
+        ImageKey key,
+        Uri uri,
+        CancellationToken cancellationToken = default)
+    {
+        if (key.IsNone) throw new ArgumentException("ImageKey cannot be None.", nameof(key));
+        ArgumentNullException.ThrowIfNull(uri);
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromCanceled<DecodedImage>(cancellationToken);
+        }
+
+        if (_registry.TryGet(key, out var cached, out _) && cached is not null)
+        {
+            Interlocked.Increment(ref _cacheHits);
+            return ValueTask.FromResult(cached);
+        }
+
+        if (uri.IsFile)
+        {
+            return LoadFromFileAsync(key, uri.LocalPath, cancellationToken);
+        }
+
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return LoadAsync(key, ct => FetchHttpBytesAsync(uri, ct), cancellationToken);
+        }
+
+        if (string.Equals(uri.Scheme, "data", StringComparison.OrdinalIgnoreCase))
+        {
+            var raw = uri.OriginalString;
+            return LoadAsync(key, _ => ValueTask.FromResult(DecodeDataUriBytes(raw)), cancellationToken);
+        }
+
+        return ValueTask.FromException<DecodedImage>(
+            new NotSupportedException($"Unsupported image URI scheme '{uri.Scheme}'."));
     }
 
     /// <summary>Decodes encoded image bytes off the UI thread and registers the result under <paramref name="key"/>.</summary>
@@ -148,6 +237,55 @@ public sealed class AsyncImageLoader
         finally
         {
             _ = _inFlight.TryRemove(key, out _);
+        }
+    }
+
+    private ValueTask<byte[]> FetchHttpBytesAsync(Uri uri, CancellationToken cancellationToken)
+    {
+        if (_httpFetcher is not null)
+        {
+            return _httpFetcher(uri, cancellationToken);
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            return WinHttpImageFetcher.FetchBytesAsync(uri, cancellationToken);
+        }
+        return new ValueTask<byte[]>(NonWindowsHttpClientHolder.Shared.GetByteArrayAsync(uri, cancellationToken));
+    }
+
+    private static byte[] DecodeDataUriBytes(string dataUri)
+    {
+        var commaIndex = dataUri.IndexOf(',');
+        if (commaIndex < 0)
+        {
+            throw new FormatException("Invalid data URI: missing ',' separator.");
+        }
+
+        var header = dataUri.AsSpan(5, commaIndex - 5);
+        var payload = dataUri.Substring(commaIndex + 1);
+        if (header.Contains(";base64", StringComparison.OrdinalIgnoreCase))
+        {
+            return Convert.FromBase64String(payload);
+        }
+
+        return System.Text.Encoding.UTF8.GetBytes(Uri.UnescapeDataString(payload));
+    }
+
+    private static class NonWindowsHttpClientHolder
+    {
+        public static readonly HttpClient Shared = CreateClient();
+
+        private static HttpClient CreateClient()
+        {
+            var handler = new SocketsHttpHandler
+            {
+                AutomaticDecompression = DecompressionMethods.All,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+            };
+            return new HttpClient(handler, disposeHandler: true)
+            {
+                Timeout = TimeSpan.FromSeconds(30)
+            };
         }
     }
 }

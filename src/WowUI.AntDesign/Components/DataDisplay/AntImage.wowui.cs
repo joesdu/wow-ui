@@ -2,22 +2,31 @@ using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
 
 /// <summary>
 /// Ant Design v5 Image (<c>AntImage.wowui</c> + <c>AntImage.wowui.cs</c>)
-/// with full-screen interactive preview lightbox supporting zoom, 90-degree rotation, horizontal/vertical flip, and Esc close.
+/// with asynchronous <see cref="Src"/> / <see cref="Fallback"/> image loading, automatic placeholder hiding,
+/// <see cref="OnError"/> notification, and full-screen interactive preview lightbox supporting zoom,
+/// 90-degree rotation, horizontal/vertical flip, and Esc close.
 /// </summary>
 public partial class AntImage
 {
+    private readonly ScopedState<bool> _isLoaded = new(false);
     private NodeId _imageNode = NodeId.None;
+    private ImageKey _loadedImageKey = ImageKey.None;
     private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _previewEntry;
     private NodeId _previewMetaNode = NodeId.None;
+    private NodeId _previewCardNode = NodeId.None;
+    private NodeId _previewImageNode = NodeId.None;
+    private NodeId _previewFallbackIconNode = NodeId.None;
     private float _previewScale = 1f;
     private float _previewRotateDeg;
     private bool _flipX;
@@ -44,8 +53,20 @@ public partial class AntImage
         }
     }
 
+    /// <summary>Optional explicit <see cref="RenderFramePipeline"/> override (auto-resolved from the mounted <see cref="NodeArena"/> when null).</summary>
+    public RenderFramePipeline? Pipeline { get; set; }
+
+    /// <summary>Optional explicit <see cref="AsyncImageLoader"/> override (defaults to the active pipeline's <see cref="RenderFramePipeline.ImageLoader"/>).</summary>
+    public AsyncImageLoader? ImageLoader { get; set; }
+
     /// <summary>Underlying <see cref="ElementTag.Image"/> node for binding decoded GPU textures.</summary>
     public NodeId ImageNode => _imageNode;
+
+    /// <summary>True once <see cref="Src"/> (or <see cref="Fallback"/>) has decoded and bound its texture to <see cref="ImageNode"/>.</summary>
+    public bool IsLoaded => _isLoaded.Value;
+
+    /// <summary>Currently bound decoded <see cref="ImageKey"/>, or <see cref="ImageKey.None"/> while loading or failed.</summary>
+    public ImageKey LoadedImageKey => _loadedImageKey;
 
     /// <summary>True while the preview lightbox overlay is open.</summary>
     public bool IsPreviewOpen => _previewEntry is not null;
@@ -74,6 +95,7 @@ public partial class AntImage
         var clsWrap = CssAtomRegistry.Intern("ant-image-preview-wrap");
         var clsStage = CssAtomRegistry.Intern("ant-image-preview-stage");
         var clsCard = CssAtomRegistry.Intern("ant-image-preview-card");
+        var clsImg = CssAtomRegistry.Intern("ant-image-preview-img");
         var clsLabel = CssAtomRegistry.Intern("ant-image-preview-label");
         var clsMeta = CssAtomRegistry.Intern("ant-image-preview-meta");
         var clsToolbar = CssAtomRegistry.Intern("ant-image-preview-toolbar");
@@ -91,7 +113,14 @@ public partial class AntImage
             CenterInViewport = true,
             Width = modalW,
             Height = modalH,
-            OnClosed = (_, _) => { _previewEntry = null; _previewMetaNode = NodeId.None; }
+            OnClosed = (_, _) =>
+            {
+                _previewEntry = null;
+                _previewMetaNode = NodeId.None;
+                _previewCardNode = NodeId.None;
+                _previewImageNode = NodeId.None;
+                _previewFallbackIconNode = NodeId.None;
+            }
         };
 
         _previewEntry = _activeOverlays.Open(options, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
@@ -116,7 +145,30 @@ public partial class AntImage
             _previewCardNode = card;
             ApplyPreviewTransform(arena, card);
 
-            c.MountChild(new AntIcon { Name = AntIconName.Picture, Size = 42f, Color = ColorRgba.FromHex("#FFFFFF") }, card, ref d);
+            var activePipeline = Pipeline ?? NodeImageBinding.TryGetPipeline(arena);
+            var effectiveKey = ResolveActiveImageKey(activePipeline);
+
+            var previewImg = c.CreateElement(ElementTag.Image, "ant-image-preview-img");
+            StyleResolver.SetNodeScope(arena, previewImg, StyleKey.ScopeId);
+            arena.ToggleClass(previewImg, clsImg, true);
+            arena.AppendChild(card, previewImg);
+            _previewImageNode = previewImg;
+
+            var fallbackIcon = c.MountChild(new AntIcon { Name = AntIconName.Picture, Size = 42f, Color = ColorRgba.FromHex("#FFFFFF") }, card, ref d);
+            _previewFallbackIconNode = fallbackIcon.RootNode;
+
+            if (!effectiveKey.IsNone && activePipeline is not null)
+            {
+                activePipeline.SetNodeImage(previewImg, effectiveKey, ImageFit.Contain);
+                LayoutStyleTable.Edit(arena, previewImg).Display = LayoutDisplayMode.Flex;
+                LayoutStyleTable.Edit(arena, _previewFallbackIconNode).Display = LayoutDisplayMode.None;
+            }
+            else
+            {
+                LayoutStyleTable.Edit(arena, previewImg).Display = LayoutDisplayMode.None;
+                LayoutStyleTable.Edit(arena, _previewFallbackIconNode).Display = LayoutDisplayMode.Flex;
+            }
+
             var labelNode = c.CreateText(card, DisplayCaption ?? "Image Preview", "ant-image-preview-label");
             StyleResolver.SetNodeScope(arena, labelNode, StyleKey.ScopeId);
             arena.ToggleClass(labelNode, clsLabel, true);
@@ -170,6 +222,49 @@ public partial class AntImage
     public void ToggleFlipX() { _flipX = !_flipX; SyncPreviewMeta(); }
     public void ToggleFlipY() { _flipY = !_flipY; SyncPreviewMeta(); }
 
+    private ImageKey ResolveActiveImageKey(RenderFramePipeline? pipeline)
+    {
+        if (!_loadedImageKey.IsNone)
+        {
+            return _loadedImageKey;
+        }
+        if (pipeline is not null && !_imageNode.IsNone && pipeline.GetNodeImage(_imageNode) is { Key: var manualKey } && !manualKey.IsNone)
+        {
+            return manualKey;
+        }
+        return ImageKey.None;
+    }
+
+    private void SyncPreviewImage()
+    {
+        if (MountedArena is not { } arena || _previewImageNode.IsNone || !arena.IsAlive(_previewImageNode))
+        {
+            return;
+        }
+
+        var activePipeline = Pipeline ?? NodeImageBinding.TryGetPipeline(arena);
+        var effectiveKey = ResolveActiveImageKey(activePipeline);
+        if (!effectiveKey.IsNone && activePipeline is not null)
+        {
+            activePipeline.SetNodeImage(_previewImageNode, effectiveKey, ImageFit.Contain);
+            LayoutStyleTable.Edit(arena, _previewImageNode).Display = LayoutDisplayMode.Flex;
+            if (!_previewFallbackIconNode.IsNone && arena.IsAlive(_previewFallbackIconNode))
+            {
+                LayoutStyleTable.Edit(arena, _previewFallbackIconNode).Display = LayoutDisplayMode.None;
+            }
+        }
+        else
+        {
+            activePipeline?.ClearNodeImage(_previewImageNode);
+            LayoutStyleTable.Edit(arena, _previewImageNode).Display = LayoutDisplayMode.None;
+            if (!_previewFallbackIconNode.IsNone && arena.IsAlive(_previewFallbackIconNode))
+            {
+                LayoutStyleTable.Edit(arena, _previewFallbackIconNode).Display = LayoutDisplayMode.Flex;
+            }
+        }
+        arena.MarkDirty(_previewCardNode.IsNone ? _previewImageNode : _previewCardNode, DirtyFlags.Layout | DirtyFlags.Paint);
+    }
+
     private string FormatPreviewMeta()
     {
         var flip = (_flipX, _flipY) switch
@@ -181,8 +276,6 @@ public partial class AntImage
         };
         return string.Format(CultureInfo.InvariantCulture, "{0:0}% · {1:0}°{2}", _previewScale * 100f, _previewRotateDeg, flip);
     }
-
-    private NodeId _previewCardNode = NodeId.None;
 
     private void SyncPreviewMeta()
     {
@@ -210,7 +303,11 @@ public partial class AntImage
         StyleResolver.ResolveNode(arena, card);
     }
 
-    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+        _isLoaded.Attach(ref disposables);
+    }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
@@ -218,6 +315,10 @@ public partial class AntImage
         if (OverlayManager is not null)
         {
             _activeOverlays = OverlayManager;
+        }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
         }
         else
         {
@@ -228,10 +329,69 @@ public partial class AntImage
 
         disposables.Add(new ActionDisposable(() =>
         {
+            if (!_imageNode.IsNone)
+            {
+                NodeImageBinding.Unbind(arena, _imageNode);
+            }
+            _loadedImageKey = ImageKey.None;
+            _isLoaded.Value = false;
             ClosePreview();
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));
+
+        var scheduler = ReactiveScheduler.Current;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var currentSrc = Src;
+            var currentFallback = Fallback;
+            var currentFit = Fit;
+            if (_imageNode.IsNone || !arena.IsAlive(_imageNode))
+            {
+                return;
+            }
+
+            var syncLoaded = false;
+            NodeImageBinding.BindSource(
+                arena,
+                _imageNode,
+                currentSrc,
+                currentFit,
+                fallback: currentFallback,
+                onLoaded: (key, _) =>
+                {
+                    syncLoaded = true;
+                    _loadedImageKey = key;
+                    _isLoaded.Value = true;
+                    SyncPreviewImage();
+                },
+                onError: () =>
+                {
+                    _loadedImageKey = ImageKey.None;
+                    _isLoaded.Value = false;
+                    SyncPreviewImage();
+                    OnError?.Invoke();
+                },
+                loaderOverride: ImageLoader,
+                pipelineOverride: Pipeline);
+
+            if (!syncLoaded)
+            {
+                var activePipeline = Pipeline ?? NodeImageBinding.TryGetPipeline(arena);
+                var existing = activePipeline?.GetNodeImage(_imageNode);
+                if (string.IsNullOrWhiteSpace(currentSrc) && existing is { Key: var manualKey } && !manualKey.IsNone)
+                {
+                    _loadedImageKey = manualKey;
+                    _isLoaded.Value = true;
+                }
+                else
+                {
+                    _loadedImageKey = ImageKey.None;
+                    _isLoaded.Value = false;
+                }
+                SyncPreviewImage();
+            }
+        }, scheduler));
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }

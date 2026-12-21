@@ -2,6 +2,7 @@ using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -16,6 +17,8 @@ public partial class AntImagePreviewGroup
     private OverlayEntry? _previewEntry;
     private NodeId _previewTitleNode = NodeId.None;
     private NodeId _previewCounterNode = NodeId.None;
+    private NodeId _previewImageNode = NodeId.None;
+    private NodeId _previewFallbackIconNode = NodeId.None;
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/> enabling click-to-preview gallery lightbox.</summary>
     public PortalOverlayManager? OverlayManager { get; set; }
@@ -93,7 +96,18 @@ public partial class AntImagePreviewGroup
             CenterInViewport = true,
             Width = modalW,
             Height = modalH,
-            OnClosed = (_, _) => { _previewEntry = null; _previewTitleNode = NodeId.None; _previewCounterNode = NodeId.None; }
+            OnClosed = (_, _) =>
+            {
+                if (!_previewImageNode.IsNone)
+                {
+                    NodeImageBinding.Unbind(arena, _previewImageNode);
+                }
+                _previewEntry = null;
+                _previewTitleNode = NodeId.None;
+                _previewCounterNode = NodeId.None;
+                _previewImageNode = NodeId.None;
+                _previewFallbackIconNode = NodeId.None;
+            }
         }, (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
         {
             var wrap = c.CreateElement(ElementTag.Div, "ant-image-group-preview-wrap");
@@ -109,7 +123,17 @@ public partial class AntImagePreviewGroup
             arena.ToggleClass(stage, clsStage, true);
             arena.AppendChild(wrap, stage);
 
-            c.MountChild(new AntIcon { Name = AntIconName.Picture, Size = 40f, Color = ColorRgba.FromHex("#FFFFFF") }, stage, ref d);
+            _previewImageNode = c.CreateElement(ElementTag.Image, "ant-image-group-preview-img");
+            StyleResolver.SetNodeScope(arena, _previewImageNode, StyleKey.ScopeId);
+            ref var prevImgExt = ref LayoutStyleTable.Edit(arena, _previewImageNode);
+            prevImgExt.Width = LayoutLength.Px(480f);
+            prevImgExt.Height = LayoutLength.Px(240f);
+            prevImgExt.Display = LayoutDisplayMode.None;
+            arena.AppendChild(stage, _previewImageNode);
+
+            var iconComp = c.MountChild(new AntIcon { Name = AntIconName.Picture, Size = 40f, Color = ColorRgba.FromHex("#FFFFFF") }, stage, ref d);
+            _previewFallbackIconNode = iconComp.RootNode;
+            SyncPreviewImage(arena);
             _previewTitleNode = c.CreateText(stage, CurrentItemLabel(), "ant-image-group-preview-title");
             StyleResolver.SetNodeScope(arena, _previewTitleNode, StyleKey.ScopeId);
             arena.ToggleClass(_previewTitleNode, clsTitle, true);
@@ -187,6 +211,53 @@ public partial class AntImagePreviewGroup
         if (MountedArena is not { } arena) return;
         if (!_previewTitleNode.IsNone && arena.IsAlive(_previewTitleNode)) arena.SetText(_previewTitleNode, CurrentItemLabel());
         if (!_previewCounterNode.IsNone && arena.IsAlive(_previewCounterNode)) arena.SetText(_previewCounterNode, CurrentCounterText());
+        SyncPreviewImage(arena);
+    }
+
+    private void SyncPreviewImage(NodeArena arena)
+    {
+        if (_previewImageNode.IsNone || !arena.IsAlive(_previewImageNode)) return;
+        var src = CurrentItemLabel();
+        var syncLoaded = false;
+        NodeImageBinding.BindSource(
+            arena,
+            _previewImageNode,
+            src,
+            ImageFit.Contain,
+            onLoaded: (_, _) =>
+            {
+                syncLoaded = true;
+                if (!_previewImageNode.IsNone && arena.IsAlive(_previewImageNode))
+                {
+                    LayoutStyleTable.Edit(arena, _previewImageNode).Display = LayoutDisplayMode.Flex;
+                    arena.MarkDirty(_previewImageNode, DirtyFlags.Layout | DirtyFlags.Paint);
+                }
+                if (!_previewFallbackIconNode.IsNone && arena.IsAlive(_previewFallbackIconNode))
+                {
+                    LayoutStyleTable.Edit(arena, _previewFallbackIconNode).Display = LayoutDisplayMode.None;
+                    arena.MarkDirty(_previewFallbackIconNode, DirtyFlags.Layout | DirtyFlags.Paint);
+                }
+            },
+            onError: () =>
+            {
+                if (!_previewImageNode.IsNone && arena.IsAlive(_previewImageNode))
+                {
+                    LayoutStyleTable.Edit(arena, _previewImageNode).Display = LayoutDisplayMode.None;
+                }
+                if (!_previewFallbackIconNode.IsNone && arena.IsAlive(_previewFallbackIconNode))
+                {
+                    LayoutStyleTable.Edit(arena, _previewFallbackIconNode).Display = LayoutDisplayMode.Flex;
+                }
+            });
+
+        if (!syncLoaded)
+        {
+            LayoutStyleTable.Edit(arena, _previewImageNode).Display = LayoutDisplayMode.None;
+            if (!_previewFallbackIconNode.IsNone && arena.IsAlive(_previewFallbackIconNode))
+            {
+                LayoutStyleTable.Edit(arena, _previewFallbackIconNode).Display = LayoutDisplayMode.Flex;
+            }
+        }
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)

@@ -108,6 +108,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private int _lastActiveNodes;
     private long _lastSeenReactiveNotifications;
     private long _lastSeenImageRegistryVersion;
+    private AsyncImageLoader? _imageLoader;
     private AnimationController? _animations;
     private TimeProvider? _animationClock;
     private bool _manualActiveAnimations;
@@ -648,6 +649,30 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
 
         if (animations is not null)
+    /// <summary>Default single-flight asynchronous image loader bound to <see cref="Images"/> and this pipeline's wake hook.</summary>
+    public AsyncImageLoader ImageLoader
+        => _imageLoader ??= new AsyncImageLoader(Images, dispatcher: null, onImageReady: RequestFrame);
+
+    /// <summary>Replaces the default <see cref="ImageLoader"/> used by declarative <c>&lt;img src=... /&gt;</c> bindings and <c>AntImage</c>.</summary>
+    public void SetImageLoader(AsyncImageLoader loader)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        _imageLoader = loader;
+    }
+
+    internal void PostToUiThread(Action action)
+    {
+        if (_reactive.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            _reactive.PostToFrame(action);
+            RequestFrame();
+        }
+    }
+
         {
             Animations = animations;
         }
@@ -673,6 +698,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     public void RequestFrame() => Interlocked.Exchange(ref _frameRequested, 1);
 
     /// <summary>Waits for any in-flight pipelined frames on the render backend to finish presenting.</summary>
+
+        NodeImageBinding.AttachPipeline(arena, this);
     public void Flush() => _backend.Flush();
 
     /// <summary>Returns true if a frame currently has pending reactive updates, dirty nodes, overlay/explicit requests, viewport changes, or active animations.</summary>
@@ -1147,6 +1174,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         var clipsChildren = false;
         if (_nodeClips.Count > 0
             && _nodeClips.TryGetValue(node.RawValue, out var clipSpec)
+
+        NodeImageBinding.PruneDeadEntries(_arena);
             && clipSpec.Enabled
             && clipSpec.Operation == ClipOperation.Intersect)
         {

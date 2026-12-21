@@ -1691,6 +1691,10 @@ public static class WowUiCodeEmitter
         var commandSpan = WowSourceSpan.Empty;
         string? commandParamExpr = null;
         var commandParamSpan = WowSourceSpan.Empty;
+        string? imgSrcRaw = null;
+        var imgSrcSpan = WowSourceSpan.Empty;
+        string? imgFitRaw = null;
+        var imgFitSpan = WowSourceSpan.Empty;
 
         foreach (var kv in elem.Attributes)
         {
@@ -1884,6 +1888,16 @@ public static class WowUiCodeEmitter
                 commandParamExpr = UnwrapBraces(kv.Value);
                 commandParamSpan = valueSpan;
             }
+            else if (tagEnum == "Image" && kv.Key.Equals("src", StringComparison.OrdinalIgnoreCase))
+            {
+                imgSrcRaw = kv.Value;
+                imgSrcSpan = valueSpan;
+            }
+            else if (tagEnum == "Image" && kv.Key.Equals("fit", StringComparison.OrdinalIgnoreCase))
+            {
+                imgFitRaw = kv.Value;
+                imgFitSpan = valueSpan;
+            }
             else if (TryMapEventAttribute(kv.Key, out var eventKindName))
             {
                 var expr = UnwrapBraces(kv.Value);
@@ -1963,6 +1977,11 @@ public static class WowUiCodeEmitter
         if (styleBindings.Count > 0)
         {
             EmitInlineStyleBindings(sb, emitCtx, scope, varName, styleBindings, loopLocalsReactive);
+        }
+
+        if (imgSrcRaw != null || imgFitRaw != null)
+        {
+            EmitImageBinding(sb, emitCtx, scope, varName, imgSrcRaw, imgSrcSpan, imgFitRaw, imgFitSpan, loopLocalsReactive);
         }
 
         if (emitCtx.HasExtendedLayout && scope.InDynamicScope)
@@ -3478,6 +3497,138 @@ public static class WowUiCodeEmitter
             }
         }
         sb.Append(");\n");
+    }
+
+    private static void EmitImageBinding(
+        StringBuilder sb,
+        EmitContext emitCtx,
+        EmitScope scope,
+        string varName,
+        string? srcRaw,
+        WowSourceSpan srcSpan,
+        string? fitRaw,
+        WowSourceSpan fitSpan,
+        string loopLocalsReactive)
+    {
+        var indent = scope.Indent;
+        var ctxVar = scope.CtxVar;
+        var dispVar = scope.DispVar;
+
+        var srcIsExpr = srcRaw != null && IsSingleBraceExpression(srcRaw.Trim());
+        var fitIsExpr = fitRaw != null && IsSingleBraceExpression(fitRaw.Trim());
+
+        if (!srcIsExpr && !fitIsExpr)
+        {
+            if (srcRaw != null)
+            {
+                sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; global::WowUI.Rendering.Abstractions.NodeImageBinding.BindSource(__arena, ")
+                  .Append(varName).Append(", \"").Append(EscapeString(srcRaw)).Append('"');
+                if (fitRaw != null)
+                {
+                    sb.Append(", ").Append(MapStaticImageFitExpr(fitRaw));
+                }
+                sb.Append("); ").Append(dispVar).Append(".Add(new ActionDisposable(() => global::WowUI.Rendering.Abstractions.NodeImageBinding.Unbind(__arena, ")
+                  .Append(varName).Append("))); }\n");
+            }
+            else if (fitRaw != null)
+            {
+                sb.Append(indent).Append("global::WowUI.Rendering.Abstractions.NodeImageBinding.SetFit(").Append(ctxVar).Append(".Arena, ")
+                  .Append(varName).Append(", ").Append(MapStaticImageFitExpr(fitRaw)).Append(");\n");
+            }
+            return;
+        }
+
+        var inpcChains = new List<InpcWatchChain>();
+        if (srcIsExpr)
+        {
+            MergeInpcWatchChains(inpcChains, ExtractInpcWatchChains(UnwrapBraces(srcRaw!.Trim()), emitCtx));
+        }
+        if (fitIsExpr)
+        {
+            MergeInpcWatchChains(inpcChains, ExtractInpcWatchChains(UnwrapBraces(fitRaw!.Trim()), emitCtx));
+        }
+
+        sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ");
+        string? inpcVar = null;
+        if (inpcChains.Count > 0)
+        {
+            emitCtx.NeedsInpcHelper = true;
+            inpcVar = $"__inpc{emitCtx.InpcCounter++}";
+            sb.Append("var ").Append(inpcVar).Append(" = new __InpcObserver(ReactiveScheduler.Current); ")
+              .Append(dispVar).Append(".Add(").Append(inpcVar).Append("); ");
+        }
+
+        sb.Append(dispVar).Append(".Add(new ActionDisposable(() => global::WowUI.Rendering.Abstractions.NodeImageBinding.Unbind(__arena, ")
+          .Append(varName).Append("))); ");
+        sb.Append(dispVar).Append(".Add(new ReactiveEffect(() => { ");
+        if (inpcVar != null)
+        {
+            sb.Append(inpcVar).Append(".Begin(); try { ");
+        }
+        if (loopLocalsReactive.Length > 0)
+        {
+            sb.Append(loopLocalsReactive);
+        }
+        if (inpcVar != null)
+        {
+            AppendInpcWatchStatements(sb, inpcVar, inpcChains);
+        }
+
+        if (srcRaw != null)
+        {
+            sb.Append("global::WowUI.Rendering.Abstractions.NodeImageBinding.BindSource(__arena, ").Append(varName).Append(", ");
+            if (srcIsExpr)
+            {
+                AppendMappedExpression(sb, emitCtx.FilePath, UnwrapBraces(srcRaw.Trim()), srcSpan, indentSpaces: 12, spaceIfUnmapped: false);
+            }
+            else
+            {
+                sb.Append('"').Append(EscapeString(srcRaw)).Append('"');
+            }
+
+            if (fitRaw != null)
+            {
+                sb.Append(", ");
+                if (fitIsExpr)
+                {
+                    sb.Append("global::WowUI.Rendering.Abstractions.NodeImageBinding.ParseFit(");
+                    AppendMappedExpression(sb, emitCtx.FilePath, UnwrapBraces(fitRaw.Trim()), fitSpan, indentSpaces: 12, spaceIfUnmapped: false);
+                    sb.Append(')');
+                }
+                else
+                {
+                    sb.Append(MapStaticImageFitExpr(fitRaw));
+                }
+            }
+            sb.Append(");");
+        }
+        else if (fitRaw != null)
+        {
+            sb.Append("global::WowUI.Rendering.Abstractions.NodeImageBinding.SetFit(__arena, ").Append(varName)
+              .Append(", global::WowUI.Rendering.Abstractions.NodeImageBinding.ParseFit(");
+            AppendMappedExpression(sb, emitCtx.FilePath, UnwrapBraces(fitRaw.Trim()), fitSpan, indentSpaces: 12, spaceIfUnmapped: false);
+            sb.Append("));");
+        }
+
+        if (inpcVar != null)
+        {
+            sb.Append(" } finally { ").Append(inpcVar).Append(".End(); }");
+        }
+        sb.Append(" })); }\n");
+    }
+
+    private static string MapStaticImageFitExpr(string fitRaw)
+    {
+        var norm = fitRaw.Trim().ToLowerInvariant();
+        return norm switch
+        {
+            "fill" => "global::WowUI.Rendering.Abstractions.ImageFit.Fill",
+            "contain" => "global::WowUI.Rendering.Abstractions.ImageFit.Contain",
+            "scale-down" => "global::WowUI.Rendering.Abstractions.ImageFit.Contain",
+            "cover" => "global::WowUI.Rendering.Abstractions.ImageFit.Cover",
+            "none" => "global::WowUI.Rendering.Abstractions.ImageFit.None",
+            _ => $"global::WowUI.Rendering.Abstractions.NodeImageBinding.ParseFit(\"{EscapeString(fitRaw)}\")"
+        };
     }
 
     private static void EmitInlineStyleBindings(

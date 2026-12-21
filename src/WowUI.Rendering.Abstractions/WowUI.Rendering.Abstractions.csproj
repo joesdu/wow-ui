@@ -2,6 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Rendering.Abstractions</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Description>Cross-platform DisplayList IR, 6-stage RenderFramePipeline, rich typography IR, and pure-managed SIMD image decoding for WowUI.</Description>
     <PackageTags>wowui;rendering;displaylist;graphics;simd;aot;dotnet</PackageTags>
   </PropertyGroup>

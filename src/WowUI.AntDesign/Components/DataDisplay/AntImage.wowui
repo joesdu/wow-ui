@@ -1,6 +1,7 @@
 @namespace WowUI.AntDesign;
 @inherits AntComponentBase;
 @using WowUI.Core;
+@using WowUI.Rendering.Abstractions;
 @using WowUI.Style;
 
 @component AntImage(
@@ -10,17 +11,20 @@
   float Width = 200f,
   float Height = 140f,
   bool Preview = true,
-  Action? OnError
+  Action? OnError,
+  ImageFit Fit = ImageFit.Contain
 ) {
   return (
     <div class="ant-image" style:width={Width} style:height={Height} onClick={HandleOpenPreview}>
       <img ref={_imageNode} class="ant-image-img" style:width={Width} style:height={Height} />
-      <div class="ant-image-placeholder">
-        <AntIcon Name={AntIconName.Picture} Size={28f} />
-        @if (!string.IsNullOrEmpty(DisplayCaption)) {
-          <text class="ant-image-caption">{DisplayCaption}</text>
-        }
-      </div>
+      @if (!IsLoaded) {
+        <div class="ant-image-placeholder">
+          <AntIcon Name={AntIconName.Picture} Size={28f} />
+          @if (!string.IsNullOrEmpty(DisplayCaption)) {
+            <text class="ant-image-caption">{DisplayCaption}</text>
+          }
+        </div>
+      }
     </div>
   );
 }
@@ -76,13 +80,19 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 28px 40px;
+  gap: 8px;
+  padding: 16px 24px;
   border-radius: {token.Alias.BorderRadiusLG};
   border-width: 1px;
   border-color: rgba(255, 255, 255, 0.2);
   background: rgba(255, 255, 255, 0.08);
   color: {token.PreviewColor};
+}
+
+.ant-image-preview-img {
+  width: 520px;
+  height: 280px;
+  border-radius: {token.Alias.BorderRadius};
 }
 
 .ant-image-preview-label {
