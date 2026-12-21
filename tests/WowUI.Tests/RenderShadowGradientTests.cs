@@ -362,6 +362,148 @@ public sealed class RenderShadowGradientTests
         // Truncated gradient stream
         Assert.Throws<InvalidDataException>(() => WebGpuRenderBackend.DecodeDisplayList(badTileMode.AsSpan(0, 62)));
     }
+
+    [Fact]
+    public void LinearGradientBrush_ResolvePoints_CardinalAnglesProduceExactAxisAlignedEndpoints()
+    {
+        // Regression for Issue #5: trig drift from cos(90deg)/sin(180deg)/cos(270deg) previously produced
+        // non-zero sub-pixel dy/dx (~4e-6..1e-5) on boxes such as (566,13.5,45,24) and (12,92,183,34),
+        // triggering Impeller's FastLinearGradient horizontal_axis mismatch (0 pixels rendered).
+        LayoutRect[] testRects =
+        [
+            new(566f, 13.5f, 45f, 24f),
+            new(12f, 92f, 183f, 34f),
+            new(20f, 5f, 500f, 10f),
+            new(5f, 20f, 10f, 500f),
+            new(0f, 0f, 183f, 34f)
+        ];
+
+        string[] horizontalRightCss =
+        [
+            "linear-gradient(90deg, #21D499 0%, #17BA84 100%)",
+            "linear-gradient(to right, #21D499 0%, #17BA84 100%)",
+            "linear-gradient(0.25turn, #21D499 0%, #17BA84 100%)",
+            "linear-gradient(-270deg, #21D499 0%, #17BA84 100%)"
+        ];
+
+        foreach (var css in horizontalRightCss)
+        {
+            var g = LinearGradientBrush.Parse(css);
+            Assert.Equal(0f, g.StartX);
+            Assert.Equal(0.5f, g.StartY);
+            Assert.Equal(1f, g.EndX);
+            Assert.Equal(0.5f, g.EndY);
+            foreach (var rect in testRects)
+            {
+                g.ResolvePoints(rect, out var sx, out var sy, out var ex, out var ey);
+                Assert.Equal(rect.X, sx);
+                Assert.Equal(rect.X + rect.Width, ex);
+                Assert.Equal(sy, ey);
+                Assert.Equal(rect.Y + rect.Height * 0.5f, sy);
+            }
+        }
+
+        string[] horizontalLeftCss =
+        [
+            "linear-gradient(270deg, #21D499 0%, #17BA84 100%)",
+            "linear-gradient(to left, #21D499 0%, #17BA84 100%)",
+            "linear-gradient(-90deg, #21D499 0%, #17BA84 100%)"
+        ];
+        foreach (var css in horizontalLeftCss)
+        {
+            var g = LinearGradientBrush.Parse(css);
+            Assert.Equal(1f, g.StartX);
+            Assert.Equal(0.5f, g.StartY);
+            Assert.Equal(0f, g.EndX);
+            Assert.Equal(0.5f, g.EndY);
+            foreach (var rect in testRects)
+            {
+                g.ResolvePoints(rect, out var sx, out var sy, out var ex, out var ey);
+                Assert.Equal(rect.X + rect.Width, sx);
+                Assert.Equal(rect.X, ex);
+                Assert.Equal(sy, ey);
+            }
+        }
+
+        var gUp = LinearGradientBrush.Parse("linear-gradient(0deg, #21D499, #17BA84)");
+        var gUp360 = LinearGradientBrush.Parse("linear-gradient(360deg, #21D499, #17BA84)");
+        var gDown = LinearGradientBrush.Parse("linear-gradient(180deg, #21D499, #17BA84)");
+        foreach (var rect in testRects)
+        {
+            gUp.ResolvePoints(rect, out var ux0, out var uy0, out var ux1, out var uy1);
+            Assert.Equal(ux0, ux1);
+            Assert.Equal(rect.Y + rect.Height, uy0);
+            Assert.Equal(rect.Y, uy1);
+
+            gUp360.ResolvePoints(rect, out var u3x0, out var u3y0, out var u3x1, out var u3y1);
+            Assert.Equal(u3x0, u3x1);
+            Assert.Equal(uy0, u3y0);
+            Assert.Equal(uy1, u3y1);
+
+            gDown.ResolvePoints(rect, out var dx0, out var dy0, out var dx1, out var dy1);
+            Assert.Equal(dx0, dx1);
+            Assert.Equal(rect.Y, dy0);
+            Assert.Equal(rect.Y + rect.Height, dy1);
+        }
+    }
+
+    [Fact]
+    public void ImpellerRenderBackend_NormalizeLinearGradientEndpoints_SnapsNearCardinalAxesAndGuardsDegenerate()
+    {
+        // Near-horizontal drift within Impeller's kEhCloseEnough (1e-3f) must snap to exact sy == ey
+        float[] nearHorizDrifts = [3.8147e-6f, -3.8147e-6f, 5e-5f, 9.9e-4f, -1e-3f, 1.5e-3f];
+        foreach (var dy in nearHorizDrifts)
+        {
+            float sx = 20f, sy = 40f, ex = 220f, ey = 40f + dy;
+            ImpellerRenderBackend.NormalizeLinearGradientEndpointsForImpeller(ref sx, ref sy, ref ex, ref ey);
+            Assert.Equal(20f, sx);
+            Assert.Equal(220f, ex);
+            Assert.Equal(sy, ey);
+        }
+
+        // Near-90deg CSS angle (e.g., 1.5708rad / 89.9999deg / 90.0001deg) also snaps to exact sy == ey
+        foreach (var css in new[]
+        {
+            "linear-gradient(89.9999deg, #21D499, #17BA84)",
+            "linear-gradient(90.0001deg, #21D499, #17BA84)",
+            "linear-gradient(1.5708rad, #21D499, #17BA84)"
+        })
+        {
+            var g = LinearGradientBrush.Parse(css);
+            g.ResolvePoints(new LayoutRect(12f, 92f, 183f, 34f), out var sx, out var sy, out var ex, out var ey);
+            ImpellerRenderBackend.NormalizeLinearGradientEndpointsForImpeller(ref sx, ref sy, ref ex, ref ey);
+            Assert.Equal(sy, ey);
+            Assert.True(ex > sx);
+        }
+
+        // Near-vertical drift snaps to exact sx == ex
+        foreach (var dx in new[] { 5e-5f, -5e-5f, 1e-3f, -1.5e-3f })
+        {
+            float sx = 40f, sy = 20f, ex = 40f + dx, ey = 220f;
+            ImpellerRenderBackend.NormalizeLinearGradientEndpointsForImpeller(ref sx, ref sy, ref ex, ref ey);
+            Assert.Equal(sx, ex);
+            Assert.Equal(20f, sy);
+            Assert.Equal(220f, ey);
+        }
+
+        // Genuinely diagonal gradients beyond epsilon remain untouched
+        {
+            float sx = 20f, sy = 40f, ex = 220f, ey = 40.01f;
+            ImpellerRenderBackend.NormalizeLinearGradientEndpointsForImpeller(ref sx, ref sy, ref ex, ref ey);
+            Assert.Equal(20f, sx);
+            Assert.Equal(40f, sy);
+            Assert.Equal(220f, ex);
+            Assert.Equal(40.01f, ey);
+        }
+
+        // Degenerate zero-length endpoints become non-degenerate exact-vertical endpoints
+        {
+            float sx = 50f, sy = 60f, ex = 50.0001f, ey = 60.0001f;
+            ImpellerRenderBackend.NormalizeLinearGradientEndpointsForImpeller(ref sx, ref sy, ref ex, ref ey);
+            Assert.Equal(sx, ex);
+            Assert.True(MathF.Abs(ey - sy) > 1e-3f);
+        }
+    }
 }
 
 [Collection(nameof(AllocationTestGroup))]

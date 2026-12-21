@@ -252,13 +252,48 @@ public sealed class LinearGradientBrush : GradientBrush
     {
         if (UseAngle)
         {
-            var rad = AngleDegrees * (MathF.PI / 180f);
-            var dx = MathF.Sin(rad);
-            var dy = -MathF.Cos(rad);
-            // W3C CSS Images L3 §3.2.1: gradient line length L = |W * sin(A)| + |H * cos(A)|
-            var halfLen = (MathF.Abs(rect.Width * dx) + MathF.Abs(rect.Height * dy)) * 0.5f;
             var cx = rect.X + rect.Width * 0.5f;
             var cy = rect.Y + rect.Height * 0.5f;
+            // Exact cardinal fast paths avoid IEEE-754 cos(pi/2)/sin(pi)/cos(3pi/2) trig drift (e.g. ~4.37e-8 at 90deg),
+            // ensuring bit-exact horizontal/vertical endpoints across all coordinates and sizes.
+            if (AngleDegrees == 0f)
+            {
+                startX = cx;
+                startY = rect.Y + rect.Height;
+                endX = cx;
+                endY = rect.Y;
+                return;
+            }
+            if (AngleDegrees == 90f)
+            {
+                startX = rect.X;
+                startY = cy;
+                endX = rect.X + rect.Width;
+                endY = cy;
+                return;
+            }
+            if (AngleDegrees == 180f)
+            {
+                startX = cx;
+                startY = rect.Y;
+                endX = cx;
+                endY = rect.Y + rect.Height;
+                return;
+            }
+            if (AngleDegrees == 270f)
+            {
+                startX = rect.X + rect.Width;
+                startY = cy;
+                endX = rect.X;
+                endY = cy;
+                return;
+            }
+
+            var rad = AngleDegrees * (MathF.PI / 180f);
+            var (dx, cosRad) = MathF.SinCos(rad);
+            var dy = -cosRad;
+            // W3C CSS Images L3 §3.2.1: gradient line length L = |W * sin(A)| + |H * cos(A)|
+            var halfLen = (MathF.Abs(rect.Width * dx) + MathF.Abs(rect.Height * dy)) * 0.5f;
             startX = cx - dx * halfLen;
             startY = cy - dy * halfLen;
             endX = cx + dx * halfLen;
@@ -309,9 +344,14 @@ public sealed class LinearGradientBrush : GradientBrush
 
     private static void ComputeUnitBoxEndpoints(float degrees, out float sx, out float sy, out float ex, out float ey)
     {
+        if (degrees == 0f) { sx = 0.5f; sy = 1f; ex = 0.5f; ey = 0f; return; }
+        if (degrees == 90f) { sx = 0f; sy = 0.5f; ex = 1f; ey = 0.5f; return; }
+        if (degrees == 180f) { sx = 0.5f; sy = 0f; ex = 0.5f; ey = 1f; return; }
+        if (degrees == 270f) { sx = 1f; sy = 0.5f; ex = 0f; ey = 0.5f; return; }
+
         var rad = degrees * (MathF.PI / 180f);
-        var dx = MathF.Sin(rad);
-        var dy = -MathF.Cos(rad);
+        var (dx, cosRad) = MathF.SinCos(rad);
+        var dy = -cosRad;
         var halfLen = (MathF.Abs(dx) + MathF.Abs(dy)) * 0.5f;
         sx = 0.5f - dx * halfLen;
         sy = 0.5f - dy * halfLen;

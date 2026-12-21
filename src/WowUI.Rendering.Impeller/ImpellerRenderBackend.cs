@@ -4162,6 +4162,62 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         builder.Restore();
     }
 
+    // Impeller's LinearGradientContents::CanApplyFastGradient() checks ScalarNearlyEqual(start.y, end.y)
+    // using kEhCloseEnough (1e-3f), whereas FastLinearGradient() branches on exact (start.y == end.y).
+    // Any horizontal gradient with 0 < |ey - sy| <= 1e-3f enters FastLinearGradient() with horizontal_axis=false
+    // and generates a sub-pixel-tall vertical strip (0 rasterized pixels). Snapping near-cardinal endpoints to exact
+    // equality (with a small margin above 1e-3f) avoids that upstream mismatch with < 1/600 px geometric impact.
+    internal const float ImpellerFastGradientAxisSnapEpsilon = 1.5e-3f;
+
+    internal static void NormalizeLinearGradientEndpointsForImpeller(
+        ref float sx,
+        ref float sy,
+        ref float ex,
+        ref float ey)
+    {
+        var absDx = MathF.Abs(ex - sx);
+        var absDy = MathF.Abs(ey - sy);
+
+        if (absDx < 0.0005f && absDy < 0.0005f)
+        {
+            ex = sx;
+            ey = sy + 0.002f;
+            return;
+        }
+
+        if (absDy <= ImpellerFastGradientAxisSnapEpsilon && absDx > ImpellerFastGradientAxisSnapEpsilon)
+        {
+            var midY = sy + (ey - sy) * 0.5f;
+            sy = midY;
+            ey = midY;
+            return;
+        }
+
+        if (absDx <= ImpellerFastGradientAxisSnapEpsilon && absDy > ImpellerFastGradientAxisSnapEpsilon)
+        {
+            var midX = sx + (ex - sx) * 0.5f;
+            sx = midX;
+            ex = midX;
+            return;
+        }
+
+        if (absDx <= ImpellerFastGradientAxisSnapEpsilon && absDy <= ImpellerFastGradientAxisSnapEpsilon)
+        {
+            if (absDx >= absDy)
+            {
+                var midY = sy + (ey - sy) * 0.5f;
+                sy = midY;
+                ey = midY;
+            }
+            else
+            {
+                var midX = sx + (ex - sx) * 0.5f;
+                sx = midX;
+                ex = midX;
+            }
+        }
+    }
+
     private void DrawLinearGradientCommand(
         ImpellerDisplayListBuilder builder,
         in DisplayListCommand cmd,
@@ -4174,10 +4230,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         }
 
         gradient.ResolvePoints(cmd.Rect, out var sx, out var sy, out var ex, out var ey);
-        if (MathF.Abs(ex - sx) < 0.0005f && MathF.Abs(ey - sy) < 0.0005f)
-        {
-            ey = sy + 0.001f;
-        }
+        NormalizeLinearGradientEndpointsForImpeller(ref sx, ref sy, ref ex, ref ey);
 
         var count = stops.Length;
         ImpellerColor[]? pooledColors = null;
