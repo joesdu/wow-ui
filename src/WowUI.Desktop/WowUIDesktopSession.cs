@@ -29,6 +29,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     private readonly ILogger _logger;
     private readonly UiSynchronizationContextScope? _syncContextScope;
     private readonly IDisposable _fileDialogAmbientHandle;
+    private readonly IDisposable _inputServicesAmbientHandle;
     private readonly WowUIDesktopWindowManager? _windowManager;
     private readonly bool _ownsDedicatedScheduler;
     private readonly StyleSheetCache _defaultStyleCache = new();
@@ -81,6 +82,11 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
         var layout = new FlexLayoutEngine();
         Pipeline = new RenderFramePipeline(Arena, Scheduler, layout, backend);
+        _inputServicesAmbientHandle = InputServicesAmbient.Register(
+            Arena,
+            clipboard: platform.Clipboard,
+            imeBridge: platform.ImeBridge,
+            textMeasurer: layout.TextMeasurer);
         var animations = new AnimationController();
         animations.AttachToArena(Arena);
         Pipeline.Animations = animations;
@@ -123,15 +129,15 @@ public sealed partial class WowUIDesktopSession : IDisposable
         }
         else
         {
+            Context.ActiveTheme = _defaultTheme;
+            Context.ActiveStyleCache = _defaultStyleCache;
+            ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
             SyncViewport(resolveTree: false);
         }
 
         if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
         {
             _devToolsAttachment = services.GetService(typeof(IWowUIDeveloperToolsRuntime)) is IWowUIDeveloperToolsRuntime runtime
-            Context.ActiveTheme = _defaultTheme;
-            Context.ActiveStyleCache = _defaultStyleCache;
-            ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
                 ? runtime.Attach(this, isPrimaryWindow: !_ownsDedicatedScheduler)
                 : null;
             if (DevToolsFeature.IsSupported && _devToolsAttachment is not null)
@@ -315,11 +321,11 @@ public sealed partial class WowUIDesktopSession : IDisposable
         _ = Context.ConsumeThemeInvalidation();
         if (_designSystems.Length == 0)
         {
+            Context.ActiveTheme = _defaultTheme;
+            Context.ActiveStyleCache = _defaultStyleCache;
             Context.ClearColorRgba = _defaultTheme.Alias.ColorBgContainer.Packed;
             Context.Foreground = _defaultTheme.Alias.ColorText;
             ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
-            Context.ActiveTheme = _defaultTheme;
-            Context.ActiveStyleCache = _defaultStyleCache;
         }
         else
         {
@@ -327,12 +333,6 @@ public sealed partial class WowUIDesktopSession : IDisposable
             {
                 designSystem.ApplyTheme(Context, RootComponent);
             }
-        }
-
-        Pipeline.ClearColorRgba = Context.ClearColorRgba;
-        SyncViewport(resolveTree: true);
-        if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
-        {
 
             if (Context.ActiveTheme is { } activeTheme && Context.ActiveStyleCache is { } activeCache)
             {
@@ -346,6 +346,12 @@ public sealed partial class WowUIDesktopSession : IDisposable
                 Context.Foreground = _defaultTheme.Alias.ColorText;
                 ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
             }
+        }
+
+        Pipeline.ClearColorRgba = Context.ClearColorRgba;
+        SyncViewport(resolveTree: true);
+        if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
+        {
             var effectiveTheme = ResolveEffectiveTheme();
             _devToolsAttachment?.OnThemeApplied(in effectiveTheme);
         }
@@ -590,6 +596,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         }
         _designSystemHandles.Clear();
         Context.Overlays.Dispose();
+        _inputServicesAmbientHandle.Dispose();
         _fileDialogAmbientHandle.Dispose();
         Scheduler.FrameWorkEnqueued -= Window.PostWakeUp;
         _syncContextScope?.Dispose();

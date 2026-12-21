@@ -321,24 +321,23 @@ public sealed class InMemoryFileDialogService : IFileDialogService
 /// </summary>
 public static class FileDialogAmbient
 {
-    private static readonly ConditionalWeakTable<NodeArena, IFileDialogService> ArenaServices = new();
-
     /// <summary>Associates <paramref name="service"/> with <paramref name="arena"/> until the returned handle is disposed.</summary>
     public static IDisposable Register(NodeArena arena, IFileDialogService service)
     {
         ArgumentNullException.ThrowIfNull(arena);
         ArgumentNullException.ThrowIfNull(service);
-        ArenaServices.AddOrUpdate(arena, service);
+        var slot = ArenaPlatformAmbientTable.GetOrCreate(arena);
+        slot.FileDialogs = service;
         return new ActionDisposable(() =>
         {
-            if (ArenaServices.TryGetValue(arena, out var current) && ReferenceEquals(current, service))
+            if (ReferenceEquals(slot.FileDialogs, service))
             {
-                ArenaServices.Remove(arena);
+                slot.FileDialogs = null;
             }
         });
     }
 
     /// <summary>Returns the ambient <see cref="IFileDialogService"/> registered for <paramref name="arena"/>, or <see langword="null"/>.</summary>
     public static IFileDialogService? TryGet(NodeArena? arena)
-        => arena is not null && ArenaServices.TryGetValue(arena, out var service) ? service : null;
+        => ArenaPlatformAmbientTable.TryGet(arena)?.FileDialogs;
 }

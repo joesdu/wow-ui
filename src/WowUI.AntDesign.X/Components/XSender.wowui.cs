@@ -19,7 +19,7 @@ public partial class XSender
     private readonly ScopedState<bool> _focused = new(false);
     private readonly ScopedState<bool> _recording = new(false);
     private readonly ScopedState<int> _editVersion = new(0);
-    private IClipboard _clipboard = AntInput.DefaultSharedClipboard;
+    private IClipboard? _clipboard;
     private NodeId _inputNode = NodeId.None;
     private NodeId _actionBtnNode = NodeId.None;
     private NodeId _speechBtnNode = NodeId.None;
@@ -28,11 +28,11 @@ public partial class XSender
     /// <summary>Underlying grapheme-safe text editing model.</summary>
     public TextEditModel EditModel => _editModel;
 
-    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V.</summary>
+    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get => _clipboard;
-        set => _clipboard = value ?? AntInput.DefaultSharedClipboard;
+        get => _clipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? AntInput.DefaultSharedClipboard;
+        set => _clipboard = value;
     }
 
     /// <summary>Optional named header slot rendered above the prompt input (e.g. <see cref="XAttachments"/>).</summary>
@@ -330,7 +330,7 @@ public partial class XSender
             return;
         }
 
-        if (_editModel.HandleKeyDown(key, evt.Modifiers, _clipboard))
+        if (_editModel.HandleKeyDown(key, evt.Modifiers, Clipboard))
         {
             evt.PreventDefault();
         }

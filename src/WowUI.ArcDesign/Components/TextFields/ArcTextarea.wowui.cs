@@ -17,10 +17,11 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
     private readonly TextEditModel _editModel = new(isMultiline: true);
     private readonly ArcScopedState<bool> _focused = new(false);
     private readonly ArcScopedState<int> _editVersion = new(0);
-    private IClipboard _clipboard = ArcTextEditHelper.DefaultSharedClipboard;
+    private IClipboard? _clipboard;
     private IImeBridge? _imeBridge;
+    private IImeBridge? _attachedImeBridge;
     private IDisposable? _imeSubscription;
-    private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private ITextMeasurer? _textMeasurer;
     private NodeId _inputNode = NodeId.None;
     private bool _suppressModelSync;
 
@@ -30,43 +31,57 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
     /// <summary>Underlying multiline text editing model.</summary>
     public TextEditModel EditModel => _editModel;
 
-    /// <summary>Clipboard integration used for Copy/Cut/Paste shortcuts.</summary>
+    /// <summary>Clipboard integration used for Copy/Cut/Paste shortcuts (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get => _clipboard;
-        set => _clipboard = value ?? ArcTextEditHelper.DefaultSharedClipboard;
+        get => _clipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? ArcTextEditHelper.DefaultSharedClipboard;
+        set => _clipboard = value;
     }
 
-    /// <summary>Optional IME bridge wired during mount and focus.</summary>
+    /// <summary>Optional IME bridge wired during mount and focus (defaults to ambient OS IME bridge when hosted).</summary>
     public IImeBridge? ImeBridge
     {
-        get => _imeBridge;
+        get => _imeBridge ?? InputServicesAmbient.TryGetImeBridge(MountedArena);
         set
         {
             if (ReferenceEquals(_imeBridge, value)) return;
-            if (_focused.Peek()) _imeBridge?.EndTextInput();
+            var prev = _attachedImeBridge ?? _imeBridge;
+            if (_focused.Peek()) prev?.EndTextInput();
             _imeSubscription?.Dispose();
             _imeSubscription = null;
+            _attachedImeBridge = null;
             _imeBridge = value;
-            if (value is not null && MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
-            {
-                var node = _inputNode;
-                _imeSubscription = _editModel.AttachImeBridge(
-                    value,
-                    () => ArcTextEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
-                if (_focused.Peek())
-                {
-                    value.BeginTextInput(ArcTextEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
-                }
-            }
+            AttachEffectiveImeBridge();
         }
     }
 
-    /// <summary>Text measurer used for caret positioning.</summary>
+    /// <summary>Text measurer used for caret positioning (defaults to ambient GPU text measurer when hosted).</summary>
     public ITextMeasurer TextMeasurer
     {
-        get => _textMeasurer;
-        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+        get => _textMeasurer ?? InputServicesAmbient.TryGetTextMeasurer(MountedArena) ?? EstimatedTextMeasurer.Instance;
+        set => _textMeasurer = value;
+    }
+
+    private void AttachEffectiveImeBridge()
+    {
+        if (MountedArena is not { } arena || _inputNode.IsNone || !arena.IsAlive(_inputNode)) return;
+        var effective = ImeBridge;
+        if (ReferenceEquals(_attachedImeBridge, effective) && (_imeSubscription is not null || effective is null)) return;
+        _imeSubscription?.Dispose();
+        _imeSubscription = null;
+        _attachedImeBridge = effective;
+        if (effective is not null)
+        {
+            var node = _inputNode;
+            _imeSubscription = _editModel.AttachImeBridge(
+                effective,
+                () => ArcTextEditHelper.ComputeViewportCaretRect(arena, node, _editModel, TextMeasurer),
+                isActive: () => _focused.Peek());
+            if (_focused.Peek())
+            {
+                effective.BeginTextInput(ArcTextEditHelper.ComputeViewportCaretRect(arena, node, _editModel, TextMeasurer));
+            }
+        }
     }
 
     /// <summary>Inner <see cref="ElementTag.Input"/> node.</summary>
@@ -178,13 +193,7 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
             _editModel.SelectionChanged += OnModelSelectionOrCompositionChanged;
             _editModel.CompositionChanged += OnModelSelectionOrCompositionChanged;
 
-            if (_imeBridge is { } ime)
-            {
-                _imeSubscription?.Dispose();
-                _imeSubscription = _editModel.AttachImeBridge(
-                    ime,
-                    () => ArcTextEditHelper.ComputeViewportCaretRect(arena, inputNode, _editModel, _textMeasurer));
-            }
+            AttachEffectiveImeBridge();
 
             disposables.Add(new ReactiveEffect(() =>
             {
@@ -211,7 +220,8 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
                 _editModel.CompositionChanged -= OnModelSelectionOrCompositionChanged;
                 _imeSubscription?.Dispose();
                 _imeSubscription = null;
-                if (_focused.Peek()) _imeBridge?.EndTextInput();
+                if (_focused.Peek()) (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
+                _attachedImeBridge = null;
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
             }));
         }
@@ -284,7 +294,8 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
         {
             ArcTextEditHelper.SyncCaretState(arena, _inputNode, _editModel, IsShowingPlaceholder, ReadOnly, forceActivityBump: true);
             SyncInputSemantics(arena, _inputNode);
-            _imeBridge?.BeginTextInput(ArcTextEditHelper.ComputeViewportCaretRect(arena, _inputNode, _editModel, _textMeasurer));
+            AttachEffectiveImeBridge();
+            (_attachedImeBridge ?? ImeBridge)?.BeginTextInput(ArcTextEditHelper.ComputeViewportCaretRect(arena, _inputNode, _editModel, TextMeasurer));
         }
     }
 
@@ -292,7 +303,7 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
     {
         _focused.Value = false;
         _editModel.EndComposition();
-        _imeBridge?.EndTextInput();
+        (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
         if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
         {
             SyncInputSemantics(arena, _inputNode);
@@ -314,7 +325,7 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
         if (Disabled) return;
         SyncModelFromValue();
         var key = (VirtualKey)evt.KeyCode;
-        if (_editModel.HandleKeyDown(key, evt.Modifiers, _clipboard))
+        if (_editModel.HandleKeyDown(key, evt.Modifiers, Clipboard))
         {
             evt.PreventDefault();
         }
@@ -323,7 +334,7 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
     private void HandlePointerDown(RoutedEvent evt)
     {
         if (Disabled || MountedArena is not { } arena || _inputNode.IsNone) return;
-        ArcTextEditHelper.MoveCaretFromPointer(arena, _inputNode, _editModel, _textMeasurer, evt, IsShowingPlaceholder, ReadOnly);
+        ArcTextEditHelper.MoveCaretFromPointer(arena, _inputNode, _editModel, TextMeasurer, evt, IsShowingPlaceholder, ReadOnly);
     }
 
     private static int CountLogicalLines(string text)

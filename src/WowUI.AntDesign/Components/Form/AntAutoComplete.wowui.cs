@@ -22,10 +22,11 @@ public partial class AntAutoComplete : IAntFormStatusTarget
     private readonly ScopedState<string> _uncontrolledText = new(string.Empty);
     private readonly ScopedState<bool> _focused = new(false);
     private readonly ScopedState<int> _editVersion = new(0);
-    private IClipboard _clipboard = AntInput.DefaultSharedClipboard;
+    private IClipboard? _clipboard;
     private IImeBridge? _imeBridge;
+    private IImeBridge? _attachedImeBridge;
     private IDisposable? _imeSubscription;
-    private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private ITextMeasurer? _textMeasurer;
     private NodeId _anchorNode = NodeId.None;
     private NodeId _inputNode = NodeId.None;
     private PortalOverlayManager? _overlayManager;
@@ -39,41 +40,57 @@ public partial class AntAutoComplete : IAntFormStatusTarget
     /// <summary>Underlying grapheme-safe text editing state machine.</summary>
     public TextEditModel EditModel => _editModel;
 
-    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V shortcuts.</summary>
+    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V shortcuts (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get => _clipboard;
-        set => _clipboard = value ?? AntInput.DefaultSharedClipboard;
+        get => _clipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? AntInput.DefaultSharedClipboard;
+        set => _clipboard = value;
     }
 
-    /// <summary>Optional IME bridge wired automatically during mount and focus transitions.</summary>
+    /// <summary>Optional IME bridge wired automatically during mount and focus transitions (defaults to ambient OS IME bridge when hosted).</summary>
     public IImeBridge? ImeBridge
     {
-        get => _imeBridge;
+        get => _imeBridge ?? InputServicesAmbient.TryGetImeBridge(MountedArena);
         set
         {
             if (ReferenceEquals(_imeBridge, value)) return;
-            if (_focused.Peek()) _imeBridge?.EndTextInput();
+            var prev = _attachedImeBridge ?? _imeBridge;
+            if (_focused.Peek()) prev?.EndTextInput();
             _imeSubscription?.Dispose();
             _imeSubscription = null;
+            _attachedImeBridge = null;
             _imeBridge = value;
-            if (value is not null && MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
-            {
-                var node = _inputNode;
-                _imeSubscription = _editModel.AttachImeBridge(value, () => AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
-                if (_focused.Peek())
-                {
-                    value.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, _textMeasurer));
-                }
-            }
+            AttachEffectiveImeBridge();
         }
     }
 
-    /// <summary>Text measurer used for IME caret rectangle calculation.</summary>
+    /// <summary>Text measurer used for IME caret rectangle calculation (defaults to ambient GPU text measurer when hosted).</summary>
     public ITextMeasurer TextMeasurer
     {
-        get => _textMeasurer;
-        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+        get => _textMeasurer ?? InputServicesAmbient.TryGetTextMeasurer(MountedArena) ?? EstimatedTextMeasurer.Instance;
+        set => _textMeasurer = value;
+    }
+
+    private void AttachEffectiveImeBridge()
+    {
+        if (MountedArena is not { } arena || _inputNode.IsNone || !arena.IsAlive(_inputNode)) return;
+        var effective = ImeBridge;
+        if (ReferenceEquals(_attachedImeBridge, effective) && (_imeSubscription is not null || effective is null)) return;
+        _imeSubscription?.Dispose();
+        _imeSubscription = null;
+        _attachedImeBridge = effective;
+        if (effective is not null)
+        {
+            var node = _inputNode;
+            _imeSubscription = _editModel.AttachImeBridge(
+                effective,
+                () => AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, TextMeasurer),
+                isActive: () => _focused.Peek());
+            if (_focused.Peek())
+            {
+                effective.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, node, _editModel, TextMeasurer));
+            }
+        }
     }
 
     /// <summary>Candidate suggestion options.</summary>
@@ -283,11 +300,7 @@ public partial class AntAutoComplete : IAntFormStatusTarget
             _editModel.TextChanged += OnModelTextChanged;
             _editModel.SelectionChanged += OnModelSelectionOrCompositionChanged;
             _editModel.CompositionChanged += OnModelSelectionOrCompositionChanged;
-            if (_imeBridge is { } ime)
-            {
-                _imeSubscription?.Dispose();
-                _imeSubscription = _editModel.AttachImeBridge(ime, () => AntInputEditHelper.ComputeViewportCaretRect(arena, inputNode, _editModel, _textMeasurer));
-            }
+            AttachEffectiveImeBridge();
 
             disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
             {
@@ -330,7 +343,8 @@ public partial class AntAutoComplete : IAntFormStatusTarget
                 _editModel.CompositionChanged -= OnModelSelectionOrCompositionChanged;
                 _imeSubscription?.Dispose();
                 _imeSubscription = null;
-                if (_focused.Peek()) _imeBridge?.EndTextInput();
+                if (_focused.Peek()) (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
+                _attachedImeBridge = null;
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
                 if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
             }));
@@ -408,7 +422,8 @@ public partial class AntAutoComplete : IAntFormStatusTarget
         if (MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
         {
             AntInputEditHelper.SyncCaretState(arena, _inputNode, _editModel, IsShowingPlaceholder, isReadOnly: false, forceActivityBump: true);
-            _imeBridge?.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, _inputNode, _editModel, _textMeasurer));
+            AttachEffectiveImeBridge();
+            (_attachedImeBridge ?? ImeBridge)?.BeginTextInput(AntInputEditHelper.ComputeViewportCaretRect(arena, _inputNode, _editModel, TextMeasurer));
         }
         if (_suppressFocusOpen) return;
         OpenDropdown();
@@ -418,7 +433,7 @@ public partial class AntAutoComplete : IAntFormStatusTarget
     {
         _focused.Value = false;
         _editModel.EndComposition();
-        _imeBridge?.EndTextInput();
+        (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
     }
 
     private void HandleInputClick()
@@ -465,7 +480,7 @@ public partial class AntAutoComplete : IAntFormStatusTarget
             return;
         }
 
-        if (_editModel.HandleKeyDown(key, evt.Modifiers, _clipboard))
+        if (_editModel.HandleKeyDown(key, evt.Modifiers, Clipboard))
         {
             evt.PreventDefault();
         }

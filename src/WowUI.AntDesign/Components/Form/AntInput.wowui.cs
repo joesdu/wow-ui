@@ -149,10 +149,11 @@ public sealed partial class AntInput : IAntFormStatusTarget
     public static IClipboard DefaultSharedClipboard { get; set; } = new InMemoryClipboard();
 
     private readonly TextEditModel _editModel;
-    private IClipboard _clipboard = DefaultSharedClipboard;
+    private IClipboard? _clipboard;
     private IImeBridge? _imeBridge;
+    private IImeBridge? _attachedImeBridge;
     private IDisposable? _imeSubscription;
-    private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private ITextMeasurer? _textMeasurer;
 
     private AntControlSize _size = AntControlSize.Middle;
     private AntFormStatus _status = AntFormStatus.Default;
@@ -179,44 +180,57 @@ public sealed partial class AntInput : IAntFormStatusTarget
     /// <summary>Underlying grapheme-safe text editing state machine (Undo/Redo, selection, clipboard, IME).</summary>
     public TextEditModel EditModel => _editModel;
 
-    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V shortcuts.</summary>
+    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V shortcuts (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get => _clipboard;
-        set => _clipboard = value ?? DefaultSharedClipboard;
+        get => _clipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? DefaultSharedClipboard;
+        set => _clipboard = value;
     }
 
-    /// <summary>Optional IME bridge wired automatically during mount and focus transitions (supports dynamic post-mount assignment).</summary>
+    /// <summary>Optional IME bridge wired automatically during mount and focus transitions (defaults to ambient OS IME bridge when hosted).</summary>
     public IImeBridge? ImeBridge
     {
-        get => _imeBridge;
+        get => _imeBridge ?? InputServicesAmbient.TryGetImeBridge(MountedArena);
         set
         {
             if (ReferenceEquals(_imeBridge, value)) return;
+            var prev = _attachedImeBridge ?? _imeBridge;
             if (_focused)
             {
-                _imeBridge?.EndTextInput();
+                prev?.EndTextInput();
             }
             _imeSubscription?.Dispose();
             _imeSubscription = null;
+            _attachedImeBridge = null;
             _imeBridge = value;
-            if (value is not null && MountedArena is { } arena && !_inputNode.IsNone && arena.IsAlive(_inputNode))
-            {
-                var node = _inputNode;
-                _imeSubscription = _editModel.AttachImeBridge(value, () => ComputeCaretRect(arena, node));
-                if (_focused)
-                {
-                    value.BeginTextInput(ComputeCaretRect(arena, node));
-                }
-            }
+            AttachEffectiveImeBridge();
         }
     }
 
-    /// <summary>Text measurer used for IME caret rectangle calculation.</summary>
+    /// <summary>Text measurer used for IME caret rectangle calculation (defaults to ambient GPU text measurer when hosted).</summary>
     public ITextMeasurer TextMeasurer
     {
-        get => _textMeasurer;
-        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+        get => _textMeasurer ?? InputServicesAmbient.TryGetTextMeasurer(MountedArena) ?? EstimatedTextMeasurer.Instance;
+        set => _textMeasurer = value;
+    }
+
+    private void AttachEffectiveImeBridge()
+    {
+        if (MountedArena is not { } arena || _inputNode.IsNone || !arena.IsAlive(_inputNode)) return;
+        var effective = ImeBridge;
+        if (ReferenceEquals(_attachedImeBridge, effective) && (_imeSubscription is not null || effective is null)) return;
+        _imeSubscription?.Dispose();
+        _imeSubscription = null;
+        _attachedImeBridge = effective;
+        if (effective is not null)
+        {
+            var node = _inputNode;
+            _imeSubscription = _editModel.AttachImeBridge(effective, () => ComputeCaretRect(arena, node), isActive: () => _focused);
+            if (_focused)
+            {
+                effective.BeginTextInput(ComputeCaretRect(arena, node));
+            }
+        }
     }
 
     /// <summary>Current committed text value.</summary>
@@ -298,7 +312,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
             {
                 _focused = false;
                 _editModel.EndComposition();
-                _imeBridge?.EndTextInput();
+                (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
             }
             SyncInteractionStates();
             SyncClearButton();
@@ -540,11 +554,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
             _editModel.SelectionChanged -= OnModelSelectionChanged;
         }));
 
-        if (_imeBridge is { } ime)
-        {
-            _imeSubscription?.Dispose();
-            _imeSubscription = _editModel.AttachImeBridge(ime, () => ComputeCaretRect(arena, _inputNode));
-        }
+        AttachEffectiveImeBridge();
 
         void HandleFocus(RoutedEvent _)
         {
@@ -554,7 +564,8 @@ public sealed partial class AntInput : IAntFormStatusTarget
             arena.SetStateFlag(wrapper, ElementStateFlags.Focus, true);
             StyleResolver.ResolveNode(arena, wrapper);
             SyncCaretVisualState(arena, _inputNode, forceActivityBump: true);
-            _imeBridge?.BeginTextInput(ComputeCaretRect(arena, _inputNode));
+            AttachEffectiveImeBridge();
+            (_attachedImeBridge ?? ImeBridge)?.BeginTextInput(ComputeCaretRect(arena, _inputNode));
         }
 
         void HandleBlur(RoutedEvent _)
@@ -566,7 +577,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
             StyleResolver.ResolveNode(arena, wrapper);
             _editModel.EndComposition();
             SyncCaretVisualState(arena, _inputNode);
-            _imeBridge?.EndTextInput();
+            (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
         }
 
         void HandleTextInput(RoutedEvent evt)
@@ -588,7 +599,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
                 return;
             }
 
-            if (_editModel.HandleKeyDown(key, evt.Modifiers, _clipboard))
+            if (_editModel.HandleKeyDown(key, evt.Modifiers, Clipboard))
             {
                 evt.PreventDefault();
             }
@@ -612,7 +623,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
             var vp = OverlayPositioner.ComputeNodeViewportRect(arena, inputNode);
             ref var box = ref arena.GetBoxModel(inputNode);
             var localX = evt.PointerX - (vp.X + box.Border.Left + box.Padding.Left);
-            _ = _editModel.MoveCaretToX(_textMeasurer, localX, fontSize, extendSelection: (evt.Modifiers & KeyModifiers.Shift) != 0);
+            _ = _editModel.MoveCaretToX(TextMeasurer, localX, fontSize, extendSelection: (evt.Modifiers & KeyModifiers.Shift) != 0);
             SyncCaretVisualState(arena, inputNode, forceActivityBump: true);
         }
 
@@ -646,10 +657,11 @@ public sealed partial class AntInput : IAntFormStatusTarget
             if (_focused)
             {
                 _focused = false;
-                _imeBridge?.EndTextInput();
+                (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
             }
             _imeSubscription?.Dispose();
             _imeSubscription = null;
+            _attachedImeBridge = null;
             TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
             if (arena.IsAlive(inputNode))
             {
@@ -694,8 +706,9 @@ public sealed partial class AntInput : IAntFormStatusTarget
         {
             _focused = false;
             _editModel.EndComposition();
-            _imeBridge?.EndTextInput();
+            (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
         }
+        _attachedImeBridge = null;
         _inputNode = NodeId.None;
         _prefixNode = NodeId.None;
         _suffixNode = NodeId.None;
@@ -704,7 +717,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
     }
 
     private LayoutRect ComputeCaretRect(NodeArena arena, NodeId inputNode)
-        => AntInputEditHelper.ComputeViewportCaretRect(arena, inputNode, _editModel, _textMeasurer);
+        => AntInputEditHelper.ComputeViewportCaretRect(arena, inputNode, _editModel, TextMeasurer);
 
     private void SyncVisualClasses()
     {

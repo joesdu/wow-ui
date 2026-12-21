@@ -124,8 +124,8 @@ public static class AntInputNumberStyles
 public sealed partial class AntInputNumber : IAntFormStatusTarget
 {
     private readonly TextEditModel _editModel = new();
-    private IClipboard _clipboard = new InMemoryClipboard();
-    private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private IClipboard? _clipboard;
+    private ITextMeasurer? _textMeasurer;
 
     private double? _value;
     private double _min = double.NegativeInfinity;
@@ -157,18 +157,18 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
     /// <summary>Underlying text edit model for direct numeric keyboard editing.</summary>
     public TextEditModel EditModel => _editModel;
 
-    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V shortcuts.</summary>
+    /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V shortcuts (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get => _clipboard;
-        set => _clipboard = value ?? new InMemoryClipboard();
+        get => _clipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? AntInput.DefaultSharedClipboard;
+        set => _clipboard = value;
     }
 
-    /// <summary>Text measurer used for click-to-position caret hit-testing.</summary>
+    /// <summary>Text measurer used for click-to-position caret hit-testing (defaults to ambient GPU text measurer when hosted).</summary>
     public ITextMeasurer TextMeasurer
     {
-        get => _textMeasurer;
-        set => _textMeasurer = value ?? EstimatedTextMeasurer.Instance;
+        get => _textMeasurer ?? InputServicesAmbient.TryGetTextMeasurer(MountedArena) ?? EstimatedTextMeasurer.Instance;
+        set => _textMeasurer = value;
     }
 
     /// <summary>Current numeric value (clamped to [<see cref="Min"/>, <see cref="Max"/>] and rounded to <see cref="Precision"/>).</summary>
@@ -468,7 +468,7 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
                 return;
             }
 
-            if (_editModel.HandleKeyDown(key, evt.Modifiers, _clipboard))
+            if (_editModel.HandleKeyDown(key, evt.Modifiers, Clipboard))
             {
                 ApplyDisplayText(arena, _inputNode);
                 evt.PreventDefault();
@@ -501,7 +501,7 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
             var vp = OverlayPositioner.ComputeNodeViewportRect(arena, inputNode);
             ref var box = ref arena.GetBoxModel(inputNode);
             var localX = evt.PointerX - (vp.X + box.Border.Left + box.Padding.Left);
-            _ = _editModel.MoveCaretToX(_textMeasurer, localX, fontSize, extendSelection: (evt.Modifiers & KeyModifiers.Shift) != 0);
+            _ = _editModel.MoveCaretToX(TextMeasurer, localX, fontSize, extendSelection: (evt.Modifiers & KeyModifiers.Shift) != 0);
             SyncCaretVisualState(arena, inputNode, forceActivityBump: true);
         }
 

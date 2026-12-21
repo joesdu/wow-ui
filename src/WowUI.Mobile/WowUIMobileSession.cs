@@ -22,6 +22,7 @@ public sealed class WowUIMobileSession : IDisposable
     private readonly IWowUIDesignSystem[] _designSystems;
     private readonly List<IDisposable> _designSystemHandles = [];
     private readonly IDisposable _fileDialogAmbientHandle;
+    private readonly IDisposable _inputServicesAmbientHandle;
     private readonly StyleSheetCache _defaultStyleCache = new();
     private readonly ResolvedTheme _defaultTheme = ThemeEngine.Resolve();
     private readonly bool _ownsPlatformHost;
@@ -51,6 +52,11 @@ public sealed class WowUIMobileSession : IDisposable
 
         Layout = new FlexLayoutEngine(Backend.TextMeasurer);
         Pipeline = new RenderFramePipeline(Arena, Scheduler, Layout, Backend);
+        _inputServicesAmbientHandle = InputServicesAmbient.Register(
+            Arena,
+            clipboard: platform.Clipboard,
+            imeBridge: platform.ImeBridge,
+            textMeasurer: Layout.TextMeasurer);
         var animations = new AnimationController();
         animations.AttachToArena(Arena);
         Pipeline.Animations = animations;
@@ -94,18 +100,18 @@ public sealed class WowUIMobileSession : IDisposable
         {
             ApplyTheme();
         }
-    }
-
-    /// <summary>Raised right before <see cref="RenderFrame"/> ticks the pipeline.</summary>
-    public event Action<double>? FrameStarting;
-
-    /// <summary>Raised after every non-skipped frame.</summary>
         else
         {
             Context.ActiveTheme = _defaultTheme;
             Context.ActiveStyleCache = _defaultStyleCache;
             ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
         }
+    }
+
+    /// <summary>Raised right before <see cref="RenderFrame"/> ticks the pipeline.</summary>
+    public event Action<double>? FrameStarting;
+
+    /// <summary>Raised after every non-skipped frame.</summary>
     public event Action<FrameMetrics>? FrameRendered;
 
     /// <summary>Raised whenever hardware safe-area or virtual-keyboard insets change.</summary>
@@ -157,11 +163,11 @@ public sealed class WowUIMobileSession : IDisposable
         _ = Context.ConsumeThemeInvalidation();
         if (_designSystems.Length == 0)
         {
+            Context.ActiveTheme = _defaultTheme;
+            Context.ActiveStyleCache = _defaultStyleCache;
             Context.ClearColorRgba = _defaultTheme.Alias.ColorBgContainer.Packed;
             Context.Foreground = _defaultTheme.Alias.ColorText;
             ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
-            Context.ActiveTheme = _defaultTheme;
-            Context.ActiveStyleCache = _defaultStyleCache;
         }
         else
         {
@@ -169,12 +175,6 @@ public sealed class WowUIMobileSession : IDisposable
             {
                 designSystem.ApplyTheme(Context, RootComponent);
             }
-        }
-
-        Pipeline.ClearColorRgba = Context.ClearColorRgba;
-        if (Context.Direction is { } dir)
-        {
-            var rootStyle = StyleResolver.GetInlineStyle(Arena, Context.Root) ?? new StyleDeclaration();
 
             if (Context.ActiveTheme is { } activeTheme && Context.ActiveStyleCache is { } activeCache)
             {
@@ -188,6 +188,12 @@ public sealed class WowUIMobileSession : IDisposable
                 Context.Foreground = _defaultTheme.Alias.ColorText;
                 ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
             }
+        }
+
+        Pipeline.ClearColorRgba = Context.ClearColorRgba;
+        if (Context.Direction is { } dir)
+        {
+            var rootStyle = StyleResolver.GetInlineStyle(Arena, Context.Root) ?? new StyleDeclaration();
             rootStyle.Direction = dir;
             StyleResolver.SetInlineStyle(Arena, Context.Root, rootStyle);
         }
@@ -286,6 +292,7 @@ public sealed class WowUIMobileSession : IDisposable
         }
         _designSystemHandles.Clear();
         Context.Overlays.Dispose();
+        _inputServicesAmbientHandle.Dispose();
         _fileDialogAmbientHandle.Dispose();
         Backend.Dispose();
         if (_ownsPlatformHost)

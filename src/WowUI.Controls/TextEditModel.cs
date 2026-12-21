@@ -562,9 +562,14 @@ public sealed class TextEditModel
     /// <summary>
     /// Wires this edit model to an <see cref="IImeBridge"/> for live preedit/commit/cancel delivery and
     /// automatic caret-rectangle synchronization so the OS candidate window follows the caret.
+    /// Pass <paramref name="isActive"/> when multiple inputs share a window-level <see cref="IImeBridge"/>
+    /// so only the currently focused input consumes IME composition events.
     /// Dispose the returned handle to detach cleanly.
     /// </summary>
-    public IDisposable AttachImeBridge(IImeBridge bridge, Func<LayoutRect>? caretRectProvider = null)
+    public IDisposable AttachImeBridge(
+        IImeBridge bridge,
+        Func<LayoutRect>? caretRectProvider = null,
+        Func<bool>? isActive = null)
     {
         ArgumentNullException.ThrowIfNull(bridge);
 
@@ -573,6 +578,10 @@ public sealed class TextEditModel
 
         void PushCaretRect(bool force)
         {
+            if (isActive is not null && !isActive())
+            {
+                return;
+            }
             if (caretRectProvider is null || (!bridge.IsTextInputActive && !bridge.IsComposing))
             {
                 return;
@@ -589,24 +598,28 @@ public sealed class TextEditModel
 
         void OnStart()
         {
+            if (isActive is not null && !isActive()) return;
             _ = BeginComposition();
             PushCaretRect(force: true);
         }
 
         void OnUpdate(ImeCompositionUpdate update)
         {
+            if (isActive is not null && !isActive()) return;
             _ = UpdateComposition(update.Text, update.CaretIndex);
             PushCaretRect(force: false);
         }
 
         void OnCommit(string committed)
         {
+            if (isActive is not null && !isActive()) return;
             _ = CommitComposition(committed);
             PushCaretRect(force: false);
         }
 
         void OnEnd()
         {
+            if (isActive is not null && !isActive()) return;
             EndComposition();
             PushCaretRect(force: false);
         }
