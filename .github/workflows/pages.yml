@@ -59,21 +59,22 @@ jobs:
             -warnaserror \
             -nologo
 
-      - name: Assemble _site (landing page + /playground/)
+      - name: Assemble _site (static site + /playground/)
         shell: bash
         run: |
           set -euo pipefail
           rm -rf _site
-          mkdir -p _site/playground
+          mkdir -p _site
 
           git fetch --depth=1 origin gh-pages 2>/dev/null || true
           if git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
-            for asset in .nojekyll index.html site.css layers.svg; do
-              if git cat-file -e "origin/gh-pages:${asset}" 2>/dev/null; then
-                git show "origin/gh-pages:${asset}" > "_site/${asset}"
-              fi
-            done
+            # Preserve all published static site files and directories (.gitignore, .nojekyll,
+            # HTML pages, CSS, SVG, assets/, content/, llms*.txt, etc.) while refreshing /playground/.
+            git archive --format=tar origin/gh-pages | tar -x -C _site
           fi
+
+          rm -rf _site/playground
+          mkdir -p _site/playground
 
           if [ ! -s _site/index.html ]; then
             cat > _site/index.html <<'EOF'
