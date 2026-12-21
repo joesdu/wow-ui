@@ -5,6 +5,31 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.1] - 2026-12-21
+
+Maintenance patch release fixing scoped stylesheet propagation for nested/dynamic `.wowui` child components, asynchronous image loading & preview textures in `AntImage` / `<img>`, automatic OS clipboard/IME/text-measurer ambient injection for desktop/mobile/browser inputs, and declarative CSS single-side borders, single-line ellipsis, gradients, and adaptive-width `AntSlider`.
+
+### Added
+
+- **Arena-Scoped Ambient Theme Propagation (`ThemeAmbient`, #1)**: Added `NodeArena.MountedComponents` and `ComponentMounted` / `ComponentUnmounting` lifecycle hooks plus `ThemeAmbient.Publish` / `CascadeChildren` so statically nested, slot-projected, and dynamically mounted (`@if` / `@switch` / `@for`) child `.wowui` components automatically receive `<style scoped>` styles on mount and refresh live on theme switches across `WowUI.Desktop`, `WowUI.Mobile`, `WowUI.Browser`, `UseAntDesign()`, `UseArcDesign()`, `UseAntDesignMobile()`, and standalone `ApplyTheme(...)`.
+- **Declarative `<img src=... fit=... />` & `NodeImageBinding` (#2)**: Added `AsyncImageLoader.LoadFromSourceAsync` / `LoadFromUriAsync` (supporting local paths, `file://`, `http(s)://`, `data:` URIs, and synchronous registry cache hits), `NodeImageBinding` arena-scoped pipeline resolution, and `.wowui` compiler support for declarative `src` and `fit` bindings on built-in `<img>` elements.
+- **Arena-Scoped Ambient Input Services (`InputServicesAmbient`, #3)**: Automatically registers platform `IClipboard`, `IImeBridge`, and `ITextMeasurer` on `NodeArena` in `WowUIDesktopSession`, `WowUIMobileSession`, and `WowUIBrowserSession`, and added focus-aware `isActive` filtering on `TextEditModel.AttachImeBridge` so multiple inputs sharing a window IME bridge never cross-receive composition commits.
+- **CSS Single-Side Borders, Text Overflow/Alignment, Gradients & Adaptive `AntSlider` (#4)**:
+  - Added `border-top` / `border-right` / `border-bottom` / `border-left` (plus `border-*-width`, `border-*-color`, and multi-value `border-width`) across `WowUI.Style`, `WowUI.Compiler.Core`, `WowUI.LanguageServer`, and `RenderFramePipeline` (preserving the uniform 4-side `DrawBorderRRect` fast path).
+  - Added CSS `text-overflow: ellipsis`, `white-space: nowrap`, and `text-align` (`left` / `center` / `right` / `start` / `end` / `justify`) wired into `FlexLayoutEngine` single-line measurement and cached immutable `TextParagraphStyle` rendering.
+  - Added CSS `background` / `background-image` `linear-gradient(...)` & `radial-gradient(...)` support (including `{token.*}` color interpolations via `CssValueFormatter.FormatColor`) with zero-allocation parsed brush caching in `RenderFramePipeline`.
+  - Upgraded `AntSlider.TrackLengthPx` to `float?` (`240f` default); passing `TrackLengthPx = null` enables parent-container adaptive width/height (`width: 100%` / `flex-grow: 1`) with automatic resize tracking and full-width dragging.
+
+### Fixed
+
+- **Nested & Dynamic `.wowui` Scoped Stylesheets (#1)**: Cascaded `IThemeableComponent.ApplyTheme` in compiler-generated `ApplyTheme`, `AntComponentBase.CascadeChildTheme`, `ArcComponentBase.CascadeChildTheme`, and `AdmThemeRegistry.ApplyThemeTree`, and automatically initialized newly mounted components from `ThemeAmbient`.
+- **`AntImage` Image Loading, Placeholder Occlusion & Lightbox Preview (#2)**: Wired `AntImage` (`Src`, `Fallback`, `Fit`, `OnError`) to `NodeImageBinding.BindSource`, conditionally unmounted `.ant-image-placeholder` once decoded so it no longer occludes `<img>`, and rendered real decoded GPU textures inside both `AntImage.OpenPreview()` and `AntImagePreviewGroup.OpenPreviewAt()` lightboxes.
+- **Ant Design / Arc Design / AntDesign.X Input Clipboard & IME Wiring (#3)**: Updated `AntInput`, `AntInputSearch`, `AntTextArea`, `AntInputPassword`, `AntAutoComplete`, `AntMentions`, `AntInputOtp`, `AntInputNumber`, `XSender`, `ArcInput`, and `ArcTextarea` to automatically resolve ambient `IClipboard`, `IImeBridge`, and `ITextMeasurer` while still honoring explicit per-control overrides.
+
+### Changed
+
+- Synchronized all 34 NuGet packages, all 5 `dotnet new` templates, bilingual READMEs, and `.github/workflows/release.yml` default tag to `0.1.1`.
+
 ## [0.1.0] - 2026-12-20
 
 First public NuGet.org release of **WowUI** (34 lockstep packages including 32 `.snupkg` symbol packages, Roslyn incremental source generator `WowUI.Compiler`, and 5 official `dotnet new` project templates in `WowUI.Templates`), accompanied by refreshed bilingual documentation (`README.md` + `README.en.md`) and automated GitHub Release + NuGet Trusted Publishing CI.
