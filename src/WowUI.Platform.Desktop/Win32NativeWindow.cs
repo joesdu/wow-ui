@@ -1418,6 +1418,13 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
     }
 
+    /// <summary>Hints the Windows memory manager to trim unused working-set pages (useful when hiding to system tray).</summary>
+    public static void TrimProcessWorkingSet()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), (nint)(-1), (nint)(-1), 0u);
+    }
+
     /// <summary>Toggles between maximized and normal window state.</summary>
     public void ToggleMaximize()
     {
@@ -2565,6 +2572,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial short GetKeyState(int nVirtKey);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial nint GetCurrentProcess();
+
+    [LibraryImport("kernel32.dll")]
+    private static partial int SetProcessWorkingSetSizeEx(nint hProcess, nint dwMinimumWorkingSetSize, nint dwMaximumWorkingSetSize, uint flags);
 
     [LibraryImport("user32.dll")]
     private static partial int ShowWindow(nint hWnd, int nCmdShow);

@@ -81,11 +81,14 @@ public sealed partial class WowUIDesktopSession : IDisposable
         using var scope = EnterSchedulerScope();
 
         var layout = new FlexLayoutEngine();
-        if (backend is ImpellerRenderBackend impellerBackend
-            && options.MaxTextureCacheBytes >= 0L
-            && options.MaxTextureCacheBytes != impellerBackend.MaxTextureCacheBytes)
+        if (backend is ImpellerRenderBackend impellerBackend)
         {
-            impellerBackend.SetMaxTextureCacheBytes(options.MaxTextureCacheBytes);
+            impellerBackend.TrimCachesOnMinimize = options.TrimMemoryOnMinimize;
+            if (options.MaxTextureCacheBytes >= 0L
+                && options.MaxTextureCacheBytes != impellerBackend.MaxTextureCacheBytes)
+            {
+                impellerBackend.SetMaxTextureCacheBytes(options.MaxTextureCacheBytes);
+            }
         }
         Pipeline = new RenderFramePipeline(
             Arena,
@@ -664,8 +667,31 @@ public sealed partial class WowUIDesktopSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Reclaims idle/background memory across the render pipeline and Impeller backend (useful when hiding a window
+    /// to the system tray or switching away from heavy views).
+    /// </summary>
+    public void TrimMemory(bool clearGpuTextures = false, bool trimOsWorkingSet = false)
+    {
+        if (_disposed) return;
+        Pipeline.TrimMemory();
+        if (Backend is ImpellerRenderBackend impeller)
+        {
+            impeller.TrimMemory(clearDisplayListCaches: true, clearTextures: clearGpuTextures);
+        }
+        if (trimOsWorkingSet && OperatingSystem.IsWindows())
+        {
+            Win32NativeWindow.TrimProcessWorkingSet();
+        }
+    }
+
     private void OnResized(int physicalWidth, int physicalHeight, float scaleFactor)
     {
+        if ((physicalWidth <= 0 || physicalHeight <= 0) && _options.TrimMemoryOnMinimize)
+        {
+            Pipeline.TrimMemory();
+            return;
+        }
         using var scope = EnterSchedulerScope();
         SyncViewport(resolveTree: false);
         Context.Overlays.RepositionAll(new LayoutRect(0f, 0f, Window.LogicalWidth, Window.LogicalHeight));

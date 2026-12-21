@@ -50,6 +50,18 @@ public static class CssAtomRegistry
         return _toAtom.TryGetValue(name, out atom);
     }
 
+    /// <summary>Zero-allocation span lookup for an already-interned atom ID.</summary>
+    public static bool TryGetId(ReadOnlySpan<char> name, out ushort atom)
+    {
+        if (name.IsEmpty)
+        {
+            atom = 0;
+            return false;
+        }
+
+        return _toAtom.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out atom);
+    }
+
     public static string? GetName(ushort atom) => _toName.TryGetValue(atom, out var name) ? name : null;
 }
 
@@ -961,7 +973,6 @@ public sealed class ResolvedStyleSheet
         NodeId node,
         ElementTag nodeTag,
         in NodeMatchSnapshot prev,
-        IReadOnlyCollection<ushort> currClasses,
         ulong currClassMask,
         ulong currAttrMask,
         ElementStateFlags currState,
@@ -981,7 +992,7 @@ public sealed class ResolvedStyleSheet
             var entry = _combinatorAncestors[i];
             if (!DidAncestorSegmentChange(
                     arena, arenaState, node, nodeTag, entry.AncestorSegment, ScopeId,
-                    in prev, currClasses, currClassMask, currAttrMask, currState, currScope,
+                    in prev, currClassMask, currAttrMask, currState, currScope,
                     hasDirtyAttr, dirtyAttrMask))
             {
                 continue;
@@ -1005,7 +1016,6 @@ public sealed class ResolvedStyleSheet
         CompoundSelector seg,
         ushort sheetScopeId,
         in NodeMatchSnapshot prev,
-        IReadOnlyCollection<ushort> currClasses,
         ulong currClassMask,
         ulong currAttrMask,
         ElementStateFlags currState,
@@ -1021,7 +1031,8 @@ public sealed class ResolvedStyleSheet
         if (!prev.HasSnapshot)
         {
             if (sheetScopeId != 0 && currScope != sheetScopeId) return false;
-            return seg.MatchesNode(arena, arenaState, node, currClasses, currClassMask, currAttrMask, currState);
+            var mask = arena.GetPackedClassInfo(node, out var packed, out var exact, out _);
+            return seg.MatchesNode(arena, arenaState, node, mask, currAttrMask, currState, exact, packed);
         }
 
         var scopeFlipped = sheetScopeId != 0 && prev.Scope != currScope;
@@ -1039,7 +1050,7 @@ public sealed class ResolvedStyleSheet
                     var atom = reqClasses[i];
                     if (atom == 0) continue;
                     var hadBefore = ArenaStyleState.PackedContainsAtom(prev.PackedClasses, atom);
-                    var hasNow = StyleSelector.HasClassAtom(currClasses, atom);
+                    var hasNow = arena.HasClassAtom(node, atom);
                     if (hadBefore != hasNow)
                     {
                         classRelevant = true;
@@ -1050,8 +1061,8 @@ public sealed class ResolvedStyleSheet
             else
             {
                 classRelevant = ((prev.ClassMask ^ currClassMask) & seg.RequiredClassMask) != 0
-                    || prev.ClassCount != currClasses.Count
-                    || prev.ClassFingerprint != ArenaStyleState.ComputeClassFingerprint(currClasses);
+                    || prev.ClassCount != arena.GetClassAtomCount(node)
+                    || prev.ClassFingerprint != arena.ComputeClassFingerprint(node);
             }
         }
 
@@ -1088,7 +1099,8 @@ public sealed class ResolvedStyleSheet
             return false;
         }
 
-        return seg.MatchesNode(arena, arenaState, node, currClasses, currClassMask, currAttrMask, currState);
+        var currMask = arena.GetPackedClassInfo(node, out var currPacked, out var currExact, out _);
+        return seg.MatchesNode(arena, arenaState, node, currMask, currAttrMask, currState, currExact, currPacked);
     }
 
     private static StyleRule[] SortByCascadeOrder(IReadOnlyList<StyleRule> rules)
@@ -1624,15 +1636,14 @@ public static class StyleResolver
             return;
         }
 
-        var classes = arena.GetClassAtoms(node);
-        var nodeClassMask = ArenaStyleState.ComputeClassMaskAndPack(classes, out var packedClasses, out var classesExact);
+        var nodeClassMask = arena.GetPackedClassInfo(node, out var packedClasses, out var classesExact, out _);
         var nodeAttrMask = arenaState.GetAttributeBitmask(node);
         var nodeState = arena.GetState(node);
 
         if (globalSheets.Count == 0 && hasScoped)
         {
             CollectMatchedRulesSingleSheet(
-                arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
+                arena, arenaState, node, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
                 scopedSheet!, sheetIndex: -1, results);
             return;
         }
@@ -1640,7 +1651,7 @@ public static class StyleResolver
         if (globalSheets.Count == 1 && !hasScoped)
         {
             CollectMatchedRulesSingleSheet(
-                arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
+                arena, arenaState, node, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
                 globalSheets[0], sheetIndex: 0, results);
             return;
         }
@@ -1657,7 +1668,7 @@ public static class StyleResolver
             }
 
             cursors[s] = FindNextMatchingRule(
-                arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
+                arena, arenaState, node, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
                 hasAncestorBloom: false, ancestorClassMask: 0UL, ancestorAttrMask: 0UL, ancestorStateMask: ElementStateFlags.None,
                 sh, startIndex: 0);
         }
@@ -1686,7 +1697,7 @@ public static class StyleResolver
             var matchedRuleIndex = cursors[bestSheet];
             results.Add(new StyleRuleMatch(bestRule, matchedSheet.ScopeId, matchedSheet.IsScoped, matchedSheetIndex, matchedRuleIndex));
             cursors[bestSheet] = FindNextMatchingRule(
-                arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
+                arena, arenaState, node, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
                 hasAncestorBloom: false, ancestorClassMask: 0UL, ancestorAttrMask: 0UL, ancestorStateMask: ElementStateFlags.None,
                 matchedSheet, startIndex: cursors[bestSheet] + 1);
         }
@@ -1696,7 +1707,6 @@ public static class StyleResolver
         NodeArena arena,
         ArenaStyleState arenaState,
         NodeId node,
-        IReadOnlyCollection<ushort> classes,
         ulong nodeClassMask,
         ulong packedClasses,
         bool classesExact,
@@ -1723,7 +1733,7 @@ public static class StyleResolver
 
             var rule = sortedRules[i];
             if (!rule.Selector.Matches(
-                    arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+                    arena, arenaState, node, nodeClassMask, nodeAttrMask, nodeState,
                     requiredScopeId: sheetScope,
                     hasAncestorBloom: false, ancestorClassMask: 0UL, ancestorAttrMask: 0UL, ancestorStateMask: ElementStateFlags.None,
                     classesExact, packedClasses))
@@ -2053,7 +2063,7 @@ public static class StyleResolver
             var depthMask = 0UL;
             sheet.EvaluateCombinatorInvalidation(
                 arena, arenaState, node, arena.GetTag(node), in prevSnapshot,
-                arena.GetClassAtoms(node), nodeClassMask, nodeAttrMask, nodeState,
+                nodeClassMask, nodeAttrMask, nodeState,
                 arenaState.GetNodeScopeUnchecked(slot), hasDirtyAttr, dirtyAttrMask,
                 ref fullSubtree, ref depthMask);
             expansion.Merge(sheet.ScopeId, fullSubtree, depthMask);
@@ -2224,7 +2234,7 @@ public static class StyleResolver
         var ancestor = arena.GetTopology(root).Parent;
         while (!ancestor.IsNone && arena.IsAlive(ancestor))
         {
-            classMask |= StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(ancestor));
+            classMask |= arena.ComputeClassBitmask(ancestor);
             attrMask |= arenaState.GetAttributeBitmask(ancestor);
             stateMask |= arena.GetState(ancestor);
             ancestor = arena.GetTopology(ancestor).Parent;
@@ -2268,7 +2278,6 @@ public static class StyleResolver
         }
 
         var nodeTag = arena.GetTag(node);
-        var currClasses = arena.GetClassAtoms(node);
 
         if (anyGlobalCombinator)
         {
@@ -2280,7 +2289,7 @@ public static class StyleResolver
                 if (!sh.HasCombinatorRules) continue;
                 sh.EvaluateCombinatorInvalidation(
                     arena, arenaState, node, nodeTag, in prevSnapshot,
-                    currClasses, currClassMask, currAttrMask, currState, currScope,
+                    currClassMask, currAttrMask, currState, currScope,
                     hasDirtyAttr, dirtyAttrMask, ref fullSubtree, ref depthMask);
             }
             expansion.Merge(0, fullSubtree, depthMask);
@@ -2292,7 +2301,7 @@ public static class StyleResolver
             var depthMask = 0UL;
             currScopedSheet!.EvaluateCombinatorInvalidation(
                 arena, arenaState, node, nodeTag, in prevSnapshot,
-                currClasses, currClassMask, currAttrMask, currState, currScope,
+                currClassMask, currAttrMask, currState, currScope,
                 hasDirtyAttr, dirtyAttrMask, ref fullSubtree, ref depthMask);
             expansion.Merge(currScopedSheet.ScopeId, fullSubtree, depthMask);
         }
@@ -2303,7 +2312,7 @@ public static class StyleResolver
             var depthMask = 0UL;
             prevScopedSheet!.EvaluateCombinatorInvalidation(
                 arena, arenaState, node, nodeTag, in prevSnapshot,
-                currClasses, currClassMask, currAttrMask, currState, currScope,
+                currClassMask, currAttrMask, currState, currScope,
                 hasDirtyAttr, dirtyAttrMask, ref fullSubtree, ref depthMask);
             expansion.Merge(prevScopedSheet.ScopeId, fullSubtree, depthMask);
         }
@@ -2327,7 +2336,6 @@ public static class StyleResolver
         CombinatorExpansionState expansion = default;
         var currScope = arenaState.GetNodeScopeUnchecked(slot);
         var nodeTag = arena.GetTag(node);
-        var currClasses = arena.GetClassAtoms(node);
 
         for (var i = 0; i < sheets.Length; i++)
         {
@@ -2338,7 +2346,7 @@ public static class StyleResolver
             var depthMask = 0UL;
             sh.EvaluateCombinatorInvalidation(
                 arena, arenaState, node, nodeTag, in prevSnapshot,
-                currClasses, currClassMask, currAttrMask, currState, currScope,
+                currClassMask, currAttrMask, currState, currScope,
                 hasDirtyAttr, dirtyAttrMask, ref fullSubtree, ref depthMask);
             expansion.Merge(sh.ScopeId, fullSubtree, depthMask);
         }
@@ -2465,7 +2473,7 @@ public static class StyleResolver
         {
             if (!shouldRecompute)
             {
-                nodeClassMask = StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(node));
+                nodeClassMask = arena.ComputeClassBitmask(node);
                 nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
                 nodeState = arena.GetState(node);
             }
@@ -2582,7 +2590,7 @@ public static class StyleResolver
                 var depthMask = 0UL;
                 sheet.EvaluateCombinatorInvalidation(
                     arena, arenaState, node, arena.GetTag(node), in prevSnapshot,
-                    arena.GetClassAtoms(node), nodeClassMask, nodeAttrMask, nodeState,
+                    nodeClassMask, nodeAttrMask, nodeState,
                     nodeScope, hasDirtyAttr, dirtyAttrMask,
                     ref fullSubtree, ref depthMask);
                 if (combinedExpansion.Merge(sheet.ScopeId, fullSubtree, depthMask))
@@ -2612,7 +2620,7 @@ public static class StyleResolver
         {
             if (!shouldRecompute)
             {
-                nodeClassMask = StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(node));
+                nodeClassMask = arena.ComputeClassBitmask(node);
                 nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
                 nodeState = arena.GetState(node);
             }
@@ -2763,7 +2771,7 @@ public static class StyleResolver
         {
             if (!shouldRecompute)
             {
-                nodeClassMask = StyleSelector.ComputeClassBitmask(arena.GetClassAtoms(node));
+                nodeClassMask = arena.ComputeClassBitmask(node);
                 nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
                 nodeState = arena.GetState(node);
             }
@@ -2904,15 +2912,14 @@ public static class StyleResolver
 
         if (globalSheets.Count == 0 && !hasScoped)
         {
-            var classes = arena.GetClassAtoms(node);
-            nodeClassMask = ArenaStyleState.ComputeClassMaskAndPack(classes, out var packedClasses, out var classesExact);
+            nodeClassMask = arena.GetPackedClassInfo(node, out var packedClasses, out var classesExact, out var classCount);
             nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
             nodeState = arena.GetState(node);
             var previous = arenaState.GetPreviousComputedOrArena(arena, node, slot);
             var syncImpact = SyncForeignNodeInherited(arena, arenaState, node);
             finalComputed = arenaState.GetComputed(arena, node);
             changedInherited = ArenaStyleState.DiffInherited(in previous, in finalComputed);
-            arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope);
+            arenaState.RecordMatchSnapshot(slot, nodeState, arena, node, nodeClassMask, packedClasses, classesExact, classCount, nodeAttrMask, nodeScope);
             arena.ClearDirty(node, DirtyFlags.Style);
             wasApplied = false;
             return syncImpact;
@@ -3038,8 +3045,7 @@ public static class StyleResolver
         out bool wasApplied)
     {
         var slot = arenaState.EnsureSlot(arena, node);
-        var classes = arena.GetClassAtoms(node);
-        nodeClassMask = ArenaStyleState.ComputeClassMaskAndPack(classes, out var packedClasses, out var classesExact);
+        nodeClassMask = arena.GetPackedClassInfo(node, out var packedClasses, out var classesExact, out var classCount);
         nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
         nodeState = arena.GetState(node);
 
@@ -3088,7 +3094,7 @@ public static class StyleResolver
 
             var rule = sortedRules[i];
             if (!rule.Selector.Matches(
-                    arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+                    arena, arenaState, node, nodeClassMask, nodeAttrMask, nodeState,
                     requiredScopeId: sheet.ScopeId,
                     hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
                     classesExact, packedClasses))
@@ -3108,7 +3114,7 @@ public static class StyleResolver
             arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, in rulePending,
             ruleTransitions, in ruleAnimation, checkMotion,
             inherited.FontSize, rootFontSize,
-            nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope,
+            nodeState, nodeClassMask, packedClasses, classesExact, classCount, nodeAttrMask, nodeScope,
             propagateToChildren, out finalComputed, out changedInherited);
     }
 
@@ -3131,8 +3137,7 @@ public static class StyleResolver
         out bool wasApplied)
     {
         var slot = arenaState.EnsureSlot(arena, node);
-        var classes = arena.GetClassAtoms(node);
-        nodeClassMask = ArenaStyleState.ComputeClassMaskAndPack(classes, out var packedClasses, out var classesExact);
+        nodeClassMask = arena.GetPackedClassInfo(node, out var packedClasses, out var classesExact, out var classCount);
         nodeAttrMask = arenaState.GetAttributeBitmaskUnchecked(slot);
         nodeState = arena.GetState(node);
 
@@ -3199,7 +3204,7 @@ public static class StyleResolver
                 continue;
             }
             cursors[s] = FindNextMatchingRule(
-                arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
+                arena, arenaState, node, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
                 hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
                 sh, startIndex: 0);
         }
@@ -3229,7 +3234,7 @@ public static class StyleResolver
                 bestRule.Declarations.ApplyMotionTo(ref ruleTransitions, ref ruleAnimation);
             }
             cursors[bestSheet] = FindNextMatchingRule(
-                arena, arenaState, node, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
+                arena, arenaState, node, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeState,
                 hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
                 sheets[bestSheet], startIndex: cursors[bestSheet] + 1);
         }
@@ -3239,7 +3244,7 @@ public static class StyleResolver
             arena, arenaState, node, slot, in previous, in ruleComputed, ruleExplicit, in rulePending,
             ruleTransitions, in ruleAnimation, checkMotion,
             inherited.FontSize, rootFontSize,
-            nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope,
+            nodeState, nodeClassMask, packedClasses, classesExact, classCount, nodeAttrMask, nodeScope,
             propagateToChildren, out finalComputed, out changedInherited);
     }
 
@@ -3247,7 +3252,6 @@ public static class StyleResolver
         NodeArena arena,
         ArenaStyleState arenaState,
         NodeId node,
-        IReadOnlyCollection<ushort> classes,
         ulong nodeClassMask,
         ulong packedClasses,
         bool classesExact,
@@ -3281,7 +3285,7 @@ public static class StyleResolver
             }
 
             if (rules[i].Selector.Matches(
-                    arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+                    arena, arenaState, node, nodeClassMask, nodeAttrMask, nodeState,
                     requiredScopeId: sheet.ScopeId,
                     hasAncestorBloom, ancestorClassMask, ancestorAttrMask, ancestorStateMask,
                     classesExact, packedClasses))
@@ -3325,10 +3329,10 @@ public static class StyleResolver
         float parentFontSize,
         float rootFontSize,
         ElementStateFlags nodeState,
-        IReadOnlyCollection<ushort> classes,
         ulong nodeClassMask,
         ulong packedClasses,
         bool classesExact,
+        int classCount,
         ulong nodeAttrMask,
         ushort nodeScope,
         bool propagateToChildren,
@@ -3348,7 +3352,7 @@ public static class StyleResolver
             }
 
             arenaState.SetRuleAndComputed(slot, in ruleComputed, ruleExplicit, in ruleComputed, ruleExplicit);
-            arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope);
+            arenaState.RecordMatchSnapshot(slot, nodeState, arena, node, nodeClassMask, packedClasses, classesExact, classCount, nodeAttrMask, nodeScope);
 
             var fastImpact = CommitComputedStyle(arena, arenaState, node, in previous, in ruleComputed, updateThemeHash: true, skipProperties: AnimatableProperty.None);
             arena.ClearDirty(node, DirtyFlags.Style);
@@ -3410,7 +3414,7 @@ public static class StyleResolver
         arenaState.SetRuleMotionUnchecked(slot, ruleTransitions, in ruleAnimation);
         arenaState.SetNodeTransitionsUnchecked(slot, finalTransitions);
         arenaState.SetNodeAnimationUnchecked(slot, in finalAnimation);
-        arenaState.RecordMatchSnapshot(slot, nodeState, classes, nodeClassMask, packedClasses, classesExact, nodeAttrMask, nodeScope);
+        arenaState.RecordMatchSnapshot(slot, nodeState, arena, node, nodeClassMask, packedClasses, classesExact, classCount, nodeAttrMask, nodeScope);
 
         var skipProperties = AnimatableProperty.None;
         if (animController is not null && !arenaState.SuppressAutoTransitions)

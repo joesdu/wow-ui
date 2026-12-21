@@ -99,6 +99,24 @@ public sealed class DisplayList
         ImageRegistry = null;
     }
 
+    /// <summary>Releases idle recycled sub-layer buffers and trims oversized command storage when memory is reclaimed.</summary>
+    public void TrimExcess()
+    {
+        _recycledLayers.Clear();
+        if (_commands.Count == 0 && _commands.Capacity > 128)
+        {
+            _commands.Capacity = 64;
+        }
+        else
+        {
+            _commands.TrimExcess();
+        }
+        if (_retiredLayerIds.Count == 0 && _retiredLayerIds.Capacity > 32)
+        {
+            _retiredLayerIds.Capacity = 8;
+        }
+    }
+
     /// <summary>
     /// Copies all commands, retired layer IDs, and nested RepaintBoundary layers from <paramref name="source"/>
     /// into this buffer so the snapshot can be safely consumed on a dedicated Raster thread while the UI thread

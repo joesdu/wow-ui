@@ -279,42 +279,45 @@ public static class FontFallbackResolver
     /// <summary>Normalizes a CSS generic font family name or quoted family token into a WowUI family alias.</summary>
     public static string NormalizeFamilyName(string rawName, string primaryFamily = FontRegistryOptions.DefaultSansFamily)
     {
-        var trimmed = rawName.Trim().Trim('"', '\'').Trim();
-        if (trimmed.Length == 0) return primaryFamily;
+        var span = rawName.AsSpan().Trim();
+        while (span.Length > 0 && (span[0] == '"' || span[0] == '\'')) span = span[1..];
+        while (span.Length > 0 && (span[^1] == '"' || span[^1] == '\'')) span = span[..^1];
+        span = span.Trim();
+        if (span.IsEmpty) return primaryFamily;
 
-        if (string.Equals(trimmed, "sans-serif", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "system-ui", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "ui-sans-serif", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Segoe UI", StringComparison.OrdinalIgnoreCase))
+        if (span.Equals("sans-serif", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("system-ui", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("ui-sans-serif", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("Segoe UI", StringComparison.OrdinalIgnoreCase))
         {
             return primaryFamily;
         }
 
-        if (string.Equals(trimmed, "monospace", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "ui-monospace", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Consolas", StringComparison.OrdinalIgnoreCase))
+        if (span.Equals("monospace", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("ui-monospace", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("Consolas", StringComparison.OrdinalIgnoreCase))
         {
             return FontRegistryOptions.DefaultMonoFamily;
         }
 
-        if (string.Equals(trimmed, "Microsoft YaHei", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "PingFang SC", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Noto Sans CJK SC", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "SimHei", StringComparison.OrdinalIgnoreCase))
+        if (span.Equals("Microsoft YaHei", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("PingFang SC", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("Noto Sans CJK SC", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("SimHei", StringComparison.OrdinalIgnoreCase))
         {
             return FontRegistryOptions.DefaultCjkFamily;
         }
 
-        if (string.Equals(trimmed, "emoji", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Segoe UI Emoji", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Apple Color Emoji", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Noto Color Emoji", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmed, "Twemoji Mozilla", StringComparison.OrdinalIgnoreCase))
+        if (span.Equals("emoji", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("Segoe UI Emoji", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("Apple Color Emoji", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("Noto Color Emoji", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("Twemoji Mozilla", StringComparison.OrdinalIgnoreCase))
         {
             return FontRegistryOptions.DefaultEmojiFamily;
         }
 
-        return trimmed;
+        return span.Length == rawName.Length ? rawName : span.ToString();
     }
 
     /// <summary>
@@ -328,6 +331,23 @@ public static class FontFallbackResolver
         string primaryFamily = FontRegistryOptions.DefaultSansFamily)
     {
         var result = new List<string>(4);
+        BuildFallbackChain(requestedFamily, explicitFallbackChain, defaultFallbackChain, result, primaryFamily);
+        return result;
+    }
+
+    /// <summary>
+    /// Zero-allocation overload populating a caller-owned <paramref name="destination"/> list with a deduplicated,
+    /// ordered font fallback chain.
+    /// </summary>
+    public static void BuildFallbackChain(
+        string? requestedFamily,
+        IReadOnlyList<string>? explicitFallbackChain,
+        IReadOnlyList<string> defaultFallbackChain,
+        List<string> destination,
+        string primaryFamily = FontRegistryOptions.DefaultSansFamily)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        destination.Clear();
 
         static void AddUnique(List<string> list, string family)
         {
@@ -345,26 +365,38 @@ public static class FontFallbackResolver
         if (!string.IsNullOrWhiteSpace(requestedFamily))
         {
             var span = requestedFamily.AsSpan();
-            var start = 0;
-            while (start <= span.Length)
+            if (!span.Contains(','))
             {
-                var comma = span[start..].IndexOf(',');
-                ReadOnlySpan<char> part;
-                if (comma < 0)
+                var trimmed = span.Trim();
+                if (!trimmed.IsEmpty)
                 {
-                    part = span[start..];
-                    start = span.Length + 1;
+                    var token = trimmed.Length == requestedFamily.Length ? requestedFamily : trimmed.ToString();
+                    AddUnique(destination, NormalizeFamilyName(token, primaryFamily));
                 }
-                else
+            }
+            else
+            {
+                var start = 0;
+                while (start <= span.Length)
                 {
-                    part = span.Slice(start, comma);
-                    start += comma + 1;
-                }
+                    var comma = span[start..].IndexOf(',');
+                    ReadOnlySpan<char> part;
+                    if (comma < 0)
+                    {
+                        part = span[start..];
+                        start = span.Length + 1;
+                    }
+                    else
+                    {
+                        part = span.Slice(start, comma);
+                        start += comma + 1;
+                    }
 
-                var partStr = part.Trim().ToString();
-                if (partStr.Length > 0)
-                {
-                    AddUnique(result, NormalizeFamilyName(partStr, primaryFamily));
+                    var trimmed = part.Trim();
+                    if (!trimmed.IsEmpty)
+                    {
+                        AddUnique(destination, NormalizeFamilyName(trimmed.ToString(), primaryFamily));
+                    }
                 }
             }
         }
@@ -373,21 +405,19 @@ public static class FontFallbackResolver
         {
             for (var i = 0; i < explicitFallbackChain.Count; i++)
             {
-                AddUnique(result, NormalizeFamilyName(explicitFallbackChain[i], primaryFamily));
+                AddUnique(destination, NormalizeFamilyName(explicitFallbackChain[i], primaryFamily));
             }
         }
 
         for (var i = 0; i < defaultFallbackChain.Count; i++)
         {
-            AddUnique(result, NormalizeFamilyName(defaultFallbackChain[i], primaryFamily));
+            AddUnique(destination, NormalizeFamilyName(defaultFallbackChain[i], primaryFamily));
         }
 
-        if (result.Count == 0)
+        if (destination.Count == 0)
         {
-            result.Add(primaryFamily);
+            destination.Add(primaryFamily);
         }
-
-        return result;
     }
 
     /// <summary>

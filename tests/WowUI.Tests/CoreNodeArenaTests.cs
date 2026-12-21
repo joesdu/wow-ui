@@ -487,4 +487,147 @@ public sealed class CoreNodeArenaTests
         Assert.Equal(["parent"], invoked);
         Assert.False(arena.DispatchEvent(child, EventKind.Scroll));
     }
+
+    [Fact]
+    public void SmallInlineStorage_ClassAtomsEventsAndDataAttrs_HandleInlineOverflowAndImmediateCleanupOnDestroy()
+    {
+        var arena = new NodeArena(16);
+        var root = arena.CreateNode(ElementTag.Root);
+        var node = arena.CreateNode(ElementTag.Button);
+        Assert.Equal("Button", arena.GetDebugName(node));
+        arena.AppendChild(root, node);
+
+        // 1. Inline 1..4 class atoms + removal + overflow to 5+
+        var a1 = WowUI.Style.CssAtomRegistry.Intern("p1-cls-1");
+        var a2 = WowUI.Style.CssAtomRegistry.Intern("p1-cls-2");
+        var a3 = WowUI.Style.CssAtomRegistry.Intern("p1-cls-3");
+        var a4 = WowUI.Style.CssAtomRegistry.Intern("p1-cls-4");
+        var a5 = WowUI.Style.CssAtomRegistry.Intern("p1-cls-5");
+
+        arena.ToggleClass(node, a1, true);
+        arena.ToggleClass(node, a2, true);
+        arena.ToggleClass(node, a3, true);
+        arena.ToggleClass(node, a4, true);
+        _ = arena.GetPackedClassInfo(node, out var packed, out var exact, out var count);
+        Assert.True(exact);
+        Assert.Equal(4, count);
+        Assert.True(arena.HasClassAtom(node, a1));
+        Assert.True(arena.HasClassAtom(node, a4));
+        Assert.False(arena.HasClassAtom(node, a5));
+
+        // Remove middle inline atom and verify mask/packed update
+        arena.ToggleClass(node, a2, false);
+        Assert.False(arena.HasClassAtom(node, a2));
+        Assert.Equal(3, arena.GetClassAtomCount(node));
+
+        // Overflow to 5 classes
+        arena.ToggleClass(node, a2, true);
+        arena.ToggleClass(node, a5, true);
+        _ = arena.GetPackedClassInfo(node, out _, out var exactAfterOverflow, out var countAfterOverflow);
+        Assert.False(exactAfterOverflow);
+        Assert.Equal(5, countAfterOverflow);
+        Assert.True(arena.HasClassAtom(node, a5));
+        Assert.Equal(5, arena.GetClassAtoms(node).Count);
+
+        // 2. Single inline & overflow routed listeners
+        var clicks = 0;
+        var enters = 0;
+        Action<RoutedEvent> onClick = _ => clicks++;
+        Action<RoutedEvent> onEnter = _ => enters++;
+        arena.AddEventListener(node, EventKind.Click, onClick);
+        Assert.True(arena.HasEventListener(node, EventKind.Click));
+        Assert.True(arena.DispatchEvent(new RoutedEvent(EventKind.Click, node)));
+        Assert.Equal(1, clicks);
+
+        arena.AddEventListener(node, EventKind.PointerEnter, onEnter);
+        Assert.True(arena.DispatchEvent(new RoutedEvent(EventKind.PointerEnter, node)));
+        Assert.Equal(1, enters);
+        Assert.True(arena.RemoveEventListener(node, EventKind.Click, onClick));
+        Assert.False(arena.HasEventListener(node, EventKind.Click));
+
+        // 3. Inline 1 data-* attr + overflow to 2+ + immediate cleanup on DestroySubtree
+        const string attr1 = "p1-attr-state";
+        const string attr2 = "p1-attr-size";
+        WowUI.Style.StyleResolver.SetDataAttribute(arena, node, attr1, "open");
+        Assert.Equal("open", WowUI.Style.StyleResolver.GetDataAttribute(arena, node, attr1));
+
+        WowUI.Style.StyleResolver.SetDataAttribute(arena, node, attr2, "lg");
+        Assert.Equal("lg", WowUI.Style.StyleResolver.GetDataAttribute(arena, node, attr2));
+        var collected = new List<KeyValuePair<string, string>>();
+        WowUI.Style.StyleResolver.CollectDataAttributes(arena, node, collected);
+        Assert.Equal(2, collected.Count);
+
+        // Destroy subtree -> ArenaStyleState immediately clears destroyed slot via NodeDestroyed
+        var destroyedIndex = node.Index;
+        arena.DestroySubtree(node);
+        Assert.Throws<InvalidOperationException>(() => WowUI.Style.StyleResolver.GetDataAttribute(arena, node, attr1));
+
+        var reused = arena.CreateNode(ElementTag.Button);
+        Assert.Equal(destroyedIndex, reused.Index);
+        Assert.Null(WowUI.Style.StyleResolver.GetDataAttribute(arena, reused, attr1));
+        Assert.Null(WowUI.Style.StyleResolver.GetDataAttribute(arena, reused, attr2));
+    }
+}
+
+[Collection(nameof(AllocationTestGroup))]
+public sealed class NodeArenaInlineZeroAllocTests
+{
+    [Fact]
+    public void NodeLifecycle_WithInlineClassesSingleEventSingleDataAttrAndStyleResolve_AllocatesZeroBytes()
+    {
+        var arena = new NodeArena(64);
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var cls1 = WowUI.Style.CssAtomRegistry.Intern("za-node-card");
+        var cls2 = WowUI.Style.CssAtomRegistry.Intern("za-node-active");
+        var cls3 = WowUI.Style.CssAtomRegistry.Intern("za-node-pill");
+        const string attrState = "za-data-state";
+
+        var sb = new WowUI.Style.StyleSheetBuilder(0);
+        sb.Rule(cls1).Width(120f).Height(36f).Background(WowUI.Style.ColorRgba.FromHex("#1677FF"));
+        sb.Rule(cls1, cls2).BorderRadius(8f);
+        WowUI.Style.StyleResolver.AddGlobalStyleSheet(arena, sb.Build());
+
+        var clickCount = 0;
+        Action onLegacyClick = () => clickCount++;
+        Action<RoutedEvent> onRoutedClick = _ => clickCount++;
+        var reusableEvent = new RoutedEvent(EventKind.Click, NodeId.None);
+
+        // Warm up slot pool and style state arrays
+        for (var i = 0; i < 8; i++)
+        {
+            var n = arena.CreateNode(ElementTag.Button);
+            arena.AppendChild(root, n);
+            arena.ToggleClass(n, cls1, true);
+            arena.ToggleClass(n, cls2, true);
+            arena.ToggleClass(n, cls3, true);
+            arena.BindEvent(n, EventKind.Click, onLegacyClick);
+            arena.AddEventListener(n, EventKind.Click, onRoutedClick);
+            WowUI.Style.StyleResolver.SetDataAttribute(arena, n, attrState, "ready");
+            WowUI.Style.StyleResolver.ResolveDirtyTree(arena, root);
+            reusableEvent.Reset(EventKind.Click, n);
+            arena.DispatchEvent(reusableEvent);
+            arena.DestroySubtree(n);
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 200; i++)
+        {
+            var n = arena.CreateNode(ElementTag.Button);
+            arena.AppendChild(root, n);
+            arena.ToggleClass(n, cls1, true);
+            arena.ToggleClass(n, cls2, true);
+            arena.ToggleClass(n, cls3, true);
+            arena.BindEvent(n, EventKind.Click, onLegacyClick);
+            arena.AddEventListener(n, EventKind.Click, onRoutedClick);
+            WowUI.Style.StyleResolver.SetDataAttribute(arena, n, attrState, "ready");
+            WowUI.Style.StyleResolver.ResolveDirtyTree(arena, root);
+            reusableEvent.Reset(EventKind.Click, n);
+            arena.DispatchEvent(reusableEvent);
+            arena.DestroySubtree(n);
+        }
+        var delta = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(416, clickCount);
+        Assert.Equal(0L, delta);
+    }
 }

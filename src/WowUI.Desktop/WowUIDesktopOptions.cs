@@ -67,6 +67,9 @@ public sealed class WowUIDesktopOptions
     /// <summary>Maximum GPU texture LRU cache budget in bytes for <c>ImpellerRenderBackend</c> (default 64 MiB).</summary>
     public long MaxTextureCacheBytes { get; set; } = 64L * 1024L * 1024L;
 
+    /// <summary>When <see langword="true"/> (default), automatically trims native GPU caches and DisplayList scratch buffers while minimized.</summary>
+    public bool TrimMemoryOnMinimize { get; set; } = true;
+
     /// <summary>Invoked with the native window after it is created and before the render backend attaches to it.</summary>
     public Action<INativeDesktopWindow>? ConfigureNativeWindow { get; set; }
 
@@ -195,6 +198,7 @@ public sealed class WowUIDesktopOptions
         IdleWaitMs = ReadInt(section, nameof(IdleWaitMs), IdleWaitMs);
         MaxImageCacheBytes = ReadLong(section, nameof(MaxImageCacheBytes), MaxImageCacheBytes);
         MaxTextureCacheBytes = ReadLong(section, nameof(MaxTextureCacheBytes), MaxTextureCacheBytes);
+        TrimMemoryOnMinimize = ReadBool(section, nameof(TrimMemoryOnMinimize), TrimMemoryOnMinimize);
         if (Enum.TryParse<RenderExecutionMode>(section[nameof(ExecutionMode)], ignoreCase: true, out var mode))
         {
             ExecutionMode = mode;
@@ -224,6 +228,7 @@ public sealed class WowUIDesktopOptions
         Fonts = Fonts,
         MaxImageCacheBytes = MaxImageCacheBytes,
         MaxTextureCacheBytes = MaxTextureCacheBytes,
+        TrimMemoryOnMinimize = TrimMemoryOnMinimize,
         ConfigureNativeWindow = ConfigureNativeWindow,
         EnableInputRouting = EnableInputRouting,
         StretchRootToWindow = StretchRootToWindow,

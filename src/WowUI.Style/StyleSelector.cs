@@ -186,7 +186,6 @@ public sealed class CompoundSelector
         NodeArena arena,
         ArenaStyleState? arenaState,
         NodeId node,
-        IReadOnlyCollection<ushort> classes,
         ulong nodeClassMask,
         ulong nodeAttrMask,
         ElementStateFlags nodeState,
@@ -216,7 +215,7 @@ public sealed class CompoundSelector
             for (var i = 0; i < _classAtoms.Length; i++)
             {
                 var atom = _classAtoms[i];
-                if (atom != 0 && !StyleSelector.HasClassAtom(classes, atom))
+                if (atom != 0 && !arena.HasClassAtom(node, atom))
                 {
                     return false;
                 }
@@ -366,21 +365,20 @@ public sealed class StyleSelector
         {
             return false;
         }
-        var classes = arena.GetClassAtoms(node);
-        var nodeClassMask = ComputeClassBitmask(classes);
+        var nodeClassMask = arena.GetPackedClassInfo(node, out var packedClasses, out var classesExact, out _);
         var nodeAttrMask = arenaState?.GetAttributeBitmask(node) ?? 0UL;
         var nodeState = arena.GetState(node);
         return Matches(
-            arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState,
+            arena, arenaState, node, nodeClassMask, nodeAttrMask, nodeState,
             requiredScopeId: requiredScopeId,
-            hasAncestorBloom: false, ancestorClassMask: 0UL, ancestorAttrMask: 0UL, ancestorStateMask: ElementStateFlags.None);
+            hasAncestorBloom: false, ancestorClassMask: 0UL, ancestorAttrMask: 0UL, ancestorStateMask: ElementStateFlags.None,
+            classesExact: classesExact, packedClasses: packedClasses);
     }
 
     internal bool Matches(
         NodeArena arena,
         ArenaStyleState? arenaState,
         NodeId node,
-        IReadOnlyCollection<ushort> classes,
         ulong nodeClassMask,
         ulong nodeAttrMask,
         ElementStateFlags nodeState,
@@ -393,7 +391,7 @@ public sealed class StyleSelector
         ulong packedClasses = 0UL)
     {
         var subject = _segments[_segments.Length - 1];
-        if (!subject.MatchesNode(arena, arenaState, node, classes, nodeClassMask, nodeAttrMask, nodeState, classesExact, packedClasses))
+        if (!subject.MatchesNode(arena, arenaState, node, nodeClassMask, nodeAttrMask, nodeState, classesExact, packedClasses))
         {
             return false;
         }
@@ -468,9 +466,8 @@ public sealed class StyleSelector
         var attrMask = arenaState?.GetAttributeBitmask(candidate) ?? 0UL;
         if ((attrMask & segment.RequiredAttributeMask) != segment.RequiredAttributeMask) return false;
 
-        var classes = arena.GetClassAtoms(candidate);
-        var classMask = ComputeClassBitmask(classes);
-        return segment.MatchesNode(arena, arenaState, candidate, classes, classMask, attrMask, state);
+        var classMask = arena.GetPackedClassInfo(candidate, out var packedClasses, out var classesExact, out _);
+        return segment.MatchesNode(arena, arenaState, candidate, classMask, attrMask, state, classesExact, packedClasses);
     }
 
     /// <summary>Parses a single CSS complex selector into a compiled <see cref="StyleSelector"/>.</summary>
@@ -594,18 +591,77 @@ public sealed class StyleSelector
     /// <summary>Normalizes a <c>data-*</c> attribute name (lowercase, prefixed with <c>data-</c>) and interns its atom.</summary>
     public static ushort InternAttributeName(string name)
     {
+        if (TryGetAttributeAtom(name, out var existing))
+        {
+            return existing;
+        }
         var normalized = NormalizeAttributeName(name);
         return CssAtomRegistry.Intern(normalized);
     }
 
     internal static bool TryGetAttributeAtom(string name, out ushort atom)
     {
+        if (IsAlreadyNormalizedDataAttribute(name))
+        {
+            return CssAtomRegistry.TryGetId(name, out atom);
+        }
+
+        var trimmed = name.AsSpan().Trim();
+        if (trimmed.IsEmpty)
+        {
+            throw new ArgumentException("Attribute name cannot be empty.", nameof(name));
+        }
+
+        var hasPrefix = trimmed.StartsWith("data-", StringComparison.OrdinalIgnoreCase);
+        var targetLen = hasPrefix ? trimmed.Length : trimmed.Length + 5;
+        if (targetLen <= 128)
+        {
+            Span<char> buf = stackalloc char[targetLen];
+            var dst = 0;
+            if (!hasPrefix)
+            {
+                "data-".AsSpan().CopyTo(buf);
+                dst = 5;
+            }
+            for (var i = 0; i < trimmed.Length; i++)
+            {
+                var ch = trimmed[i];
+                buf[dst + i] = ch is >= 'A' and <= 'Z' ? (char)(ch + 32) : char.ToLowerInvariant(ch);
+            }
+            return CssAtomRegistry.TryGetId((ReadOnlySpan<char>)buf, out atom);
+        }
+
         var normalized = NormalizeAttributeName(name);
         return CssAtomRegistry.TryGetId(normalized, out atom);
     }
 
+    private static bool IsAlreadyNormalizedDataAttribute(string name)
+    {
+        if (name.Length < 6 || !name.StartsWith("data-", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (char.IsWhiteSpace(name[0]) || char.IsWhiteSpace(name[^1]))
+        {
+            return false;
+        }
+        for (var i = 5; i < name.Length; i++)
+        {
+            var ch = name[i];
+            if (ch is >= 'A' and <= 'Z' || ch > 0x7F)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     internal static string NormalizeAttributeName(string name)
     {
+        if (IsAlreadyNormalizedDataAttribute(name))
+        {
+            return name;
+        }
         var trimmed = name.Trim().ToLowerInvariant();
         if (trimmed.Length == 0)
         {

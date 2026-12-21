@@ -371,6 +371,51 @@ public sealed class RenderTypographyTests
             out _));
     }
 
+    [Fact]
+    public void ImpellerRenderBackend_PixelSnapAndTextStyleReuse_KeepTextSharpAndZeroAlloc()
+    {
+        // Fractional logical coordinates must snap onto exact integer physical pixels at all DPI scales
+        foreach (var scale in new[] { 1f, 1.25f, 1.5f, 1.75f, 2f })
+        {
+            foreach (var (coord, tx) in new[] { (10.5f, 0f), (13.5f, 0f), (100.5f, 12.25f), (18.3f, 5.7f) })
+            {
+                var snapped = ImpellerRenderBackend.SnapLogicalToPhysicalPixel(coord, tx, scale);
+                var phys = (tx + snapped) * scale;
+                Assert.True(MathF.Abs(phys - MathF.Round(phys)) < 1e-3f,
+                    $"Expected integer physical pixel at scale={scale} for coord={coord}, tx={tx}; got phys={phys}");
+            }
+        }
+
+        // Frozen TextParagraphStyle.WithBaselineAlignment preserves frozen flag so CreateImmutableSnapshot allocates zero
+        var frozen = new TextParagraphStyle { FontWeight = 600, Ellipsis = "..." }.CreateImmutableSnapshot();
+        var aligned = frozen.WithBaselineAlignment(TextBaselineAlignment.Alphabetic, 14f);
+        Assert.Same(aligned, aligned.CreateImmutableSnapshot());
+
+        // Zero-alloc BuildFallbackChain overload matches allocating overload
+        var scratch = new List<string>(6);
+        FontFallbackResolver.BuildFallbackChain(
+            "Consolas, Microsoft YaHei",
+            null,
+            FontRegistryOptions.Default.DefaultFallbackChain,
+            scratch);
+        var expected = FontFallbackResolver.BuildFallbackChain(
+            "Consolas, Microsoft YaHei",
+            null,
+            FontRegistryOptions.Default.DefaultFallbackChain);
+        Assert.Equal(expected, scratch);
+
+        // TrimMemory cleanly clears headless caches and remains usable for subsequent frames
+        using var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Vulkan, RenderExecutionMode.SingleThreaded);
+        var dl = new DisplayList();
+        dl.DrawText(new LayoutRect(10.5f, 12.5f, 200f, 24f), "Trim Test", 14f, 0xFF1F1F1Fu, frozen);
+        backend.SubmitFrame(dl, 400f, 200f, 1.5f);
+        Assert.True(backend.GetCacheStats().CachedParagraphs >= 1);
+        backend.TrimMemory(clearDisplayListCaches: true);
+        Assert.Equal(0, backend.GetCacheStats().CachedParagraphs);
+        backend.SubmitFrame(dl, 400f, 200f, 1.5f);
+        Assert.True(backend.GetCacheStats().CachedParagraphs >= 1);
+    }
+
     private sealed class CapturingTextMeasurer : ITextMeasurer
     {
         public List<int> ObservedWeights { get; } = new();
@@ -400,5 +445,39 @@ public sealed class RenderTypographyTests
 
         Assert.NotEmpty(spy.ObservedWeights);
         Assert.All(spy.ObservedWeights, static w => Assert.Equal(400, w));
+    }
+}
+
+[Collection(nameof(AllocationTestGroup))]
+public sealed class RenderTypographyZeroAllocTests
+{
+    [Fact]
+    public void MeasureTextCached_AndBuildFallbackChainScratch_AllocateZeroBytesInSteadyState()
+    {
+        using var backend = new ImpellerRenderBackend(
+            ImpellerGraphicsApi.Vulkan,
+            RenderExecutionMode.SingleThreaded,
+            FontRegistryOptions.EagerSystemFonts);
+        var req = new TextMeasureRequest("Zero-Alloc Measure Check", 14f, float.PositiveInfinity, 400, 1.4f, null);
+        var reqCustom = new TextMeasureRequest("Mono Check", 14f, 200f, 400, 1.4f, "Consolas");
+        var scratch = new List<string>(6);
+
+        // Warm up
+        for (var i = 0; i < 16; i++)
+        {
+            _ = backend.MeasureTextCached(in req);
+            _ = backend.MeasureTextCached(in reqCustom);
+            FontFallbackResolver.BuildFallbackChain("Consolas", null, FontRegistryOptions.Default.DefaultFallbackChain, scratch);
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 200; i++)
+        {
+            _ = backend.MeasureTextCached(in req);
+            _ = backend.MeasureTextCached(in reqCustom);
+            FontFallbackResolver.BuildFallbackChain("Consolas", null, FontRegistryOptions.Default.DefaultFallbackChain, scratch);
+        }
+        var delta = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0L, delta);
     }
 }

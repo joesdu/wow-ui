@@ -337,6 +337,20 @@ internal sealed class ImpellerRasterThread : IDisposable
         ExceptionDispatchInfo.Capture(ex).Throw();
     }
 
+    /// <summary>Drains idle pooled DisplayList snapshots so peak-frame buffers can be reclaimed by the GC.</summary>
+    public void TrimSnapshotPool()
+    {
+        lock (_sync)
+        {
+            while (_snapshotPool.Count > 0)
+            {
+                var dl = _snapshotPool.Pop();
+                dl.Clear();
+                dl.TrimExcess();
+            }
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;

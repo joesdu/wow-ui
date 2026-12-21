@@ -142,4 +142,73 @@ public sealed class RenderSwapchainResilienceTests
         Assert.True(pipeline.TickFrame(root, 1200f, 700f, 1.5f).Skipped);
         Assert.Equal(4, backend.SubmittedFrames);
     }
+
+    [Fact]
+    public void MinimizeAutoTrim_ClearsAndRestoresCachesCleanly_AndRespectsOptOut()
+    {
+        var dl = new DisplayList();
+        var layer1 = new DisplayList();
+        layer1.DrawText(new LayoutRect(0, 0, 160, 24), "Layer Text 1", 14f, 0xFF1F1F1Fu);
+        var layer2 = new DisplayList();
+        layer2.DrawText(new LayoutRect(0, 0, 160, 24), "Layer Text 2", 14f, 0xFF1F1F1Fu);
+        dl.RegisterLayer(1u, layer1);
+        dl.RegisterLayer(2u, layer2);
+        dl.DrawLayer(new LayoutRect(10, 10, 160, 24), 1u, 1u, 1f);
+        dl.DrawLayer(new LayoutRect(180, 10, 160, 24), 2u, 1u, 1f);
+        dl.DrawText(new LayoutRect(10, 40, 200, 24), "Top Text", 14f, 0xFF1F1F1Fu);
+
+        // Default: TrimCachesOnMinimize == true clears cached paragraphs/layers on minimize and rebuilds seamlessly on restore
+        using (var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Vulkan, RenderExecutionMode.SingleThreaded))
+        {
+            Assert.True(backend.TrimCachesOnMinimize);
+            backend.OnSurfaceChanged(800, 600, 1f);
+            backend.SubmitFrame(dl, 800f, 600f, 1f);
+            Assert.True(backend.GetCacheStats().CachedParagraphs >= 1);
+            Assert.Equal(2, backend.GetCacheStats().CachedDisplayLists);
+
+            backend.OnSurfaceChanged(0, 0, 1f);
+            Assert.True(backend.IsSurfaceMinimized);
+            Assert.Equal(0, backend.GetCacheStats().CachedParagraphs);
+            // Only the root frame display list sentinel (1) remains once all cached layers are cleared
+            Assert.Equal(1, backend.GetCacheStats().CachedDisplayLists);
+
+            backend.OnSurfaceChanged(800, 600, 1f);
+            backend.SubmitFrame(dl, 800f, 600f, 1f);
+            Assert.True(backend.GetCacheStats().CachedParagraphs >= 1);
+            Assert.Equal(2, backend.GetCacheStats().CachedDisplayLists);
+
+            // Explicit TrimMemory with clearTextures clears GPU texture cache cleanly
+            var img = new DecodedImage(8, 8, new byte[8 * 8 * 4]);
+            var imgDl = new DisplayList();
+            imgDl.DrawImage(new LayoutRect(0, 0, 8, 8), ImageKey.FromUri("trim://tex"), img);
+            backend.SubmitFrame(imgDl, 800f, 600f, 1f);
+            Assert.Equal(1, backend.GetCacheStats().CachedTextures);
+
+            backend.TrimMemory(clearDisplayListCaches: true, clearTextures: true);
+            Assert.Equal(0, backend.GetCacheStats().CachedTextures);
+            Assert.Equal(0, backend.GetCacheStats().CachedParagraphs);
+        }
+
+        // Opt-out: TrimCachesOnMinimize == false preserves cached paragraphs across minimize
+        using (var optOut = new ImpellerRenderBackend(ImpellerGraphicsApi.Vulkan, RenderExecutionMode.SingleThreaded) { TrimCachesOnMinimize = false })
+        {
+            optOut.OnSurfaceChanged(800, 600, 1f);
+            optOut.SubmitFrame(dl, 800f, 600f, 1f);
+            var before = optOut.GetCacheStats().CachedParagraphs;
+            Assert.True(before >= 1);
+
+            optOut.OnSurfaceChanged(0, 0, 1f);
+            Assert.Equal(before, optOut.GetCacheStats().CachedParagraphs);
+        }
+
+        // DesktopSession.TrimMemory & TrimMemoryOnMinimize option round-trip
+        var builder = WowUI.Desktop.WowUIDesktopApplication.CreateSlimBuilder(["--headless"]);
+        builder.Window.TrimMemoryOnMinimize = true;
+        using var app = builder.Build();
+        Assert.Equal(0, app.Run(session =>
+        {
+            session.TrimMemory(clearGpuTextures: true, trimOsWorkingSet: false);
+            return 0;
+        }));
+    }
 }

@@ -76,6 +76,334 @@ public struct NodeVisualStyle
 /// </summary>
 public sealed class NodeArena
 {
+    private struct SmallClassAtomSet
+    {
+        public ulong PackedAtoms;
+        public ulong ClassMask;
+        public byte InlineCount;
+        public HashSet<ushort>? Overflow;
+
+        public readonly int Count => Overflow is not null ? Overflow.Count : InlineCount;
+
+        public readonly bool Contains(ushort atom)
+        {
+            if (Overflow is not null) return Overflow.Contains(atom);
+            var n = InlineCount;
+            if (n == 0 || atom == 0) return false;
+            var packed = PackedAtoms;
+            for (var i = 0; i < n; i++)
+            {
+                if ((ushort)((packed >> (i * 16)) & 0xFFFFUL) == atom) return true;
+            }
+            return false;
+        }
+
+        public bool Add(ushort atom)
+        {
+            if (Overflow is not null)
+            {
+                if (!Overflow.Add(atom)) return false;
+                ClassMask |= 1UL << (atom & 63);
+                return true;
+            }
+
+            if (atom == 0)
+            {
+                PromoteToOverflow();
+                if (!Overflow!.Add(0)) return false;
+                ClassMask |= 1UL;
+                return true;
+            }
+
+            var n = InlineCount;
+            var packed = PackedAtoms;
+            for (var i = 0; i < n; i++)
+            {
+                if ((ushort)((packed >> (i * 16)) & 0xFFFFUL) == atom) return false;
+            }
+
+            if (n < 4)
+            {
+                PackedAtoms = packed | ((ulong)atom << (n * 16));
+                InlineCount = (byte)(n + 1);
+                ClassMask |= 1UL << (atom & 63);
+                return true;
+            }
+
+            PromoteToOverflow();
+            Overflow!.Add(atom);
+            ClassMask |= 1UL << (atom & 63);
+            return true;
+        }
+
+        public bool Remove(ushort atom)
+        {
+            if (Overflow is not null)
+            {
+                if (!Overflow.Remove(atom)) return false;
+                ulong mask = 0UL;
+                foreach (var a in Overflow) mask |= 1UL << (a & 63);
+                ClassMask = mask;
+                return true;
+            }
+
+            var n = InlineCount;
+            if (n == 0 || atom == 0) return false;
+            var packed = PackedAtoms;
+            var foundIdx = -1;
+            for (var i = 0; i < n; i++)
+            {
+                if ((ushort)((packed >> (i * 16)) & 0xFFFFUL) == atom)
+                {
+                    foundIdx = i;
+                    break;
+                }
+            }
+            if (foundIdx < 0) return false;
+
+            ulong nextPacked = 0UL;
+            ulong nextMask = 0UL;
+            var dst = 0;
+            for (var i = 0; i < n; i++)
+            {
+                if (i == foundIdx) continue;
+                var a = (ushort)((packed >> (i * 16)) & 0xFFFFUL);
+                nextPacked |= (ulong)a << (dst * 16);
+                nextMask |= 1UL << (a & 63);
+                dst++;
+            }
+            PackedAtoms = nextPacked;
+            ClassMask = nextMask;
+            InlineCount = (byte)(n - 1);
+            return true;
+        }
+
+        public readonly ulong ComputeFingerprint()
+        {
+            ulong sum = 0UL;
+            ulong xor = 0UL;
+            ulong count = 0UL;
+            if (Overflow is not null)
+            {
+                foreach (var atom in Overflow)
+                {
+                    var h = MixAtom(atom);
+                    sum += h;
+                    xor ^= h;
+                    count++;
+                }
+            }
+            else
+            {
+                var n = InlineCount;
+                var packed = PackedAtoms;
+                for (var i = 0; i < n; i++)
+                {
+                    var h = MixAtom((ushort)((packed >> (i * 16)) & 0xFFFFUL));
+                    sum += h;
+                    xor ^= h;
+                    count++;
+                }
+            }
+            return sum ^ (xor * 0xBF58476D1CE4E5B9UL) ^ (count << 48);
+        }
+
+        public readonly IReadOnlyCollection<ushort> ToReadOnlyCollection()
+        {
+            if (Overflow is not null) return Overflow;
+            var n = InlineCount;
+            if (n == 0) return Array.Empty<ushort>();
+            var arr = new ushort[n];
+            var packed = PackedAtoms;
+            for (var i = 0; i < n; i++)
+            {
+                arr[i] = (ushort)((packed >> (i * 16)) & 0xFFFFUL);
+            }
+            return arr;
+        }
+
+        private void PromoteToOverflow()
+        {
+            var set = new HashSet<ushort>(InlineCount + 2);
+            var packed = PackedAtoms;
+            for (var i = 0; i < InlineCount; i++)
+            {
+                set.Add((ushort)((packed >> (i * 16)) & 0xFFFFUL));
+            }
+            Overflow = set;
+            PackedAtoms = 0UL;
+            InlineCount = 0;
+        }
+
+        private static ulong MixAtom(ushort atom)
+        {
+            var h = (ulong)atom * 0x9E3779B97F4A7C15UL;
+            h ^= h >> 30;
+            h *= 0xBF58476D1CE4E5B9UL;
+            h ^= h >> 27;
+            h *= 0x94D049BB133111EBUL;
+            return h ^ (h >> 31);
+        }
+    }
+
+    private struct SmallLegacyEventSlot
+    {
+        public EventKind Kind0;
+        public Action? Handler0;
+        public Dictionary<EventKind, Action>? Overflow;
+
+        public void Set(EventKind kind, Action handler)
+        {
+            if (Overflow is not null)
+            {
+                Overflow[kind] = handler;
+                return;
+            }
+            if (Handler0 is null || Kind0 == kind)
+            {
+                Kind0 = kind;
+                Handler0 = handler;
+                return;
+            }
+            var map = new Dictionary<EventKind, Action>(2)
+            {
+                [Kind0] = Handler0,
+                [kind] = handler
+            };
+            Overflow = map;
+            Handler0 = null;
+        }
+
+        public readonly bool TryGet(EventKind kind, out Action? handler)
+        {
+            if (Overflow is not null) return Overflow.TryGetValue(kind, out handler);
+            if (Handler0 is not null && Kind0 == kind)
+            {
+                handler = Handler0;
+                return true;
+            }
+            handler = null;
+            return false;
+        }
+
+        public readonly bool Contains(EventKind kind)
+            => Overflow is not null ? Overflow.ContainsKey(kind) : (Handler0 is not null && Kind0 == kind);
+    }
+
+    private readonly record struct RoutedListenerEntry(EventKind Kind, RoutedEventListener Listener);
+
+    private struct SmallRoutedListenerSlot
+    {
+        public EventKind Kind0;
+        public RoutedEventListener Listener0;
+        public bool HasInline;
+        public List<RoutedListenerEntry>? Overflow;
+
+        public void Add(EventKind kind, RoutedEventListener listener)
+        {
+            if (Overflow is not null)
+            {
+                Overflow.Add(new RoutedListenerEntry(kind, listener));
+                return;
+            }
+            if (!HasInline)
+            {
+                Kind0 = kind;
+                Listener0 = listener;
+                HasInline = true;
+                return;
+            }
+            var list = new List<RoutedListenerEntry>(3)
+            {
+                new(Kind0, Listener0),
+                new(kind, listener)
+            };
+            Overflow = list;
+            HasInline = false;
+            Listener0 = default;
+        }
+
+        public bool Remove(EventKind kind, RoutedEventListener target)
+        {
+            if (Overflow is not null)
+            {
+                for (var i = 0; i < Overflow.Count; i++)
+                {
+                    if (Overflow[i].Kind == kind && Overflow[i].Listener.Equals(target))
+                    {
+                        Overflow.RemoveAt(i);
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (HasInline && Kind0 == kind && Listener0.Equals(target))
+            {
+                HasInline = false;
+                Listener0 = default;
+                return true;
+            }
+            return false;
+        }
+
+        public readonly bool HasKind(EventKind kind)
+        {
+            if (Overflow is not null)
+            {
+                for (var i = 0; i < Overflow.Count; i++)
+                {
+                    if (Overflow[i].Kind == kind) return true;
+                }
+                return false;
+            }
+            return HasInline && Kind0 == kind;
+        }
+
+        public readonly bool Contains(EventKind kind, RoutedEventListener target)
+        {
+            if (Overflow is not null)
+            {
+                for (var i = 0; i < Overflow.Count; i++)
+                {
+                    if (Overflow[i].Kind == kind && Overflow[i].Listener.Equals(target)) return true;
+                }
+                return false;
+            }
+            return HasInline && Kind0 == kind && Listener0.Equals(target);
+        }
+
+        public readonly int CountForKind(EventKind kind)
+        {
+            if (Overflow is not null)
+            {
+                var count = 0;
+                for (var i = 0; i < Overflow.Count; i++)
+                {
+                    if (Overflow[i].Kind == kind) count++;
+                }
+                return count;
+            }
+            return HasInline && Kind0 == kind ? 1 : 0;
+        }
+
+        public readonly int CopyForKind(EventKind kind, RoutedEventListener[] destination)
+        {
+            var written = 0;
+            if (Overflow is not null)
+            {
+                for (var i = 0; i < Overflow.Count; i++)
+                {
+                    if (Overflow[i].Kind == kind) destination[written++] = Overflow[i].Listener;
+                }
+            }
+            else if (HasInline && Kind0 == kind)
+            {
+                destination[written++] = Listener0;
+            }
+            return written;
+        }
+    }
+
     private byte[] _generations;
     private bool[] _alive;
     private ElementTag[] _tags;
@@ -88,10 +416,10 @@ public sealed class NodeArena
     private NodeBoundaryFlags[] _boundaries;
     private string?[] _debugNames;
     private string?[] _textContents;
-    private HashSet<ushort>?[] _classAtoms;
+    private SmallClassAtomSet[] _classAtoms;
     private int?[] _tabIndices;
-    private Dictionary<EventKind, Action>?[] _eventHandlers;
-    private Dictionary<EventKind, List<RoutedEventListener>>?[] _routedListeners;
+    private SmallLegacyEventSlot[] _eventHandlers;
+    private SmallRoutedListenerSlot[] _routedListeners;
     private Dictionary<int, NodeId>? _pointerCaptures;
     private Dictionary<int, NodeId>? _hoveredNodes;
     private NodeId _focusedInputNode = NodeId.None;
@@ -100,10 +428,10 @@ public sealed class NodeArena
     private List<WowComponent>? _mountedComponents;
 
     /// <summary>
-    /// Internal lightweight hook notified whenever a live node is destroyed via <see cref="DestroySubtree"/>,
-    /// allowing Arena-bound services (such as <see cref="FocusManager"/>) to release per-node state immediately.
+    /// Lightweight hook notified whenever a live node is destroyed via <see cref="DestroySubtree"/>,
+    /// allowing Arena-bound services (such as <see cref="FocusManager"/> and <c>StyleResolver</c>) to release per-node state immediately.
     /// </summary>
-    internal event Action<NodeId>? NodeDestroyed;
+    public event Action<NodeId>? NodeDestroyed;
 
     /// <summary>
     /// Raised immediately after a <see cref="WowComponent"/> attaches its <see cref="WowComponent.RootNode"/>
@@ -140,10 +468,10 @@ public sealed class NodeArena
         _boundaries = new NodeBoundaryFlags[cap];
         _debugNames = new string?[cap];
         _textContents = new string?[cap];
-        _classAtoms = new HashSet<ushort>?[cap];
+        _classAtoms = new SmallClassAtomSet[cap];
         _tabIndices = new int?[cap];
-        _eventHandlers = new Dictionary<EventKind, Action>?[cap];
-        _routedListeners = new Dictionary<EventKind, List<RoutedEventListener>>?[cap];
+        _eventHandlers = new SmallLegacyEventSlot[cap];
+        _routedListeners = new SmallRoutedListenerSlot[cap];
     }
 
     public int ActiveCount => _activeCount;
@@ -178,12 +506,12 @@ public sealed class NodeArena
         _dirty[slot] = DirtyFlags.All;
         _states[slot] = ElementStateFlags.None;
         _boundaries[slot] = NodeBoundaryFlags.None;
-        _debugNames[slot] = debugName ?? tag.ToString();
+        _debugNames[slot] = debugName;
         _textContents[slot] = null;
-        _classAtoms[slot] = null;
+        _classAtoms[slot] = default;
         _tabIndices[slot] = null;
-        _eventHandlers[slot] = null;
-        _routedListeners[slot] = null;
+        _eventHandlers[slot] = default;
+        _routedListeners[slot] = default;
         _activeCount++;
 
         return new NodeId(slot, gen);
@@ -453,10 +781,10 @@ public sealed class NodeArena
         _alive[root.Index] = false;
         _debugNames[root.Index] = null;
         _textContents[root.Index] = null;
-        _classAtoms[root.Index] = null;
+        _classAtoms[root.Index] = default;
         _tabIndices[root.Index] = null;
-        _eventHandlers[root.Index] = null;
-        _routedListeners[root.Index] = null;
+        _eventHandlers[root.Index] = default;
+        _routedListeners[root.Index] = default;
         _freeSlots.Push(root.Index);
         _activeCount--;
         NodeDestroyed?.Invoke(root);
@@ -485,14 +813,32 @@ public sealed class NodeArena
     public DirtyFlags GetDirty(NodeId id) { EnsureAlive(id); return _dirty[id.Index]; }
     public ElementStateFlags GetState(NodeId id) { EnsureAlive(id); return _states[id.Index]; }
     public NodeBoundaryFlags GetBoundaries(NodeId id) { EnsureAlive(id); return _boundaries[id.Index]; }
-    public string? GetDebugName(NodeId id) { EnsureAlive(id); return _debugNames[id.Index]; }
+    public string? GetDebugName(NodeId id) { EnsureAlive(id); return _debugNames[id.Index] ?? GetDefaultTagName(_tags[id.Index]); }
 
     /// <summary>Updates the diagnostic debug name displayed for <paramref name="id"/> in DevTools and accessibility fallbacks.</summary>
     public void SetDebugName(NodeId id, string? debugName)
     {
         EnsureAlive(id);
-        _debugNames[id.Index] = string.IsNullOrWhiteSpace(debugName) ? _tags[id.Index].ToString() : debugName.Trim();
+        _debugNames[id.Index] = string.IsNullOrWhiteSpace(debugName) ? null : debugName.Trim();
     }
+
+    private static string GetDefaultTagName(ElementTag tag) => tag switch
+    {
+        ElementTag.Root => nameof(ElementTag.Root),
+        ElementTag.Div => nameof(ElementTag.Div),
+        ElementTag.Span => nameof(ElementTag.Span),
+        ElementTag.Text => nameof(ElementTag.Text),
+        ElementTag.Button => nameof(ElementTag.Button),
+        ElementTag.Input => nameof(ElementTag.Input),
+        ElementTag.Image => nameof(ElementTag.Image),
+        ElementTag.ScrollView => nameof(ElementTag.ScrollView),
+        ElementTag.VirtualList => nameof(ElementTag.VirtualList),
+        ElementTag.Portal => nameof(ElementTag.Portal),
+        ElementTag.Overlay => nameof(ElementTag.Overlay),
+        ElementTag.Path => nameof(ElementTag.Path),
+        ElementTag.Custom => nameof(ElementTag.Custom),
+        _ => tag.ToString()
+    };
 
     public string? GetText(NodeId id) { EnsureAlive(id); return _textContents[id.Index]; }
 
@@ -567,18 +913,63 @@ public sealed class NodeArena
     public void ToggleClass(NodeId id, ushort classAtom, bool enabled)
     {
         EnsureAlive(id);
-        var set = _classAtoms[id.Index] ??= new HashSet<ushort>();
-        var changed = enabled ? set.Add(classAtom) : set.Remove(classAtom);
+        var changed = enabled ? _classAtoms[id.Index].Add(classAtom) : _classAtoms[id.Index].Remove(classAtom);
         if (changed)
         {
             MarkDirty(id, DirtyFlags.Style | DirtyFlags.Paint);
         }
     }
 
+    /// <summary>Zero-allocation membership test for <paramref name="classAtom"/> on <paramref name="id"/>.</summary>
+    public bool HasClassAtom(NodeId id, ushort classAtom)
+    {
+        EnsureAlive(id);
+        return _classAtoms[id.Index].Contains(classAtom);
+    }
+
+    /// <summary>O(1) zero-allocation 64-bit class Bloom bitmask for <paramref name="id"/>.</summary>
+    public ulong ComputeClassBitmask(NodeId id)
+    {
+        EnsureAlive(id);
+        return _classAtoms[id.Index].ClassMask;
+    }
+
+    /// <summary>O(1) zero-allocation class count for <paramref name="id"/>.</summary>
+    public int GetClassAtomCount(NodeId id)
+    {
+        EnsureAlive(id);
+        return _classAtoms[id.Index].Count;
+    }
+
+    /// <summary>O(1) zero-allocation packed class metadata snapshot for style matching and invalidation.</summary>
+    public ulong GetPackedClassInfo(NodeId id, out ulong packedClasses, out bool classesExact, out int classCount)
+    {
+        EnsureAlive(id);
+        ref readonly var slot = ref _classAtoms[id.Index];
+        if (slot.Overflow is null)
+        {
+            packedClasses = slot.PackedAtoms;
+            classesExact = true;
+            classCount = slot.InlineCount;
+            return slot.ClassMask;
+        }
+        packedClasses = 0UL;
+        classesExact = false;
+        classCount = slot.Overflow.Count;
+        return slot.ClassMask;
+    }
+
+    /// <summary>Zero-allocation commutative 64-bit class set fingerprint for overflow (&gt;4 classes) invalidation checks.</summary>
+    public ulong ComputeClassFingerprint(NodeId id)
+    {
+        EnsureAlive(id);
+        return _classAtoms[id.Index].ComputeFingerprint();
+    }
+
     public IReadOnlyCollection<ushort> GetClassAtoms(NodeId id)
     {
         EnsureAlive(id);
-        return _classAtoms[id.Index] is { } set ? set : Array.Empty<ushort>();
+        return _classAtoms[id.Index].ToReadOnlyCollection();
     }
 
     public NodeId FocusedInputNode
@@ -624,8 +1015,7 @@ public sealed class NodeArena
     {
         ArgumentNullException.ThrowIfNull(handler);
         EnsureAlive(id);
-        var map = _eventHandlers[id.Index] ??= new Dictionary<EventKind, Action>();
-        map[kind] = handler;
+        _eventHandlers[id.Index].Set(kind, handler);
     }
 
     /// <summary>
@@ -638,13 +1028,7 @@ public sealed class NodeArena
     {
         ArgumentNullException.ThrowIfNull(handler);
         EnsureAlive(id);
-        var map = _routedListeners[id.Index] ??= new Dictionary<EventKind, List<RoutedEventListener>>();
-        if (!map.TryGetValue(kind, out var list))
-        {
-            list = new List<RoutedEventListener>(2);
-            map[kind] = list;
-        }
-        list.Add(new RoutedEventListener(handler, useCapture));
+        _routedListeners[id.Index].Add(kind, new RoutedEventListener(handler, useCapture));
         _listenerMutationVersion++;
     }
 
@@ -656,20 +1040,10 @@ public sealed class NodeArena
     {
         ArgumentNullException.ThrowIfNull(handler);
         EnsureAlive(id);
-        if (_routedListeners[id.Index] is not { } map || !map.TryGetValue(kind, out var list))
-        {
-            return false;
-        }
-
-        var target = new RoutedEventListener(handler, useCapture);
-        var removed = list.Remove(target);
+        var removed = _routedListeners[id.Index].Remove(kind, new RoutedEventListener(handler, useCapture));
         if (removed)
         {
             _listenerMutationVersion++;
-            if (list.Count == 0)
-            {
-                map.Remove(kind);
-            }
         }
         return removed;
     }
@@ -678,13 +1052,7 @@ public sealed class NodeArena
     public bool HasEventListener(NodeId id, EventKind kind)
     {
         if (!IsAlive(id)) return false;
-        if (_eventHandlers[id.Index] is { } legacy && legacy.ContainsKey(kind))
-        {
-            return true;
-        }
-        return _routedListeners[id.Index] is { } routed
-            && routed.TryGetValue(kind, out var list)
-            && list.Count > 0;
+        return _eventHandlers[id.Index].Contains(kind) || _routedListeners[id.Index].HasKind(kind);
     }
 
     /// <summary>
@@ -701,7 +1069,7 @@ public sealed class NodeArena
             var current = id;
             while (!current.IsNone && IsAlive(current))
             {
-                if (_eventHandlers[current.Index] is { } map && map.TryGetValue(kind, out var handler))
+                if (_eventHandlers[current.Index].TryGet(kind, out var handler) && handler is not null)
                 {
                     handler();
                     return true;
@@ -1063,7 +1431,7 @@ public sealed class NodeArena
         var current = id;
         while (!current.IsNone && IsAlive(current))
         {
-            if (_routedListeners[current.Index] is { } map && map.TryGetValue(kind, out var list) && list.Count > 0)
+            if (_routedListeners[current.Index].HasKind(kind))
             {
                 return true;
             }
@@ -1151,47 +1519,62 @@ public sealed class NodeArena
         bool invokeLegacy,
         bool stopAtFirstLegacyHandler)
     {
-        if (_routedListeners[node.Index] is { } map && map.TryGetValue(routedEvent.Kind, out var list) && list.Count > 0)
+        ref readonly var slot = ref _routedListeners[node.Index];
+        if (slot.Overflow is null)
         {
-            var count = list.Count;
-            var rented = ArrayPool<RoutedEventListener>.Shared.Rent(count);
-            list.CopyTo(0, rented, 0, count);
-            var startVersion = _listenerMutationVersion;
-            try
+            if (slot.HasInline && slot.Kind0 == routedEvent.Kind)
             {
-                for (var i = 0; i < count; i++)
+                var listener = slot.Listener0;
+                if (!routedEvent.IsImmediatePropagationStopped
+                    && (includeAllPhases || listener.UseCapture == phaseFilterCapture))
                 {
-                    if (routedEvent.IsImmediatePropagationStopped) break;
-                    var listener = rented[i];
-                    if (!includeAllPhases && listener.UseCapture != phaseFilterCapture) continue;
-
-                    if (_listenerMutationVersion != startVersion)
-                    {
-                        if (!IsAlive(node)) break;
-                        if (_routedListeners[node.Index] is not { } liveMap
-                            || !liveMap.TryGetValue(routedEvent.Kind, out var liveList)
-                            || !liveList.Contains(listener))
-                        {
-                            continue;
-                        }
-                    }
-
                     routedEvent.Handled = true;
                     listener.Handler(routedEvent);
                 }
             }
-            finally
+        }
+        else
+        {
+            var count = slot.CountForKind(routedEvent.Kind);
+            if (count > 0)
             {
-                Array.Clear(rented, 0, count);
-                ArrayPool<RoutedEventListener>.Shared.Return(rented);
+                var rented = ArrayPool<RoutedEventListener>.Shared.Rent(count);
+                var copied = slot.CopyForKind(routedEvent.Kind, rented);
+                var startVersion = _listenerMutationVersion;
+                try
+                {
+                    for (var i = 0; i < copied; i++)
+                    {
+                        if (routedEvent.IsImmediatePropagationStopped) break;
+                        var listener = rented[i];
+                        if (!includeAllPhases && listener.UseCapture != phaseFilterCapture) continue;
+
+                        if (_listenerMutationVersion != startVersion)
+                        {
+                            if (!IsAlive(node)) break;
+                            if (!_routedListeners[node.Index].Contains(routedEvent.Kind, listener))
+                            {
+                                continue;
+                            }
+                        }
+
+                        routedEvent.Handled = true;
+                        listener.Handler(routedEvent);
+                    }
+                }
+                finally
+                {
+                    Array.Clear(rented, 0, copied);
+                    ArrayPool<RoutedEventListener>.Shared.Return(rented);
+                }
             }
         }
 
         if (invokeLegacy
             && !routedEvent.IsImmediatePropagationStopped
             && IsAlive(node)
-            && _eventHandlers[node.Index] is { } legacyMap
-            && legacyMap.TryGetValue(routedEvent.Kind, out var legacyHandler))
+            && _eventHandlers[node.Index].TryGet(routedEvent.Kind, out var legacyHandler)
+            && legacyHandler is not null)
         {
             routedEvent.Handled = true;
             legacyHandler();

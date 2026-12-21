@@ -721,6 +721,21 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     /// <summary>Requests a frame render on the next tick (thread-safe). Used for overlay changes, repaint events, or explicit invalidation.</summary>
     public void RequestFrame() => Interlocked.Exchange(ref _frameRequested, 1);
 
+    /// <summary>Trims idle frame DisplayList scratch buffers and oversized CSS caches when minimized or backgrounded.</summary>
+    public void TrimMemory()
+    {
+        _displayList.Clear();
+        _displayList.TrimExcess();
+        if (_cssGradientCache is { Count: > 64 })
+        {
+            _cssGradientCache.Clear();
+        }
+        if (_cssTextStyleCache is { Count: > 64 })
+        {
+            _cssTextStyleCache.Clear();
+        }
+    }
+
     /// <summary>Waits for any in-flight pipelined frames on the render backend to finish presenting.</summary>
     public void Flush() => _backend.Flush();
 

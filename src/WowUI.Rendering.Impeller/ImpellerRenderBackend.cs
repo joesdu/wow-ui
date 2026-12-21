@@ -50,27 +50,43 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         ImpellerDisplayList DisplayList,
         int CommandCount,
         bool HasBlurredShadow,
-        LayoutRect LocalBounds);
+        LayoutRect LocalBounds,
+        float ScaleX = 1f,
+        float ScaleY = 1f);
     private readonly record struct CachedNativeParagraph(ImpellerParagraph Paragraph, long LastUsedFrame, float IntrinsicWidth = 0f);
+
+    private readonly struct RichParagraphLookupKey(
+        string text,
+        float fontSize,
+        uint colorRgba,
+        int layoutWidthPx,
+        TextParagraphStyle style)
+    {
+        public readonly string Text = text;
+        public readonly float FontSize = fontSize;
+        public readonly uint ColorRgba = colorRgba;
+        public readonly int LayoutWidthPx = layoutWidthPx;
+        public readonly TextParagraphStyle Style = style;
+    }
 
     private sealed class RichParagraphCacheKey : IEquatable<RichParagraphCacheKey>
     {
-        private readonly string _text;
-        private readonly float _fontSize;
-        private readonly uint _colorRgba;
-        private readonly int _layoutWidthPx;
-        private readonly int _fontWeight;
-        private readonly TextFontStyle _fontStyle;
-        private readonly float _lineHeight;
-        private readonly uint _maxLines;
-        private readonly string? _ellipsis;
-        private readonly string? _fontFamily;
-        private readonly TextAlignment _alignment;
-        private readonly TextDecorations _decorations;
-        private readonly uint _decorationColorRgba;
-        private readonly string[]? _fallbackChain;
-        private readonly TextSpanRun[]? _spans;
-        private readonly int _hashCode;
+        internal readonly string _text;
+        internal readonly float _fontSize;
+        internal readonly uint _colorRgba;
+        internal readonly int _layoutWidthPx;
+        internal readonly int _fontWeight;
+        internal readonly TextFontStyle _fontStyle;
+        internal readonly float _lineHeight;
+        internal readonly uint _maxLines;
+        internal readonly string? _ellipsis;
+        internal readonly string? _fontFamily;
+        internal readonly TextAlignment _alignment;
+        internal readonly TextDecorations _decorations;
+        internal readonly uint _decorationColorRgba;
+        internal readonly string[]? _fallbackChain;
+        internal readonly TextSpanRun[]? _spans;
+        internal readonly int _hashCode;
 
         public RichParagraphCacheKey(string text, float fontSize, uint colorRgba, int layoutWidthPx, TextParagraphStyle style)
         {
@@ -100,29 +116,98 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 for (var i = 0; i < sp.Count; i++) _spans[i] = sp[i];
             }
 
+            _hashCode = ComputeHashCode(
+                _text, _fontSize, _colorRgba, _layoutWidthPx,
+                _fontWeight, _fontStyle, _lineHeight, _maxLines,
+                _ellipsis, _fontFamily, _alignment, _decorations, _decorationColorRgba,
+                _fallbackChain, _spans);
+        }
+
+        internal static int ComputeHashCode(
+            string text,
+            float fontSize,
+            uint colorRgba,
+            int layoutWidthPx,
+            int fontWeight,
+            TextFontStyle fontStyle,
+            float lineHeight,
+            uint maxLines,
+            string? ellipsis,
+            string? fontFamily,
+            TextAlignment alignment,
+            TextDecorations decorations,
+            uint decorationColorRgba,
+            IReadOnlyList<string>? fallbackChain,
+            IReadOnlyList<TextSpanRun>? spans)
+        {
             var hc = new HashCode();
-            hc.Add(_text, StringComparer.Ordinal);
-            hc.Add(_fontSize);
-            hc.Add(_colorRgba);
-            hc.Add(_layoutWidthPx);
-            hc.Add(_fontWeight);
-            hc.Add(_fontStyle);
-            hc.Add(_lineHeight);
-            hc.Add(_maxLines);
-            hc.Add(_ellipsis, StringComparer.Ordinal);
-            hc.Add(_fontFamily, StringComparer.OrdinalIgnoreCase);
-            hc.Add(_alignment);
-            hc.Add(_decorations);
-            hc.Add(_decorationColorRgba);
-            if (_fallbackChain is not null)
+            hc.Add(text, StringComparer.Ordinal);
+            hc.Add(fontSize);
+            hc.Add(colorRgba);
+            hc.Add(layoutWidthPx);
+            hc.Add(fontWeight);
+            hc.Add(fontStyle);
+            hc.Add(lineHeight);
+            hc.Add(maxLines);
+            hc.Add(ellipsis, StringComparer.Ordinal);
+            hc.Add(fontFamily, StringComparer.OrdinalIgnoreCase);
+            hc.Add(alignment);
+            hc.Add(decorations);
+            hc.Add(decorationColorRgba);
+            if (fallbackChain is { Count: > 0 })
             {
-                for (var i = 0; i < _fallbackChain.Length; i++) hc.Add(_fallbackChain[i], StringComparer.OrdinalIgnoreCase);
+                for (var i = 0; i < fallbackChain.Count; i++) hc.Add(fallbackChain[i], StringComparer.OrdinalIgnoreCase);
             }
-            if (_spans is not null)
+            if (spans is { Count: > 0 })
             {
-                for (var i = 0; i < _spans.Length; i++) hc.Add(_spans[i]);
+                for (var i = 0; i < spans.Count; i++) hc.Add(spans[i]);
             }
-            _hashCode = hc.ToHashCode();
+            return hc.ToHashCode();
+        }
+
+        internal bool MatchesLookup(in RichParagraphLookupKey lookup)
+        {
+            var s = lookup.Style;
+            if (_layoutWidthPx != lookup.LayoutWidthPx
+                || _colorRgba != lookup.ColorRgba
+                || _fontWeight != s.FontWeight
+                || _fontStyle != s.FontStyle
+                || _maxLines != s.MaxLines
+                || _alignment != s.Alignment
+                || _decorations != s.Decorations
+                || _decorationColorRgba != s.DecorationColorRgba
+                || _fontSize != lookup.FontSize
+                || _lineHeight != s.LineHeight
+                || !string.Equals(_text, lookup.Text, StringComparison.Ordinal)
+                || !string.Equals(_ellipsis, s.Ellipsis, StringComparison.Ordinal)
+                || !string.Equals(_fontFamily, s.FontFamily, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var fc = s.FontFallbackChain;
+            var fcCount = fc?.Count ?? 0;
+            if ((_fallbackChain?.Length ?? 0) != fcCount) return false;
+            if (_fallbackChain is not null && fc is not null)
+            {
+                for (var i = 0; i < _fallbackChain.Length; i++)
+                {
+                    if (!string.Equals(_fallbackChain[i], fc[i], StringComparison.OrdinalIgnoreCase)) return false;
+                }
+            }
+
+            var sp = s.Spans;
+            var spCount = sp?.Count ?? 0;
+            if ((_spans?.Length ?? 0) != spCount) return false;
+            if (_spans is not null && sp is not null)
+            {
+                for (var i = 0; i < _spans.Length; i++)
+                {
+                    if (_spans[i] != sp[i]) return false;
+                }
+            }
+
+            return true;
         }
 
         public bool Equals(RichParagraphCacheKey? other)
@@ -172,12 +257,41 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         public override int GetHashCode() => _hashCode;
     }
 
+    private sealed class RichParagraphKeyComparer
+        : IEqualityComparer<RichParagraphCacheKey>,
+          IAlternateEqualityComparer<RichParagraphLookupKey, RichParagraphCacheKey>
+    {
+        public static RichParagraphKeyComparer Instance { get; } = new();
+
+        public bool Equals(RichParagraphCacheKey? x, RichParagraphCacheKey? y)
+            => ReferenceEquals(x, y) || (x is not null && x.Equals(y));
+
+        public int GetHashCode(RichParagraphCacheKey obj) => obj._hashCode;
+
+        public bool Equals(RichParagraphLookupKey alternate, RichParagraphCacheKey other)
+            => other.MatchesLookup(in alternate);
+
+        public int GetHashCode(RichParagraphLookupKey alternate)
+        {
+            var s = alternate.Style;
+            return RichParagraphCacheKey.ComputeHashCode(
+                alternate.Text, alternate.FontSize, alternate.ColorRgba, alternate.LayoutWidthPx,
+                s.FontWeight, s.FontStyle, s.LineHeight, s.MaxLines,
+                s.Ellipsis, s.FontFamily, s.Alignment, s.Decorations, s.DecorationColorRgba,
+                s.FontFallbackChain, s.Spans);
+        }
+
+        public RichParagraphCacheKey Create(RichParagraphLookupKey alternate)
+            => new(alternate.Text, alternate.FontSize, alternate.ColorRgba, alternate.LayoutWidthPx, alternate.Style);
+    }
+
     private const float UnconstrainedParagraphWidth = 100_000f;
-    private const int MaxPlainParagraphCacheEntries = 1024;
-    private const int MaxRichParagraphCacheEntries = 1024;
+    private const int MaxPlainParagraphCacheEntries = 512;
+    private const int MaxRichParagraphCacheEntries = 512;
+    private const int ParagraphSweepThreshold = 64;
     private const int MaxTextMetricsCacheEntries = 2048;
     private const int MaxBlurMaskFilterCacheEntries = 64;
-    private const long StaleParagraphFrameAge = 60L;
+    private const long StaleParagraphFrameAge = 24L;
 
     private ImpellerGraphicsApi _graphicsApi;
     private readonly ImpellerFontRegistry _fontRegistry;
@@ -187,7 +301,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
     private readonly Lock _statsLock = new();
     private readonly Dictionary<ParagraphCacheKey, CachedNativeParagraph> _nativeParagraphCache = new();
     private readonly Dictionary<SingleLineParagraphKey, CachedNativeParagraph> _nativeSingleLineParagraphCache = new();
-    private readonly Dictionary<RichParagraphCacheKey, CachedNativeParagraph> _nativeRichParagraphCache = new();
+    private readonly Dictionary<RichParagraphCacheKey, CachedNativeParagraph> _nativeRichParagraphCache = new(RichParagraphKeyComparer.Instance);
     private readonly List<ParagraphCacheKey> _stalePlainParagraphKeys = new(32);
     private readonly List<SingleLineParagraphKey> _staleSingleLineParagraphKeys = new(32);
     private readonly List<RichParagraphCacheKey> _staleRichParagraphKeys = new(16);
@@ -197,8 +311,16 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
     private readonly Dictionary<MeasureCacheKey, TextMetrics> _textMetricsCache = new();
     private readonly Dictionary<string, int> _headlessParagraphCache = new(StringComparer.Ordinal);
     private readonly List<ScriptFontRun> _scriptRunScratch = new(8);
+    private readonly List<string> _measureFallbackScratch = new(6);
+    private readonly List<string> _typoFallbackScratch = new(6);
+    private readonly List<string> _typoSpanFallbackScratch = new(6);
     private readonly ImpellerTextureCache _textureCache;
     private readonly ImpellerTextMeasurer _textMeasurer;
+
+    // Reusable typography paints (used exclusively under ImpellerFontRegistry.NativeTypographyLock)
+    private ImpellerPaint? _typoFgPaint;
+    private ImpellerPaint? _typoRunFgPaint;
+    private ImpellerPaint? _typoRunBgPaint;
 
     // Reusable raster-thread native paints (eliminates 40-60 native ImpellerPaint alloc/free calls per frame)
     private ImpellerPaint? _rasterClearPaint;
@@ -514,6 +636,88 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
     {
         if (IsDisposed) return;
         Volatile.Read(ref _rasterThread)?.Flush();
+    }
+
+    /// <summary>
+    /// When <see langword="true"/> (default), minimizing the host surface (<c>0x0</c>) automatically clears cached
+    /// native paragraphs, RepaintBoundary display lists, vector paths, blur mask filters, and idle frame snapshots
+    /// alongside releasing the Vulkan swapchain, minimizing background/tray residency.
+    /// </summary>
+    public bool TrimCachesOnMinimize { get; set; } = true;
+
+    /// <summary>
+    /// Reclaims idle/stale native Impeller caches (paragraphs, blur mask filters, text metrics, and optionally
+    /// cached RepaintBoundary display lists, vector paths, GPU textures, and pooled frame snapshots) to minimize memory residency.
+    /// </summary>
+    public void TrimMemory(bool clearDisplayListCaches = false, bool clearTextures = false)
+    {
+        ThrowIfOnRasterThread(nameof(TrimMemory));
+        if (IsDisposed) return;
+
+        lock (_lifecycleLock)
+        {
+            if (IsDisposed) return;
+            if (_rasterThread is { } raster)
+            {
+                raster.InvokeBarrier(() => TrimMemoryCore(clearDisplayListCaches, clearTextures));
+                if (clearDisplayListCaches)
+                {
+                    raster.TrimSnapshotPool();
+                }
+            }
+            else
+            {
+                TrimMemoryCore(clearDisplayListCaches, clearTextures);
+            }
+        }
+    }
+
+    private void TrimMemoryCore(bool clearDisplayListCaches, bool clearTextures)
+    {
+        if (clearDisplayListCaches)
+        {
+            ClearNativeParagraphCachesCore();
+            foreach (var layer in _nativeLayerCache.Values) layer.DisplayList.Dispose();
+            _nativeLayerCache.Clear();
+            foreach (var path in _nativePathCache.Values) path.Dispose();
+            _nativePathCache.Clear();
+            _headlessParagraphCache.Clear();
+            _headlessLayerVersions.Clear();
+        }
+        else
+        {
+            SweepStaleSingleLineParagraphs(evictIfStillFull: false, maxFrameAge: 0L);
+            SweepStalePlainParagraphs(evictIfStillFull: false, maxFrameAge: 0L);
+            SweepStaleRichParagraphs(evictIfStillFull: false, maxFrameAge: 0L);
+        }
+
+        if (clearTextures)
+        {
+            if (_borrowsSharedWin32Context)
+            {
+                lock (s_sharedWin32VulkanLock)
+                {
+                    _textureCache.Clear();
+                }
+            }
+            else
+            {
+                _textureCache.Clear();
+            }
+        }
+
+        foreach (var mf in _blurMaskFilterCache.Values) mf.Dispose();
+        _blurMaskFilterCache.Clear();
+
+        lock (_metricsCacheLock)
+        {
+            if (clearDisplayListCaches || _textMetricsCache.Count > 512)
+            {
+                _textMetricsCache.Clear();
+            }
+        }
+
+        PublishCacheStats();
     }
 
     private void ThrowIfOnRasterThread(string operationName)
@@ -1494,6 +1698,12 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                     _surfaceConfigVersion++;
                 }
             }
+
+            if (TrimCachesOnMinimize)
+            {
+                TrimMemoryCore(clearDisplayListCaches: true, clearTextures: false);
+                Volatile.Read(ref _rasterThread)?.TrimSnapshotPool();
+            }
             return;
         }
 
@@ -1595,7 +1805,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         {
             ClearNativeParagraphCachesCore();
         }
-        else if ((_rasterFrameIndex & 31L) == 0L)
+        else if ((_rasterFrameIndex & 15L) == 0L)
         {
             SweepStaleNativeParagraphs();
         }
@@ -1802,7 +2012,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         }
 
         // 3. Replay platform-agnostic WowUI DisplayList IR onto Impeller GPU commands (with cached RepaintBoundary layers)
-        ReplayCommands(displayList, displayList, builder, fillPaint, strokePaint);
+        ReplayCommands(displayList, displayList, builder, fillPaint, strokePaint, scaleX, scaleY);
         builder.Restore();
 
         return builder.CreateDisplayListNew();
@@ -1994,13 +2204,33 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         Interlocked.Increment(ref _completedFrames);
     }
 
+    /// <summary>
+    /// Snaps a logical coordinate under an axis-aligned translation to the nearest physical pixel grid
+    /// so rasterized glyph bitmaps align 1:1 with screen pixels without half-pixel bilinear blur.
+    /// </summary>
+    internal static float SnapLogicalToPhysicalPixel(float logicalCoord, float translationOffset, float scale)
+    {
+        if (scale <= 0f || !float.IsFinite(scale)) return logicalCoord;
+        return MathF.Round((translationOffset + logicalCoord) * scale) / scale - translationOffset;
+    }
+
     private void ReplayCommands(
         DisplayList rootFrameList,
         DisplayList currentList,
         ImpellerDisplayListBuilder builder,
         ImpellerPaint fillPaint,
-        ImpellerPaint strokePaint)
+        ImpellerPaint strokePaint,
+        float scaleX,
+        float scaleY)
     {
+        Span<float> txStack = stackalloc float[32];
+        Span<float> tyStack = stackalloc float[32];
+        Span<byte> nonAxisStack = stackalloc byte[32];
+        var transformDepth = 0;
+        var accumTx = 0f;
+        var accumTy = 0f;
+        var nonAxisTransformDepth = 0;
+
         var commands = currentList.Commands;
         for (var i = 0; i < commands.Count; i++)
         {
@@ -2008,16 +2238,62 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             switch (cmd.Kind)
             {
                 case DisplayListCommandKind.PushTransform:
+                    if (transformDepth < txStack.Length)
+                    {
+                        txStack[transformDepth] = accumTx;
+                        tyStack[transformDepth] = accumTy;
+                        nonAxisStack[transformDepth] = 0;
+                    }
+                    transformDepth++;
+                    accumTx += cmd.Rect.X;
+                    accumTy += cmd.Rect.Y;
                     builder.Save();
                     builder.Translate(cmd.Rect.X, cmd.Rect.Y);
                     break;
 
                 case DisplayListCommandKind.PushTransformMatrix:
+                    var isPureTranslation = cmd.Transform.M11 == 1f
+                        && cmd.Transform.M12 == 0f
+                        && cmd.Transform.M21 == 0f
+                        && cmd.Transform.M22 == 1f;
+                    if (transformDepth < txStack.Length)
+                    {
+                        txStack[transformDepth] = accumTx;
+                        tyStack[transformDepth] = accumTy;
+                        nonAxisStack[transformDepth] = isPureTranslation ? (byte)0 : (byte)1;
+                    }
+                    transformDepth++;
+                    if (isPureTranslation)
+                    {
+                        accumTx += cmd.Transform.M31;
+                        accumTy += cmd.Transform.M32;
+                    }
+                    else
+                    {
+                        nonAxisTransformDepth++;
+                    }
                     builder.Save();
                     builder.Transform(ToImpellerMatrix(cmd.Transform));
                     break;
 
                 case DisplayListCommandKind.PopTransform:
+                    if (transformDepth > 0)
+                    {
+                        transformDepth--;
+                        if (transformDepth < txStack.Length)
+                        {
+                            accumTx = txStack[transformDepth];
+                            accumTy = tyStack[transformDepth];
+                            if (nonAxisStack[transformDepth] != 0 && nonAxisTransformDepth > 0)
+                            {
+                                nonAxisTransformDepth--;
+                            }
+                        }
+                        else if (nonAxisTransformDepth > 0)
+                        {
+                            nonAxisTransformDepth--;
+                        }
+                    }
                     builder.Restore();
                     break;
 
@@ -2133,19 +2409,31 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                                     SanitizeNonNegative(paragraph.GetAlphabeticBaseline()),
                                     SanitizeNonNegative(paragraph.GetIdeographicBaseline()))
                                 : cmd.Rect.Y;
-                            var origin = new ImpellerPoint { X = cmd.Rect.X, Y = drawY };
+                            var drawX = nonAxisTransformDepth == 0
+                                ? SnapLogicalToPhysicalPixel(cmd.Rect.X, accumTx, scaleX)
+                                : cmd.Rect.X;
+                            var snappedDrawY = nonAxisTransformDepth == 0
+                                ? SnapLogicalToPhysicalPixel(drawY, accumTy, scaleY)
+                                : drawY;
+                            var origin = new ImpellerPoint { X = drawX, Y = snappedDrawY };
                             builder.DrawParagraph(paragraph, origin);
                         }
                     }
                     break;
 
                 case DisplayListCommandKind.DrawLayer:
-                    if (TryGetOrBuildNativeLayer(rootFrameList, cmd.LayerId, cmd.LayerVersion, fillPaint, strokePaint, out var cachedLayer))
+                    if (TryGetOrBuildNativeLayer(rootFrameList, cmd.LayerId, cmd.LayerVersion, fillPaint, strokePaint, scaleX, scaleY, out var cachedLayer))
                     {
                         var layerOpacity = Math.Clamp(cmd.Opacity, 0f, 1f);
                         var layerAlpha = (int)MathF.Round(layerOpacity * 255f);
+                        var layerTx = nonAxisTransformDepth == 0
+                            ? SnapLogicalToPhysicalPixel(cmd.Rect.X, accumTx, scaleX)
+                            : cmd.Rect.X;
+                        var layerTy = nonAxisTransformDepth == 0
+                            ? SnapLogicalToPhysicalPixel(cmd.Rect.Y, accumTy, scaleY)
+                            : cmd.Rect.Y;
                         builder.Save();
-                        builder.Translate(cmd.Rect.X, cmd.Rect.Y);
+                        builder.Translate(layerTx, layerTy);
                         if (layerAlpha < 255
                             && cachedLayer.HasBlurredShadow
                             && EnsureRasterLayerNoPeepholePaint() is { } layerNoPeepholePaint)
@@ -2351,9 +2639,14 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         uint layerVersion,
         ImpellerPaint fillPaint,
         ImpellerPaint strokePaint,
+        float scaleX,
+        float scaleY,
         out CachedNativeLayer result)
     {
-        if (_nativeLayerCache.TryGetValue(layerId, out var cached) && cached.Version == layerVersion)
+        if (_nativeLayerCache.TryGetValue(layerId, out var cached)
+            && cached.Version == layerVersion
+            && cached.ScaleX == scaleX
+            && cached.ScaleY == scaleY)
         {
             _displayListCacheHits++;
             result = cached;
@@ -2379,7 +2672,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             return false;
         }
 
-        ReplayCommands(rootFrameList, layerIr, layerBuilder, fillPaint, strokePaint);
+        ReplayCommands(rootFrameList, layerIr, layerBuilder, fillPaint, strokePaint, scaleX, scaleY);
         var built = layerBuilder.CreateDisplayListNew();
         if (built is null)
         {
@@ -2393,7 +2686,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         {
             stale.DisplayList.Dispose();
         }
-        result = new CachedNativeLayer(layerVersion, built, layerIr.CommandCount, hasBlurredShadow, localBounds);
+        result = new CachedNativeLayer(layerVersion, built, layerIr.CommandCount, hasBlurredShadow, localBounds, scaleX, scaleY);
         _nativeLayerCache[layerId] = result;
         return true;
     }
@@ -2810,30 +3103,31 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             return paragraph;
         }
 
-        // Width-independent single-line fast path for left-aligned styled labels (bold headers, KPI values, etc.)
+        // Width-independent single-line fast path for left-aligned styled labels (zero-alloc AlternateLookup on cache hit)
+        var richLookup = _nativeRichParagraphCache.GetAlternateLookup<RichParagraphLookupKey>();
         var canUseWidthFreeRich = !hasNewline
             && style.Alignment == TextAlignment.Left
             && style.Spans is not { Count: > 0 };
         if (canUseWidthFreeRich)
         {
-            var widthFreeKey = new RichParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx: 0, style);
-            if (_nativeRichParagraphCache.TryGetValue(widthFreeKey, out var cachedWidthFree)
+            var widthFreeLookup = new RichParagraphLookupKey(text, fontSize, colorRgba, layoutWidthPx: 0, style);
+            if (richLookup.TryGetValue(widthFreeLookup, out var cachedWidthFree)
                 && layoutWidthPx >= cachedWidthFree.IntrinsicWidth + 1f)
             {
                 if (cachedWidthFree.LastUsedFrame != _rasterFrameIndex)
                 {
-                    _nativeRichParagraphCache[widthFreeKey] = cachedWidthFree with { LastUsedFrame = _rasterFrameIndex };
+                    richLookup[widthFreeLookup] = cachedWidthFree with { LastUsedFrame = _rasterFrameIndex };
                 }
                 return cachedWidthFree.Paragraph;
             }
         }
 
-        var richKey = new RichParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx, style);
-        if (_nativeRichParagraphCache.TryGetValue(richKey, out var cachedRich))
+        var exactLookup = new RichParagraphLookupKey(text, fontSize, colorRgba, layoutWidthPx, style);
+        if (richLookup.TryGetValue(exactLookup, out var cachedRich))
         {
             if (cachedRich.LastUsedFrame != _rasterFrameIndex)
             {
-                _nativeRichParagraphCache[richKey] = cachedRich with { LastUsedFrame = _rasterFrameIndex };
+                richLookup[exactLookup] = cachedRich with { LastUsedFrame = _rasterFrameIndex };
             }
             return cachedRich.Paragraph;
         }
@@ -2851,40 +3145,40 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 var intrinsicW = SanitizeNonNegative(richParagraph.GetMaxIntrinsicWidth());
                 if (intrinsicW <= layoutWidthPx - 1f)
                 {
-                    var widthFreeKey = new RichParagraphCacheKey(text, fontSize, colorRgba, layoutWidthPx: 0, style);
-                    if (_nativeRichParagraphCache.TryGetValue(widthFreeKey, out var prevRich))
+                    var widthFreeLookup = new RichParagraphLookupKey(text, fontSize, colorRgba, layoutWidthPx: 0, style);
+                    if (richLookup.TryGetValue(widthFreeLookup, out var prevRich))
                     {
                         prevRich.Paragraph.Dispose();
                     }
-                    _nativeRichParagraphCache[widthFreeKey] = new CachedNativeParagraph(richParagraph, _rasterFrameIndex, intrinsicW);
+                    richLookup[widthFreeLookup] = new CachedNativeParagraph(richParagraph, _rasterFrameIndex, intrinsicW);
                     return richParagraph;
                 }
             }
-            _nativeRichParagraphCache[richKey] = new CachedNativeParagraph(richParagraph, _rasterFrameIndex);
+            richLookup[exactLookup] = new CachedNativeParagraph(richParagraph, _rasterFrameIndex);
         }
         return richParagraph;
     }
 
     private void SweepStaleNativeParagraphs()
     {
-        if (_nativeSingleLineParagraphCache.Count > 512)
+        if (_nativeSingleLineParagraphCache.Count > ParagraphSweepThreshold)
         {
             SweepStaleSingleLineParagraphs(evictIfStillFull: false);
         }
-        if (_nativeParagraphCache.Count > 512)
+        if (_nativeParagraphCache.Count > ParagraphSweepThreshold)
         {
             SweepStalePlainParagraphs(evictIfStillFull: false);
         }
-        if (_nativeRichParagraphCache.Count > 512)
+        if (_nativeRichParagraphCache.Count > ParagraphSweepThreshold)
         {
             SweepStaleRichParagraphs(evictIfStillFull: false);
         }
     }
 
-    private void SweepStaleSingleLineParagraphs(bool evictIfStillFull)
+    private void SweepStaleSingleLineParagraphs(bool evictIfStillFull, long maxFrameAge = StaleParagraphFrameAge)
     {
         _staleSingleLineParagraphKeys.Clear();
-        var cutoff = _rasterFrameIndex - StaleParagraphFrameAge;
+        var cutoff = _rasterFrameIndex - maxFrameAge;
         foreach (var pair in _nativeSingleLineParagraphCache)
         {
             if (pair.Value.LastUsedFrame <= cutoff)
@@ -2942,10 +3236,10 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         }
     }
 
-    private void SweepStalePlainParagraphs(bool evictIfStillFull)
+    private void SweepStalePlainParagraphs(bool evictIfStillFull, long maxFrameAge = StaleParagraphFrameAge)
     {
         _stalePlainParagraphKeys.Clear();
-        var cutoff = _rasterFrameIndex - StaleParagraphFrameAge;
+        var cutoff = _rasterFrameIndex - maxFrameAge;
         foreach (var pair in _nativeParagraphCache)
         {
             if (pair.Value.LastUsedFrame <= cutoff)
@@ -3004,10 +3298,10 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         }
     }
 
-    private void SweepStaleRichParagraphs(bool evictIfStillFull)
+    private void SweepStaleRichParagraphs(bool evictIfStillFull, long maxFrameAge = StaleParagraphFrameAge)
     {
         _staleRichParagraphKeys.Clear();
-        var cutoff = _rasterFrameIndex - StaleParagraphFrameAge;
+        var cutoff = _rasterFrameIndex - maxFrameAge;
         foreach (var pair in _nativeRichParagraphCache)
         {
             if (pair.Value.LastUsedFrame <= cutoff)
@@ -3532,16 +3826,50 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         return text.Length;
     }
 
+    private IReadOnlyList<string> ResolveFallbackChain(
+        string? requestedFamily,
+        IReadOnlyList<string>? explicitFallbackChain,
+        List<string> scratch)
+    {
+        var defaultChain = _fontRegistry.Options.DefaultFallbackChain;
+        if (string.IsNullOrWhiteSpace(requestedFamily)
+            && (explicitFallbackChain is null || explicitFallbackChain.Count == 0)
+            && defaultChain.Count > 0)
+        {
+            return defaultChain;
+        }
+
+        FontFallbackResolver.BuildFallbackChain(
+            requestedFamily,
+            explicitFallbackChain,
+            defaultChain,
+            scratch,
+            _primaryFontFamily);
+        return scratch;
+    }
+
     internal TextMetrics MeasureTextCached(in TextMeasureRequest request)
     {
-        var fallbackChain = FontFallbackResolver.BuildFallbackChain(
-            request.FontFamily,
-            explicitFallbackChain: null,
-            _fontRegistry.Options.DefaultFallbackChain,
-            _primaryFontFamily);
-        if (_fontRegistry.EnsureFontsLoadedFor(request.Text.AsSpan(), fallbackChain))
+        if (_fontRegistry.DeferredFontCount > 0)
         {
-            ClearTypographyCaches();
+            bool loaded;
+            var defaultChain = _fontRegistry.Options.DefaultFallbackChain;
+            if (string.IsNullOrWhiteSpace(request.FontFamily) && defaultChain.Count > 0)
+            {
+                loaded = _fontRegistry.EnsureFontsLoadedFor(request.Text.AsSpan(), defaultChain);
+            }
+            else
+            {
+                lock (_metricsCacheLock)
+                {
+                    var chain = ResolveFallbackChain(request.FontFamily, explicitFallbackChain: null, _measureFallbackScratch);
+                    loaded = _fontRegistry.EnsureFontsLoadedFor(request.Text.AsSpan(), chain);
+                }
+            }
+            if (loaded)
+            {
+                ClearTypographyCaches();
+            }
         }
 
         if (IsDisposed || Volatile.Read(ref _typography) is null)
@@ -3581,11 +3909,18 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
 
     private void EnsureFontsLoadedForParagraph(string? plainText, TextParagraphStyle? style)
     {
-        var baseChain = FontFallbackResolver.BuildFallbackChain(
-            style?.FontFamily,
-            style?.FontFallbackChain,
-            _fontRegistry.Options.DefaultFallbackChain,
-            _primaryFontFamily);
+        if (_fontRegistry.DeferredFontCount == 0) return;
+
+        lock (ImpellerFontRegistry.NativeTypographyLock)
+        {
+            var baseChain = ResolveFallbackChain(style?.FontFamily, style?.FontFallbackChain, _typoFallbackScratch);
+            EnsureFontsLoadedForParagraphLocked(plainText, style, baseChain);
+        }
+    }
+
+    private void EnsureFontsLoadedForParagraphLocked(string? plainText, TextParagraphStyle? style, IReadOnlyList<string> baseChain)
+    {
+        if (_fontRegistry.DeferredFontCount == 0) return;
 
         var loadedAny = false;
         if (style?.Spans is { Count: > 0 } spans)
@@ -3594,7 +3929,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             {
                 var span = spans[i];
                 var spanChain = !string.IsNullOrWhiteSpace(span.FontFamily)
-                    ? FontFallbackResolver.BuildFallbackChain(span.FontFamily, style.FontFallbackChain, _fontRegistry.Options.DefaultFallbackChain, _primaryFontFamily)
+                    ? ResolveFallbackChain(span.FontFamily, style.FontFallbackChain, _typoSpanFallbackScratch)
                     : baseChain;
                 if (_fontRegistry.EnsureFontsLoadedFor(span.Text.AsSpan(), spanChain))
                 {
@@ -3623,8 +3958,6 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         var typo = Volatile.Read(ref _typography);
         if (typo is null) return null;
 
-        EnsureFontsLoadedForParagraph(text, style);
-
         var baseSize = fontSize > 0f ? fontSize : 14f;
         var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseFontStyle = style?.FontStyle ?? TextFontStyle.Normal;
@@ -3635,27 +3968,25 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         var baseDecorations = style?.Decorations ?? TextDecorations.None;
         var baseDecorationColor = style is { DecorationColorRgba: not 0 } ? style.DecorationColorRgba : colorRgba;
 
-        var defaultChain = FontFallbackResolver.BuildFallbackChain(
-            style?.FontFamily,
-            style?.FontFallbackChain,
-            _fontRegistry.Options.DefaultFallbackChain,
-            _primaryFontFamily);
-        var rootFamily = FontFallbackResolver.ResolveFamilyForScript(
-            defaultChain,
-            FontScriptCoverage.Latin,
-            _fontRegistry.GetFamilyCoverage,
-            _primaryFontFamily);
-
-        // Synchronize process-shared ImpellerTypographyContext across UI thread (layout measurement) and Raster thread (drawing).
+        // Synchronize process-shared ImpellerTypographyContext and reusable scratch objects across UI thread (layout
+        // measurement) and Raster thread (drawing).
         lock (ImpellerFontRegistry.NativeTypographyLock)
         {
-            using var fgPaint = ImpellerPaint.New();
+            var defaultChain = ResolveFallbackChain(style?.FontFamily, style?.FontFallbackChain, _typoFallbackScratch);
+            EnsureFontsLoadedForParagraphLocked(text, style, defaultChain);
+
+            var rootFamily = FontFallbackResolver.ResolveFamilyForScript(
+                defaultChain,
+                FontScriptCoverage.Latin,
+                _fontRegistry.GetFamilyCoverage,
+                _primaryFontFamily);
+
+            var fgPaint = EnsureRasterPaint(ref _typoFgPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
             using var rootStyle = ImpellerParagraphStyle.New();
             using var pb = typo.ParagraphBuilderNew();
             if (fgPaint is null || rootStyle is null || pb is null) return null;
 
             fgPaint.SetColor(ToImpellerColor(colorRgba));
-            fgPaint.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
 
             rootStyle.SetForeground(fgPaint);
             rootStyle.SetFontFamily(_fontRegistry.ResolveNativeFontFamilyLocked(rootFamily));
@@ -3700,7 +4031,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                         ? span.DecorationColorRgba
                         : (span.Decorations != TextDecorations.None ? runColor : baseDecorationColor);
                     var runChain = !string.IsNullOrWhiteSpace(span.FontFamily)
-                        ? FontFallbackResolver.BuildFallbackChain(span.FontFamily, style.FontFallbackChain, _fontRegistry.Options.DefaultFallbackChain, _primaryFontFamily)
+                        ? ResolveFallbackChain(span.FontFamily, style.FontFallbackChain, _typoSpanFallbackScratch)
                         : defaultChain;
 
                     AppendScriptSegmentedRun(
@@ -3781,7 +4112,7 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 continue;
             }
 
-            using var runFg = ImpellerPaint.New();
+            var runFg = EnsureRasterPaint(ref _typoRunFgPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
             using var runStyle = ImpellerParagraphStyle.New();
             if (runFg is null || runStyle is null)
             {
@@ -3790,46 +4121,36 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
             }
 
             runFg.SetColor(ToImpellerColor(colorRgba));
-            runFg.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
             runStyle.SetForeground(runFg);
 
-            ImpellerPaint? runBg = null;
-            try
+            if ((backgroundRgba >> 24) != 0)
             {
-                if ((backgroundRgba >> 24) != 0)
+                var runBg = EnsureRasterPaint(ref _typoRunBgPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
+                if (runBg is not null)
                 {
-                    runBg = ImpellerPaint.New();
-                    if (runBg is not null)
-                    {
-                        runBg.SetColor(ToImpellerColor(backgroundRgba));
-                        runBg.SetDrawStyle(ImpellerDrawStyle.kImpellerDrawStyleFill);
-                        runStyle.SetBackground(runBg);
-                    }
+                    runBg.SetColor(ToImpellerColor(backgroundRgba));
+                    runStyle.SetBackground(runBg);
                 }
-
-                runStyle.SetFontFamily(_fontRegistry.ResolveNativeFontFamilyLocked(seg.FontFamily));
-                runStyle.SetFontSize(fontSize);
-                runStyle.SetFontWeight(ToImpellerFontWeight(fontWeight));
-                runStyle.SetFontStyle(ToImpellerFontStyle(fontStyle));
-                if (lineHeight > 0f)
-                {
-                    runStyle.SetHeight(lineHeight);
-                }
-                if (decorations != TextDecorations.None)
-                {
-                    runStyle.SetTextDecoration(ToImpellerDecoration(decorations, decorationColorRgba));
-                }
-                runStyle.SetTextAlignment(ToImpellerTextAlignment(alignment));
-                runStyle.SetTextDirection(ImpellerTextDirection.kImpellerTextDirectionLTR);
-
-                pb.PushStyle(runStyle);
-                pb.AddText(slice);
-                pb.PopStyle();
             }
-            finally
+
+            runStyle.SetFontFamily(_fontRegistry.ResolveNativeFontFamilyLocked(seg.FontFamily));
+            runStyle.SetFontSize(fontSize);
+            runStyle.SetFontWeight(ToImpellerFontWeight(fontWeight));
+            runStyle.SetFontStyle(ToImpellerFontStyle(fontStyle));
+            if (lineHeight > 0f)
             {
-                runBg?.Dispose();
+                runStyle.SetHeight(lineHeight);
             }
+            if (decorations != TextDecorations.None)
+            {
+                runStyle.SetTextDecoration(ToImpellerDecoration(decorations, decorationColorRgba));
+            }
+            runStyle.SetTextAlignment(ToImpellerTextAlignment(alignment));
+            runStyle.SetTextDirection(ImpellerTextDirection.kImpellerTextDirectionLTR);
+
+            pb.PushStyle(runStyle);
+            pb.AddText(slice);
+            pb.PopStyle();
         }
     }
 
@@ -4711,6 +5032,12 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         _rasterImgPaint?.Dispose(); _rasterImgPaint = null;
         _rasterPathFillPaint?.Dispose(); _rasterPathFillPaint = null;
         _rasterPathStrokePaint?.Dispose(); _rasterPathStrokePaint = null;
+        lock (ImpellerFontRegistry.NativeTypographyLock)
+        {
+            _typoFgPaint?.Dispose(); _typoFgPaint = null;
+            _typoRunFgPaint?.Dispose(); _typoRunFgPaint = null;
+            _typoRunBgPaint?.Dispose(); _typoRunBgPaint = null;
+        }
         foreach (var p in _nativePathCache.Values) p.Dispose();
         _nativePathCache.Clear();
         foreach (var mf in _blurMaskFilterCache.Values) mf.Dispose();

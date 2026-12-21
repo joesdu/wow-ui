@@ -132,6 +132,7 @@ public sealed class TextParagraphStyle
     /// <summary>Creates a shallow copy of this style with the specified baseline alignment and target offset.</summary>
     public TextParagraphStyle WithBaselineAlignment(TextBaselineAlignment alignment, float targetBaselineOffset = float.NaN) => new()
     {
+        _isFrozen = _isFrozen,
         FontWeight = FontWeight,
         FontStyle = FontStyle,
         LineHeight = LineHeight,

@@ -557,9 +557,113 @@ internal sealed class ArenaStyleState
     private ComputedStyle[] _ruleComputed;
     private bool[] _hasRuleComputed;
     private InheritedPropertyFlags[] _ruleExplicitInherited;
+    private struct SmallDataAttrSlot
+    {
+        public ushort Key0;
+        public string? Value0;
+        public Dictionary<ushort, string>? Overflow;
+
+        public readonly bool TryGet(ushort key, out string? value)
+        {
+            if (Overflow is not null) return Overflow.TryGetValue(key, out value);
+            if (Value0 is not null && Key0 == key)
+            {
+                value = Value0;
+                return true;
+            }
+            value = null;
+            return false;
+        }
+
+        public bool Set(ushort key, string value)
+        {
+            if (Overflow is not null)
+            {
+                if (Overflow.TryGetValue(key, out var existing) && string.Equals(existing, value, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+                Overflow[key] = value;
+                return true;
+            }
+            if (Value0 is null)
+            {
+                Key0 = key;
+                Value0 = value;
+                return true;
+            }
+            if (Key0 == key)
+            {
+                if (string.Equals(Value0, value, StringComparison.Ordinal)) return false;
+                Value0 = value;
+                return true;
+            }
+            var map = new Dictionary<ushort, string>(2)
+            {
+                [Key0] = Value0,
+                [key] = value
+            };
+            Overflow = map;
+            Value0 = null;
+            Key0 = 0;
+            return true;
+        }
+
+        public bool Remove(ushort key, out ulong remainingMask)
+        {
+            if (Overflow is not null)
+            {
+                if (!Overflow.Remove(key))
+                {
+                    remainingMask = 0UL;
+                    return false;
+                }
+                ulong mask = 0UL;
+                foreach (var k in Overflow.Keys) mask |= 1UL << (k & 63);
+                remainingMask = mask;
+                return true;
+            }
+            if (Value0 is not null && Key0 == key)
+            {
+                Value0 = null;
+                Key0 = 0;
+                remainingMask = 0UL;
+                return true;
+            }
+            remainingMask = 0UL;
+            return false;
+        }
+
+        public readonly void Collect(List<KeyValuePair<string, string>> results)
+        {
+            if (Overflow is not null)
+            {
+                if (Overflow.Count == 0) return;
+                foreach (var kv in Overflow)
+                {
+                    var name = CssAtomRegistry.GetName(kv.Key);
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        results.Add(new KeyValuePair<string, string>(name, kv.Value));
+                    }
+                }
+                results.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Key, b.Key));
+                return;
+            }
+            if (Value0 is not null)
+            {
+                var name = CssAtomRegistry.GetName(Key0);
+                if (!string.IsNullOrEmpty(name))
+                {
+                    results.Add(new KeyValuePair<string, string>(name, Value0));
+                }
+            }
+        }
+    }
+
     private InheritedPropertyFlags[] _explicitInherited;
     private StyleDeclaration?[] _inlineStyles;
-    private Dictionary<ushort, string>?[] _dataAttrs;
+    private SmallDataAttrSlot[] _dataAttrs;
     private ulong[] _attrMasks;
     private ushort[] _scopeIds;
     private bool[] _hasMatchSnapshot;
@@ -609,7 +713,7 @@ internal sealed class ArenaStyleState
         _ruleExplicitInherited = new InheritedPropertyFlags[cap];
         _explicitInherited = new InheritedPropertyFlags[cap];
         _inlineStyles = new StyleDeclaration?[cap];
-        _dataAttrs = new Dictionary<ushort, string>?[cap];
+        _dataAttrs = new SmallDataAttrSlot[cap];
         _attrMasks = new ulong[cap];
         _scopeIds = new ushort[cap];
         _hasMatchSnapshot = new bool[cap];
@@ -627,7 +731,44 @@ internal sealed class ArenaStyleState
     }
 
     public static ArenaStyleState GetOrCreate(NodeArena arena)
-        => Tables.GetValue(arena, static a => new ArenaStyleState(a.Capacity));
+        => Tables.GetValue(arena, static a =>
+        {
+            var state = new ArenaStyleState(a.Capacity);
+            a.NodeDestroyed += state.OnNodeDestroyed;
+            return state;
+        });
+
+    private void OnNodeDestroyed(NodeId node)
+    {
+        var idx = node.Index;
+        if (idx >= _generations.Length || _generations[idx] != node.Generation)
+        {
+            return;
+        }
+
+        _generations[idx] = 0;
+        _computed[idx] = default;
+        _hasComputed[idx] = false;
+        _ruleComputed[idx] = default;
+        _hasRuleComputed[idx] = false;
+        _ruleExplicitInherited[idx] = InheritedPropertyFlags.None;
+        _explicitInherited[idx] = InheritedPropertyFlags.None;
+        _inlineStyles[idx] = null;
+        _dataAttrs[idx] = default;
+        _attrMasks[idx] = 0UL;
+        _scopeIds[idx] = 0;
+        _hasMatchSnapshot[idx] = false;
+        _dirtyAttrMasks[idx] = 0UL;
+        _hasDirtyAttr[idx] = false;
+        _relativeDeps[idx] = RelativeLengthDeps.None;
+        if (_rulePending is not null && idx < _rulePending.Length) _rulePending[idx] = default;
+        if (_percentDims is not null && idx < _percentDims.Length) _percentDims[idx] = default;
+        if (_compositorTransforms is not null && idx < _compositorTransforms.Length) _compositorTransforms[idx] = default;
+        if (_ruleTransitions is not null && idx < _ruleTransitions.Length) _ruleTransitions[idx] = null;
+        if (_ruleAnimations is not null && idx < _ruleAnimations.Length) _ruleAnimations[idx] = Optional<AnimationSpec>.None;
+        if (_nodeTransitions is not null && idx < _nodeTransitions.Length) _nodeTransitions[idx] = null;
+        if (_nodeAnimations is not null && idx < _nodeAnimations.Length) _nodeAnimations[idx] = Optional<AnimationSpec>.None;
+    }
 
     public static bool TryGet(NodeArena arena, out ArenaStyleState? state)
         => Tables.TryGetValue(arena, out state);
@@ -653,7 +794,7 @@ internal sealed class ArenaStyleState
             _ruleExplicitInherited[idx] = InheritedPropertyFlags.None;
             _explicitInherited[idx] = InheritedPropertyFlags.None;
             _inlineStyles[idx] = null;
-            _dataAttrs[idx] = null;
+            _dataAttrs[idx] = default;
             _attrMasks[idx] = 0UL;
             _scopeIds[idx] = 0;
             _hasMatchSnapshot[idx] = false;
@@ -985,6 +1126,31 @@ internal sealed class ArenaStyleState
     {
         hasDirtyAttr = _hasDirtyAttr[slot];
         dirtyAttrMask = _dirtyAttrMasks[slot];
+    }
+
+    public void RecordMatchSnapshot(
+        int slot,
+        ElementStateFlags state,
+        NodeArena arena,
+        NodeId node,
+        ulong classMask,
+        ulong packedClasses,
+        bool classesExact,
+        int classCount,
+        ulong attrMask,
+        ushort scope)
+    {
+        _hasMatchSnapshot[slot] = true;
+        _lastStates[slot] = state;
+        _lastClassMasks[slot] = classMask;
+        _lastClassesExact[slot] = classesExact;
+        _lastPackedClasses[slot] = packedClasses;
+        _lastClassCounts[slot] = classCount;
+        _lastClassFingerprints[slot] = classesExact ? 0UL : arena.ComputeClassFingerprint(node);
+        _lastAttrMasks[slot] = attrMask;
+        _lastScopes[slot] = scope;
+        _dirtyAttrMasks[slot] = 0UL;
+        _hasDirtyAttr[slot] = false;
     }
 
     public void RecordMatchSnapshot(
@@ -1373,13 +1539,7 @@ internal sealed class ArenaStyleState
             value = null;
             return false;
         }
-        var map = _dataAttrs[idx];
-        if (map is null)
-        {
-            value = null;
-            return false;
-        }
-        return map.TryGetValue(nameAtom, out value);
+        return _dataAttrs[idx].TryGet(nameAtom, out value);
     }
 
     public void CollectDataAttributes(NodeId node, List<KeyValuePair<string, string>> results)
@@ -1389,20 +1549,7 @@ internal sealed class ArenaStyleState
         {
             return;
         }
-        var map = _dataAttrs[idx];
-        if (map is null || map.Count == 0)
-        {
-            return;
-        }
-        foreach (var kv in map)
-        {
-            var name = CssAtomRegistry.GetName(kv.Key);
-            if (!string.IsNullOrEmpty(name))
-            {
-                results.Add(new KeyValuePair<string, string>(name, kv.Value));
-            }
-        }
-        results.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Key, b.Key));
+        _dataAttrs[idx].Collect(results);
     }
 
     public bool SetDataAttribute(NodeArena arena, NodeId node, ushort nameAtom, string? value)
@@ -1413,13 +1560,11 @@ internal sealed class ArenaStyleState
             return RemoveDataAttributeAtSlot(idx, nameAtom);
         }
 
-        var map = _dataAttrs[idx] ??= new Dictionary<ushort, string>(2);
-        if (map.TryGetValue(nameAtom, out var existing) && string.Equals(existing, value, StringComparison.Ordinal))
+        if (!_dataAttrs[idx].Set(nameAtom, value))
         {
             return false;
         }
 
-        map[nameAtom] = value;
         var bit = 1UL << (nameAtom & 63);
         _attrMasks[idx] |= bit;
         _dirtyAttrMasks[idx] |= bit;
@@ -1435,17 +1580,11 @@ internal sealed class ArenaStyleState
 
     private bool RemoveDataAttributeAtSlot(int idx, ushort nameAtom)
     {
-        var map = _dataAttrs[idx];
-        if (map is null || !map.Remove(nameAtom))
+        if (!_dataAttrs[idx].Remove(nameAtom, out var mask))
         {
             return false;
         }
 
-        ulong mask = 0UL;
-        foreach (var key in map.Keys)
-        {
-            mask |= 1UL << (key & 63);
-        }
         _attrMasks[idx] = mask;
         _dirtyAttrMasks[idx] |= 1UL << (nameAtom & 63);
         _hasDirtyAttr[idx] = true;
