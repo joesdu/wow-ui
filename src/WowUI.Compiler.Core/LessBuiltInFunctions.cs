@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace WowUI.Compiler.Core;
 
@@ -419,21 +418,11 @@ public static partial class LessCompiler
                     var pattern = UnquoteForInterpolation(args[1].ToCssString());
                     var replacement = UnquoteForInterpolation(args[2].ToCssString());
                     var flags = args.Count == 4 ? UnquoteForInterpolation(args[3].ToCssString()) : string.Empty;
-                    var opts = RegexOptions.None;
-                    if (ContainsCharIgnoreCase(flags, 'i')) opts |= RegexOptions.IgnoreCase;
-                    if (ContainsCharIgnoreCase(flags, 'm')) opts |= RegexOptions.Multiline;
+                    var ignoreCase = ContainsCharIgnoreCase(flags, 'i');
                     var isGlobal = ContainsCharIgnoreCase(flags, 'g');
-                    try
-                    {
-                        var rx = new Regex(pattern, opts, TimeSpan.FromMilliseconds(200));
-                        var replaced = isGlobal ? rx.Replace(input, replacement) : rx.Replace(input, replacement, 1);
-                        result = LessEvalValue.FromRaw(quote != '\0' ? quote + replaced + quote : replaced);
-                        return true;
-                    }
-                    catch (ArgumentException)
-                    {
-                        return false;
-                    }
+                    var replaced = ReplaceLightweightPattern(input, pattern, replacement, ignoreCase, isGlobal);
+                    result = LessEvalValue.FromRaw(quote != '\0' ? quote + replaced + quote : replaced);
+                    return true;
                 }
 
             case "length" when args.Count == 1:
@@ -674,6 +663,241 @@ public static partial class LessCompiler
             return EvaluateGuardExpression(txt, scope, span, ctx, anyNonDefaultMatched: false);
         }
         return false;
+    }
+
+    private static string ReplaceLightweightPattern(string input, string pattern, string replacement, bool ignoreCase, bool global)
+    {
+        if (string.IsNullOrEmpty(pattern)) return input;
+        var cmp = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        // Fast path for common ^prefix / suffix$ anchored literals and plain literals without dragging System.Text.RegularExpressions into Native AOT.
+        var anchorStart = pattern[0] == '^';
+        var anchorEnd = pattern[pattern.Length - 1] == '$' && (pattern.Length < 2 || pattern[pattern.Length - 2] != '\\');
+        var core = pattern.Substring(anchorStart ? 1 : 0, pattern.Length - (anchorStart ? 1 : 0) - (anchorEnd ? 1 : 0));
+
+        // Unescape simple backslash escapes (\., \-, \/, \+) when no regex quantifiers are present
+        var isSimpleLiteral = true;
+        var litSb = new StringBuilder(core.Length);
+        for (var i = 0; i < core.Length; i++)
+        {
+            var c = core[i];
+            if (c == '\\' && i + 1 < core.Length)
+            {
+                var next = core[i + 1];
+                if (next == 'd' || next == 'w' || next == 's' || next == 'D' || next == 'W' || next == 'S' || next == 'b')
+                {
+                    isSimpleLiteral = false;
+                    break;
+                }
+                litSb.Append(next);
+                i++;
+                continue;
+            }
+            if (c == '.' || c == '*' || c == '+' || c == '?' || c == '[' || c == '(' || c == '|' || c == '{')
+            {
+                isSimpleLiteral = false;
+                break;
+            }
+            litSb.Append(c);
+        }
+
+        if (isSimpleLiteral)
+        {
+            var lit = litSb.ToString();
+            if (lit.Length == 0) return input;
+            if (anchorStart && anchorEnd)
+            {
+                return string.Equals(input, lit, cmp) ? ExpandSimpleReplacement(replacement, input) : input;
+            }
+            if (anchorStart)
+            {
+                if (!input.StartsWith(lit, cmp)) return input;
+                var startSb = new StringBuilder(input.Length);
+                startSb.Append(ExpandSimpleReplacement(replacement, input.Substring(0, lit.Length)));
+                startSb.Append(input, lit.Length, input.Length - lit.Length);
+                return startSb.ToString();
+            }
+            if (anchorEnd)
+            {
+                if (!input.EndsWith(lit, cmp)) return input;
+                var endSb = new StringBuilder(input.Length);
+                var tailStart = input.Length - lit.Length;
+                endSb.Append(input, 0, tailStart);
+                endSb.Append(ExpandSimpleReplacement(replacement, input.Substring(tailStart)));
+                return endSb.ToString();
+            }
+
+            var sb = new StringBuilder(input.Length);
+            var pos = 0;
+            while (pos <= input.Length)
+            {
+                var found = input.IndexOf(lit, pos, cmp);
+                if (found < 0)
+                {
+                    sb.Append(input, pos, input.Length - pos);
+                    break;
+                }
+                sb.Append(input, pos, found - pos);
+                sb.Append(ExpandSimpleReplacement(replacement, input.Substring(found, lit.Length)));
+                pos = found + lit.Length;
+                if (!global)
+                {
+                    sb.Append(input, pos, input.Length - pos);
+                    break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        // Lightweight character-class / wildcard matcher for patterns like [0-9]+, \s+, \d+, foo|bar
+        var sbOut = new StringBuilder(input.Length);
+        var idx = 0;
+        var replacedAny = false;
+        while (idx < input.Length)
+        {
+            if (anchorStart && idx > 0)
+            {
+                sbOut.Append(input, idx, input.Length - idx);
+                break;
+            }
+            if (TryMatchSimplePatternAt(input, idx, core, ignoreCase, anchorEnd, out var matchLen) && matchLen > 0)
+            {
+                sbOut.Append(ExpandSimpleReplacement(replacement, input.Substring(idx, matchLen)));
+                idx += matchLen;
+                replacedAny = true;
+                if (!global)
+                {
+                    sbOut.Append(input, idx, input.Length - idx);
+                    break;
+                }
+                continue;
+            }
+            sbOut.Append(input[idx++]);
+        }
+        return replacedAny ? sbOut.ToString() : input;
+    }
+
+    private static string ExpandSimpleReplacement(string replacement, string matched)
+        => replacement.Contains("$&", StringComparison.Ordinal) ? replacement.Replace("$&", matched) : replacement;
+
+    private static bool TryMatchSimplePatternAt(string input, int startIdx, string pattern, bool ignoreCase, bool mustEnd, out int matchLen)
+    {
+        matchLen = 0;
+        if (TryMatchAtomChain(input, startIdx, pattern, 0, ignoreCase, mustEnd, out var endIdx))
+        {
+            matchLen = endIdx - startIdx;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryMatchAtomChain(string input, int sPos, string pat, int pPos, bool ignoreCase, bool mustEnd, out int endPos)
+    {
+        while (pPos < pat.Length)
+        {
+            var atomStart = pPos;
+            var atomEnd = AdvancePatternAtom(pat, pPos);
+            var quant = atomEnd < pat.Length && (pat[atomEnd] == '*' || pat[atomEnd] == '+' || pat[atomEnd] == '?') ? pat[atomEnd] : '\0';
+            var nextP = quant != '\0' ? atomEnd + 1 : atomEnd;
+
+            if (quant == '\0')
+            {
+                if (sPos >= input.Length || !MatchesPatternAtom(input[sPos], pat, atomStart, atomEnd, ignoreCase))
+                {
+                    endPos = sPos;
+                    return false;
+                }
+                sPos++;
+                pPos = nextP;
+                continue;
+            }
+
+            var minCount = quant == '+' ? 1 : 0;
+            var maxCount = quant == '?' ? 1 : input.Length - sPos;
+            var matched = 0;
+            while (matched < maxCount && sPos + matched < input.Length && MatchesPatternAtom(input[sPos + matched], pat, atomStart, atomEnd, ignoreCase))
+            {
+                matched++;
+            }
+            for (var take = matched; take >= minCount; take--)
+            {
+                if (TryMatchAtomChain(input, sPos + take, pat, nextP, ignoreCase, mustEnd, out endPos))
+                {
+                    return true;
+                }
+            }
+            endPos = sPos;
+            return false;
+        }
+
+        endPos = sPos;
+        return !mustEnd || sPos == input.Length;
+    }
+
+    private static int AdvancePatternAtom(string pat, int pos)
+    {
+        if (pat[pos] == '\\' && pos + 1 < pat.Length) return pos + 2;
+        if (pat[pos] == '[')
+        {
+            var i = pos + 1;
+            if (i < pat.Length && pat[i] == '^') i++;
+            while (i < pat.Length && pat[i] != ']')
+            {
+                if (pat[i] == '\\' && i + 1 < pat.Length) i += 2;
+                else i++;
+            }
+            return i < pat.Length ? i + 1 : pat.Length;
+        }
+        return pos + 1;
+    }
+
+    private static bool MatchesPatternAtom(char ch, string pat, int start, int end, bool ignoreCase)
+    {
+        var len = end - start;
+        if (len == 1 && pat[start] == '.') return ch != '\r' && ch != '\n';
+        if (len == 2 && pat[start] == '\\')
+        {
+            var esc = pat[start + 1];
+            return esc switch
+            {
+                'd' => char.IsDigit(ch),
+                'D' => !char.IsDigit(ch),
+                's' => char.IsWhiteSpace(ch),
+                'S' => !char.IsWhiteSpace(ch),
+                'w' => char.IsLetterOrDigit(ch) || ch == '_',
+                'W' => !(char.IsLetterOrDigit(ch) || ch == '_'),
+                _ => ignoreCase ? char.ToUpperInvariant(ch) == char.ToUpperInvariant(esc) : ch == esc
+            };
+        }
+        if (len >= 2 && pat[start] == '[' && pat[end - 1] == ']')
+        {
+            var i = start + 1;
+            var negate = i < end - 1 && pat[i] == '^';
+            if (negate) i++;
+            var matched = false;
+            var cmpCh = ignoreCase ? char.ToUpperInvariant(ch) : ch;
+            while (i < end - 1)
+            {
+                var lo = pat[i];
+                if (lo == '\\' && i + 1 < end - 1) { lo = pat[++i]; }
+                if (i + 2 < end - 1 && pat[i + 1] == '-')
+                {
+                    var hi = pat[i + 2];
+                    var loC = ignoreCase ? char.ToUpperInvariant(lo) : lo;
+                    var hiC = ignoreCase ? char.ToUpperInvariant(hi) : hi;
+                    if (cmpCh >= loC && cmpCh <= hiC) matched = true;
+                    i += 3;
+                }
+                else
+                {
+                    var loC = ignoreCase ? char.ToUpperInvariant(lo) : lo;
+                    if (cmpCh == loC) matched = true;
+                    i++;
+                }
+            }
+            return negate ? !matched : matched;
+        }
+        return ignoreCase ? char.ToUpperInvariant(ch) == char.ToUpperInvariant(pat[start]) : ch == pat[start];
     }
 
     private static bool ContainsChar(string s, char ch)

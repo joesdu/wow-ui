@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using WowUI.Core;
+using WowUI.Style;
 
 namespace WowUI.Layout;
 
@@ -130,10 +131,13 @@ public enum LayoutLengthKind : byte
     Pixels = 1,
 
     /// <summary>Percentage of the containing block dimension (<c>50f</c> means 50%).</summary>
-    Percent = 2
+    Percent = 2,
+
+    /// <summary>Full CSS length expression (<c>em</c>, <c>rem</c>, <c>vw</c>, <c>vh</c>, <c>vmin</c>, <c>vmax</c>, <c>calc()</c>, <c>min()</c>, <c>max()</c>, <c>clamp()</c>).</summary>
+    Css = 3
 }
 
-/// <summary>Zero-boxing CSS layout dimension value supporting <c>auto</c>, logical pixels, and percentages.</summary>
+/// <summary>Zero-boxing 8-byte CSS layout dimension value supporting <c>auto</c>, pixels, percentages, and full <see cref="CssLength"/> units/math.</summary>
 public readonly record struct LayoutLength(LayoutLengthKind Kind, float Value)
 {
     /// <summary>Represents CSS <c>auto</c>.</summary>
@@ -145,6 +149,86 @@ public readonly record struct LayoutLength(LayoutLengthKind Kind, float Value)
     /// <summary>Creates a percentage length where <paramref name="percent"/> = <c>50f</c> means <c>50%</c>.</summary>
     public static LayoutLength Percent(float percent) => new(LayoutLengthKind.Percent, percent);
 
+    private delegate bool ResolveCssHandleDelegate(int cssHandle, float containingSize, out float resolved);
+    private static ResolveCssHandleDelegate? s_resolveCssHandler;
+
+    // Isolated in a nested static class so LayoutLength itself stays cctor-free and apps that never call
+    // FromCss() with relative/viewport/math lengths pay zero AOT size for the pool.
+    private static class CssLengthPool
+    {
+        private static readonly Lock s_lock = new();
+        private static CssLength[]? s_items;
+        private static int s_count;
+
+        public static int Intern(CssLength css)
+        {
+            lock (s_lock)
+            {
+                var items = s_items;
+                for (var i = 0; i < s_count; i++)
+                {
+                    if (items![i] == css) return i + 1;
+                }
+                if (items is null)
+                {
+                    items = new CssLength[8];
+                    s_items = items;
+                }
+                else if (s_count == items.Length)
+                {
+                    Array.Resize(ref items, items.Length * 2);
+                    s_items = items;
+                }
+                items[s_count] = css;
+                return ++s_count;
+            }
+        }
+
+        public static CssLength Get(int handle)
+        {
+            if (handle <= 0) return default;
+            lock (s_lock)
+            {
+                var items = s_items;
+                return items is not null && (uint)(handle - 1) < (uint)s_count
+                    ? items[handle - 1]
+                    : default;
+            }
+        }
+    }
+
+    /// <summary>Underlying <see cref="CssLength"/> when <see cref="IsCss"/> is <see langword="true"/>.</summary>
+    public CssLength CssValue => Kind == LayoutLengthKind.Css ? CssLengthPool.Get((int)Value) : default;
+
+    /// <summary>Creates a <see cref="LayoutLength"/> backed by any <see cref="CssLength"/> (fast-paths <c>auto</c>/<c>px</c>/<c>%</c>).</summary>
+    public static LayoutLength FromCss(CssLength css)
+    {
+        if (css.IsAuto) return Auto;
+        if (css.Unit == CssLengthUnit.Px) return Px(css.PxValue);
+        if (css.Unit == CssLengthUnit.Percent) return Percent(css.PercentValue);
+        s_resolveCssHandler ??= ResolveCssWithThreadContext;
+        return new LayoutLength(LayoutLengthKind.Css, CssLengthPool.Intern(css));
+    }
+
+    /// <summary>Parses any valid CSS layout length (including <c>auto</c>, <c>px</c>, <c>%</c>, <c>em</c>, <c>rem</c>, <c>vw</c>, <c>vh</c>, <c>vmin</c>, <c>vmax</c>, <c>calc()</c>, <c>min()</c>, <c>max()</c>, <c>clamp()</c>).</summary>
+    public static bool TryParse(ReadOnlySpan<char> raw, out LayoutLength length, bool allowNoneAsAuto = false)
+    {
+        var t = raw.Trim();
+        if (t.Equals("auto", StringComparison.OrdinalIgnoreCase)
+            || (allowNoneAsAuto && t.Equals("none", StringComparison.OrdinalIgnoreCase)))
+        {
+            length = Auto;
+            return true;
+        }
+        if (CssLength.TryParse(t, out var css))
+        {
+            length = FromCss(css);
+            return true;
+        }
+        length = Auto;
+        return false;
+    }
+
     /// <summary>True when this length is <c>auto</c>.</summary>
     public bool IsAuto => Kind == LayoutLengthKind.Auto;
 
@@ -154,11 +238,87 @@ public readonly record struct LayoutLength(LayoutLengthKind Kind, float Value)
     /// <summary>True when this length is a percentage.</summary>
     public bool IsPercent => Kind == LayoutLengthKind.Percent;
 
+    /// <summary>True when this length uses a relative/viewport/math <see cref="CssLength"/> expression.</summary>
+    public bool IsCss => Kind == LayoutLengthKind.Css;
+
+    [ThreadStatic] private static float s_viewportWidth;
+    [ThreadStatic] private static float s_viewportHeight;
+    [ThreadStatic] private static float s_rootFontSize;
+    [ThreadStatic] private static float s_elementFontSize;
+
+    internal static (float VpW, float VpH, float RootFs, float ElemFs) PushResolutionContext(float viewportWidth, float viewportHeight, float rootFontSize, float elementFontSize = 14f)
+    {
+        var prev = (s_viewportWidth, s_viewportHeight, s_rootFontSize, s_elementFontSize);
+        s_viewportWidth = viewportWidth;
+        s_viewportHeight = viewportHeight;
+        s_rootFontSize = rootFontSize > 0f ? rootFontSize : 16f;
+        s_elementFontSize = elementFontSize > 0f ? elementFontSize : 14f;
+        return prev;
+    }
+
+    internal static void PopResolutionContext((float VpW, float VpH, float RootFs, float ElemFs) prev)
+    {
+        s_viewportWidth = prev.VpW;
+        s_viewportHeight = prev.VpH;
+        s_rootFontSize = prev.RootFs;
+        s_elementFontSize = prev.ElemFs;
+    }
+
+    internal static float SetElementFontSize(float fontSize)
+    {
+        var prev = s_elementFontSize;
+        s_elementFontSize = fontSize > 0f ? fontSize : 14f;
+        return prev;
+    }
+
     /// <summary>
-    /// Attempts to resolve this length against a containing-block dimension.
+    /// Attempts to resolve this length against a containing-block dimension using the active layout pass's
+    /// viewport, root font-size, and element font-size context.
     /// Returns <see langword="false"/> for <c>auto</c> or percentages against an indefinite (<see cref="float.NaN"/> / infinite) basis.
     /// </summary>
     public bool TryResolve(float containingSize, out float resolved)
+    {
+        if (Kind == LayoutLengthKind.Css)
+        {
+            var handler = s_resolveCssHandler;
+            if (handler is not null)
+            {
+                return handler((int)Value, containingSize, out resolved);
+            }
+            resolved = 0f;
+            return false;
+        }
+        return TryResolveSimple(containingSize, out resolved);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ResolveCssWithThreadContext(int cssHandle, float containingSize, out float resolved)
+    {
+        var cssValue = CssLengthPool.Get(cssHandle);
+        var fs = s_elementFontSize > 0f ? s_elementFontSize : 14f;
+        var rootFs = s_rootFontSize > 0f ? s_rootFontSize : 16f;
+        var vpW = s_viewportWidth > 0f ? s_viewportWidth : containingSize;
+        var vpH = s_viewportHeight > 0f ? s_viewportHeight : containingSize;
+        var ctx = new CssLengthContext(containingSize, fs, fs, rootFs, vpW, vpH);
+        return cssValue.TryResolve(in ctx, out resolved);
+    }
+
+    /// <summary>
+    /// Attempts to resolve this length using live font-size, root font-size, containing-block, and viewport context.
+    /// </summary>
+    public bool TryResolve(float containingSize, in CssLengthContext ctx, out float resolved)
+    {
+        if (Kind == LayoutLengthKind.Css)
+        {
+            var effectiveCtx = ctx.ContainingBlockSize == containingSize
+                ? ctx
+                : new CssLengthContext(containingSize, ctx.ElementFontSize, ctx.ParentFontSize, ctx.RootFontSize, ctx.ViewportWidth, ctx.ViewportHeight);
+            return CssValue.TryResolve(in effectiveCtx, out resolved);
+        }
+        return TryResolveSimple(containingSize, out resolved);
+    }
+
+    private bool TryResolveSimple(float containingSize, out float resolved)
     {
         switch (Kind)
         {

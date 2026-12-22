@@ -546,7 +546,8 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
         NodeId nodeId,
         Action? onActivated) : UIAccessibilityElement(container)
     {
-        public override bool AccessibilityActivate()
+        [Export("accessibilityActivate")]
+        public bool OnAccessibilityActivate()
         {
             var ok = bridge.AccessibilityActivate(nodeId);
             if (ok)

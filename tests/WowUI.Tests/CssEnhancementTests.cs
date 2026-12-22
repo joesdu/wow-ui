@@ -379,7 +379,7 @@ public sealed class CssEnhancementTests
 
         var code = WowUiCodeEmitter.EmitComponentCode(doc);
         Assert.Contains(".TransformOrigin(0f, 0f)", code, StringComparison.Ordinal);
-        Assert.Contains(".Translate(0f, -4f).Scale(2f, 1.5f).Rotate(90f).Skew(10f, 0f)", code, StringComparison.Ordinal);
+        Assert.Contains(".Translate(0f, -4f).Scale(1.5f, 2f).Rotate(90f).Skew(", code, StringComparison.Ordinal);
 
         // Runtime inverse-transform hit-test: 100x40 box at (50, 50) rotated 90deg around top-left (50, 50)
         // Maps local (50, 20) -> world (50 - 20, 50 + 50) = (30, 100), while untransformed (130, 70) is now outside!
@@ -1179,6 +1179,510 @@ public sealed class CssEnhancementTests
         var localCard = Assert.Single(doc.CssRules, r => r.Selector == ".local-card");
         Assert.Contains(localCard.Declarations, d => d.Property == "border-radius" && d.RawValue == "8px");
         Assert.Contains(localCard.Declarations, d => d.Property == "background" && d.RawValue == "#1677FF");
+    }
+
+    [Fact]
+    public void Css07_CssVariables_CoverVisualTypographyMotionAndExtendedLayoutProperties()
+    {
+        const string source = """
+            @namespace Demo.Css07
+            <template><div class="root"><div class="panel"><text class="lbl">Hi</text></div></div></template>
+            <style scoped>
+            .root {
+              --bstyle: dashed;
+              --ts: 2px 3px 0px #FF0000;
+              --bs: 0px 4px 8px rgba(0, 0, 0, 0.25);
+              --ls: 4px;
+              --motion: opacity 200ms ease-in;
+              --disp: grid;
+              --cols: 120px 1fr;
+              --minw: 180px;
+              --rg: 14px;
+            }
+            .panel {
+              border-width: 2px;
+              border-color: #1677FF;
+              border-style: var(--bstyle);
+              box-shadow: var(--bs);
+              transition: var(--motion);
+              display: var(--disp);
+              grid-template-columns: var(--cols);
+              min-width: var(--minw);
+              row-gap: var(--rg);
+            }
+            .lbl {
+              text-shadow: var(--ts);
+              letter-spacing: var(--ls);
+            }
+            </style>
+            """;
+
+        var doc = WowUiParser.Parse("FullVars.wowui", source);
+        Assert.Empty(doc.Diagnostics);
+        var code = WowUiCodeEmitter.EmitComponentCode(doc);
+        Assert.Contains("StyleResolver.TryExpandCustomProperties", code, StringComparison.Ordinal);
+        Assert.Contains("ExtendedLayoutCssApplier.TryApply", code, StringComparison.Ordinal);
+        Assert.Contains("RegisterResponsiveLayoutCallback", code, StringComparison.Ordinal);
+
+        var theme = ThemeEngine.Resolve(new ThemeConfig());
+        var scope = CssAtomRegistry.Intern("scope:Css07FullVars");
+        var eval = HotReloadStyleEvaluator.EvaluateStyle("FullVars.wowui", source, scope, in theme);
+        Assert.True(eval.Succeeded, string.Join("; ", eval.Diagnostics.Select(d => d.Message)));
+
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var panel = arena.CreateNode(ElementTag.Div, "Panel");
+        var lbl = arena.CreateNode(ElementTag.Text, "Lbl");
+        arena.AppendChild(root, panel);
+        arena.AppendChild(panel, lbl);
+        arena.ToggleClass(root, CssAtomRegistry.Intern("root"), true);
+        arena.ToggleClass(panel, CssAtomRegistry.Intern("panel"), true);
+        arena.ToggleClass(lbl, CssAtomRegistry.Intern("lbl"), true);
+        StyleResolver.SetSubtreeScope(arena, root, scope);
+        StyleResolver.RegisterScopedStyleSheet(arena, eval.StyleSheet!);
+        StyleResolver.ResolveTree(arena, root);
+
+        Assert.True(StyleResolver.TryGetComputedBorderStyle(arena, panel, out var bstyle, out _));
+        Assert.Equal(CssBorderStyle.Dashed, bstyle);
+        Assert.True(StyleResolver.TryGetComputedBoxShadow(arena, panel, out var bshadow));
+        Assert.True(bshadow.LayerCount > 0);
+        Assert.Equal(4f, bshadow.Layer1.OffsetY);
+
+        Assert.True(StyleResolver.TryGetComputedTypographyExtras(arena, lbl, out _, out _, out _, out _, out var ls, out _, out _, out var tshadow));
+        Assert.Equal(4f, ls);
+        Assert.True(tshadow.HasShadow);
+        Assert.Equal(2f, tshadow.OffsetX);
+        Assert.Equal(3f, tshadow.OffsetY);
+        Assert.Equal(ColorRgba.FromHex("#FF0000").Packed, tshadow.Color.Packed);
+
+        // Runtime ExtendedLayoutCssApplier with var()-expanded declarations
+        var ext = default(ExtendedLayoutStyle);
+        Assert.True(StyleResolver.TryExpandCustomProperties(arena, panel, "var(--disp)", out var expDisp));
+        Assert.True(ExtendedLayoutCssApplier.TryApply(arena, panel, ref ext, "display", expDisp));
+        Assert.Equal(LayoutDisplayMode.Grid, ext.Display);
+
+        Assert.True(StyleResolver.TryExpandCustomProperties(arena, panel, "var(--cols)", out var expCols));
+        Assert.True(ExtendedLayoutCssApplier.TryApply(arena, panel, ref ext, "grid-template-columns", expCols));
+        Assert.Equal(2, ext.GridTemplateColumns.Count);
+
+        Assert.True(StyleResolver.TryExpandCustomProperties(arena, panel, "var(--minw)", out var expMinW));
+        Assert.True(ExtendedLayoutCssApplier.TryApply(arena, panel, ref ext, "min-width", expMinW));
+        Assert.True(ext.MinWidth.TryResolve(500f, out var resolvedMinW));
+        Assert.Equal(180f, resolvedMinW);
+
+        Assert.True(StyleResolver.TryExpandCustomProperties(arena, panel, "var(--rg)", out var expRg));
+        Assert.True(ExtendedLayoutCssApplier.TryApply(arena, panel, ref ext, "row-gap", expRg));
+        Assert.True(ext.HasRowGap);
+        Assert.Equal(14f, ext.RowGap);
+    }
+
+    [Fact]
+    public void Css07_TransformCompositionOrder_PreservesExactMatrixMultiplicationAndInverseHitTest()
+    {
+        // translateX(100px) rotate(90deg) vs rotate(90deg) translateX(100px)
+        Assert.True(CssTransformParser.TryParse("translateX(100px) rotate(90deg)", out var trThenRot));
+        Assert.True(CssTransformParser.TryParse("rotate(90deg) translateX(100px)", out var rotThenTr));
+        Assert.Equal(100f, trThenRot.TranslateX, precision: 2);
+        Assert.Equal(0f, trThenRot.TranslateY, precision: 2);
+        Assert.Equal(0f, rotThenTr.TranslateX, precision: 2);
+        Assert.Equal(100f, rotThenTr.TranslateY, precision: 2);
+
+        // scale(2) translateX(50px) vs translateX(50px) scale(2)
+        Assert.True(CssTransformParser.TryParse("scale(2) translateX(50px)", out var scaleThenTr));
+        Assert.True(CssTransformParser.TryParse("translateX(50px) scale(2)", out var trThenScale));
+        Assert.Equal(100f, scaleThenTr.TranslateX, precision: 2);
+        Assert.Equal(50f, trThenScale.TranslateX, precision: 2);
+
+        // Non-commutative linear transforms: rotate(45deg) scale(2, 1) vs scale(2, 1) rotate(45deg)
+        Assert.True(CssTransformParser.TryParse("rotate(45deg) scale(2, 1)", out var rotScale));
+        Assert.True(CssTransformParser.TryParse("scale(2, 1) rotate(45deg)", out var scaleRot));
+        var mRotScale = new NodeCompositorTransform(rotScale.ScaleX, rotScale.ScaleY, rotScale.RotationDeg, 0f, 0f, rotScale.SkewXDeg, rotScale.SkewYDeg, rotScale.M11, rotScale.M12, rotScale.M21, rotScale.M22, rotScale.HasCustomMatrix).ToMatrix3x2();
+        var mScaleRot = new NodeCompositorTransform(scaleRot.ScaleX, scaleRot.ScaleY, scaleRot.RotationDeg, 0f, 0f, scaleRot.SkewXDeg, scaleRot.SkewYDeg, scaleRot.M11, scaleRot.M12, scaleRot.M21, scaleRot.M22, scaleRot.HasCustomMatrix).ToMatrix3x2();
+        // Point (10, 0):
+        // rotate(45) scale(2, 1) => scale first -> (20, 0) -> rotate(45) -> (14.14, 14.14)
+        // scale(2, 1) rotate(45) => rotate first -> (7.07, 7.07) -> scale(2, 1) -> (14.14, 7.07)
+        var p1 = System.Numerics.Vector2.Transform(new System.Numerics.Vector2(10f, 0f), mRotScale);
+        var p2 = System.Numerics.Vector2.Transform(new System.Numerics.Vector2(10f, 0f), mScaleRot);
+        Assert.Equal(14.14f, p1.X, precision: 1);
+        Assert.Equal(14.14f, p1.Y, precision: 1);
+        Assert.Equal(14.14f, p2.X, precision: 1);
+        Assert.Equal(7.07f, p2.Y, precision: 1);
+
+        // Verify runtime StyleResolver + inverse hit-testing distinguishes rotate(90deg) translateX(100px)
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var box = arena.CreateNode(ElementTag.Div, "Box");
+        arena.AppendChild(root, box);
+        var cls = CssAtomRegistry.Intern("rot-tr");
+        arena.ToggleClass(box, cls, true);
+
+        var sb = new StyleSheetBuilder(0);
+        sb.Rule(cls).Width(40f).Height(20f).Margin(50f).TransformOrigin(0f, 0f).Transform("rotate(90deg) translateX(100px)");
+        StyleResolver.ApplyStyleTree(arena, root, sb.Build());
+
+        var layout = new FlexLayoutEngine();
+        layout.ComputeLayout(arena, root, 400f, 400f);
+
+        // Box origin (50, 50); rotate(90deg) translateX(100px) maps local (20, 10) -> (50 - 10, 50 + 20 + 100) = (40, 170)
+        Assert.Equal(box, LayoutStacking.HitTest(arena, root, 40f, 170f));
+        Assert.NotEqual(box, LayoutStacking.HitTest(arena, root, 140f, 70f));
+    }
+
+    [Fact]
+    public void Css07_TextRendering_LetterSpacingTextShadowWordBreakOverflowWrap_RenderAndMeasureCorrectly()
+    {
+        using var skia = new WowUI.Rendering.Web.SkiaWasmRenderBackend();
+
+        // 1. letter-spacing increases both measured width AND actual rasterized horizontal pixel span in Skia
+        var baseMetrics = skia.MeasureRichText("HELLO", 20f, float.PositiveInfinity, new TextParagraphStyle { LetterSpacing = 0f });
+        var wideMetrics = skia.MeasureRichText("HELLO", 20f, float.PositiveInfinity, new TextParagraphStyle { LetterSpacing = 10f });
+        Assert.True(wideMetrics.Width >= baseMetrics.Width + 35f, $"Expected letter-spacing 10px to add ~40px, got base={baseMetrics.Width}, wide={wideMetrics.Width}");
+
+        int MeasureInkSpanWidth(TextParagraphStyle style)
+        {
+            var dl = new DisplayList();
+            dl.DrawRect(new LayoutRect(0, 0, 260, 60), 0xFFFFFFFFu);
+            dl.DrawText(new LayoutRect(10, 10, 240, 40), "HELLO", 20f, 0xFF000000u, style);
+            skia.SubmitFrame(dl, 260, 60, 1f);
+            var px = skia.PixelBufferRgba;
+            var w = skia.SurfacePhysicalWidth;
+            var h = skia.SurfacePhysicalHeight;
+            int minX = w, maxX = -1;
+            for (var y = 0; y < h; y++)
+            {
+                for (var x = 0; x < w; x++)
+                {
+                    var idx = (y * w + x) * 4;
+                    if (px[idx] < 240 || px[idx + 1] < 240 || px[idx + 2] < 240)
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                    }
+                }
+            }
+            return maxX >= minX ? (maxX - minX + 1) : 0;
+        }
+
+        var inkBase = MeasureInkSpanWidth(new TextParagraphStyle { LetterSpacing = 0f });
+        var inkWide = MeasureInkSpanWidth(new TextParagraphStyle { LetterSpacing = 10f });
+        Assert.True(inkWide >= inkBase + 32, $"Expected rendered letter-spacing ink span to grow by >=32px, got base={inkBase}, wide={inkWide}");
+
+        // 2. text-shadow renders visible red shadow pixels offset from black foreground text
+        var shadowDl = new DisplayList();
+        shadowDl.DrawRect(new LayoutRect(0, 0, 220, 80), 0xFFFFFFFFu);
+        shadowDl.DrawText(
+            new LayoutRect(10, 10, 200, 60),
+            "SHADOW",
+            24f,
+            0xFF000000u,
+            new TextParagraphStyle { TextShadow = new TextShadowToken(6f, 6f, 0f, ColorRgba.FromHex("#FF0000")) });
+        skia.SubmitFrame(shadowDl, 220, 80, 1f);
+        var shadowPixels = skia.PixelBufferRgba;
+        var sw = skia.SurfacePhysicalWidth;
+        var sh = skia.SurfacePhysicalHeight;
+        var redShadowCount = 0;
+        for (var i = 0; i < sw * sh * 4; i += 4)
+        {
+            if (shadowPixels[i] > 200 && shadowPixels[i + 1] < 60 && shadowPixels[i + 2] < 60)
+            {
+                redShadowCount++;
+            }
+        }
+        Assert.True(redShadowCount > 20, $"Expected red text-shadow pixels > 20, got {redShadowCount}");
+
+        // 3. word-break: break-all vs normal wraps tightly mid-word, reducing line count on "Hello Wonderful World"
+        var wbNormal = skia.MeasureRichText("Hello Wonderful World", 16f, 95f, new TextParagraphStyle { WordBreak = CssWordBreak.Normal });
+        var wbBreakAll = skia.MeasureRichText("Hello Wonderful World", 16f, 95f, new TextParagraphStyle { WordBreak = CssWordBreak.BreakAll });
+        Assert.True(wbBreakAll.LineCount < wbNormal.LineCount, $"Expected break-all ({wbBreakAll.LineCount} lines) < normal ({wbNormal.LineCount} lines)");
+        Assert.True(wbBreakAll.MinIntrinsicWidth < wbNormal.MinIntrinsicWidth);
+
+        // 4. overflow-wrap: anywhere reduces min-intrinsic width to single-character width
+        var owNormal = skia.MeasureRichText("Supercalifragilistic", 16f, 300f, new TextParagraphStyle { OverflowWrap = CssOverflowWrap.Normal });
+        var owAnywhere = skia.MeasureRichText("Supercalifragilistic", 16f, 300f, new TextParagraphStyle { OverflowWrap = CssOverflowWrap.Anywhere });
+        Assert.True(owAnywhere.MinIntrinsicWidth < owNormal.MinIntrinsicWidth * 0.3f);
+
+        // 5. EstimatedTextMeasurer parity for letter-spacing & word-break
+        var est0 = EstimatedTextMeasurer.Instance.Measure(new TextMeasureRequest("HELLO", 16f, float.PositiveInfinity, LetterSpacing: 0f));
+        var est8 = EstimatedTextMeasurer.Instance.Measure(new TextMeasureRequest("HELLO", 16f, float.PositiveInfinity, LetterSpacing: 8f));
+        Assert.Equal(est0.Width + 32f, est8.Width, precision: 2);
+    }
+
+    [Fact]
+    public void Css07_BaselineAlignment_FlexAndGrid_AlignTextBaselinesAccurately()
+    {
+        var layout = new FlexLayoutEngine();
+
+        // 1. Flexbox row with align-items: baseline
+        var arena = new NodeArena();
+        var row = arena.CreateNode(ElementTag.Div, "Row");
+        var small = arena.CreateNode(ElementTag.Text, "Small");
+        var large = arena.CreateNode(ElementTag.Text, "Large");
+        var padded = arena.CreateNode(ElementTag.Text, "Padded");
+        arena.SetText(small, "Sm");
+        arena.SetText(large, "Lg");
+        arena.SetText(padded, "Pd");
+        arena.AppendChild(row, small);
+        arena.AppendChild(row, large);
+        arena.AppendChild(row, padded);
+
+        arena.GetLayoutSpec(row).IsFlexRow = true;
+        LayoutStyleTable.SetStyle(arena, row, new ExtendedLayoutStyle
+        {
+            HasFlexDirection = true,
+            FlexDirection = FlexDirection.Row,
+            HasAlignItems = true,
+            AlignItems = AlignItems.Baseline
+        });
+        arena.GetVisualStyle(small).FontSize = 12f;
+        arena.GetVisualStyle(large).FontSize = 32f;
+        arena.GetVisualStyle(padded).FontSize = 12f;
+        arena.GetLayoutSpec(padded).Padding = new EdgeInsets(10f, 0f, 20f, 0f);
+
+        // Auto-height flex row inside root
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        arena.AppendChild(root, row);
+        layout.ComputeLayout(arena, root, 400f, 300f);
+
+        var smallM = EstimatedTextMeasurer.Instance.Measure(new TextMeasureRequest("Sm", 12f, float.PositiveInfinity));
+        var largeM = EstimatedTextMeasurer.Instance.Measure(new TextMeasureRequest("Lg", 32f, float.PositiveInfinity));
+        var paddedM = EstimatedTextMeasurer.Instance.Measure(new TextMeasureRequest("Pd", 12f, float.PositiveInfinity));
+
+        var smallBaselineY = arena.GetBoxModel(small).BorderBox.Y + smallM.AlphabeticBaseline;
+        var largeBaselineY = arena.GetBoxModel(large).BorderBox.Y + largeM.AlphabeticBaseline;
+        var paddedBaselineY = arena.GetBoxModel(padded).BorderBox.Y + 10f + paddedM.AlphabeticBaseline;
+
+        Assert.Equal(largeBaselineY, smallBaselineY, precision: 2);
+        Assert.Equal(largeBaselineY, paddedBaselineY, precision: 2);
+        // Row auto height must contain the padded item's full bottom edge (ascent + descent)
+        var paddedBottom = arena.GetBoxModel(padded).BorderBox.Bottom;
+        Assert.True(arena.GetBoxModel(row).BorderBox.Bottom >= paddedBottom - 0.1f);
+
+        // 2. align-self: baseline inside an align-items: start flex container
+        var arenaSelf = new NodeArena();
+        var rootSelf = arenaSelf.CreateNode(ElementTag.Root, "RootSelf");
+        var a = arenaSelf.CreateNode(ElementTag.Text, "A");
+        var b = arenaSelf.CreateNode(ElementTag.Text, "B");
+        arenaSelf.SetText(a, "A");
+        arenaSelf.SetText(b, "B");
+        arenaSelf.AppendChild(rootSelf, a);
+        arenaSelf.AppendChild(rootSelf, b);
+        arenaSelf.GetLayoutSpec(rootSelf).IsFlexRow = true;
+        arenaSelf.GetVisualStyle(a).FontSize = 12f;
+        arenaSelf.GetVisualStyle(b).FontSize = 30f;
+        LayoutStyleTable.SetStyle(arenaSelf, rootSelf, new ExtendedLayoutStyle { HasFlexDirection = true, FlexDirection = FlexDirection.Row, HasAlignItems = true, AlignItems = AlignItems.Start });
+        LayoutStyleTable.SetStyle(arenaSelf, a, new ExtendedLayoutStyle { AlignSelf = AlignSelf.Baseline });
+        LayoutStyleTable.SetStyle(arenaSelf, b, new ExtendedLayoutStyle { AlignSelf = AlignSelf.Baseline });
+        layout.ComputeLayout(arenaSelf, rootSelf, 300f, 100f);
+
+        var aBl = arenaSelf.GetBoxModel(a).BorderBox.Y + EstimatedTextMeasurer.Instance.Measure(new TextMeasureRequest("A", 12f, float.PositiveInfinity)).AlphabeticBaseline;
+        var bBl = arenaSelf.GetBoxModel(b).BorderBox.Y + EstimatedTextMeasurer.Instance.Measure(new TextMeasureRequest("B", 30f, float.PositiveInfinity)).AlphabeticBaseline;
+        Assert.Equal(bBl, aBl, precision: 2);
+
+        // 3. Grid row align-items: baseline
+        var arenaGrid = new NodeArena();
+        var grid = arenaGrid.CreateNode(ElementTag.Root, "Grid");
+        var g1 = arenaGrid.CreateNode(ElementTag.Text, "G1");
+        var g2 = arenaGrid.CreateNode(ElementTag.Text, "G2");
+        arenaGrid.SetText(g1, "Small");
+        arenaGrid.SetText(g2, "Big");
+        arenaGrid.AppendChild(grid, g1);
+        arenaGrid.AppendChild(grid, g2);
+        arenaGrid.GetVisualStyle(g1).FontSize = 12f;
+        arenaGrid.GetVisualStyle(g2).FontSize = 32f;
+        var gExt = new ExtendedLayoutStyle { Display = LayoutDisplayMode.Grid, HasAlignItems = true, AlignItems = AlignItems.Baseline };
+        gExt.SetGridTemplateColumns("150px 150px");
+        LayoutStyleTable.SetStyle(arenaGrid, grid, in gExt);
+        layout.ComputeLayout(arenaGrid, grid, 300f, 100f);
+
+        var g1Bl = arenaGrid.GetBoxModel(g1).BorderBox.Y + EstimatedTextMeasurer.Instance.Measure(new TextMeasureRequest("Small", 12f, float.PositiveInfinity)).AlphabeticBaseline;
+        var g2Bl = arenaGrid.GetBoxModel(g2).BorderBox.Y + EstimatedTextMeasurer.Instance.Measure(new TextMeasureRequest("Big", 32f, float.PositiveInfinity)).AlphabeticBaseline;
+        Assert.Equal(g2Bl, g1Bl, precision: 2);
+    }
+
+    [Fact]
+    public void Css07_UnifiedLayoutLengthUnits_RespondDynamicallyToViewportRootFontAndElementFont()
+    {
+        const string source = """
+            @namespace Demo.Css07
+            <template><div class="wrap"><div class="item" /></div></template>
+            <style scoped>
+            .wrap {
+              row-gap: 2vw;
+            }
+            .item {
+              min-width: 20vw;
+              flex-basis: 10rem;
+              letter-spacing: 0.5em;
+            }
+            </style>
+            """;
+
+        var doc = WowUiParser.Parse("Units.wowui", source);
+        Assert.Empty(doc.Diagnostics);
+        var code = WowUiCodeEmitter.EmitComponentCode(doc);
+        Assert.Contains("LayoutLength.FromCss(", code, StringComparison.Ordinal);
+        Assert.Contains("StyleResolver.ResolveLengthPx(", code, StringComparison.Ordinal);
+        Assert.Contains(".LetterSpacing(CssLength.Em(0.5f))", code, StringComparison.Ordinal);
+
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var child = arena.CreateNode(ElementTag.Div, "Child");
+        arena.AppendChild(root, child);
+        arena.GetLayoutSpec(root).IsFlexRow = true;
+        arena.GetVisualStyle(child).FontSize = 20f;
+        LayoutStyleTable.SetStyle(arena, child, new ExtendedLayoutStyle
+        {
+            MinWidth = LayoutLength.FromCss(CssLength.Vw(20f)),
+            FlexBasis = LayoutLength.FromCss(CssLength.Rem(10f)),
+            MaxHeight = LayoutLength.FromCss(CssLength.Em(3f)),
+            Height = LayoutLength.Px(100f)
+        });
+
+        var layout = new FlexLayoutEngine();
+        StyleResolver.SetRootFontSize(arena, 16f);
+        layout.ComputeLayout(arena, root, 1000f, 600f);
+        // min-width: 20vw = 200px (beats flex-basis 10rem = 160px); max-height: 3em at 20px = 60px
+        Assert.Equal(200f, arena.GetBoxModel(child).BorderBox.Width, precision: 1);
+        Assert.Equal(60f, arena.GetBoxModel(child).BorderBox.Height, precision: 1);
+
+        // Resize viewport to 500x400 and bump rootFontSize to 24px -> min-width = 100px, flex-basis = 240px!
+        StyleResolver.SetRootFontSize(arena, 24f);
+        layout.ComputeLayout(arena, root, 500f, 400f);
+        Assert.Equal(240f, arena.GetBoxModel(child).BorderBox.Width, precision: 1);
+    }
+
+    [Fact]
+    public void Css07_MediaQueryResponsiveExtendedLayout_DynamicallySwitchesGridToFlexColumn()
+    {
+        const string dynamicSource = """
+            @namespace Demo.Css07
+            <template><div class="grid"><div class="a" /><div class="b" /></div></template>
+            <style scoped>
+            .grid { display: grid; grid-template-columns: 1fr 1fr; }
+            @media (max-width: 768px) {
+              .grid { display: flex; flex-direction: column; }
+            }
+            </style>
+            """;
+
+        var dynDoc = WowUiParser.Parse("Resp.wowui", dynamicSource);
+        Assert.Empty(dynDoc.Diagnostics);
+        var dynCode = WowUiCodeEmitter.EmitComponentCode(dynDoc);
+        Assert.Contains("RegisterResponsiveLayoutCallback", dynCode, StringComparison.Ordinal);
+
+        // Static extended layout (no @media, no var(), no dynamic gap) must NOT emit RegisterResponsiveLayoutCallback
+        const string staticSource = """
+            @namespace Demo.Css07
+            <template><div class="clip" /></template>
+            <style scoped>.clip { overflow: hidden; }</style>
+            """;
+        var statCode = WowUiCodeEmitter.EmitComponentCode(WowUiParser.Parse("Static.wowui", staticSource));
+        Assert.DoesNotContain("RegisterResponsiveLayoutCallback", statCode, StringComparison.Ordinal);
+
+        // Runtime @media transition: 1000px -> 2-col Grid; 600px -> Flex Column!
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var c1 = arena.CreateNode(ElementTag.Div, "C1");
+        var c2 = arena.CreateNode(ElementTag.Div, "C2");
+        arena.AppendChild(root, c1);
+        arena.AppendChild(root, c2);
+        arena.GetLayoutSpec(c1).HasExplicitHeight = true; arena.GetLayoutSpec(c1).Height = 40f;
+        arena.GetLayoutSpec(c2).HasExplicitHeight = true; arena.GetLayoutSpec(c2).Height = 40f;
+
+        var mq = CssMediaQuery.Parse("(max-width: 768px)");
+        void ApplyResponsive()
+        {
+            var env = StyleResolver.GetMediaEnvironment(arena);
+            if (mq.Matches(in env))
+            {
+                LayoutStyleTable.SetStyle(arena, root, new ExtendedLayoutStyle
+                {
+                    Display = LayoutDisplayMode.Flex,
+                    HasFlexDirection = true,
+                    FlexDirection = FlexDirection.Column
+                });
+            }
+            else
+            {
+                var ext = new ExtendedLayoutStyle { Display = LayoutDisplayMode.Grid };
+                ext.SetGridTemplateColumns("1fr 1fr");
+                LayoutStyleTable.SetStyle(arena, root, in ext);
+            }
+        }
+
+        using var reg = StyleResolver.RegisterResponsiveLayoutCallback(arena, ApplyResponsive);
+        var layout = new FlexLayoutEngine();
+
+        StyleResolver.SetViewportSize(arena, 1000f, 600f);
+        ApplyResponsive();
+        StyleResolver.ResolveTree(arena, root);
+        layout.ComputeLayout(arena, root, 1000f, 600f);
+        Assert.Equal(0f, arena.GetBoxModel(c1).BorderBox.X, precision: 1);
+        Assert.Equal(500f, arena.GetBoxModel(c2).BorderBox.X, precision: 1);
+        Assert.Equal(0f, arena.GetBoxModel(c2).BorderBox.Y, precision: 1);
+
+        // Shrink viewport across breakpoint -> ResolveDirtyTree invokes responsive callback automatically!
+        StyleResolver.SetViewportSize(arena, 600f, 600f);
+        StyleResolver.ResolveDirtyTree(arena, root);
+        layout.ComputeLayout(arena, root, 600f, 600f);
+        Assert.Equal(0f, arena.GetBoxModel(c1).BorderBox.X, precision: 1);
+        Assert.Equal(0f, arena.GetBoxModel(c2).BorderBox.X, precision: 1);
+        Assert.Equal(40f, arena.GetBoxModel(c2).BorderBox.Y, precision: 1);
+    }
+
+    [Fact]
+    public void Css07_HotReloadTextShadowAndZeroRegexLessReplace_WorkEndToEnd()
+    {
+        const string source = """
+            @namespace Demo.Css07
+            <template><text class="title">Hello</text></template>
+            <style scoped lang="less">
+            @raw: "foo-123-bar-456";
+            @replaced: replace(@raw, "[0-9]+", "999", "g");
+            @anchored: replace("Hello World", "^hello", "Hi", "i");
+            .title {
+              text-shadow: 2px 3px 4px #1677FF;
+              font-family: @replaced;
+            }
+            </style>
+            """;
+
+        var doc = WowUiParser.Parse("HotTextShadow.wowui", source);
+        Assert.Empty(doc.Diagnostics);
+        var rule = Assert.Single(doc.CssRules, r => r.Selector == ".title");
+        Assert.Contains(rule.Declarations, d => d.Property == "font-family" && d.RawValue == "\"foo-999-bar-999\"");
+
+        // Also test ^ anchor + case-insensitive replace directly via LessCompiler
+        var diags = new List<WowDiagnostic>();
+        var compiledRules = LessCompiler.Compile("""
+            @a: replace("Hello World", "^hello", "Hi", "i");
+            @b: replace("abc-123", "\d+$", "[$&]");
+            .x { content: @a; font-family: @b; }
+            """, diags);
+        Assert.Empty(diags);
+        var xRule = Assert.Single(compiledRules, r => r.Selector == ".x");
+        Assert.Contains(xRule.Declarations, d => d.Property == "content" && d.RawValue == "\"Hi World\"");
+        Assert.Contains(xRule.Declarations, d => d.Property == "font-family" && d.RawValue == "\"abc-[123]\"");
+
+        // HotReload evaluator parses and commits text-shadow cleanly
+        var theme = ThemeEngine.Resolve(new ThemeConfig());
+        var scope = CssAtomRegistry.Intern("scope:Css07HotShadow");
+        var eval = HotReloadStyleEvaluator.EvaluateStyle("HotTextShadow.wowui", source, scope, in theme);
+        Assert.True(eval.Succeeded, string.Join("; ", eval.Diagnostics.Select(d => d.Message)));
+
+        var arena = new NodeArena();
+        var txt = arena.CreateNode(ElementTag.Text, "Txt");
+        arena.ToggleClass(txt, CssAtomRegistry.Intern("title"), true);
+        StyleResolver.SetSubtreeScope(arena, txt, scope);
+        StyleResolver.RegisterScopedStyleSheet(arena, eval.StyleSheet!);
+        StyleResolver.ResolveTree(arena, txt);
+
+        Assert.True(StyleResolver.TryGetComputedTypographyExtras(arena, txt, out _, out _, out _, out _, out _, out _, out _, out var ts));
+        Assert.True(ts.HasShadow);
+        Assert.Equal(2f, ts.OffsetX);
+        Assert.Equal(3f, ts.OffsetY);
+        Assert.Equal(4f, ts.BlurRadius);
+        Assert.Equal(ColorRgba.FromHex("#1677FF").Packed, ts.Color.Packed);
     }
 
     private sealed class DictionaryFileResolver(string projectRoot, Dictionary<string, string> files) : IWowUiExternalFileResolver

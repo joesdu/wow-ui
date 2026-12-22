@@ -27,7 +27,7 @@ internal static class PreviewExtendedLayoutEvaluator
         public required int SourceOrder { get; init; }
         public CssMediaQuery? MediaQuery { get; init; }
         public bool IsImportant { get; init; }
-        public required Action<ExtendedLayoutStyleBox> Apply { get; init; }
+        public required Action<NodeArena, NodeId, ExtendedLayoutStyleBox> Apply { get; init; }
     }
 
     internal sealed class ExtendedLayoutStyleBox
@@ -79,9 +79,9 @@ internal static class PreviewExtendedLayoutEvaluator
             if (normalOps is { Count: > 0 })
             {
                 var capturedNormal = normalOps;
-                Action<ExtendedLayoutStyleBox> applyNormal = box =>
+                Action<NodeArena, NodeId, ExtendedLayoutStyleBox> applyNormal = (a, n, box) =>
                 {
-                    for (var k = 0; k < capturedNormal.Count; k++) capturedNormal[k](box);
+                    for (var k = 0; k < capturedNormal.Count; k++) capturedNormal[k](a, n, box);
                 };
                 for (var s = 0; s < selectors.Length; s++)
                 {
@@ -99,9 +99,9 @@ internal static class PreviewExtendedLayoutEvaluator
             if (importantOps is { Count: > 0 })
             {
                 var capturedImp = importantOps;
-                Action<ExtendedLayoutStyleBox> applyImp = box =>
+                Action<NodeArena, NodeId, ExtendedLayoutStyleBox> applyImp = (a, n, box) =>
                 {
-                    for (var k = 0; k < capturedImp.Count; k++) capturedImp[k](box);
+                    for (var k = 0; k < capturedImp.Count; k++) capturedImp[k](a, n, box);
                 };
                 for (var s = 0; s < selectors.Length; s++)
                 {
@@ -174,7 +174,7 @@ internal static class PreviewExtendedLayoutEvaluator
                     }
                     if (rule.Selector.Matches(arena, node, sheet.ScopeId))
                     {
-                        rule.Apply(box);
+                        rule.Apply(arena, node, box);
                         matchedAny = true;
                     }
                 }
@@ -201,11 +201,12 @@ internal static class PreviewExtendedLayoutEvaluator
         }
     }
 
-    private static List<Action<ExtendedLayoutStyleBox>> BuildRuleOperations(
+    private static List<Action<NodeArena, NodeId, ExtendedLayoutStyleBox>> BuildRuleOperations(
         List<WowCssDeclaration> declarations,
         in AliasToken alias,
         IHotReloadTokenResolver? tokenResolver)
     {
+        var rawOps = new List<Action<NodeArena, NodeId, ExtendedLayoutStyleBox>>();
         var ops = new List<Action<ExtendedLayoutStyleBox>>();
 
         for (var i = 0; i < declarations.Count; i++)
@@ -213,6 +214,28 @@ internal static class PreviewExtendedLayoutEvaluator
             var d = declarations[i];
             var p = d.Property.Trim().ToLowerInvariant();
             var v = d.RawValue.Trim();
+
+            if (CssPropertyCatalog.ContainsCssVarFunction(v))
+            {
+                var capProp = p;
+                var capVal = v;
+                rawOps.Add((a, n, b) =>
+                {
+                    if (StyleResolver.TryExpandCustomProperties(a, n, capVal, out var exp))
+                    {
+                        ExtendedLayoutCssApplier.TryApply(a, n, ref b.Value, capProp, exp);
+                    }
+                });
+                continue;
+            }
+
+            if (!v.Contains('{', StringComparison.Ordinal) && CssPropertyCatalog.DeclarationAppliesInExtendedLayout(d))
+            {
+                var capProp = p;
+                var capVal = v;
+                rawOps.Add((a, n, b) => ExtendedLayoutCssApplier.TryApply(a, n, ref b.Value, capProp, capVal));
+                continue;
+            }
 
             switch (p)
             {
@@ -760,7 +783,13 @@ internal static class PreviewExtendedLayoutEvaluator
             }
         }
 
-        return ops;
+        for (var k = 0; k < ops.Count; k++)
+        {
+            var legacy = ops[k];
+            rawOps.Add((_, _, box) => legacy(box));
+        }
+
+        return rawOps;
     }
 
     private static bool TryEvalLayoutLength(

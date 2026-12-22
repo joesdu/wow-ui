@@ -155,6 +155,10 @@ internal sealed class ArenaLayoutCache
     private NodeCacheHeader[] _headers;
     private MeasureSlotArray[] _measureBuckets;
     private int _measureBucketCount;
+    private float _lastViewportWidth = float.NaN;
+    private float _lastViewportHeight = float.NaN;
+    private float _lastRootFontSize = float.NaN;
+    private bool _rootFontSizeChangedThisPass;
 
     public ArenaLayoutCache(int initialCapacity)
     {
@@ -162,11 +166,35 @@ internal sealed class ArenaLayoutCache
         _measureBuckets = new MeasureSlotArray[16];
     }
 
+    public bool RootFontSizeChangedThisPass => _rootFontSizeChangedThisPass;
+
+    public void UpdatePassContext(float viewportWidth, float viewportHeight, float rootFontSize)
+    {
+        var vpChanged = !float.IsNaN(_lastViewportWidth)
+            && (_lastViewportWidth != viewportWidth || _lastViewportHeight != viewportHeight);
+        var rootFsChanged = !float.IsNaN(_lastRootFontSize) && _lastRootFontSize != rootFontSize;
+        _rootFontSizeChangedThisPass = rootFsChanged;
+        if (vpChanged || rootFsChanged)
+        {
+            for (var i = 0; i < _measureBucketCount; i++)
+            {
+                ClearMeasureBucket(i);
+            }
+        }
+        _lastViewportWidth = viewportWidth;
+        _lastViewportHeight = viewportHeight;
+        _lastRootFontSize = rootFontSize;
+    }
+
     public void ClearAll()
     {
         Array.Clear(_headers, 0, _headers.Length);
         Array.Clear(_measureBuckets, 0, _measureBucketCount);
         _measureBucketCount = 0;
+        _lastViewportWidth = float.NaN;
+        _lastViewportHeight = float.NaN;
+        _lastRootFontSize = float.NaN;
+        _rootFontSizeChangedThisPass = false;
     }
 
     /// <summary>

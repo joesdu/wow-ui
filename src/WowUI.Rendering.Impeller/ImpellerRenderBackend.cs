@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia.NImpeller;
@@ -88,7 +89,16 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         }
     }
     private readonly record struct ParagraphCacheKey(string Text, float FontSize, uint ColorRgba, int LayoutWidthPx);
-    private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx);
+    private readonly record struct MeasureCacheKey(
+        string Text,
+        float FontSize,
+        int FontWeight,
+        float LineHeight,
+        string Family,
+        int MaxWidthQuarterPx,
+        float LetterSpacing,
+        CssWordBreak WordBreak,
+        CssOverflowWrap OverflowWrap);
     private readonly record struct SingleLineParagraphKey(string Text, float FontSize, uint ColorRgba);
     private readonly record struct CachedNativeLayer(
         uint Version,
@@ -129,6 +139,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         internal readonly TextAlignment _alignment;
         internal readonly TextDecorations _decorations;
         internal readonly uint _decorationColorRgba;
+        internal readonly float _letterSpacing;
+        internal readonly CssWordBreak _wordBreak;
+        internal readonly CssOverflowWrap _overflowWrap;
         internal readonly string[]? _fallbackChain;
         internal readonly TextSpanRun[]? _spans;
         internal readonly int _hashCode;
@@ -148,6 +161,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             _alignment = style.Alignment;
             _decorations = style.Decorations;
             _decorationColorRgba = style.DecorationColorRgba;
+            _letterSpacing = style.LetterSpacing;
+            _wordBreak = style.WordBreak;
+            _overflowWrap = style.OverflowWrap;
 
             if (style.FontFallbackChain is { Count: > 0 } fc)
             {
@@ -165,6 +181,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                 _text, _fontSize, _colorRgba, _layoutWidthPx,
                 _fontWeight, _fontStyle, _lineHeight, _maxLines,
                 _ellipsis, _fontFamily, _alignment, _decorations, _decorationColorRgba,
+                _letterSpacing, _wordBreak, _overflowWrap,
                 _fallbackChain, _spans);
         }
 
@@ -182,6 +199,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             TextAlignment alignment,
             TextDecorations decorations,
             uint decorationColorRgba,
+            float letterSpacing,
+            CssWordBreak wordBreak,
+            CssOverflowWrap overflowWrap,
             IReadOnlyList<string>? fallbackChain,
             IReadOnlyList<TextSpanRun>? spans)
         {
@@ -199,6 +219,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             hc.Add(alignment);
             hc.Add(decorations);
             hc.Add(decorationColorRgba);
+            hc.Add(letterSpacing);
+            hc.Add(wordBreak);
+            hc.Add(overflowWrap);
             if (fallbackChain is { Count: > 0 })
             {
                 for (var i = 0; i < fallbackChain.Count; i++) hc.Add(fallbackChain[i], StringComparer.OrdinalIgnoreCase);
@@ -223,6 +246,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                 || _decorationColorRgba != s.DecorationColorRgba
                 || _fontSize != lookup.FontSize
                 || _lineHeight != s.LineHeight
+                || _letterSpacing != s.LetterSpacing
+                || _wordBreak != s.WordBreak
+                || _overflowWrap != s.OverflowWrap
                 || !string.Equals(_text, lookup.Text, StringComparison.Ordinal)
                 || !string.Equals(_ellipsis, s.Ellipsis, StringComparison.Ordinal)
                 || !string.Equals(_fontFamily, s.FontFamily, StringComparison.OrdinalIgnoreCase))
@@ -270,6 +296,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                 || _decorationColorRgba != other._decorationColorRgba
                 || _fontSize != other._fontSize
                 || _lineHeight != other._lineHeight
+                || _letterSpacing != other._letterSpacing
+                || _wordBreak != other._wordBreak
+                || _overflowWrap != other._overflowWrap
                 || !string.Equals(_text, other._text, StringComparison.Ordinal)
                 || !string.Equals(_ellipsis, other._ellipsis, StringComparison.Ordinal)
                 || !string.Equals(_fontFamily, other._fontFamily, StringComparison.OrdinalIgnoreCase))
@@ -323,6 +352,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                 alternate.Text, alternate.FontSize, alternate.ColorRgba, alternate.LayoutWidthPx,
                 s.FontWeight, s.FontStyle, s.LineHeight, s.MaxLines,
                 s.Ellipsis, s.FontFamily, s.Alignment, s.Decorations, s.DecorationColorRgba,
+                s.LetterSpacing, s.WordBreak, s.OverflowWrap,
                 s.FontFallbackChain, s.Spans);
         }
 
@@ -351,6 +381,8 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     private readonly List<SingleLineParagraphKey> _staleSingleLineParagraphKeys = new(32);
     private readonly List<RichParagraphCacheKey> _staleRichParagraphKeys = new(16);
     private readonly Dictionary<int, ImpellerMaskFilter> _blurMaskFilterCache = new();
+    private int _lastBlurImageFilterKey;
+    private ImpellerImageFilter? _lastBlurImageFilter;
     private readonly Dictionary<uint, CachedNativeLayer> _nativeLayerCache = new();
     private readonly Dictionary<uint, uint> _headlessLayerVersions = new();
     private readonly Dictionary<MeasureCacheKey, TextMetrics> _textMetricsCache = new();
@@ -376,6 +408,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     private ImpellerColorFilter? _rasterNoPeepholeColorFilter;
     private ImpellerPaint? _rasterShadowSolidPaint;
     private ImpellerPaint? _rasterShadowBlurPaint;
+    private ImpellerPaint? _rasterTextShadowLayerPaint;
     private ImpellerPaint? _rasterGradPaint;
     private ImpellerPaint? _rasterImgPaint;
     private ImpellerPaint? _rasterPathFillPaint;
@@ -758,6 +791,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
 
         foreach (var mf in _blurMaskFilterCache.Values) mf.Dispose();
         _blurMaskFilterCache.Clear();
+        _lastBlurImageFilter?.Dispose();
+        _lastBlurImageFilter = null;
+        _lastBlurImageFilterKey = 0;
 
         lock (_metricsCacheLock)
         {
@@ -2444,41 +2480,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                     break;
 
                 case DisplayListCommandKind.DrawText:
-                    var hasSpans = cmd.TextStyle?.Spans is { Count: > 0 };
-                    if (hasSpans || !string.IsNullOrEmpty(cmd.Text))
-                    {
-                        var textStr = cmd.Text ?? string.Empty;
-                        var layoutWidth = cmd.Rect.Width > 0f ? MathF.Ceiling(cmd.Rect.Width) : UnconstrainedParagraphWidth;
-                        if (cmd.Rect.Width <= 0f
-                            && cmd.TextStyle is { Alignment: TextAlignment.Center or TextAlignment.Right }
-                            && TryMeasureRichParagraphDirect(textStr, cmd.FontSize, float.PositiveInfinity, cmd.TextStyle, out var intrinsic))
-                        {
-                            // Avoid positioning text at +50,000/+100,000 off-screen when drawing unconstrained centered/right text.
-                            layoutWidth = MathF.Max(1f, MathF.Ceiling(intrinsic.Width));
-                        }
-                        var paragraph = GetOrCreateParagraph(textStr, cmd.FontSize, cmd.ColorRgba, layoutWidth, cmd.TextStyle);
-                        if (paragraph is not null)
-                        {
-                            var drawY = cmd.TextStyle is { BaselineAlignment: not TextBaselineAlignment.Top } ts
-                                ? TextBaselineAligner.ComputeParagraphDrawY(
-                                    cmd.Rect.Y,
-                                    cmd.Rect.Height,
-                                    ts.BaselineAlignment,
-                                    ts.TargetBaselineOffset,
-                                    SanitizeNonNegative(paragraph.GetHeight()),
-                                    SanitizeNonNegative(paragraph.GetAlphabeticBaseline()),
-                                    SanitizeNonNegative(paragraph.GetIdeographicBaseline()))
-                                : cmd.Rect.Y;
-                            var drawX = nonAxisTransformDepth == 0
-                                ? SnapLogicalToPhysicalPixel(cmd.Rect.X, accumTx, scaleX)
-                                : cmd.Rect.X;
-                            var snappedDrawY = nonAxisTransformDepth == 0
-                                ? SnapLogicalToPhysicalPixel(drawY, accumTy, scaleY)
-                                : drawY;
-                            var origin = new ImpellerPoint { X = drawX, Y = snappedDrawY };
-                            builder.DrawParagraph(paragraph, origin);
-                        }
-                    }
+                    DrawTextCommand(builder, in cmd, nonAxisTransformDepth, accumTx, accumTy, scaleX, scaleY);
                     break;
 
                 case DisplayListCommandKind.DrawLayer:
@@ -2540,6 +2542,12 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                         return true;
                     }
                     break;
+                case DisplayListCommandKind.DrawText:
+                    if (c.TextStyle is { TextShadow: { HasShadow: true, BlurRadius: > 0.002f } })
+                    {
+                        return true;
+                    }
+                    break;
                 case DisplayListCommandKind.DrawLayer:
                     if (_nativeLayerCache.TryGetValue(c.LayerId, out var cached) && cached.Version == c.LayerVersion)
                     {
@@ -2566,6 +2574,11 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             if (c.Kind == DisplayListCommandKind.DrawBoxShadow
                 && c.BoxShadow.IsVisible
                 && c.BoxShadow.BlurRadius > 0.002f)
+            {
+                return true;
+            }
+            if (c.Kind == DisplayListCommandKind.DrawText
+                && c.TextStyle is { TextShadow: { HasShadow: true, BlurRadius: > 0.002f } })
             {
                 return true;
             }
@@ -3432,12 +3445,20 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             return false;
         }
 
-        var style = request.FontWeight != 400 || request.LineHeight > 0f || !string.IsNullOrEmpty(request.FontFamily)
+        var style = request.FontWeight != 400
+            || request.LineHeight > 0f
+            || !string.IsNullOrEmpty(request.FontFamily)
+            || request.LetterSpacing != 0f
+            || request.WordBreak != CssWordBreak.Normal
+            || request.OverflowWrap != CssOverflowWrap.Normal
             ? new TextParagraphStyle
             {
                 FontWeight = request.FontWeight,
                 LineHeight = request.LineHeight,
-                FontFamily = request.FontFamily
+                FontFamily = request.FontFamily,
+                LetterSpacing = request.LetterSpacing,
+                WordBreak = request.WordBreak,
+                OverflowWrap = request.OverflowWrap
             }
             : null;
 
@@ -3480,6 +3501,11 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         var hasSpans = style?.Spans is { Count: > 0 };
         var effectivePlain = hasSpans ? TextParagraphStyle.ConcatenateSpans(style!.Spans!) : (plainText ?? string.Empty);
         var isEmpty = effectivePlain.Length == 0;
+        if (!isEmpty && !hasSpans && style is { LetterSpacing: not 0f })
+        {
+            return TryMeasureLetterSpacedParagraphDirect(effectivePlain, fontSize, layoutWidth, hasConstraint, style, out metrics);
+        }
+
         var measureText = isEmpty ? " " : effectivePlain;
         var measureStyle = isEmpty ? style?.WithSpans([]) : style;
 
@@ -3941,7 +3967,16 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         var hasConstraint = float.IsFinite(request.MaxWidth) && request.MaxWidth > 0f;
         var widthBucket = hasConstraint ? Math.Max(1, (int)MathF.Ceiling(request.MaxWidth * 4f)) : -1;
         var family = string.IsNullOrEmpty(request.FontFamily) ? _primaryFontFamily : request.FontFamily;
-        var key = new MeasureCacheKey(request.Text ?? string.Empty, fontSize, request.FontWeight, request.LineHeight, family, widthBucket);
+        var key = new MeasureCacheKey(
+            request.Text ?? string.Empty,
+            fontSize,
+            request.FontWeight,
+            request.LineHeight,
+            family,
+            widthBucket,
+            request.LetterSpacing,
+            request.WordBreak,
+            request.OverflowWrap);
 
         lock (_metricsCacheLock)
         {
@@ -4074,6 +4109,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
 
             pb.PushStyle(rootStyle);
 
+            var wordBreak = style?.WordBreak ?? CssWordBreak.Normal;
+            var overflowWrap = style?.OverflowWrap ?? CssOverflowWrap.Normal;
+
             if (style?.Spans is { Count: > 0 } spans)
             {
                 for (var i = 0; i < spans.Count; i++)
@@ -4096,7 +4134,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
 
                     AppendScriptSegmentedRun(
                         pb,
-                        span.Text,
+                        ShapeTextForWordBreak(span.Text, wordBreak, overflowWrap),
                         runChain,
                         rootFamily,
                         runColor,
@@ -4115,7 +4153,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             {
                 AppendScriptSegmentedRun(
                     pb,
-                    text,
+                    ShapeTextForWordBreak(text, wordBreak, overflowWrap),
                     defaultChain,
                     rootFamily,
                     colorRgba,
@@ -5309,6 +5347,420 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         return slot;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void DrawTextCommand(
+        ImpellerDisplayListBuilder builder,
+        in DisplayListCommand cmd,
+        int nonAxisTransformDepth,
+        float accumTx,
+        float accumTy,
+        float scaleX,
+        float scaleY)
+    {
+        var hasSpans = cmd.TextStyle?.Spans is { Count: > 0 };
+        if (!hasSpans && string.IsNullOrEmpty(cmd.Text))
+        {
+            return;
+        }
+
+        var textStr = cmd.Text ?? string.Empty;
+        var layoutWidth = cmd.Rect.Width > 0f ? MathF.Ceiling(cmd.Rect.Width) : UnconstrainedParagraphWidth;
+        if (cmd.Rect.Width <= 0f
+            && cmd.TextStyle is { Alignment: TextAlignment.Center or TextAlignment.Right }
+            && TryMeasureRichParagraphDirect(textStr, cmd.FontSize, float.PositiveInfinity, cmd.TextStyle, out var intrinsic))
+        {
+            // Avoid positioning text at +50,000/+100,000 off-screen when drawing unconstrained centered/right text.
+            layoutWidth = MathF.Max(1f, MathF.Ceiling(intrinsic.Width));
+        }
+
+        if (!hasSpans && cmd.TextStyle is { LetterSpacing: not 0f } lsStyle)
+        {
+            DrawLetterSpacedTextCommand(builder, textStr, cmd.FontSize, cmd.ColorRgba, layoutWidth, cmd.Rect, lsStyle, nonAxisTransformDepth, accumTx, accumTy, scaleX, scaleY);
+            return;
+        }
+
+        var paragraph = GetOrCreateParagraph(textStr, cmd.FontSize, cmd.ColorRgba, layoutWidth, cmd.TextStyle);
+        if (paragraph is null) return;
+
+        var paraHeight = SanitizeNonNegative(paragraph.GetHeight());
+        var drawY = cmd.TextStyle is { BaselineAlignment: not TextBaselineAlignment.Top } ts
+            ? TextBaselineAligner.ComputeParagraphDrawY(
+                cmd.Rect.Y,
+                cmd.Rect.Height,
+                ts.BaselineAlignment,
+                ts.TargetBaselineOffset,
+                paraHeight,
+                SanitizeNonNegative(paragraph.GetAlphabeticBaseline()),
+                SanitizeNonNegative(paragraph.GetIdeographicBaseline()))
+            : cmd.Rect.Y;
+        var drawX = nonAxisTransformDepth == 0
+            ? SnapLogicalToPhysicalPixel(cmd.Rect.X, accumTx, scaleX)
+            : cmd.Rect.X;
+        var snappedDrawY = nonAxisTransformDepth == 0
+            ? SnapLogicalToPhysicalPixel(drawY, accumTy, scaleY)
+            : drawY;
+
+        var textShadow = cmd.TextStyle?.TextShadow ?? TextShadowToken.None;
+        if (textShadow.HasShadow && (textShadow.Color.Packed >> 24) != 0)
+        {
+            var shadowStyle = BuildShadowParagraphStyle(cmd.TextStyle, textShadow.Color.Packed);
+            var shadowPara = GetOrCreateParagraph(textStr, cmd.FontSize, textShadow.Color.Packed, layoutWidth, shadowStyle);
+            if (shadowPara is not null)
+            {
+                var sx = drawX + textShadow.OffsetX;
+                var sy = snappedDrawY + textShadow.OffsetY;
+                var sigma = MathF.Max(0f, textShadow.BlurRadius) * 0.5f;
+                if (sigma > 0.001f && GetOrCreateBlurImageFilter(sigma) is { } blurImgFilter)
+                {
+                    var shadowLayerPaint = EnsureRasterPaint(ref _rasterTextShadowLayerPaint, ImpellerDrawStyle.kImpellerDrawStyleFill);
+                    if (shadowLayerPaint is not null)
+                    {
+                        var pad = textShadow.BlurRadius * 2.5f + 4f;
+                        var pw = MathF.Max(cmd.Rect.Width, SanitizeNonNegative(shadowPara.GetLongestLineWidth()));
+                        var ph = MathF.Max(paraHeight, SanitizeNonNegative(shadowPara.GetHeight()));
+                        var bounds = new ImpellerRect
+                        {
+                            X = sx - pad,
+                            Y = sy - pad,
+                            Width = pw + pad * 2f,
+                            Height = ph + pad * 2f
+                        };
+                        shadowLayerPaint.SetColor(ImpellerColor.FromArgb(255, 255, 255, 255));
+                        shadowLayerPaint.SetImageFilter(blurImgFilter);
+                        builder.SaveLayer(bounds, shadowLayerPaint, null!);
+                        builder.DrawParagraph(shadowPara, new ImpellerPoint { X = sx, Y = sy });
+                        builder.Restore();
+                    }
+                    else
+                    {
+                        builder.DrawParagraph(shadowPara, new ImpellerPoint { X = sx, Y = sy });
+                    }
+                }
+                else
+                {
+                    builder.DrawParagraph(shadowPara, new ImpellerPoint { X = sx, Y = sy });
+                }
+            }
+        }
+
+        builder.DrawParagraph(paragraph, new ImpellerPoint { X = drawX, Y = snappedDrawY });
+    }
+
+    private static TextParagraphStyle? BuildShadowParagraphStyle(TextParagraphStyle? source, uint shadowColorRgba)
+    {
+        if (source is null) return null;
+        if (source.Spans is not { Count: > 0 } spans)
+        {
+            return source;
+        }
+        var shadowSpans = new TextSpanRun[spans.Count];
+        for (var i = 0; i < spans.Count; i++)
+        {
+            shadowSpans[i] = spans[i] with { ColorRgba = shadowColorRgba, BackgroundRgba = 0u, DecorationColorRgba = shadowColorRgba };
+        }
+        return source.WithSpans(shadowSpans);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void DrawLetterSpacedTextCommand(
+        ImpellerDisplayListBuilder builder,
+        string text,
+        float fontSize,
+        uint colorRgba,
+        float layoutWidth,
+        LayoutRect rect,
+        TextParagraphStyle style,
+        int nonAxisTransformDepth,
+        float accumTx,
+        float accumTy,
+        float scaleX,
+        float scaleY)
+    {
+        var glyphStyle = CreateLetterSpaceGlyphStyle(style);
+        var letterSpacing = style.LetterSpacing;
+        var hasConstraint = rect.Width > 0f && layoutWidth < UnconstrainedParagraphWidth * 0.5f;
+        var boxWidth = rect.Width > 0f ? rect.Width : layoutWidth;
+
+        // Compute base line height and baseline from a space/first cluster
+        var probePara = GetOrCreateParagraph(" ", fontSize, colorRgba, UnconstrainedParagraphWidth, glyphStyle);
+        var defaultLineH = probePara is not null ? MathF.Max(fontSize, SanitizeNonNegative(probePara.GetHeight())) : fontSize * 1.4f;
+        var firstAlpha = probePara is not null ? SanitizeNonNegative(probePara.GetAlphabeticBaseline()) : fontSize * 0.8f;
+        var firstIdeo = probePara is not null ? SanitizeNonNegative(probePara.GetIdeographicBaseline()) : fontSize * 0.95f;
+
+        var drawY = style.BaselineAlignment != TextBaselineAlignment.Top
+            ? TextBaselineAligner.ComputeParagraphDrawY(rect.Y, rect.Height, style.BaselineAlignment, style.TargetBaselineOffset, defaultLineH, firstAlpha, firstIdeo)
+            : rect.Y;
+        var baseDrawX = nonAxisTransformDepth == 0 ? SnapLogicalToPhysicalPixel(rect.X, accumTx, scaleX) : rect.X;
+        var baseDrawY = nonAxisTransformDepth == 0 ? SnapLogicalToPhysicalPixel(drawY, accumTy, scaleY) : drawY;
+
+        var textShadow = style.TextShadow;
+        var hasShadow = textShadow.HasShadow && (textShadow.Color.Packed >> 24) != 0;
+
+        void DrawPass(uint passColor, float offsetX, float offsetY)
+        {
+            var curX = 0f;
+            var curY = 0f;
+            var pos = 0;
+            while (pos < text.Length)
+            {
+                var c = text[pos];
+                if (c == '\r')
+                {
+                    pos++;
+                    if (pos < text.Length && text[pos] == '\n') pos++;
+                    curX = 0f;
+                    curY += defaultLineH;
+                    continue;
+                }
+                if (c == '\n')
+                {
+                    pos++;
+                    curX = 0f;
+                    curY += defaultLineH;
+                    continue;
+                }
+
+                var step = NextTextClusterLength(text.AsSpan(), pos);
+                var cluster = text.Substring(pos, step);
+                var p = GetOrCreateParagraph(cluster, fontSize, passColor, UnconstrainedParagraphWidth, glyphStyle);
+                var w = p is not null ? SanitizeNonNegative(p.GetMaxIntrinsicWidth()) : fontSize * 0.5f;
+                if (hasConstraint && curX > 0f && curX + w > boxWidth + 0.01f)
+                {
+                    curX = 0f;
+                    curY += defaultLineH;
+                }
+                if (p is not null)
+                {
+                    builder.DrawParagraph(p, new ImpellerPoint { X = baseDrawX + curX + offsetX, Y = baseDrawY + curY + offsetY });
+                }
+                curX += w + letterSpacing;
+                pos += step;
+            }
+        }
+
+        if (hasShadow)
+        {
+            var sigma = MathF.Max(0f, textShadow.BlurRadius) * 0.5f;
+            if (sigma > 0.001f && GetOrCreateBlurImageFilter(sigma) is { } blurImgFilter
+                && EnsureRasterPaint(ref _rasterTextShadowLayerPaint, ImpellerDrawStyle.kImpellerDrawStyleFill) is { } shadowLayerPaint)
+            {
+                var pad = textShadow.BlurRadius * 2.5f + 4f;
+                var bounds = new ImpellerRect
+                {
+                    X = baseDrawX + textShadow.OffsetX - pad,
+                    Y = baseDrawY + textShadow.OffsetY - pad,
+                    Width = MathF.Max(boxWidth, fontSize * text.Length) + pad * 2f,
+                    Height = MathF.Max(rect.Height, defaultLineH * 2f) + pad * 2f
+                };
+                shadowLayerPaint.SetColor(ImpellerColor.FromArgb(255, 255, 255, 255));
+                shadowLayerPaint.SetImageFilter(blurImgFilter);
+                builder.SaveLayer(bounds, shadowLayerPaint, null!);
+                DrawPass(textShadow.Color.Packed, textShadow.OffsetX, textShadow.OffsetY);
+                builder.Restore();
+            }
+            else
+            {
+                DrawPass(textShadow.Color.Packed, textShadow.OffsetX, textShadow.OffsetY);
+            }
+        }
+
+        DrawPass(colorRgba, 0f, 0f);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryMeasureLetterSpacedParagraphDirect(
+        string text,
+        float fontSize,
+        float layoutWidth,
+        bool hasConstraint,
+        TextParagraphStyle style,
+        out RichTextMetrics metrics)
+    {
+        var glyphStyle = CreateLetterSpaceGlyphStyle(style);
+        var letterSpacing = style.LetterSpacing;
+        using var probe = BuildNativeParagraph(" ", fontSize, 0xFF000000u, UnconstrainedParagraphWidth, glyphStyle);
+        if (probe is null)
+        {
+            metrics = default;
+            return false;
+        }
+        var lineH = MathF.Max(fontSize, SanitizeNonNegative(probe.GetHeight()));
+        var alpha = SanitizeNonNegative(probe.GetAlphabeticBaseline());
+        var ideo = SanitizeNonNegative(probe.GetIdeographicBaseline());
+
+        var curLineW = 0f;
+        var unwrappedW = 0f;
+        var maxLineW = 0f;
+        var maxIntrinsicW = 0f;
+        var minIntrinsicW = 0f;
+        var lineCount = 1;
+        var pos = 0;
+
+        while (pos < text.Length)
+        {
+            var c = text[pos];
+            if (c == '\r')
+            {
+                pos++;
+                if (pos < text.Length && text[pos] == '\n') pos++;
+                if (curLineW > maxLineW) maxLineW = curLineW;
+                if (unwrappedW > maxIntrinsicW) maxIntrinsicW = unwrappedW;
+                curLineW = 0f;
+                unwrappedW = 0f;
+                lineCount++;
+                continue;
+            }
+            if (c == '\n')
+            {
+                pos++;
+                if (curLineW > maxLineW) maxLineW = curLineW;
+                if (unwrappedW > maxIntrinsicW) maxIntrinsicW = unwrappedW;
+                curLineW = 0f;
+                unwrappedW = 0f;
+                lineCount++;
+                continue;
+            }
+
+            var step = NextTextClusterLength(text.AsSpan(), pos);
+            var cluster = text.Substring(pos, step);
+            using var cp = BuildNativeParagraph(cluster, fontSize, 0xFF000000u, UnconstrainedParagraphWidth, glyphStyle);
+            var cw = cp is not null ? SanitizeNonNegative(cp.GetMaxIntrinsicWidth()) : fontSize * 0.5f;
+            if (cw > minIntrinsicW) minIntrinsicW = cw;
+
+            var addUnwrapped = unwrappedW > 0f ? (letterSpacing + cw) : cw;
+            unwrappedW += addUnwrapped;
+
+            var addWrapped = curLineW > 0f ? (letterSpacing + cw) : cw;
+            if (hasConstraint && curLineW > 0f && curLineW + addWrapped > layoutWidth + 0.01f)
+            {
+                if (curLineW > maxLineW) maxLineW = curLineW;
+                curLineW = cw;
+                lineCount++;
+            }
+            else
+            {
+                curLineW += addWrapped;
+            }
+            pos += step;
+        }
+
+        if (curLineW > maxLineW) maxLineW = curLineW;
+        if (unwrappedW > maxIntrinsicW) maxIntrinsicW = unwrappedW;
+
+        var didExceed = false;
+        if (style.MaxLines > 0 && lineCount > (int)style.MaxLines)
+        {
+            lineCount = (int)style.MaxLines;
+            didExceed = true;
+        }
+
+        metrics = new RichTextMetrics(
+            Width: hasConstraint ? MathF.Min(layoutWidth, maxLineW) : maxLineW,
+            Height: lineCount * lineH,
+            AlphabeticBaseline: alpha > 0f ? alpha : fontSize * 0.8f,
+            IdeographicBaseline: ideo > 0f ? ideo : (alpha > 0f ? alpha : fontSize * 0.95f),
+            LineCount: lineCount,
+            MinIntrinsicWidth: minIntrinsicW,
+            MaxIntrinsicWidth: maxIntrinsicW,
+            DidExceedMaxLines: didExceed);
+        return true;
+    }
+
+    private static TextParagraphStyle CreateLetterSpaceGlyphStyle(TextParagraphStyle source) => new()
+    {
+        FontWeight = source.FontWeight,
+        FontStyle = source.FontStyle,
+        LineHeight = source.LineHeight,
+        FontFamily = source.FontFamily,
+        FontFallbackChain = source.FontFallbackChain,
+        Alignment = TextAlignment.Left,
+        Decorations = source.Decorations,
+        DecorationColorRgba = source.DecorationColorRgba
+    };
+
+    private static int NextTextClusterLength(ReadOnlySpan<char> span, int pos)
+    {
+        var emojiLen = FontFallbackResolver.TryReadEmojiClusterLength(span, pos);
+        if (emojiLen > 0) return emojiLen;
+        return pos + 1 < span.Length && char.IsHighSurrogate(span[pos]) && char.IsLowSurrogate(span[pos + 1]) ? 2 : 1;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string ShapeTextForWordBreak(string text, CssWordBreak wordBreak, CssOverflowWrap overflowWrap)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length <= 1) return text;
+        if (wordBreak == CssWordBreak.Normal && overflowWrap == CssOverflowWrap.Normal) return text;
+
+        if (wordBreak == CssWordBreak.BreakAll)
+        {
+            // Insert U+200B (ZERO WIDTH SPACE) between breakable character clusters so HarfBuzz/Impeller allows mid-word breaks.
+            var sb = new StringBuilder(text.Length * 2);
+            var span = text.AsSpan();
+            var pos = 0;
+            while (pos < span.Length)
+            {
+                var step = NextTextClusterLength(span, pos);
+                sb.Append(span.Slice(pos, step));
+                var nextPos = pos + step;
+                if (nextPos < span.Length)
+                {
+                    var curCh = span[pos];
+                    var nextCh = span[nextPos];
+                    if (!char.IsWhiteSpace(curCh) && !char.IsWhiteSpace(nextCh) && curCh != '\r' && curCh != '\n' && nextCh != '\r' && nextCh != '\n')
+                    {
+                        sb.Append('\u200B');
+                    }
+                }
+                pos = nextPos;
+            }
+            return sb.ToString();
+        }
+
+        if (wordBreak == CssWordBreak.KeepAll)
+        {
+            // Insert U+2060 (WORD JOINER) between adjacent CJK characters so Impeller suppresses mid-word ideographic breaks.
+            StringBuilder? sb = null;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                sb?.Append(c);
+                if (i + 1 < text.Length
+                    && FontFallbackResolver.IsCjkOrWideChar(c)
+                    && FontFallbackResolver.IsCjkOrWideChar(text[i + 1]))
+                {
+                    if (sb is null)
+                    {
+                        sb = new StringBuilder(text.Length + 16);
+                        sb.Append(text, 0, i + 1);
+                    }
+                    sb.Append('\u2060');
+                }
+            }
+            return sb is not null ? sb.ToString() : text;
+        }
+
+        return text;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ImpellerImageFilter? GetOrCreateBlurImageFilter(float sigma)
+    {
+        var key = Math.Max(1, (int)MathF.Round(sigma * 100f));
+        if (_lastBlurImageFilter is not null && _lastBlurImageFilterKey == key)
+        {
+            return _lastBlurImageFilter;
+        }
+
+        var created = ImpellerImageFilter.CreateBlurNew(sigma, sigma, ImpellerTileMode.kImpellerTileModeDecal);
+        if (created is not null)
+        {
+            _lastBlurImageFilter?.Dispose();
+            _lastBlurImageFilter = created;
+            _lastBlurImageFilterKey = key;
+        }
+        return created;
+    }
+
     private ImpellerMaskFilter? GetOrCreateBlurMaskFilter(float sigma)
     {
         var key = (int)MathF.Round(sigma * 100f);
@@ -5355,6 +5807,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         _rasterNoPeepholeColorFilter?.Dispose(); _rasterNoPeepholeColorFilter = null;
         _rasterShadowSolidPaint?.Dispose(); _rasterShadowSolidPaint = null;
         _rasterShadowBlurPaint?.Dispose(); _rasterShadowBlurPaint = null;
+        _rasterTextShadowLayerPaint?.Dispose(); _rasterTextShadowLayerPaint = null;
         _rasterGradPaint?.Dispose(); _rasterGradPaint = null;
         _rasterImgPaint?.Dispose(); _rasterImgPaint = null;
         _rasterPathFillPaint?.Dispose(); _rasterPathFillPaint = null;
@@ -5371,6 +5824,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         _dashedBorderPathCache.Clear();
         foreach (var mf in _blurMaskFilterCache.Values) mf.Dispose();
         _blurMaskFilterCache.Clear();
+        _lastBlurImageFilter?.Dispose();
+        _lastBlurImageFilter = null;
+        _lastBlurImageFilterKey = 0;
     }
 
     private void ReleaseGpuResourcesCore()

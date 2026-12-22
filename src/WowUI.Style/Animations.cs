@@ -601,7 +601,8 @@ public static class AnimatableProperties
 
 /// <summary>
 /// Zero-boxing per-node 2D compositor transform channels (<c>ScaleX</c>, <c>ScaleY</c>, <c>RotationDeg</c>, <c>SkewXDeg</c>, <c>SkewYDeg</c>)
-/// synchronized onto <c>RenderFramePipeline.SetNodeTransform</c> without re-recording cached <c>RepaintBoundary</c> layers.
+/// plus optional order-preserving 2×2 linear matrix (<c>M11..M22</c>) synchronized onto <c>RenderFramePipeline.SetNodeTransform</c>
+/// without re-recording cached <c>RepaintBoundary</c> layers.
 /// </summary>
 public readonly record struct NodeCompositorTransform(
     float ScaleX,
@@ -610,18 +611,29 @@ public readonly record struct NodeCompositorTransform(
     float OriginXRatio = 0.5f,
     float OriginYRatio = 0.5f,
     float SkewXDeg = 0f,
-    float SkewYDeg = 0f)
+    float SkewYDeg = 0f,
+    float M11 = 1f,
+    float M12 = 0f,
+    float M21 = 0f,
+    float M22 = 1f,
+    bool HasCustomMatrix = false)
 {
     /// <summary>Identity scale/rotation/skew transform (<c>Scale=(1,1), Rotation=0deg, Skew=(0,0)</c>).</summary>
     public static readonly NodeCompositorTransform Identity = new(1f, 1f, 0f, 0.5f, 0.5f, 0f, 0f);
 
-    /// <summary>True when scale is <c>(1, 1)</c>, rotation is <c>0</c>, and skew is <c>(0, 0)</c>.</summary>
-    public bool IsIdentity => ScaleX == 1f && ScaleY == 1f && RotationDeg == 0f && SkewXDeg == 0f && SkewYDeg == 0f;
+    /// <summary>True when this transform represents the 2×2 identity linear matrix.</summary>
+    public bool IsIdentity => HasCustomMatrix
+        ? (M11 == 1f && M12 == 0f && M21 == 0f && M22 == 1f)
+        : (ScaleX == 1f && ScaleY == 1f && RotationDeg == 0f && SkewXDeg == 0f && SkewYDeg == 0f);
 
-    /// <summary>Builds the row-vector <see cref="Matrix3x2"/> representing <c>Scale * Skew * Rotation</c>.</summary>
+    /// <summary>Builds the row-vector <see cref="Matrix3x2"/> representing the exact composed 2×2 linear transform.</summary>
     public Matrix3x2 ToMatrix3x2()
     {
         if (IsIdentity) return Matrix3x2.Identity;
+        if (HasCustomMatrix)
+        {
+            return new Matrix3x2(M11, M12, M21, M22, 0f, 0f);
+        }
         var hasScale = ScaleX != 1f || ScaleY != 1f;
         var hasSkew = SkewXDeg != 0f || SkewYDeg != 0f;
         var hasRot = RotationDeg != 0f;
@@ -640,7 +652,11 @@ public readonly record struct NodeCompositorTransform(
     }
 }
 
-/// <summary>Parsed 2D CSS <c>transform</c> decomposition applied onto compositor channels.</summary>
+/// <summary>
+/// Parsed 2D CSS <c>transform</c> composed in strict W3C CSS declaration order into a 2D affine matrix
+/// (preserving non-commutative function ordering such as <c>rotate(90deg) translateX(100px)</c> vs
+/// <c>translateX(100px) rotate(90deg)</c>) along with decomposed animation channels.
+/// </summary>
 public readonly record struct CssTransformValue(
     float TranslateX,
     float TranslateY,
@@ -648,7 +664,12 @@ public readonly record struct CssTransformValue(
     float ScaleY,
     float RotationDeg,
     float SkewXDeg,
-    float SkewYDeg)
+    float SkewYDeg,
+    float M11 = 1f,
+    float M12 = 0f,
+    float M21 = 0f,
+    float M22 = 1f,
+    bool HasCustomMatrix = false)
 {
     public static readonly CssTransformValue Identity = new(0f, 0f, 1f, 1f, 0f, 0f, 0f);
 }
@@ -656,10 +677,12 @@ public readonly record struct CssTransformValue(
 /// <summary>
 /// Zero-reflection parser for CSS <c>transform</c> lists (<c>none</c>, <c>translate*</c>, <c>scale*</c>,
 /// <c>rotate</c>, <c>skew*</c>, <c>matrix</c>) and <c>transform-origin</c>.
+/// Composes transform functions via row-vector 2D affine matrix pre-multiplication (<c>M_fn * M_accum</c>)
+/// so W3C CSS right-to-left point transformation order is preserved exactly.
 /// </summary>
 public static class CssTransformParser
 {
-    /// <summary>Parses a CSS <c>transform</c> declaration into decomposed 2D compositor channels.</summary>
+    /// <summary>Parses a CSS <c>transform</c> declaration into order-preserving 2D affine matrix &amp; compositor channels.</summary>
     public static bool TryParse(ReadOnlySpan<char> input, out CssTransformValue result)
     {
         result = CssTransformValue.Identity;
@@ -670,13 +693,9 @@ public static class CssTransformParser
             return true;
         }
 
-        var tx = 0f;
-        var ty = 0f;
-        var sx = 1f;
-        var sy = 1f;
-        var rot = 0f;
-        var skx = 0f;
-        var sky = 0f;
+        // Row-vector Matrix3x2: point p' = p * M. For CSS "T1 T2", T2 applies first then T1: p' = (p * M2) * M1 = p * (M2 * M1).
+        // Therefore iterating left-to-right pre-multiplies: accum = fnMatrix * accum.
+        var accum = Matrix3x2.Identity;
         var any = false;
         var pos = 0;
         Span<float> matrixBuf = stackalloc float[6];
@@ -705,15 +724,16 @@ public static class CssTransformParser
             var args = span.Slice(argsStart, pos - argsStart).Trim();
             pos++; // ')'
 
+            Matrix3x2 fnMatrix;
             if (fnName.Equals("translateX", StringComparison.OrdinalIgnoreCase))
             {
                 if (!TryParsePxOrZero(args, out var v)) return false;
-                tx += v;
+                fnMatrix = Matrix3x2.CreateTranslation(v, 0f);
             }
             else if (fnName.Equals("translateY", StringComparison.OrdinalIgnoreCase))
             {
                 if (!TryParsePxOrZero(args, out var v)) return false;
-                ty += v;
+                fnMatrix = Matrix3x2.CreateTranslation(0f, v);
             }
             else if (fnName.Equals("translate", StringComparison.OrdinalIgnoreCase) ||
                      fnName.Equals("translate3d", StringComparison.OrdinalIgnoreCase))
@@ -722,7 +742,7 @@ public static class CssTransformParser
                 if (comma < 0)
                 {
                     if (!TryParsePxOrZero(args, out var vx)) return false;
-                    tx += vx;
+                    fnMatrix = Matrix3x2.CreateTranslation(vx, 0f);
                 }
                 else
                 {
@@ -732,19 +752,18 @@ public static class CssTransformParser
                     var yPart = comma2 >= 0 ? rest[..comma2] : rest;
                     if (!TryParsePxOrZero(yPart, out var vy)) return false;
                     if (comma2 >= 0 && !TryParsePxOrZero(rest[(comma2 + 1)..], out _)) return false;
-                    tx += vx;
-                    ty += vy;
+                    fnMatrix = Matrix3x2.CreateTranslation(vx, vy);
                 }
             }
             else if (fnName.Equals("scaleX", StringComparison.OrdinalIgnoreCase))
             {
                 if (!TryParseScaleFactor(args, out var v)) return false;
-                sx *= v;
+                fnMatrix = Matrix3x2.CreateScale(v, 1f);
             }
             else if (fnName.Equals("scaleY", StringComparison.OrdinalIgnoreCase))
             {
                 if (!TryParseScaleFactor(args, out var v)) return false;
-                sy *= v;
+                fnMatrix = Matrix3x2.CreateScale(1f, v);
             }
             else if (fnName.Equals("scale", StringComparison.OrdinalIgnoreCase))
             {
@@ -752,31 +771,29 @@ public static class CssTransformParser
                 if (comma < 0)
                 {
                     if (!TryParseScaleFactor(args, out var v)) return false;
-                    sx *= v;
-                    sy *= v;
+                    fnMatrix = Matrix3x2.CreateScale(v, v);
                 }
                 else
                 {
                     if (!TryParseScaleFactor(args[..comma], out var vx) || !TryParseScaleFactor(args[(comma + 1)..], out var vy)) return false;
-                    sx *= vx;
-                    sy *= vy;
+                    fnMatrix = Matrix3x2.CreateScale(vx, vy);
                 }
             }
             else if (fnName.Equals("rotate", StringComparison.OrdinalIgnoreCase) ||
                      fnName.Equals("rotateZ", StringComparison.OrdinalIgnoreCase))
             {
                 if (!TryParseAngleDeg(args, out var deg)) return false;
-                rot += deg;
+                fnMatrix = Matrix3x2.CreateRotation(deg * (MathF.PI / 180f));
             }
             else if (fnName.Equals("skewX", StringComparison.OrdinalIgnoreCase))
             {
                 if (!TryParseAngleDeg(args, out var deg)) return false;
-                skx += deg;
+                fnMatrix = Matrix3x2.CreateSkew(deg * (MathF.PI / 180f), 0f);
             }
             else if (fnName.Equals("skewY", StringComparison.OrdinalIgnoreCase))
             {
                 if (!TryParseAngleDeg(args, out var deg)) return false;
-                sky += deg;
+                fnMatrix = Matrix3x2.CreateSkew(0f, deg * (MathF.PI / 180f));
             }
             else if (fnName.Equals("skew", StringComparison.OrdinalIgnoreCase))
             {
@@ -784,46 +801,69 @@ public static class CssTransformParser
                 if (comma < 0)
                 {
                     if (!TryParseAngleDeg(args, out var degX)) return false;
-                    skx += degX;
+                    fnMatrix = Matrix3x2.CreateSkew(degX * (MathF.PI / 180f), 0f);
                 }
                 else
                 {
                     if (!TryParseAngleDeg(args[..comma], out var degX) || !TryParseAngleDeg(args[(comma + 1)..], out var degY)) return false;
-                    skx += degX;
-                    sky += degY;
+                    fnMatrix = Matrix3x2.CreateSkew(degX * (MathF.PI / 180f), degY * (MathF.PI / 180f));
                 }
             }
             else if (fnName.Equals("matrix", StringComparison.OrdinalIgnoreCase))
             {
                 if (!TryParseFloatList(args, matrixBuf)) return false;
-                // CSS matrix(a, b, c, d, tx, ty): decompose translation, scale, rotation
-                tx += matrixBuf[4];
-                ty += matrixBuf[5];
-                var scaleXVal = MathF.Sqrt(matrixBuf[0] * matrixBuf[0] + matrixBuf[1] * matrixBuf[1]);
-                var scaleYVal = MathF.Sqrt(matrixBuf[2] * matrixBuf[2] + matrixBuf[3] * matrixBuf[3]);
-                if (matrixBuf[0] * matrixBuf[3] - matrixBuf[1] * matrixBuf[2] < 0f) scaleYVal = -scaleYVal;
-                if (scaleXVal > 1e-5f)
-                {
-                    sx *= scaleXVal;
-                    rot += MathF.Atan2(matrixBuf[1], matrixBuf[0]) * (180f / MathF.PI);
-                }
-                if (MathF.Abs(scaleYVal) > 1e-5f)
-                {
-                    sy *= scaleYVal;
-                }
+                // CSS matrix(a, b, c, d, tx, ty): x' = a*x + c*y + tx, y' = b*x + d*y + ty -> Matrix3x2(a, b, c, d, tx, ty)
+                fnMatrix = new Matrix3x2(matrixBuf[0], matrixBuf[1], matrixBuf[2], matrixBuf[3], matrixBuf[4], matrixBuf[5]);
             }
             else
             {
                 return false;
             }
 
+            accum = fnMatrix * accum;
             any = true;
         }
 
         if (!any) return false;
-        result = new CssTransformValue(tx, ty, sx, sy, rot, skx, sky);
+
+        // Decompose 2x2 linear part for animation channels (W3C CSS Transforms L1 QR decomposition)
+        var a = accum.M11;
+        var b = accum.M12;
+        var c = accum.M21;
+        var d = accum.M22;
+        var tx = SnapNearZero(accum.M31);
+        var ty = SnapNearZero(accum.M32);
+
+        var sx = MathF.Sqrt(a * a + b * b);
+        var det = a * d - b * c;
+        var rotRad = sx > 1e-6f ? MathF.Atan2(b, a) : 0f;
+        var rotDeg = SnapNearZero(rotRad * (180f / MathF.PI));
+        var sy = sx > 1e-6f ? det / sx : MathF.Sqrt(c * c + d * d);
+        var skxDeg = 0f;
+        var skyDeg = 0f;
+        if (sx > 1e-6f && MathF.Abs(sy) > 1e-6f)
+        {
+            var dot = (a * c + b * d) / (sx * sy);
+            skxDeg = SnapNearZero(MathF.Atan(dot) * (180f / MathF.PI));
+        }
+
+        // Check if Scale * Skew * Rotate reconstructs the exact linear 2x2 matrix; if not, preserve exact matrix!
+        var recon = new NodeCompositorTransform(sx, sy, rotDeg, 0.5f, 0.5f, skxDeg, skyDeg).ToMatrix3x2();
+        var needsMatrix = MathF.Abs(recon.M11 - a) > 1e-4f
+            || MathF.Abs(recon.M12 - b) > 1e-4f
+            || MathF.Abs(recon.M21 - c) > 1e-4f
+            || MathF.Abs(recon.M22 - d) > 1e-4f;
+
+        result = new CssTransformValue(
+            tx, ty,
+            SnapNearZero(sx), SnapNearZero(sy),
+            rotDeg, skxDeg, skyDeg,
+            SnapNearZero(a), SnapNearZero(b), SnapNearZero(c), SnapNearZero(d),
+            HasCustomMatrix: needsMatrix);
         return true;
     }
+
+    private static float SnapNearZero(float v) => MathF.Abs(v) < 1e-6f ? 0f : v;
 
     /// <summary>Parses CSS <c>transform-origin</c> (1 or 2 keywords/percentages) into normalized <c>[0, 1]</c> box ratios.</summary>
     public static bool TryParseOrigin(ReadOnlySpan<char> input, out float originXRatio, out float originYRatio)

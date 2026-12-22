@@ -504,6 +504,9 @@ public readonly record struct SeedToken(
         OpacityImage: 1f,
         ZIndexBase: 0,
         ZIndexPopupBase: 1000);
+
+    /// <inheritdoc />
+    public override string ToString() => $"SeedToken(Primary={ColorPrimary}, FontSize={FontSize}, Radius={BorderRadius})";
 }
 
 // SeedTokenPatch is auto-generated at compile time by DesignTokenSourceGenerator from [DesignToken] SeedToken.
@@ -651,6 +654,9 @@ public readonly record struct MapToken(
 
     // Backward-compatible neutral alias
     public ColorRgba ColorTextDisabled => ColorTextQuaternary;
+
+    /// <inheritdoc />
+    public override string ToString() => $"MapToken(Dark={IsDark}, Compact={IsCompact}, Primary={ColorPrimary})";
 }
 
 /// <summary>Tier 3: Semantic shortcut tokens consumed by components (Ant Design v5 AliasToken equivalent).</summary>
@@ -850,6 +856,9 @@ public readonly record struct AliasToken(
     public float OpacityImage => Map.Seed.OpacityImage;
     public int ZIndexBase => Map.Seed.ZIndexBase;
     public int ZIndexPopupBase => Map.Seed.ZIndexPopupBase;
+
+    /// <inheritdoc />
+    public override string ToString() => $"AliasToken(Dark={Map.IsDark}, Compact={Map.IsCompact}, Primary={ColorPrimary})";
 }
 
 public interface IThemeAlgorithm

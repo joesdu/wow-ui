@@ -2131,7 +2131,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                     _arena, node,
                     out var cssFontStyle, out var cssDecoLine, out var cssDecoColor,
                     out var cssTextTransform, out var cssLetterSpacing,
-                    out _, out _, out var cssTextShadow))
+                    out var cssWordBreak, out var cssOverflowWrap, out var cssTextShadow))
             {
                 if (!string.IsNullOrEmpty(text) && cssTextTransform != CssTextTransform.None)
                 {
@@ -2145,12 +2145,16 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 if ((cssDecoLine & CssTextDecorationLine.LineThrough) != 0) targetDecos |= TextDecorations.LineThrough;
                 var targetDecoColor = cssDecoColor != 0u ? cssDecoColor : (effectiveStyle?.DecorationColorRgba ?? 0u);
                 var targetLetterSpacing = cssLetterSpacing != 0f ? cssLetterSpacing : (effectiveStyle?.LetterSpacing ?? 0f);
+                var targetWordBreak = cssWordBreak != CssWordBreak.Normal ? cssWordBreak : (effectiveStyle?.WordBreak ?? CssWordBreak.Normal);
+                var targetOverflowWrap = cssOverflowWrap != CssOverflowWrap.Normal ? cssOverflowWrap : (effectiveStyle?.OverflowWrap ?? CssOverflowWrap.Normal);
                 var targetTextShadow = cssTextShadow.HasShadow ? cssTextShadow : (effectiveStyle?.TextShadow ?? TextShadowToken.None);
 
                 if (targetFontStyle != (effectiveStyle?.FontStyle ?? TextFontStyle.Normal)
                     || targetDecos != (effectiveStyle?.Decorations ?? TextDecorations.None)
                     || targetDecoColor != (effectiveStyle?.DecorationColorRgba ?? 0u)
                     || targetLetterSpacing != (effectiveStyle?.LetterSpacing ?? 0f)
+                    || targetWordBreak != (effectiveStyle?.WordBreak ?? CssWordBreak.Normal)
+                    || targetOverflowWrap != (effectiveStyle?.OverflowWrap ?? CssOverflowWrap.Normal)
                     || targetTextShadow != (effectiveStyle?.TextShadow ?? TextShadowToken.None))
                 {
                     effectiveStyle = new TextParagraphStyle
@@ -2169,6 +2173,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                         DecorationColorRgba = targetDecoColor,
                         LetterSpacing = targetLetterSpacing,
                         TextShadow = targetTextShadow,
+                        WordBreak = targetWordBreak,
+                        OverflowWrap = targetOverflowWrap,
                         Spans = effectiveStyle?.Spans
                     }.CreateImmutableSnapshot();
                 }

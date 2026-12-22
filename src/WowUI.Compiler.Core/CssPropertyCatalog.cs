@@ -338,6 +338,7 @@ public static class CssPropertyCatalog
         }
 
         var raw = decl.RawValue.Trim();
+        var hasVar = ContainsCssVarFunction(raw);
         if (prop == "flex" || prop == "flex-flow")
         {
             return true;
@@ -345,35 +346,38 @@ public static class CssPropertyCatalog
 
         if (prop == "flex-direction")
         {
-            return string.Equals(raw, "row-reverse", StringComparison.OrdinalIgnoreCase)
+            return hasVar
+                || string.Equals(raw, "row-reverse", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(raw, "column-reverse", StringComparison.OrdinalIgnoreCase);
         }
 
         if (prop == "justify-content")
         {
-            return !string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)
-                && TryMapJustifyContent(raw, out _);
+            return hasVar
+                || (!string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)
+                    && TryMapJustifyContent(raw, out _));
         }
 
         if (prop == "align-items")
         {
-            return !string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)
-                && TryMapAlignItems(raw, out _);
+            return hasVar
+                || (!string.Equals(raw, "center", StringComparison.OrdinalIgnoreCase)
+                    && TryMapAlignItems(raw, out _));
         }
 
         if (prop == "gap")
         {
-            return !IsSingleBraceExpression(raw) && SplitTopLevelWhitespace(raw).Count == 2;
+            return hasVar || (!IsSingleBraceExpression(raw) && SplitTopLevelWhitespace(raw).Count == 2);
         }
 
         if (prop == "margin")
         {
-            return TryParseMarginAuto(raw, out _, out _);
+            return hasVar || TryParseMarginAuto(raw, out _, out _);
         }
 
         if (prop == "margin-top" || prop == "margin-right" || prop == "margin-bottom" || prop == "margin-left")
         {
-            return string.Equals(raw, "auto", StringComparison.OrdinalIgnoreCase);
+            return hasVar || string.Equals(raw, "auto", StringComparison.OrdinalIgnoreCase);
         }
 
         return false;
@@ -1800,6 +1804,10 @@ public static class CssPropertyCatalog
                 expr = "global::WowUI.Layout.LayoutLength.Auto";
                 return true;
             }
+            // Full CSS unit & math parity: em, rem, vw, vh, vmin, vmax, calc(), min(), max(), clamp()
+            var escaped = t.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            expr = $"global::WowUI.Layout.LayoutLength.FromCss(CssLength.Parse(\"{escaped}\"))";
+            return true;
         }
 
         return false;
@@ -2674,9 +2682,17 @@ public static class CssPropertyCatalog
         public readonly float RotationDeg;
         public readonly float SkewXDeg;
         public readonly float SkewYDeg;
+        public readonly float M11;
+        public readonly float M12;
+        public readonly float M21;
+        public readonly float M22;
+        public readonly bool HasCustomMatrix;
         public readonly bool IsNone;
 
-        public ParsedTransform2D(float tx, float ty, float sx, float sy, float rot, float skx, float sky, bool isNone = false)
+        public ParsedTransform2D(
+            float tx, float ty, float sx, float sy, float rot, float skx, float sky,
+            bool isNone = false,
+            float m11 = 1f, float m12 = 0f, float m21 = 0f, float m22 = 1f, bool hasCustomMatrix = false)
         {
             TranslateX = tx;
             TranslateY = ty;
@@ -2685,6 +2701,11 @@ public static class CssPropertyCatalog
             RotationDeg = rot;
             SkewXDeg = skx;
             SkewYDeg = sky;
+            M11 = m11;
+            M12 = m12;
+            M21 = m21;
+            M22 = m22;
+            HasCustomMatrix = hasCustomMatrix;
             IsNone = isNone;
         }
     }
@@ -2696,7 +2717,9 @@ public static class CssPropertyCatalog
         if (s.Length == 0) return false;
         if (string.Equals(s, "none", StringComparison.OrdinalIgnoreCase)) return true;
 
-        float tx = 0f, ty = 0f, sx = 1f, sy = 1f, rot = 0f, skx = 0f, sky = 0f;
+        // Row-vector 2D affine matrix: (m11, m12, m21, m22, m31, m32).
+        // Compose left-to-right by pre-multiplying: accum = fn * accum.
+        double am11 = 1.0, am12 = 0.0, am21 = 0.0, am22 = 1.0, am31 = 0.0, am32 = 0.0;
         var any = false;
         var pos = 0;
 
@@ -2726,71 +2749,76 @@ public static class CssPropertyCatalog
             var args = SplitTopLevelCommas(argsRaw);
             if (args.Count == 0) return false;
 
+            double fm11 = 1.0, fm12 = 0.0, fm21 = 0.0, fm22 = 1.0, fm31 = 0.0, fm32 = 0.0;
             switch (fn)
             {
                 case "translatex":
                     if (args.Count != 1 || !TryParseTransformPx(args[0], out var vx)) return false;
-                    tx += vx;
+                    fm31 = vx;
                     break;
                 case "translatey":
                     if (args.Count != 1 || !TryParseTransformPx(args[0], out var vy)) return false;
-                    ty += vy;
+                    fm32 = vy;
                     break;
                 case "translate":
                 case "translate3d":
                     if (args.Count < 1 || args.Count > 3 || !TryParseTransformPx(args[0], out var tvx)) return false;
-                    tx += tvx;
+                    fm31 = tvx;
                     if (args.Count >= 2)
                     {
                         if (!TryParseTransformPx(args[1], out var tvy)) return false;
-                        ty += tvy;
+                        fm32 = tvy;
                     }
                     if (args.Count == 3 && !TryParseTransformPx(args[2], out _)) return false;
                     break;
                 case "scalex":
                     if (args.Count != 1 || !TryParseTransformScale(args[0], out var svx)) return false;
-                    sx *= svx;
+                    fm11 = svx;
                     break;
                 case "scaley":
                     if (args.Count != 1 || !TryParseTransformScale(args[0], out var svy)) return false;
-                    sy *= svy;
+                    fm22 = svy;
                     break;
                 case "scale":
                     if (args.Count == 1)
                     {
                         if (!TryParseTransformScale(args[0], out var sv)) return false;
-                        sx *= sv; sy *= sv;
+                        fm11 = sv; fm22 = sv;
                     }
                     else if (args.Count == 2)
                     {
                         if (!TryParseTransformScale(args[0], out var sv1) || !TryParseTransformScale(args[1], out var sv2)) return false;
-                        sx *= sv1; sy *= sv2;
+                        fm11 = sv1; fm22 = sv2;
                     }
                     else return false;
                     break;
                 case "rotate":
                 case "rotatez":
                     if (args.Count != 1 || !TryParseAngleDeg(args[0], out var deg)) return false;
-                    rot += deg;
+                    var rad = deg * (Math.PI / 180.0);
+                    var cos = Math.Cos(rad);
+                    var sin = Math.Sin(rad);
+                    fm11 = cos; fm12 = sin; fm21 = -sin; fm22 = cos;
                     break;
                 case "skewx":
                     if (args.Count != 1 || !TryParseAngleDeg(args[0], out var kx)) return false;
-                    skx += kx;
+                    fm21 = Math.Tan(kx * (Math.PI / 180.0));
                     break;
                 case "skewy":
                     if (args.Count != 1 || !TryParseAngleDeg(args[0], out var ky)) return false;
-                    sky += ky;
+                    fm12 = Math.Tan(ky * (Math.PI / 180.0));
                     break;
                 case "skew":
                     if (args.Count == 1)
                     {
                         if (!TryParseAngleDeg(args[0], out var kx1)) return false;
-                        skx += kx1;
+                        fm21 = Math.Tan(kx1 * (Math.PI / 180.0));
                     }
                     else if (args.Count == 2)
                     {
                         if (!TryParseAngleDeg(args[0], out var kx2) || !TryParseAngleDeg(args[1], out var ky2)) return false;
-                        skx += kx2; sky += ky2;
+                        fm21 = Math.Tan(kx2 * (Math.PI / 180.0));
+                        fm12 = Math.Tan(ky2 * (Math.PI / 180.0));
                     }
                     else return false;
                     break;
@@ -2801,22 +2829,60 @@ public static class CssPropertyCatalog
                     {
                         if (!CssValueParser.TryParseNumber(args[i], out m[i])) return false;
                     }
-                    tx += m[4];
-                    ty += m[5];
-                    var mSx = (float)Math.Sqrt(m[0] * m[0] + m[1] * m[1]);
-                    var mSy = (float)Math.Sqrt(m[2] * m[2] + m[3] * m[3]);
-                    if (m[0] * m[3] - m[1] * m[2] < 0f) mSy = -mSy;
-                    if (mSx > 1e-5f) { sx *= mSx; rot += (float)(Math.Atan2(m[1], m[0]) * (180.0 / Math.PI)); }
-                    if (Math.Abs(mSy) > 1e-5f) sy *= mSy;
+                    fm11 = m[0]; fm12 = m[1]; fm21 = m[2]; fm22 = m[3]; fm31 = m[4]; fm32 = m[5];
                     break;
                 default:
                     return false;
             }
+
+            // Pre-multiply row-vector affine matrix: next = fn * accum
+            var nm11 = fm11 * am11 + fm12 * am21;
+            var nm12 = fm11 * am12 + fm12 * am22;
+            var nm21 = fm21 * am11 + fm22 * am21;
+            var nm22 = fm21 * am12 + fm22 * am22;
+            var nm31 = fm31 * am11 + fm32 * am21 + am31;
+            var nm32 = fm31 * am12 + fm32 * am22 + am32;
+            am11 = nm11; am12 = nm12; am21 = nm21; am22 = nm22; am31 = nm31; am32 = nm32;
             any = true;
         }
 
         if (!any) return false;
-        result = new ParsedTransform2D(tx, ty, sx, sy, rot, skx, sky, isNone: false);
+
+        var sxOut = Math.Sqrt(am11 * am11 + am12 * am12);
+        var det = am11 * am22 - am12 * am21;
+        var rotRad = sxOut > 1e-6 ? Math.Atan2(am12, am11) : 0.0;
+        var rotDeg = rotRad * (180.0 / Math.PI);
+        var syOut = sxOut > 1e-6 ? det / sxOut : Math.Sqrt(am21 * am21 + am22 * am22);
+        var skxDeg = 0.0;
+        if (sxOut > 1e-6 && Math.Abs(syOut) > 1e-6)
+        {
+            var dot = (am11 * am21 + am12 * am22) / (sxOut * syOut);
+            skxDeg = Math.Atan(dot) * (180.0 / Math.PI);
+        }
+
+        // Check if Scale * SkewX * Rotate reconstructs exact 2x2 linear matrix
+        var tanK = Math.Tan(skxDeg * (Math.PI / 180.0));
+        var cR = Math.Cos(rotRad);
+        var sR = Math.Sin(rotRad);
+        // Scale(sx,sy) * SkewX(k) * Rot(r)
+        var r11 = sxOut * cR;
+        var r12 = sxOut * sR;
+        var r21 = syOut * (tanK * cR - sR);
+        var r22 = syOut * (tanK * sR + cR);
+        var needsMatrix = Math.Abs(r11 - am11) > 1e-4
+            || Math.Abs(r12 - am12) > 1e-4
+            || Math.Abs(r21 - am21) > 1e-4
+            || Math.Abs(r22 - am22) > 1e-4;
+
+        static float Snap0(double v) => Math.Abs(v) < 1e-6 ? 0f : (float)v;
+
+        result = new ParsedTransform2D(
+            Snap0(am31), Snap0(am32),
+            Snap0(sxOut), Snap0(syOut),
+            Snap0(rotDeg), Snap0(skxDeg), 0f,
+            isNone: false,
+            m11: Snap0(am11), m12: Snap0(am12), m21: Snap0(am21), m22: Snap0(am22),
+            hasCustomMatrix: needsMatrix);
         return true;
     }
 

@@ -88,6 +88,8 @@ public sealed class TextParagraphStyle
     public uint DecorationColorRgba { get; init; }
     public float LetterSpacing { get; init; }
     public TextShadowToken TextShadow { get; init; }
+    public CssWordBreak WordBreak { get; init; } = CssWordBreak.Normal;
+    public CssOverflowWrap OverflowWrap { get; init; } = CssOverflowWrap.Normal;
     public IReadOnlyList<TextSpanRun>? Spans { get; init; }
 
     /// <summary>
@@ -130,6 +132,8 @@ public sealed class TextParagraphStyle
             DecorationColorRgba = DecorationColorRgba,
             LetterSpacing = LetterSpacing,
             TextShadow = TextShadow,
+            WordBreak = WordBreak,
+            OverflowWrap = OverflowWrap,
             Spans = frozenSpans
         };
     }
@@ -150,6 +154,10 @@ public sealed class TextParagraphStyle
         TargetBaselineOffset = targetBaselineOffset,
         Decorations = Decorations,
         DecorationColorRgba = DecorationColorRgba,
+        LetterSpacing = LetterSpacing,
+        TextShadow = TextShadow,
+        WordBreak = WordBreak,
+        OverflowWrap = OverflowWrap,
         Spans = Spans
     };
 
@@ -168,6 +176,10 @@ public sealed class TextParagraphStyle
         TargetBaselineOffset = TargetBaselineOffset,
         Decorations = Decorations,
         DecorationColorRgba = DecorationColorRgba,
+        LetterSpacing = LetterSpacing,
+        TextShadow = TextShadow,
+        WordBreak = WordBreak,
+        OverflowWrap = OverflowWrap,
         Spans = spans
     };
 

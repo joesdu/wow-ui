@@ -36,7 +36,17 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
     private const int MaxCachedMeasures = 1024;
 
     private readonly record struct CachedSkiaLayer(uint Version, SKPicture Picture, int CommandCount, SKRect CullRect);
-    private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx, long FontEpoch);
+    private readonly record struct MeasureCacheKey(
+        string Text,
+        float FontSize,
+        int FontWeight,
+        float LineHeight,
+        string Family,
+        int MaxWidthQuarterPx,
+        long FontEpoch,
+        float LetterSpacing,
+        CssWordBreak WordBreak,
+        CssOverflowWrap OverflowWrap);
 
     private readonly record struct StyledToken(
         string Text,
@@ -88,6 +98,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         public float MaxIntrinsicWidth;
         public bool DidExceedMaxLines;
         public TextAlignment Alignment;
+        public float LetterSpacing;
     }
 
     private sealed class ParagraphCacheKey : IEquatable<ParagraphCacheKey>
@@ -106,6 +117,9 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         private readonly TextAlignment _alignment;
         private readonly TextDecorations _decorations;
         private readonly uint _decorationColorRgba;
+        private readonly float _letterSpacing;
+        private readonly CssWordBreak _wordBreak;
+        private readonly CssOverflowWrap _overflowWrap;
         private readonly string[]? _fallbackChain;
         private readonly TextSpanRun[]? _spans;
         private readonly int _hashCode;
@@ -126,6 +140,9 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             _alignment = style?.Alignment ?? TextAlignment.Left;
             _decorations = style?.Decorations ?? TextDecorations.None;
             _decorationColorRgba = style?.DecorationColorRgba ?? 0u;
+            _letterSpacing = style?.LetterSpacing ?? 0f;
+            _wordBreak = style?.WordBreak ?? CssWordBreak.Normal;
+            _overflowWrap = style?.OverflowWrap ?? CssOverflowWrap.Normal;
 
             if (style?.FontFallbackChain is { Count: > 0 } fc)
             {
@@ -154,6 +171,9 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             hc.Add(_alignment);
             hc.Add(_decorations);
             hc.Add(_decorationColorRgba);
+            hc.Add(_letterSpacing);
+            hc.Add(_wordBreak);
+            hc.Add(_overflowWrap);
             if (_fallbackChain is not null)
             {
                 for (var i = 0; i < _fallbackChain.Length; i++) hc.Add(_fallbackChain[i], StringComparer.OrdinalIgnoreCase);
@@ -181,6 +201,9 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 || _decorationColorRgba != other._decorationColorRgba
                 || _fontSize != other._fontSize
                 || _lineHeight != other._lineHeight
+                || _letterSpacing != other._letterSpacing
+                || _wordBreak != other._wordBreak
+                || _overflowWrap != other._overflowWrap
                 || !string.Equals(_text, other._text, StringComparison.Ordinal)
                 || !string.Equals(_ellipsis, other._ellipsis, StringComparison.Ordinal)
                 || !string.Equals(_fontFamily, other._fontFamily, StringComparison.OrdinalIgnoreCase))
@@ -845,18 +868,36 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             InvalidateTextCaches();
         }
 
-        var key = new MeasureCacheKey(text, fontSize, request.FontWeight, request.LineHeight, family, widthBucket, _fontManager.FontEpoch);
+        var key = new MeasureCacheKey(
+            text,
+            fontSize,
+            request.FontWeight,
+            request.LineHeight,
+            family,
+            widthBucket,
+            _fontManager.FontEpoch,
+            request.LetterSpacing,
+            request.WordBreak,
+            request.OverflowWrap);
         if (_textMetricsCache.TryGetValue(key, out var cached))
         {
             return cached;
         }
 
-        var style = request.FontWeight != 400 || request.LineHeight > 0f || !string.IsNullOrEmpty(request.FontFamily)
+        var style = request.FontWeight != 400
+            || request.LineHeight > 0f
+            || !string.IsNullOrEmpty(request.FontFamily)
+            || request.LetterSpacing != 0f
+            || request.WordBreak != CssWordBreak.Normal
+            || request.OverflowWrap != CssOverflowWrap.Normal
             ? new TextParagraphStyle
             {
                 FontWeight = request.FontWeight,
                 LineHeight = request.LineHeight,
-                FontFamily = request.FontFamily
+                FontFamily = request.FontFamily,
+                LetterSpacing = request.LetterSpacing,
+                WordBreak = request.WordBreak,
+                OverflowWrap = request.OverflowWrap
             }
             : null;
 
@@ -1760,8 +1801,57 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             : cmd.Rect.Y;
 
         var boxWidth = cmd.Rect.Width > 0f ? cmd.Rect.Width : paragraph.MaxLineWidth;
-        var curY = drawY;
+        var letterSpacing = paragraph.LetterSpacing;
+        var textShadow = cmd.TextStyle?.TextShadow ?? TextShadowToken.None;
+        var hasShadow = textShadow.HasShadow && (textShadow.Color.Packed >> 24) != 0;
 
+        if (hasShadow)
+        {
+            using var shadowPaint = new SKPaint
+            {
+                Style = SKPaintStyle.Fill,
+                IsAntialias = true,
+                Color = ToSkColor(textShadow.Color.Packed)
+            };
+            SKMaskFilter? shadowBlur = null;
+            try
+            {
+                var sigma = MathF.Max(0f, textShadow.BlurRadius) * 0.5f;
+                if (sigma > 0.001f)
+                {
+                    shadowBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, sigma);
+                    shadowPaint.MaskFilter = shadowBlur;
+                }
+
+                var shadowCurY = drawY;
+                for (var lineIdx = 0; lineIdx < paragraph.Lines.Count; lineIdx++)
+                {
+                    var line = paragraph.Lines[lineIdx];
+                    var alignOffsetX = paragraph.Alignment switch
+                    {
+                        TextAlignment.Center => MathF.Max(0f, (boxWidth - line.Width) * 0.5f),
+                        TextAlignment.Right or TextAlignment.End => MathF.Max(0f, boxWidth - line.Width),
+                        _ => 0f
+                    };
+                    var baselineY = shadowCurY + line.BaselineOffset;
+                    for (var runIdx = 0; runIdx < line.Runs.Count; runIdx++)
+                    {
+                        var run = line.Runs[runIdx];
+                        if ((run.ColorRgba >> 24) == 0 || string.IsNullOrEmpty(run.Text)) continue;
+                        var runX = cmd.Rect.X + alignOffsetX + run.XOffset;
+                        using var font = CreateSkFont(run.Typeface, run.FontSize);
+                        DrawRunText(canvas, run.Text, runX + textShadow.OffsetX, baselineY + textShadow.OffsetY, font, shadowPaint, letterSpacing);
+                    }
+                    shadowCurY += line.Height;
+                }
+            }
+            finally
+            {
+                shadowBlur?.Dispose();
+            }
+        }
+
+        var curY = drawY;
         for (var lineIdx = 0; lineIdx < paragraph.Lines.Count; lineIdx++)
         {
             var line = paragraph.Lines[lineIdx];
@@ -1788,7 +1878,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 {
                     using var font = CreateSkFont(run.Typeface, run.FontSize);
                     _textPaint.Color = ToSkColor(run.ColorRgba);
-                    canvas.DrawText(run.Text, runX, baselineY, SKTextAlign.Left, font, _textPaint);
+                    DrawRunText(canvas, run.Text, runX, baselineY, font, _textPaint, letterSpacing);
                 }
 
                 if (run.Decorations != TextDecorations.None && run.Width > 0f)
@@ -1899,6 +1989,9 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         var alignment = style?.Alignment ?? TextAlignment.Left;
         var baseDecorations = style?.Decorations ?? TextDecorations.None;
         var baseDecoColor = style is { DecorationColorRgba: not 0u } ? style.DecorationColorRgba : colorRgba;
+        var letterSpacing = style?.LetterSpacing ?? 0f;
+        var wordBreak = style?.WordBreak ?? CssWordBreak.Normal;
+        var overflowWrap = style?.OverflowWrap ?? CssOverflowWrap.Normal;
 
         var defaultChain = FontFallbackResolver.BuildFallbackChain(
             style?.FontFamily,
@@ -1927,15 +2020,15 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                     ? FontFallbackResolver.BuildFallbackChain(span.FontFamily, style.FontFallbackChain, _fontManager.Options.DefaultFallbackChain, _fontManager.PrimaryFamily)
                     : defaultChain;
 
-                TokenizeInto(tokens, span.Text, runChain, runSize, runWeight, runStyle, runColor, span.BackgroundRgba, runLineHeight, runDeco, runDecoColor);
+                TokenizeInto(tokens, span.Text, runChain, runSize, runWeight, runStyle, runColor, span.BackgroundRgba, runLineHeight, runDeco, runDecoColor, wordBreak);
             }
         }
         else if (!string.IsNullOrEmpty(plainText))
         {
-            TokenizeInto(tokens, plainText, defaultChain, baseSize, baseWeight, baseFontStyle, colorRgba, 0u, baseLineHeight, baseDecorations, baseDecoColor);
+            TokenizeInto(tokens, plainText, defaultChain, baseSize, baseWeight, baseFontStyle, colorRgba, 0u, baseLineHeight, baseDecorations, baseDecoColor, wordBreak);
         }
 
-        var paragraph = new LaidOutParagraph { Alignment = alignment };
+        var paragraph = new LaidOutParagraph { Alignment = alignment, LetterSpacing = letterSpacing };
         var effectiveMaxW = float.IsFinite(layoutWidth) && layoutWidth > 0f && layoutWidth < UnconstrainedParagraphWidth * 0.5f
             ? layoutWidth
             : float.PositiveInfinity;
@@ -1945,6 +2038,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         var currentUnwrappedLineWidth = 0f;
         var maxIntrinsicWidth = 0f;
         var minIntrinsicWidth = 0f;
+        var unwrappedHasToken = false;
 
         void CommitLine(LaidOutLine line)
         {
@@ -1961,6 +2055,9 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             paragraph.Lines.Add(line);
         }
 
+        var breakAll = wordBreak == CssWordBreak.BreakAll;
+        var minIntrinsicByChar = breakAll || overflowWrap == CssOverflowWrap.Anywhere;
+
         for (var i = 0; i < tokens.Count; i++)
         {
             var tok = tokens[i];
@@ -1968,6 +2065,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             {
                 if (currentUnwrappedLineWidth > maxIntrinsicWidth) maxIntrinsicWidth = currentUnwrappedLineWidth;
                 currentUnwrappedLineWidth = 0f;
+                unwrappedHasToken = false;
                 CommitLine(currentLine);
                 currentLine = new LaidOutLine();
                 currentLineWidth = 0f;
@@ -1975,18 +2073,73 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             }
 
             using var font = CreateSkFont(tok.Typeface, tok.FontSize);
-            var tokenWidth = MeasureStringWidth(font, tok.Text);
-            currentUnwrappedLineWidth += tokenWidth;
-            if (!string.IsNullOrWhiteSpace(tok.Text) && tokenWidth > minIntrinsicWidth)
+            var tokenWidth = MeasureStringWidth(font, tok.Text, letterSpacing);
+            var unwrappedGap = (letterSpacing != 0f && unwrappedHasToken) ? letterSpacing : 0f;
+            currentUnwrappedLineWidth += unwrappedGap + tokenWidth;
+            unwrappedHasToken = true;
+
+            if (!string.IsNullOrWhiteSpace(tok.Text))
             {
-                minIntrinsicWidth = tokenWidth;
+                var candidateMinW = minIntrinsicByChar
+                    ? MeasureMaxClusterWidth(font, tok.Text.AsSpan())
+                    : tokenWidth;
+                if (candidateMinW > minIntrinsicWidth)
+                {
+                    minIntrinsicWidth = candidateMinW;
+                }
             }
 
-            if (float.IsFinite(effectiveMaxW) && currentLine.Runs.Count > 0 && currentLineWidth + tokenWidth > effectiveMaxW + 0.01f)
+            var interTokenGap = (letterSpacing != 0f && currentLine.Runs.Count > 0) ? letterSpacing : 0f;
+
+            // Under word-break: break-all, break directly across the remaining line space without pushing the whole word to a new line.
+            if (breakAll
+                && float.IsFinite(effectiveMaxW)
+                && currentLineWidth + interTokenGap + tokenWidth > effectiveMaxW + 0.01f
+                && !string.IsNullOrWhiteSpace(tok.Text)
+                && tok.Text.Length > 1
+                && FontFallbackResolver.TryReadEmojiClusterLength(tok.Text.AsSpan(), 0) != tok.Text.Length)
+            {
+                var remaining = tok.Text.AsSpan();
+                while (!remaining.IsEmpty)
+                {
+                    var gap = (letterSpacing != 0f && currentLine.Runs.Count > 0) ? letterSpacing : 0f;
+                    var avail = effectiveMaxW - (currentLineWidth + gap);
+                    var fitCount = avail > 0.01f ? FindFittingPrefixLength(font, remaining, avail, letterSpacing) : 0;
+                    if (fitCount <= 0)
+                    {
+                        if (currentLine.Runs.Count > 0)
+                        {
+                            CommitLine(currentLine);
+                            currentLine = new LaidOutLine();
+                            currentLineWidth = 0f;
+                            continue;
+                        }
+                        fitCount = remaining.Length > 1 && char.IsHighSurrogate(remaining[0]) && char.IsLowSurrogate(remaining[1]) ? 2 : 1;
+                    }
+
+                    var piece = remaining[..fitCount].ToString();
+                    var pieceW = MeasureStringWidth(font, piece, letterSpacing);
+                    var startX = currentLineWidth + gap;
+                    AppendRunToLine(currentLine, tok, piece, startX, pieceW, font);
+                    currentLineWidth = startX + pieceW;
+                    remaining = remaining[fitCount..];
+
+                    if (!remaining.IsEmpty)
+                    {
+                        CommitLine(currentLine);
+                        currentLine = new LaidOutLine();
+                        currentLineWidth = 0f;
+                    }
+                }
+                continue;
+            }
+
+            if (float.IsFinite(effectiveMaxW) && currentLine.Runs.Count > 0 && currentLineWidth + interTokenGap + tokenWidth > effectiveMaxW + 0.01f)
             {
                 CommitLine(currentLine);
                 currentLine = new LaidOutLine();
                 currentLineWidth = 0f;
+                interTokenGap = 0f;
 
                 // Trim leading spaces at wrap boundary
                 if (string.IsNullOrWhiteSpace(tok.Text))
@@ -2005,7 +2158,8 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 var remaining = tok.Text.AsSpan();
                 while (!remaining.IsEmpty)
                 {
-                    var fitCount = FindFittingPrefixLength(font, remaining, MathF.Max(1f, effectiveMaxW - currentLineWidth));
+                    var gap = (letterSpacing != 0f && currentLine.Runs.Count > 0) ? letterSpacing : 0f;
+                    var fitCount = FindFittingPrefixLength(font, remaining, MathF.Max(1f, effectiveMaxW - (currentLineWidth + gap)), letterSpacing);
                     if (fitCount <= 0)
                     {
                         if (currentLine.Runs.Count > 0)
@@ -2019,9 +2173,10 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                     }
 
                     var piece = remaining[..fitCount].ToString();
-                    var pieceW = MeasureStringWidth(font, piece);
-                    AppendRunToLine(currentLine, tok, piece, currentLineWidth, pieceW, font);
-                    currentLineWidth += pieceW;
+                    var pieceW = MeasureStringWidth(font, piece, letterSpacing);
+                    var startX = currentLineWidth + gap;
+                    AppendRunToLine(currentLine, tok, piece, startX, pieceW, font);
+                    currentLineWidth = startX + pieceW;
                     remaining = remaining[fitCount..];
 
                     if (!remaining.IsEmpty)
@@ -2034,8 +2189,9 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 continue;
             }
 
-            AppendRunToLine(currentLine, tok, tok.Text, currentLineWidth, tokenWidth, font);
-            currentLineWidth += tokenWidth;
+            var runStartX = currentLineWidth + interTokenGap;
+            AppendRunToLine(currentLine, tok, tok.Text, runStartX, tokenWidth, font);
+            currentLineWidth = runStartX + tokenWidth;
         }
 
         if (currentUnwrappedLineWidth > maxIntrinsicWidth) maxIntrinsicWidth = currentUnwrappedLineWidth;
@@ -2051,7 +2207,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
 
             if (!string.IsNullOrEmpty(ellipsis) && paragraph.Lines.Count > 0)
             {
-                ApplyEllipsis(paragraph.Lines[^1], ellipsis, effectiveMaxW, baseSize, baseWeight, baseFontStyle, colorRgba, style?.FontFamily);
+                ApplyEllipsis(paragraph.Lines[^1], ellipsis, effectiveMaxW, baseSize, baseWeight, baseFontStyle, colorRgba, style?.FontFamily, letterSpacing);
             }
         }
 
@@ -2061,7 +2217,10 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         for (var l = 0; l < paragraph.Lines.Count; l++)
         {
             var line = paragraph.Lines[l];
-            CoalesceRuns(line);
+            if (letterSpacing == 0f)
+            {
+                CoalesceRuns(line);
+            }
             if (line.Width > maxLineWidth) maxLineWidth = line.Width;
             totalHeight += line.Height;
         }
@@ -2090,8 +2249,10 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         uint backgroundRgba,
         float lineHeightMultiplier,
         TextDecorations decorations,
-        uint decorationColorRgba)
+        uint decorationColorRgba,
+        CssWordBreak wordBreak = CssWordBreak.Normal)
     {
+        var keepAll = wordBreak == CssWordBreak.KeepAll;
         _scriptRunScratch.Clear();
         FontFallbackResolver.SegmentTextByScript(
             text.AsSpan(),
@@ -2145,7 +2306,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                     continue;
                 }
 
-                if (FontFallbackResolver.IsCjkOrWideChar(c))
+                if (!keepAll && FontFallbackResolver.IsCjkOrWideChar(c))
                 {
                     // CJK characters break individually so line-wrap matches CSS/Impeller ideographic wrapping.
                     var chLen = char.IsHighSurrogate(c) && pos + 1 < span.Length ? 2 : 1;
@@ -2172,7 +2333,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                     && span[pos] != '\r'
                     && span[pos] != '\n'
                     && !char.IsWhiteSpace(span[pos])
-                    && !FontFallbackResolver.IsCjkOrWideChar(span[pos]))
+                    && (keepAll || !FontFallbackResolver.IsCjkOrWideChar(span[pos])))
                 {
                     pos++;
                 }
@@ -2220,7 +2381,8 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         int fallbackWeight,
         TextFontStyle fallbackStyle,
         uint fallbackColor,
-        string? fallbackFamily)
+        string? fallbackFamily,
+        float letterSpacing = 0f)
     {
         var lastRun = line.Runs.Count > 0 ? line.Runs[^1] : default;
         var tf = line.Runs.Count > 0 ? lastRun.Typeface : _fontManager.ResolveTypeface(fallbackFamily, fallbackWeight, fallbackStyle);
@@ -2228,7 +2390,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         var color = line.Runs.Count > 0 ? lastRun.ColorRgba : fallbackColor;
 
         using var ellFont = CreateSkFont(tf, size);
-        var ellWidth = MeasureStringWidth(ellFont, ellipsis);
+        var ellWidth = MeasureStringWidth(ellFont, ellipsis, letterSpacing);
         var budget = float.IsFinite(maxWidth) ? MathF.Max(0f, maxWidth - ellWidth) : float.PositiveInfinity;
 
         while (line.Runs.Count > 0 && line.Width > budget)
@@ -2244,7 +2406,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
 
             var avail = MathF.Max(0f, budget - run.XOffset);
             using var runFont = CreateSkFont(run.Typeface, run.FontSize);
-            var fit = FindFittingPrefixLength(runFont, run.Text.AsSpan(), avail);
+            var fit = FindFittingPrefixLength(runFont, run.Text.AsSpan(), avail, letterSpacing);
             if (fit <= 0)
             {
                 line.Runs.RemoveAt(line.Runs.Count - 1);
@@ -2253,7 +2415,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             else
             {
                 var trimmed = run.Text[..fit].TrimEnd();
-                var newW = MeasureStringWidth(runFont, trimmed);
+                var newW = MeasureStringWidth(runFont, trimmed, letterSpacing);
                 line.Runs[^1] = run with { Text = trimmed, Width = newW };
                 line.Width = run.XOffset + newW;
             }
@@ -2392,14 +2554,88 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         Hinting = SKFontHinting.Slight
     };
 
-    private static float MeasureStringWidth(SKFont font, string text)
+    private static void DrawRunText(
+        SKCanvas canvas,
+        string text,
+        float startX,
+        float baselineY,
+        SKFont font,
+        SKPaint paint,
+        float letterSpacing)
     {
-        if (string.IsNullOrEmpty(text)) return 0f;
-        var measured = font.MeasureText(text);
-        return float.IsFinite(measured) && measured >= 0f ? measured : 0f;
+        if (letterSpacing == 0f)
+        {
+            canvas.DrawText(text, startX, baselineY, SKTextAlign.Left, font, paint);
+            return;
+        }
+
+        var span = text.AsSpan();
+        var curX = startX;
+        var pos = 0;
+        while (pos < span.Length)
+        {
+            var step = NextClusterLength(span, pos);
+            var clusterStr = text.Substring(pos, step);
+            canvas.DrawText(clusterStr, curX, baselineY, SKTextAlign.Left, font, paint);
+            var w = font.MeasureText(span.Slice(pos, step));
+            if (!float.IsFinite(w) || w < 0f) w = 0f;
+            curX += w + letterSpacing;
+            pos += step;
+        }
     }
 
-    private static int FindFittingPrefixLength(SKFont font, ReadOnlySpan<char> text, float maxWidth)
+    private static int NextClusterLength(ReadOnlySpan<char> span, int pos)
+    {
+        var emojiLen = FontFallbackResolver.TryReadEmojiClusterLength(span, pos);
+        if (emojiLen > 0) return emojiLen;
+        return pos + 1 < span.Length && char.IsHighSurrogate(span[pos]) && char.IsLowSurrogate(span[pos + 1]) ? 2 : 1;
+    }
+
+    private static float MeasureMaxClusterWidth(SKFont font, ReadOnlySpan<char> span)
+    {
+        var maxW = 0f;
+        var pos = 0;
+        while (pos < span.Length)
+        {
+            var step = NextClusterLength(span, pos);
+            var w = font.MeasureText(span.Slice(pos, step));
+            if (float.IsFinite(w) && w > maxW) maxW = w;
+            pos += step;
+        }
+        return maxW;
+    }
+
+    private static float MeasureStringWidth(SKFont font, string text, float letterSpacing = 0f)
+        => string.IsNullOrEmpty(text) ? 0f : MeasureStringWidth(font, text.AsSpan(), letterSpacing);
+
+    private static float MeasureStringWidth(SKFont font, ReadOnlySpan<char> text, float letterSpacing = 0f)
+    {
+        if (text.IsEmpty) return 0f;
+        if (letterSpacing == 0f)
+        {
+            var measured = font.MeasureText(text);
+            return float.IsFinite(measured) && measured >= 0f ? measured : 0f;
+        }
+
+        var total = 0f;
+        var count = 0;
+        var pos = 0;
+        while (pos < text.Length)
+        {
+            var step = NextClusterLength(text, pos);
+            var w = font.MeasureText(text.Slice(pos, step));
+            if (float.IsFinite(w) && w > 0f) total += w;
+            count++;
+            pos += step;
+        }
+        if (count > 1)
+        {
+            total += (count - 1) * letterSpacing;
+        }
+        return MathF.Max(0f, total);
+    }
+
+    private static int FindFittingPrefixLength(SKFont font, ReadOnlySpan<char> text, float maxWidth, float letterSpacing = 0f)
     {
         if (text.IsEmpty || maxWidth <= 0f) return 0;
         var lo = 0;
@@ -2407,7 +2643,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         while (lo < hi)
         {
             var mid = (lo + hi + 1) / 2;
-            var w = font.MeasureText(text[..mid]);
+            var w = MeasureStringWidth(font, text[..mid], letterSpacing);
             if (w <= maxWidth + 0.01f)
             {
                 lo = mid;
@@ -2642,7 +2878,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         var fStyle = style?.FontStyle ?? TextFontStyle.Normal;
         var tf = _fontManager.ResolveTypeface(style?.FontFamily, weight, fStyle);
         using var font = CreateSkFont(tf, fontSize);
-        return font.MeasureText(slice);
+        return MeasureStringWidth(font, slice, style?.LetterSpacing ?? 0f);
     }
 
     private static SKColor ToSkColor(uint argb) => new(

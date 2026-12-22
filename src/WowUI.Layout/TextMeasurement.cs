@@ -1,3 +1,5 @@
+using WowUI.Style;
+
 namespace WowUI.Layout;
 
 /// <summary>Input parameters for measuring a text run or wrapped paragraph during layout.</summary>
@@ -7,7 +9,10 @@ public readonly record struct TextMeasureRequest(
     float MaxWidth = float.PositiveInfinity,
     int FontWeight = 400,
     float LineHeight = 0f,
-    string? FontFamily = null);
+    string? FontFamily = null,
+    float LetterSpacing = 0f,
+    CssWordBreak WordBreak = CssWordBreak.Normal,
+    CssOverflowWrap OverflowWrap = CssOverflowWrap.Normal);
 
 /// <summary>Measured typography geometry returned by an <see cref="ITextMeasurer"/> implementation.</summary>
 public readonly record struct TextMetrics(
@@ -56,6 +61,9 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
 
         var hasMaxWidth = float.IsFinite(request.MaxWidth) && request.MaxWidth > 0f;
         var maxWidth = hasMaxWidth ? request.MaxWidth : float.PositiveInfinity;
+        var letterSpacing = request.LetterSpacing;
+        var wordBreak = request.WordBreak;
+        var overflowWrap = request.OverflowWrap;
 
         float maxIntrinsic = 0f;
         float minIntrinsic = 0f;
@@ -84,10 +92,12 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
                 hardLine = hardLine[..^1];
             }
 
-            var unwrappedWidth = MeasureSpanWidth(hardLine, fontSize);
+            var unwrappedWidth = MeasureSpanWidthWithSpacing(hardLine, fontSize, letterSpacing);
             if (unwrappedWidth > maxIntrinsic) maxIntrinsic = unwrappedWidth;
 
-            var lineMinToken = MeasureWidestToken(hardLine, fontSize);
+            var lineMinToken = wordBreak == CssWordBreak.BreakAll || overflowWrap == CssOverflowWrap.Anywhere
+                ? MathF.Min(unwrappedWidth, fontSize + MathF.Max(0f, letterSpacing))
+                : MeasureWidestToken(hardLine, fontSize);
             if (lineMinToken > minIntrinsic) minIntrinsic = lineMinToken;
 
             if (!hasMaxWidth || unwrappedWidth <= maxWidth || hardLine.Length == 0)
@@ -95,9 +105,13 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
                 totalLines++;
                 if (unwrappedWidth > longestWrappedLine) longestWrappedLine = unwrappedWidth;
             }
+            else if (wordBreak == CssWordBreak.BreakAll)
+            {
+                WrapHardLineBreakAll(hardLine, fontSize, letterSpacing, maxWidth, ref totalLines, ref longestWrappedLine);
+            }
             else
             {
-                WrapHardLine(hardLine, fontSize, maxWidth, ref totalLines, ref longestWrappedLine);
+                WrapHardLine(hardLine, fontSize, maxWidth, ref totalLines, ref longestWrappedLine, letterSpacing, wordBreak, overflowWrap);
             }
         }
 
@@ -111,12 +125,68 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
             MaxIntrinsicWidth: maxIntrinsic);
     }
 
+    private static float MeasureSpanWidthWithSpacing(ReadOnlySpan<char> span, float fontSize, float letterSpacing)
+    {
+        var w = MeasureSpanWidth(span, fontSize);
+        if (letterSpacing != 0f && span.Length > 1)
+        {
+            var clusters = 0;
+            var i = 0;
+            while (i < span.Length)
+            {
+                var emojiLen = TryReadEmojiClusterLength(span, i);
+                i += emojiLen > 0 ? emojiLen : GetNextCodePointLength(span, i);
+                clusters++;
+            }
+            if (clusters > 1) w = MathF.Max(0f, w + (clusters - 1) * letterSpacing);
+        }
+        return w;
+    }
+
+    private static void WrapHardLineBreakAll(
+        ReadOnlySpan<char> line,
+        float fontSize,
+        float letterSpacing,
+        float maxWidth,
+        ref int totalLines,
+        ref float longestLine)
+    {
+        var curW = 0f;
+        var i = 0;
+        while (i < line.Length)
+        {
+            var emojiLen = TryReadEmojiClusterLength(line, i);
+            var step = emojiLen > 0 ? emojiLen : GetNextCodePointLength(line, i);
+            var chW = emojiLen > 0 ? fontSize : MeasureSpanWidth(line.Slice(i, step), fontSize);
+            var addW = curW > 0f ? (chW + letterSpacing) : chW;
+            if (curW > 0f && curW + addW > maxWidth + 0.01f)
+            {
+                totalLines++;
+                if (curW > longestLine) longestLine = curW;
+                curW = chW;
+            }
+            else
+            {
+                curW = MathF.Max(0f, curW + addW);
+            }
+            i += step;
+        }
+        if (curW > 0f)
+        {
+            totalLines++;
+            if (curW > longestLine) longestLine = curW;
+        }
+    }
+
     private static void WrapHardLine(
         ReadOnlySpan<char> line,
         float fontSize,
         float maxWidth,
         ref int totalLines,
-        ref float longestLine)
+        ref float longestLine,
+        float letterSpacing = 0f,
+        CssWordBreak wordBreak = CssWordBreak.Normal,
+        CssOverflowWrap overflowWrap = CssOverflowWrap.Normal)
     {
         float currentLineWidth = 0f;
         var i = 0;
@@ -137,7 +207,7 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
                 {
                     while (i < line.Length && char.IsWhiteSpace(line[i])) i++;
                 }
-                else if (IsWideCharacter(ch))
+                else if (IsWideCharacter(ch) && wordBreak != CssWordBreak.KeepAll)
                 {
                     i += GetNextCodePointLength(line, i);
                 }
@@ -145,7 +215,7 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
                 {
                     while (i < line.Length
                         && !char.IsWhiteSpace(line[i])
-                        && !IsWideCharacter(line[i])
+                        && (wordBreak == CssWordBreak.KeepAll || !IsWideCharacter(line[i]))
                         && TryReadEmojiClusterLength(line, i) == 0)
                     {
                         i += GetNextCodePointLength(line, i);
@@ -154,8 +224,9 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
             }
 
             var token = line[tokenStart..i];
-            var tokenWidth = isSingleEmojiCluster ? fontSize : MeasureSpanWidth(token, fontSize);
+            var tokenWidth = isSingleEmojiCluster ? fontSize : MeasureSpanWidthWithSpacing(token, fontSize, letterSpacing);
             var isWhitespaceToken = !isSingleEmojiCluster && char.IsWhiteSpace(token[0]);
+            _ = overflowWrap;
 
             if (currentLineWidth == 0f)
             {

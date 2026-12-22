@@ -105,6 +105,7 @@ public static class WowUiCodeEmitter
             ? CollectExtendedLayoutRules(doc)
             : null;
         var hasExtendedLayout = extendedLayoutRules != null && extendedLayoutRules.Count > 0;
+        var hasDynamicExtendedLayout = HasDynamicExtendedLayoutRules(extendedLayoutRules);
 
         var styleKeyName = !string.IsNullOrWhiteSpace(doc.StyleKeyName)
             ? doc.StyleKeyName!.Trim()
@@ -312,6 +313,10 @@ public static class WowUiCodeEmitter
         if (hasExtendedLayout)
         {
             AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { __hasExtToken = false; __lastExtToken = default!; }));");
+            if (hasDynamicExtendedLayout)
+            {
+                AppendLf(sb, "        { var __respArena = ctx.Arena; disposables.Add(StyleResolver.RegisterResponsiveLayoutCallback(__respArena, () => { if (__hasExtToken && !RootNode.IsNone && __respArena.IsAlive(RootNode)) ApplyExtendedLayoutTree(__respArena, RootNode, in __lastExtToken); })); }");
+            }
         }
         if (emitHooks)
         {
@@ -4957,7 +4962,7 @@ public static class WowUiCodeEmitter
             else if (p == "letter-spacing")
             {
                 if (string.Equals(v, "normal", StringComparison.OrdinalIgnoreCase)) declSb.Append(".LetterSpacing(0f)");
-                else if (TryToPxGapFloatExpr(v, out var ls)) AppendCssCall(declSb, ".LetterSpacing(", ruleFilePath, v, ls, d.ValueSpan);
+                else if (TryToLengthExpr(v, allowAuto: false, out var ls)) AppendCssCall(declSb, ".LetterSpacing(", ruleFilePath, v, ls, d.ValueSpan);
             }
             else if (p == "word-break") { if (CssPropertyCatalog.TryMapWordBreak(v, out var wbEnum)) declSb.Append(".WordBreak(").Append(wbEnum).Append(')'); }
             else if (p == "overflow-wrap" || p == "word-wrap") { if (CssPropertyCatalog.TryMapOverflowWrap(v, out var owEnum)) declSb.Append(".OverflowWrap(").Append(owEnum).Append(')'); }
@@ -4977,7 +4982,7 @@ public static class WowUiCodeEmitter
             else if (p == "outline-width") { if (TryToBorderWidthLengthExpr(v, out var ow)) AppendCssCall(declSb, ".OutlineWidth(", ruleFilePath, v, ow, d.ValueSpan); }
             else if (p == "outline-style") { if (CssPropertyCatalog.TryMapBorderStyle(v, out var os)) declSb.Append(".OutlineStyle(").Append(os).Append(')'); }
             else if (p == "outline-color") { if (TryToColorExpr(v, out var oc)) AppendCssCall(declSb, ".OutlineColor(", ruleFilePath, v, oc, d.ValueSpan); }
-            else if (p == "outline-offset") { if (TryToPxGapFloatExpr(v, out var oo)) AppendCssCall(declSb, ".OutlineOffset(", ruleFilePath, v, oo, d.ValueSpan); }
+            else if (p == "outline-offset") { if (TryToLengthExpr(v, allowAuto: false, out var oo)) AppendCssCall(declSb, ".OutlineOffset(", ruleFilePath, v, oo, d.ValueSpan); }
             else if (p == "font-family") AppendCssCall(declSb, ".FontFamily(", ruleFilePath, v, ToFontFamilyExpr(v), d.ValueSpan);
             else if (p == "text-align")
             {
@@ -5118,6 +5123,14 @@ public static class WowUiCodeEmitter
                     if (tr.SkewXDeg != 0f || tr.SkewYDeg != 0f || tr.IsNone)
                     {
                         declSb.Append(".Skew(").Append(FormatFloat(tr.SkewXDeg)).Append(", ").Append(FormatFloat(tr.SkewYDeg)).Append(')');
+                    }
+                    if (tr.HasCustomMatrix)
+                    {
+                        declSb.Append(".TransformMatrix(")
+                              .Append(FormatFloat(tr.M11)).Append(", ")
+                              .Append(FormatFloat(tr.M12)).Append(", ")
+                              .Append(FormatFloat(tr.M21)).Append(", ")
+                              .Append(FormatFloat(tr.M22)).Append(')');
                     }
                 }
             }
@@ -5378,6 +5391,35 @@ public static class WowUiCodeEmitter
         return entries;
     }
 
+    private static bool HasDynamicExtendedLayoutRules(List<ExtendedLayoutRuleEntry>? entries)
+    {
+        if (entries == null || entries.Count == 0) return false;
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var e = entries[i];
+            if (!string.IsNullOrEmpty(e.MediaQuery)) return true;
+            for (var d = 0; d < e.Declarations.Count; d++)
+            {
+                var decl = e.Declarations[d];
+                var v = decl.RawValue.Trim();
+                if (CssPropertyCatalog.ContainsCssVarFunction(v)) return true;
+                var p = decl.Property.Trim().ToLowerInvariant();
+                if (p == "gap" || p == "row-gap" || p == "column-gap")
+                {
+                    var parts = SplitTopLevelWhitespace(v);
+                    for (var k = 0; k < parts.Count; k++)
+                    {
+                        if (CssValueParser.TryParseLength(parts[k], out var gl) && gl.Kind != ParsedCssLengthKind.Px)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private static void EmitExtendedLayoutSupport(
         StringBuilder sb,
         WowUiDocument doc,
@@ -5513,6 +5555,12 @@ public static class WowUiCodeEmitter
         var p = decl.Property.Trim().ToLowerInvariant();
         var v = decl.RawValue.Trim();
 
+        if (CssPropertyCatalog.ContainsCssVarFunction(v))
+        {
+            stmts.Add($"if (StyleResolver.TryExpandCustomProperties(arena, node, \"{EscapeString(v)}\", out var __varExp{stmts.Count})) global::WowUI.Layout.ExtendedLayoutCssApplier.TryApply(arena, node, ref ext, \"{EscapeString(p)}\", __varExp{stmts.Count});");
+            return;
+        }
+
         switch (p)
         {
             case "display":
@@ -5600,14 +5648,14 @@ public static class WowUiCodeEmitter
                     stmts.Add($"ext.Order = {ordVal};");
                 break;
             case "row-gap":
-                if (TryToPxGapFloatExpr(v, out var rgVal))
+                if (TryToDynamicGapFloatExpr(v, out var rgVal))
                 {
                     stmts.Add("ext.HasRowGap = true;");
                     stmts.Add($"ext.RowGap = {rgVal};");
                 }
                 break;
             case "column-gap":
-                if (TryToPxGapFloatExpr(v, out var cgVal))
+                if (TryToDynamicGapFloatExpr(v, out var cgVal))
                 {
                     stmts.Add("ext.HasColumnGap = true;");
                     stmts.Add($"ext.ColumnGap = {cgVal};");
@@ -5616,11 +5664,11 @@ public static class WowUiCodeEmitter
             case "gap":
                 {
                     var parts = SplitTopLevelWhitespace(v);
-                    if (parts.Count == 2 && TryToPxGapFloatExpr(parts[0], out var gRow) && TryToPxGapFloatExpr(parts[1], out var gCol))
+                    if (parts.Count == 2 && TryToDynamicGapFloatExpr(parts[0], out var gRow) && TryToDynamicGapFloatExpr(parts[1], out var gCol))
                     {
                         stmts.Add($"ext.SetGap({gRow}, {gCol});");
                     }
-                    else if (parts.Count == 1 && TryToPxGapFloatExpr(parts[0], out var gBoth))
+                    else if (parts.Count == 1 && TryToDynamicGapFloatExpr(parts[0], out var gBoth))
                     {
                         stmts.Add($"ext.SetGap({gBoth});");
                     }
@@ -5934,6 +5982,28 @@ public static class WowUiCodeEmitter
         if (CssValueParser.TryParseNumber(raw, out var val) && val >= 0f)
         {
             expr = FormatFloat(val);
+            return true;
+        }
+        expr = string.Empty;
+        return false;
+    }
+
+    private static bool TryToDynamicGapFloatExpr(string raw, out string expr)
+    {
+        if (IsSingleBraceExpression(raw))
+        {
+            expr = UnwrapBraces(raw);
+            return true;
+        }
+        var t = raw.Trim();
+        if (CssValueParser.TryParseLength(t, out var len) && len.Kind != ParsedCssLengthKind.Auto)
+        {
+            if (len.Kind == ParsedCssLengthKind.Px)
+            {
+                expr = FormatFloat(len.Px);
+                return true;
+            }
+            expr = $"StyleResolver.ResolveLengthPx(arena, node, CssLength.Parse(\"{EscapeString(t)}\"))";
             return true;
         }
         expr = string.Empty;

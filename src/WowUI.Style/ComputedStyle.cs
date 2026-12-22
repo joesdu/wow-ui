@@ -218,6 +218,8 @@ internal struct PendingLengthValues
     public bool HasBorderBottom;
     public bool HasBorderLeft;
     public bool HasBorderRadius;
+    public bool HasLetterSpacing;
+    public bool HasOutlineOffset;
 
     public CssLength Width;
     public CssLength Height;
@@ -238,6 +240,8 @@ internal struct PendingLengthValues
     public CssLength BorderBottom;
     public CssLength BorderLeft;
     public CssLength BorderRadius;
+    public CssLength LetterSpacing;
+    public CssLength OutlineOffset;
 
     public RelativeLengthDeps Deps;
 
@@ -357,6 +361,16 @@ internal struct PendingLengthValues
         if (HasBorderRadius)
         {
             target.BorderRadius = BorderRadius.Resolve(in widthCtx);
+        }
+
+        if (HasLetterSpacing)
+        {
+            target.LetterSpacing = LetterSpacing.Resolve(in widthCtx);
+        }
+
+        if (HasOutlineOffset)
+        {
+            target.Outline = target.Outline with { Offset = OutlineOffset.Resolve(in widthCtx) };
         }
     }
 }
@@ -578,6 +592,13 @@ public struct ComputedStyle
     /// <summary>Optional per-corner <c>border-radius</c> overrides.</summary>
     public CornerRadii CornerRadii;
 
+    /// <summary>Optional exact composed 2×2 linear transform matrix when non-commutative transform functions are combined.</summary>
+    public bool HasTransformMatrix;
+    public float TransformM11;
+    public float TransformM12;
+    public float TransformM21;
+    public float TransformM22;
+
     /// <summary>Initial CSS default values before any inheritance, stylesheet rule, or inline override is applied.</summary>
     public static ComputedStyle Default => new()
     {
@@ -657,6 +678,11 @@ public struct ComputedStyle
             SkewYDeg = transform.SkewYDeg,
             OriginXRatio = transform.OriginXRatio,
             OriginYRatio = transform.OriginYRatio,
+            HasTransformMatrix = transform.HasCustomMatrix,
+            TransformM11 = transform.M11,
+            TransformM12 = transform.M12,
+            TransformM21 = transform.M21,
+            TransformM22 = transform.M22,
             ThemeHash = visual.ThemeHash
         };
     }
@@ -1244,6 +1270,71 @@ internal sealed class ArenaStyleState
     private bool _hasAnyVisibilityHidden;
     private bool _hasAnyCustomProperties;
     private ushort[]? _elementIds;
+    private Action[]? _responsiveLayoutCallbacks;
+    private int _responsiveLayoutCallbackCount;
+
+    public IDisposable RegisterResponsiveLayoutCallback(Action callback)
+    {
+        if (_responsiveLayoutCallbacks is null)
+        {
+            _responsiveLayoutCallbacks = new Action[2];
+        }
+        else if (_responsiveLayoutCallbackCount == _responsiveLayoutCallbacks.Length)
+        {
+            Array.Resize(ref _responsiveLayoutCallbacks, _responsiveLayoutCallbacks.Length * 2);
+        }
+        _responsiveLayoutCallbacks[_responsiveLayoutCallbackCount++] = callback;
+        return new ResponsiveCallbackRegistration(this, callback);
+    }
+
+    public bool HasResponsiveLayoutCallbacks => _responsiveLayoutCallbackCount > 0;
+
+    public void InvokeResponsiveLayoutCallbacks()
+    {
+        var list = _responsiveLayoutCallbacks;
+        var count = _responsiveLayoutCallbackCount;
+        if (list is null || count == 0) return;
+        for (var i = 0; i < count; i++)
+        {
+            list[i]?.Invoke();
+        }
+    }
+
+    private void RemoveResponsiveLayoutCallback(Action callback)
+    {
+        var list = _responsiveLayoutCallbacks;
+        if (list is null) return;
+        for (var i = 0; i < _responsiveLayoutCallbackCount; i++)
+        {
+            if (ReferenceEquals(list[i], callback))
+            {
+                var last = --_responsiveLayoutCallbackCount;
+                list[i] = list[last];
+                list[last] = null!;
+                return;
+            }
+        }
+    }
+
+    private sealed class ResponsiveCallbackRegistration(ArenaStyleState owner, Action callback) : IDisposable
+    {
+        private bool _disposed;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            owner.RemoveResponsiveLayoutCallback(callback);
+        }
+    }
+
+    public Dictionary<string, string>? GetEffectiveCustomPropertiesMap(NodeId node)
+    {
+        if (!_hasAnyCustomProperties || _customProps is null) return null;
+        var idx = node.Index;
+        return (uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation
+            ? _customProps[idx]
+            : null;
+    }
 
     public ushort GetElementIdAtom(NodeId node)
     {

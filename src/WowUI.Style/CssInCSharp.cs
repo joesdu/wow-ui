@@ -202,6 +202,9 @@ public sealed class StyleDeclaration
     private const ulong Bit2BorderBottomRightRadius = 1UL << 50;
     private const ulong Bit2BorderBottomLeftRadius = 1UL << 51;
     private const ulong Bit2CustomPropsOrVars = 1UL << 52;
+    private const ulong Bit2TransformMatrix = 1UL << 53;
+    private const ulong Bit2LetterSpacingLength = 1UL << 54;
+    private const ulong Bit2OutlineOffsetLength = 1UL << 55;
 
     private const ulong LayoutGroupMask2 =
         Bit2PaddingTop | Bit2PaddingRight | Bit2PaddingBottom | Bit2PaddingLeft |
@@ -218,7 +221,8 @@ public sealed class StyleDeclaration
         Bit2LetterSpacing | Bit2WordBreak | Bit2OverflowWrap | Bit2TextShadow |
         Bit2Visibility | Bit2PointerEvents | Bit2Cursor |
         Bit2OutlineWidth | Bit2OutlineStyle | Bit2OutlineColor | Bit2OutlineOffset |
-        Bit2BorderTopLeftRadius | Bit2BorderTopRightRadius | Bit2BorderBottomRightRadius | Bit2BorderBottomLeftRadius;
+        Bit2BorderTopLeftRadius | Bit2BorderTopRightRadius | Bit2BorderBottomRightRadius | Bit2BorderBottomLeftRadius |
+        Bit2TransformMatrix | Bit2LetterSpacingLength | Bit2OutlineOffsetLength;
 
     private const ulong MotionGroupMask2 = Bit2TransitionLonghand | Bit2AnimationLonghand;
 
@@ -301,6 +305,7 @@ public sealed class StyleDeclaration
     private Optional<float> _skewYDeg;
     private Optional<float> _originXRatio;
     private Optional<float> _originYRatio;
+    private Optional<System.Numerics.Matrix3x2> _transformMatrix;
     private Optional<AnimatableProperty> _transitionProperty;
     private Optional<float> _transitionDurationMs;
     private Optional<CssEasing> _transitionTimingFunction;
@@ -318,6 +323,7 @@ public sealed class StyleDeclaration
     private Optional<ColorRgba> _textDecorationColor;
     private Optional<CssTextTransform> _textTransform;
     private Optional<float> _letterSpacing;
+    private Optional<CssLength> _letterSpacingLength;
     private Optional<CssWordBreak> _wordBreak;
     private Optional<CssOverflowWrap> _overflowWrap;
     private Optional<TextShadowToken> _textShadow;
@@ -328,6 +334,7 @@ public sealed class StyleDeclaration
     private Optional<CssBorderStyle> _outlineStyle;
     private Optional<ColorRgba> _outlineColor;
     private Optional<float> _outlineOffset;
+    private Optional<CssLength> _outlineOffsetLength;
     private Optional<float> _borderTopLeftRadius;
     private Optional<float> _borderTopRightRadius;
     private Optional<float> _borderBottomRightRadius;
@@ -452,6 +459,7 @@ public sealed class StyleDeclaration
     public Optional<float> SkewYDeg { get => _skewYDeg; set { _skewYDeg = value; UpdateMask2(Bit2SkewY, value.HasValue); } }
     public Optional<float> OriginXRatio { get => _originXRatio; set { _originXRatio = value; UpdateMask2(Bit2OriginX, value.HasValue); } }
     public Optional<float> OriginYRatio { get => _originYRatio; set { _originYRatio = value; UpdateMask2(Bit2OriginY, value.HasValue); } }
+    public Optional<System.Numerics.Matrix3x2> TransformMatrix { get => _transformMatrix; set { _transformMatrix = value; UpdateMask2(Bit2TransformMatrix, value.HasValue); } }
     public Optional<AnimatableProperty> TransitionProperty { get => _transitionProperty; set { _transitionProperty = value; RefreshTransitionLonghandMask(); } }
     public Optional<float> TransitionDurationMs { get => _transitionDurationMs; set { _transitionDurationMs = value; RefreshTransitionLonghandMask(); } }
     public Optional<CssEasing> TransitionTimingFunction { get => _transitionTimingFunction; set { _transitionTimingFunction = value; RefreshTransitionLonghandMask(); } }
@@ -469,6 +477,7 @@ public sealed class StyleDeclaration
     public Optional<ColorRgba> TextDecorationColor { get => _textDecorationColor; set { _textDecorationColor = value; UpdateMask2(Bit2TextDecorationColor, value.HasValue); } }
     public Optional<CssTextTransform> TextTransform { get => _textTransform; set { _textTransform = value; UpdateMask2(Bit2TextTransform, value.HasValue); } }
     public Optional<float> LetterSpacing { get => _letterSpacing; set { _letterSpacing = value; UpdateMask2(Bit2LetterSpacing, value.HasValue); } }
+    public Optional<CssLength> LetterSpacingLength { get => _letterSpacingLength; set { _letterSpacingLength = value; UpdateMask2(Bit2LetterSpacingLength, value.HasValue); } }
     public Optional<CssWordBreak> WordBreak { get => _wordBreak; set { _wordBreak = value; UpdateMask2(Bit2WordBreak, value.HasValue); } }
     public Optional<CssOverflowWrap> OverflowWrap { get => _overflowWrap; set { _overflowWrap = value; UpdateMask2(Bit2OverflowWrap, value.HasValue); } }
     public Optional<TextShadowToken> TextShadow { get => _textShadow; set { _textShadow = value; UpdateMask2(Bit2TextShadow, value.HasValue); } }
@@ -479,6 +488,7 @@ public sealed class StyleDeclaration
     public Optional<CssBorderStyle> OutlineStyle { get => _outlineStyle; set { _outlineStyle = value; UpdateMask2(Bit2OutlineStyle, value.HasValue); } }
     public Optional<ColorRgba> OutlineColor { get => _outlineColor; set { _outlineColor = value; UpdateMask2(Bit2OutlineColor, value.HasValue); } }
     public Optional<float> OutlineOffset { get => _outlineOffset; set { _outlineOffset = value; UpdateMask2(Bit2OutlineOffset, value.HasValue); } }
+    public Optional<CssLength> OutlineOffsetLength { get => _outlineOffsetLength; set { _outlineOffsetLength = value; UpdateMask2(Bit2OutlineOffsetLength, value.HasValue); } }
     public Optional<float> BorderTopLeftRadius { get => _borderTopLeftRadius; set { _borderTopLeftRadius = value; UpdateMask2(Bit2BorderTopLeftRadius, value.HasValue); } }
     public Optional<float> BorderTopRightRadius { get => _borderTopRightRadius; set { _borderTopRightRadius = value; UpdateMask2(Bit2BorderTopRightRadius, value.HasValue); } }
     public Optional<float> BorderBottomRightRadius { get => _borderBottomRightRadius; set { _borderBottomRightRadius = value; UpdateMask2(Bit2BorderBottomRightRadius, value.HasValue); } }
@@ -498,6 +508,7 @@ public sealed class StyleDeclaration
     public void AddVarBinding(string cssProperty, string rawValueWithVar)
     {
         if (string.IsNullOrWhiteSpace(cssProperty)) return;
+        CssVariableResolver.s_applyExpandedHandler ??= CssVariableResolver.ApplyExpandedDeclaration;
         (_varBindings ??= new List<(string, string)>(2)).Add((cssProperty.Trim().ToLowerInvariant(), rawValueWithVar?.Trim() ?? string.Empty));
         UpdateMask2(Bit2CustomPropsOrVars, true);
     }
@@ -736,6 +747,7 @@ public sealed class StyleDeclaration
         _skewYDeg = source._skewYDeg;
         _originXRatio = source._originXRatio;
         _originYRatio = source._originYRatio;
+        _transformMatrix = source._transformMatrix;
         _transitionProperty = source._transitionProperty;
         _transitionDurationMs = source._transitionDurationMs;
         _transitionTimingFunction = source._transitionTimingFunction;
@@ -753,6 +765,7 @@ public sealed class StyleDeclaration
         _textDecorationColor = source._textDecorationColor;
         _textTransform = source._textTransform;
         _letterSpacing = source._letterSpacing;
+        _letterSpacingLength = source._letterSpacingLength;
         _wordBreak = source._wordBreak;
         _overflowWrap = source._overflowWrap;
         _textShadow = source._textShadow;
@@ -763,6 +776,7 @@ public sealed class StyleDeclaration
         _outlineStyle = source._outlineStyle;
         _outlineColor = source._outlineColor;
         _outlineOffset = source._outlineOffset;
+        _outlineOffsetLength = source._outlineOffsetLength;
         _borderTopLeftRadius = source._borderTopLeftRadius;
         _borderTopRightRadius = source._borderTopRightRadius;
         _borderBottomRightRadius = source._borderBottomRightRadius;
@@ -1243,11 +1257,20 @@ public sealed class StyleDeclaration
             if ((mask & BitOpacity) != 0UL) target.Opacity = _opacity.Value;
             if ((mask & BitTranslateX) != 0UL) target.TranslateX = _translateX.Value;
             if ((mask & BitTranslateY) != 0UL) target.TranslateY = _translateY.Value;
-            if ((mask & BitScaleX) != 0UL) target.ScaleX = _scaleX.Value;
-            if ((mask & BitScaleY) != 0UL) target.ScaleY = _scaleY.Value;
-            if ((mask & BitRotationDeg) != 0UL) target.RotationDeg = _rotationDeg.Value;
-            if ((mask2 & Bit2SkewX) != 0UL) target.SkewXDeg = _skewXDeg.Value;
-            if ((mask2 & Bit2SkewY) != 0UL) target.SkewYDeg = _skewYDeg.Value;
+            if ((mask & BitScaleX) != 0UL) { target.ScaleX = _scaleX.Value; target.HasTransformMatrix = false; }
+            if ((mask & BitScaleY) != 0UL) { target.ScaleY = _scaleY.Value; target.HasTransformMatrix = false; }
+            if ((mask & BitRotationDeg) != 0UL) { target.RotationDeg = _rotationDeg.Value; target.HasTransformMatrix = false; }
+            if ((mask2 & Bit2SkewX) != 0UL) { target.SkewXDeg = _skewXDeg.Value; target.HasTransformMatrix = false; }
+            if ((mask2 & Bit2SkewY) != 0UL) { target.SkewYDeg = _skewYDeg.Value; target.HasTransformMatrix = false; }
+            if ((mask2 & Bit2TransformMatrix) != 0UL)
+            {
+                var tm = _transformMatrix.Value;
+                target.HasTransformMatrix = true;
+                target.TransformM11 = tm.M11;
+                target.TransformM12 = tm.M12;
+                target.TransformM21 = tm.M21;
+                target.TransformM22 = tm.M22;
+            }
             if ((mask2 & Bit2OriginX) != 0UL) target.OriginXRatio = _originXRatio.Value;
             if ((mask2 & Bit2OriginY) != 0UL) target.OriginYRatio = _originYRatio.Value;
             if ((mask & BitBoxShadow) != 0UL) target.BoxShadow = _boxShadow.Value;
@@ -1255,7 +1278,8 @@ public sealed class StyleDeclaration
             if ((mask2 & Bit2TextDecorationLine) != 0UL) target.TextDecorationLine = _textDecorationLine.Value;
             if ((mask2 & Bit2TextDecorationColor) != 0UL) target.TextDecorationColorRgba = _textDecorationColor.Value.Packed;
             if ((mask2 & Bit2TextTransform) != 0UL) { target.TextTransform = _textTransform.Value; explicitInherited |= InheritedPropertyFlags.TextTransform; }
-            if ((mask2 & Bit2LetterSpacing) != 0UL) { target.LetterSpacing = _letterSpacing.Value; explicitInherited |= InheritedPropertyFlags.LetterSpacing; }
+            if ((mask2 & Bit2LetterSpacing) != 0UL) { target.LetterSpacing = _letterSpacing.Value; pending.HasLetterSpacing = false; explicitInherited |= InheritedPropertyFlags.LetterSpacing; }
+            else if ((mask2 & Bit2LetterSpacingLength) != 0UL) { pending.LetterSpacing = _letterSpacingLength.Value; pending.HasLetterSpacing = true; pending.HasAny = true; pending.Deps |= PendingLengthValues.TrackDeps(_letterSpacingLength.Value); explicitInherited |= InheritedPropertyFlags.LetterSpacing; }
             if ((mask2 & Bit2WordBreak) != 0UL) { target.WordBreak = _wordBreak.Value; explicitInherited |= InheritedPropertyFlags.WordBreak; }
             if ((mask2 & Bit2OverflowWrap) != 0UL) { target.OverflowWrap = _overflowWrap.Value; explicitInherited |= InheritedPropertyFlags.OverflowWrap; }
             if ((mask2 & Bit2TextShadow) != 0UL) target.TextShadow = _textShadow.Value;
@@ -1265,7 +1289,8 @@ public sealed class StyleDeclaration
             if ((mask2 & Bit2OutlineWidth) != 0UL) target.Outline = target.Outline with { Width = _outlineWidth.Value };
             if ((mask2 & Bit2OutlineStyle) != 0UL) target.Outline = target.Outline with { Style = _outlineStyle.Value };
             if ((mask2 & Bit2OutlineColor) != 0UL) target.Outline = target.Outline with { ColorRgba = _outlineColor.Value.Packed };
-            if ((mask2 & Bit2OutlineOffset) != 0UL) target.Outline = target.Outline with { Offset = _outlineOffset.Value };
+            if ((mask2 & Bit2OutlineOffset) != 0UL) { target.Outline = target.Outline with { Offset = _outlineOffset.Value }; pending.HasOutlineOffset = false; }
+            else if ((mask2 & Bit2OutlineOffsetLength) != 0UL) { pending.OutlineOffset = _outlineOffsetLength.Value; pending.HasOutlineOffset = true; pending.HasAny = true; pending.Deps |= PendingLengthValues.TrackDeps(_outlineOffsetLength.Value); }
         }
     }
 }
@@ -2053,7 +2078,8 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
         public RuleBuilder TextDecoration(CssTextDecorationLine line) { _decl.TextDecorationLine = line; return this; }
         public RuleBuilder TextDecorationColor(ColorRgba color) { _decl.TextDecorationColor = color; return this; }
         public RuleBuilder TextTransform(CssTextTransform transform) { _decl.TextTransform = transform; return this; }
-        public RuleBuilder LetterSpacing(float px) { _decl.LetterSpacing = px; return this; }
+        public RuleBuilder LetterSpacing(float px) { _decl.LetterSpacing = px; _decl.LetterSpacingLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder LetterSpacing(CssLength length) { _decl.LetterSpacingLength = length; _decl.LetterSpacing = Optional<float>.None; return this; }
         public RuleBuilder WordBreak(CssWordBreak mode) { _decl.WordBreak = mode; return this; }
         public RuleBuilder OverflowWrap(CssOverflowWrap mode) { _decl.OverflowWrap = mode; return this; }
         public RuleBuilder TextShadow(TextShadowToken shadow) { _decl.TextShadow = shadow; return this; }
@@ -2064,7 +2090,8 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
         public RuleBuilder OutlineWidth(float width) { _decl.OutlineWidth = width; return this; }
         public RuleBuilder OutlineStyle(CssBorderStyle style) { _decl.OutlineStyle = style; return this; }
         public RuleBuilder OutlineColor(ColorRgba color) { _decl.OutlineColor = color; return this; }
-        public RuleBuilder OutlineOffset(float offset) { _decl.OutlineOffset = offset; return this; }
+        public RuleBuilder OutlineOffset(float offset) { _decl.OutlineOffset = offset; _decl.OutlineOffsetLength = Optional<CssLength>.None; return this; }
+        public RuleBuilder OutlineOffset(CssLength offset) { _decl.OutlineOffsetLength = offset; _decl.OutlineOffset = Optional<float>.None; return this; }
         public RuleBuilder CustomProperty(string name, string value) { _decl.SetCustomProperty(name, value); return this; }
         public RuleBuilder VarProperty(string cssProperty, string rawValueWithVar) { _decl.AddVarBinding(cssProperty, rawValueWithVar); return this; }
         public RuleBuilder FontSize(float px) { _decl.FontSize = px; _decl.FontSizeLength = Optional<CssLength>.None; return this; }
@@ -2081,6 +2108,11 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
         public RuleBuilder Scale(float x, float y) { _decl.ScaleX = x; _decl.ScaleY = y; return this; }
         public RuleBuilder Rotate(float degrees) { _decl.RotationDeg = degrees; return this; }
         public RuleBuilder Skew(float xDeg, float yDeg = 0f) { _decl.SkewXDeg = xDeg; _decl.SkewYDeg = yDeg; return this; }
+        public RuleBuilder TransformMatrix(float m11, float m12, float m21, float m22)
+        {
+            _decl.TransformMatrix = new System.Numerics.Matrix3x2(m11, m12, m21, m22, 0f, 0f);
+            return this;
+        }
         public RuleBuilder TransformOrigin(float originXRatio, float originYRatio) { _decl.OriginXRatio = originXRatio; _decl.OriginYRatio = originYRatio; return this; }
         public RuleBuilder Transform(string cssTransform)
         {
@@ -2093,6 +2125,9 @@ public sealed class StyleSheetBuilder(ushort scopeId, uint themeHash = 0)
                 _decl.RotationDeg = tr.RotationDeg;
                 _decl.SkewXDeg = tr.SkewXDeg;
                 _decl.SkewYDeg = tr.SkewYDeg;
+                _decl.TransformMatrix = tr.HasCustomMatrix
+                    ? new System.Numerics.Matrix3x2(tr.M11, tr.M12, tr.M21, tr.M22, 0f, 0f)
+                    : Optional<System.Numerics.Matrix3x2>.None;
             }
             return this;
         }
@@ -2750,9 +2785,14 @@ public static class StyleResolver
         var rootFontSizeChanged = arenaState.RootFontSizeVersion != arenaState.LastResolvedRootFontSizeVersion;
         var viewportChanged = arenaState.ViewportVersion != arenaState.LastResolvedViewportVersion;
         var mediaChanged = arenaState.MediaVersion != arenaState.LastResolvedMediaVersion;
-        if ((viewportChanged || mediaChanged) && (arenaState.HasAnyMediaRules() || (viewportChanged && arenaState.HasAnyViewportUnits)))
+        if ((viewportChanged || mediaChanged) && (arenaState.HasAnyMediaRules() || arenaState.HasResponsiveLayoutCallbacks || (viewportChanged && arenaState.HasAnyViewportUnits)))
         {
             var fullImpact = ResolveTree(arena, root, out var resolvedNodes);
+            if (arenaState.HasResponsiveLayoutCallbacks)
+            {
+                arenaState.InvokeResponsiveLayoutCallbacks();
+                fullImpact |= StyleChangeImpact.LayoutAffecting;
+            }
             arenaState.LastResolvedRootFontSizeVersion = arenaState.RootFontSizeVersion;
             arenaState.LastResolvedViewportVersion = arenaState.ViewportVersion;
             arenaState.LastResolvedMediaVersion = arenaState.MediaVersion;
@@ -2774,6 +2814,11 @@ public static class StyleResolver
             incomingInherited: InheritedPropertyFlags.None,
             in dummyParentStyle,
             ref recomputed, ref visited, ref expansions);
+        if ((recomputed > 0 || rootFontSizeChanged) && arenaState.HasResponsiveLayoutCallbacks)
+        {
+            arenaState.InvokeResponsiveLayoutCallbacks();
+            impact |= StyleChangeImpact.LayoutAffecting;
+        }
         arenaState.LastResolvedRootFontSizeVersion = arenaState.RootFontSizeVersion;
         arenaState.LastResolvedViewportVersion = arenaState.ViewportVersion;
         arenaState.LastResolvedMediaVersion = arenaState.MediaVersion;
@@ -4282,6 +4327,8 @@ public static class StyleResolver
         var prevAnimation = arenaState.GetNodeAnimationUnchecked(slot);
 
         var resolvedRuleComputed = ruleComputed;
+        var resolvedRulePending = rulePending;
+        var resolvedRuleAnimation = ruleAnimation;
         finalComputed = ruleComputed;
         var finalExplicit = ruleExplicit;
         var finalPending = rulePending;
@@ -4308,26 +4355,29 @@ public static class StyleResolver
         {
             var effectiveCustomProps = arenaState.ResolveAndStoreCustomProperties(
                 arena, node, slot, ruleCustomProps, inlineDecl?.CustomProperties);
-            if (ruleVarBindings is not null)
+            var vpW = arenaState.ViewportWidth;
+            var vpH = arenaState.ViewportHeight;
+            var applyVar = CssVariableResolver.s_applyExpandedHandler;
+            if (ruleVarBindings is not null && applyVar is not null)
             {
                 for (var vi = 0; vi < ruleVarBindings.Count; vi++)
                 {
                     var vb = ruleVarBindings[vi];
                     if (CssVariableResolver.TryExpand(vb.RawValue, effectiveCustomProps, out var expanded))
                     {
-                        CssVariableResolver.ApplyExpandedDeclaration(vb.Property, expanded, ref finalComputed, ref finalExplicit, ref finalPending, parentFontSize, rootFontSize);
-                        CssVariableResolver.ApplyExpandedDeclaration(vb.Property, expanded, ref resolvedRuleComputed, ref ruleExplicit, ref finalPending, parentFontSize, rootFontSize);
+                        applyVar(vb.Property, expanded, ref finalComputed, ref finalExplicit, ref finalPending, ref finalTransitions, ref finalAnimation, parentFontSize, rootFontSize, vpW, vpH);
+                        applyVar(vb.Property, expanded, ref resolvedRuleComputed, ref ruleExplicit, ref resolvedRulePending, ref ruleTransitions, ref resolvedRuleAnimation, parentFontSize, rootFontSize, vpW, vpH);
                     }
                 }
             }
-            if (inlineDecl?.VarBindings is { Count: > 0 } inlineVars)
+            if (inlineDecl?.VarBindings is { Count: > 0 } inlineVars && applyVar is not null)
             {
                 for (var vi = 0; vi < inlineVars.Count; vi++)
                 {
                     var vb = inlineVars[vi];
                     if (CssVariableResolver.TryExpand(vb.RawValue, effectiveCustomProps, out var expanded))
                     {
-                        CssVariableResolver.ApplyExpandedDeclaration(vb.Property, expanded, ref finalComputed, ref finalExplicit, ref finalPending, parentFontSize, rootFontSize);
+                        applyVar(vb.Property, expanded, ref finalComputed, ref finalExplicit, ref finalPending, ref finalTransitions, ref finalAnimation, parentFontSize, rootFontSize, vpW, vpH);
                     }
                 }
             }
@@ -4340,14 +4390,14 @@ public static class StyleResolver
             rootFontSize = arenaState.RootFontSize;
         }
 
-        if (rulePending.HasAny || finalPending.HasAny)
+        if (resolvedRulePending.HasAny || finalPending.HasAny)
         {
             arenaState.GetContainingBlockSize(arena, node, out var cbWidth, out var cbHeight);
             var vpW = arenaState.ViewportWidth;
             var vpH = arenaState.ViewportHeight;
-            if (rulePending.HasAny)
+            if (resolvedRulePending.HasAny)
             {
-                rulePending.ResolveInto(ref resolvedRuleComputed, cbWidth, cbHeight, parentFontSize, rootFontSize, vpW, vpH);
+                resolvedRulePending.ResolveInto(ref resolvedRuleComputed, cbWidth, cbHeight, parentFontSize, rootFontSize, vpW, vpH);
             }
             if (finalPending.HasAny)
             {
@@ -4364,13 +4414,13 @@ public static class StyleResolver
             ResolveCurrentColors(ref finalComputed);
         }
 
-        arenaState.SetRulePendingUnchecked(slot, in rulePending);
+        arenaState.SetRulePendingUnchecked(slot, in resolvedRulePending);
         var finalPct = StylePercentDimensions.FromPending(in finalPending, finalComputed.FontSize, rootFontSize);
         var percentDimsChanged = arenaState.SetPercentDimensionsUnchecked(slot, in finalPct);
         arenaState.SetRelativeDepsUnchecked(slot, finalPending.Deps);
 
         arenaState.SetRuleAndComputed(slot, in resolvedRuleComputed, ruleExplicit, in finalComputed, finalExplicit);
-        arenaState.SetRuleMotionUnchecked(slot, ruleTransitions, in ruleAnimation);
+        arenaState.SetRuleMotionUnchecked(slot, ruleTransitions, in resolvedRuleAnimation);
         arenaState.SetNodeTransitionsUnchecked(slot, finalTransitions);
         arenaState.SetNodeAnimationUnchecked(slot, in finalAnimation);
         arenaState.RecordMatchSnapshot(slot, nodeState, arena, node, nodeClassMask, packedClasses, classesExact, classCount, nodeAttrMask, nodeScope);
@@ -4604,6 +4654,61 @@ public static class StyleResolver
         => ArenaStyleState.TryGet(arena, out var state) && state is not null
             ? state.GetEffectiveCustomProperty(node, name.Trim())
             : null;
+
+    /// <summary>
+    /// Expands all <c>var(--name, fallback)</c> references in <paramref name="rawValue"/> using
+    /// <paramref name="node"/>'s effective (declared or inherited) custom properties.
+    /// </summary>
+    public static bool TryExpandCustomProperties(NodeArena arena, NodeId node, string rawValue, out string expanded)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        Dictionary<string, string>? props = null;
+        if (ArenaStyleState.TryGet(arena, out var state) && state is not null)
+        {
+            props = state.GetEffectiveCustomPropertiesMap(node);
+        }
+        return CssVariableResolver.TryExpand(rawValue, props, out expanded);
+    }
+
+    /// <summary>
+    /// Resolves any <see cref="CssLength"/> (<c>px</c>, <c>em</c>, <c>rem</c>, <c>vw</c>, <c>vh</c>, <c>vmin</c>,
+    /// <c>vmax</c>, <c>calc()</c>, <c>min()</c>, <c>max()</c>, <c>clamp()</c>) against <paramref name="node"/>'s live
+    /// font-size, root font-size, containing block, and viewport dimensions.
+    /// </summary>
+    public static float ResolveLengthPx(NodeArena arena, NodeId node, CssLength length, float containingSize = float.NaN)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        if (length.Unit == CssLengthUnit.Px) return length.PxValue;
+        var fs = arena.IsAlive(node) ? arena.GetVisualStyle(node).FontSize : 0f;
+        if (fs <= 0f) fs = NodeVisualStyle.Default.FontSize;
+        var rootFs = 16f;
+        var vpW = 0f;
+        var vpH = 0f;
+        if (ArenaStyleState.TryGet(arena, out var state) && state is not null)
+        {
+            rootFs = state.RootFontSize;
+            vpW = state.ViewportWidth;
+            vpH = state.ViewportHeight;
+            if (!float.IsFinite(containingSize) && arena.IsAlive(node))
+            {
+                state.GetContainingBlockSize(arena, node, out containingSize, out _);
+            }
+        }
+        var ctx = new CssLengthContext(float.IsFinite(containingSize) ? containingSize : vpW, fs, fs, rootFs, vpW, vpH);
+        return length.TryResolve(in ctx, out var px) ? px : 0f;
+    }
+
+    /// <summary>
+    /// Registers a per-arena callback invoked automatically whenever viewport size, media environment, root font-size,
+    /// or style-dirty mutations (such as <c>--*</c> custom property changes) require extended layout rules to re-evaluate.
+    /// Dispose the returned token on component unmount.
+    /// </summary>
+    public static IDisposable RegisterResponsiveLayoutCallback(NodeArena arena, Action callback)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(callback);
+        return ArenaStyleState.GetOrCreate(arena).RegisterResponsiveLayoutCallback(callback);
+    }
 
     /// <summary>Zero-allocation lookup returning per-corner <c>border-radius</c> overrides when set on <paramref name="node"/>.</summary>
     public static bool TryGetComputedCornerRadii(NodeArena arena, NodeId node, out CornerRadii radii)
@@ -5097,7 +5202,7 @@ public static class StyleResolver
             impact |= StyleChangeImpact.CompositorOnly;
         }
 
-        if (arenaState.HasAnyCompositorTransforms || next.ScaleX != 1f || next.ScaleY != 1f || next.RotationDeg != 0f || next.SkewXDeg != 0f || next.SkewYDeg != 0f || next.OriginXRatio != 0.5f || next.OriginYRatio != 0.5f)
+        if (arenaState.HasAnyCompositorTransforms || next.HasTransformMatrix || next.ScaleX != 1f || next.ScaleY != 1f || next.RotationDeg != 0f || next.SkewXDeg != 0f || next.SkewYDeg != 0f || next.OriginXRatio != 0.5f || next.OriginYRatio != 0.5f)
         {
             var currTr = arenaState.GetCompositorTransform(node);
             var targetTr = new NodeCompositorTransform(
@@ -5107,7 +5212,12 @@ public static class StyleResolver
                 next.OriginXRatio,
                 next.OriginYRatio,
                 next.SkewXDeg,
-                next.SkewYDeg);
+                next.SkewYDeg,
+                next.HasTransformMatrix ? next.TransformM11 : 1f,
+                next.HasTransformMatrix ? next.TransformM12 : 0f,
+                next.HasTransformMatrix ? next.TransformM21 : 0f,
+                next.HasTransformMatrix ? next.TransformM22 : 1f,
+                next.HasTransformMatrix && (skipProperties & (AnimatableProperty.ScaleX | AnimatableProperty.ScaleY | AnimatableProperty.RotationDeg)) == 0);
             if (targetTr != currTr)
             {
                 arenaState.SetCompositorTransform(arena, node, in targetTr);

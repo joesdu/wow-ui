@@ -1132,6 +1132,11 @@ public static class HotReloadStyleEvaluator
                     else RecordValueDiag("color", raw, d);
                     break;
 
+                case "text-shadow":
+                    if (TextShadowToken.TryParse(raw, out var tsToken)) rb.TextShadow(tsToken);
+                    else RecordValueDiag("text-shadow", raw, d);
+                    break;
+
                 case "box-shadow":
                     if (TryEvaluateBoxShadow(raw, in token, customTokenResolver, out var shadow)) rb.BoxShadow(shadow);
                     else RecordValueDiag("box-shadow", raw, d);
@@ -1141,6 +1146,7 @@ public static class HotReloadStyleEvaluator
                     if (CssTransformParser.TryParse(raw, out var tr))
                     {
                         rb.Translate(tr.TranslateX, tr.TranslateY).Scale(tr.ScaleX, tr.ScaleY).Rotate(tr.RotationDeg).Skew(tr.SkewXDeg, tr.SkewYDeg);
+                        if (tr.HasCustomMatrix) rb.TransformMatrix(tr.M11, tr.M12, tr.M21, tr.M22);
                     }
                     else RecordValueDiag("transform", raw, d);
                     break;

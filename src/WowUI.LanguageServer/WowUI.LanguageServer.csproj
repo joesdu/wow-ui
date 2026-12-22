@@ -6,6 +6,7 @@
     <AssemblyName>wowui-lsp</AssemblyName>
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <OptimizationPreference>Size</OptimizationPreference>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Compiler.Core\WowUI.Compiler.Core.csproj" />

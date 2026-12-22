@@ -82,6 +82,7 @@ public sealed class FlexLayoutEngine
 
         public float MainPos;
         public float CrossPos;
+        public float FirstBaseline;
 
         public readonly float MarginMain => MarginMainStart + MarginMainEnd;
         public readonly float MarginCross => MarginCrossBefore + MarginCrossAfter;
@@ -93,6 +94,7 @@ public sealed class FlexLayoutEngine
         public int Count;
         public float CrossSize;
         public float CrossPos;
+        public float MaxBaseline;
     }
 
     private readonly struct FlexItemOrderComparer : IComparer<FlexItem>
@@ -195,6 +197,11 @@ public sealed class FlexLayoutEngine
         LayoutStyleTable.TryGetTable(arena, out var extTable);
         var prevPercentDims = _activePercentDims;
         StyleResolver.TryGetPercentDimensionTable(arena, out _activePercentDims);
+        viewportWidth = float.IsFinite(viewportWidth) && viewportWidth > 0f ? viewportWidth : 0f;
+        viewportHeight = float.IsFinite(viewportHeight) && viewportHeight > 0f ? viewportHeight : 0f;
+        var rootFs = StyleResolver.GetRootFontSize(arena);
+        var rootElemFs = arena.GetVisualStyle(root).FontSize;
+        var prevLenCtx = LayoutLength.PushResolutionContext(viewportWidth, viewportHeight, rootFs, rootElemFs);
         try
         {
         if (!_caches.TryGetValue(arena, out var cache))
@@ -203,8 +210,7 @@ public sealed class FlexLayoutEngine
             _caches.Add(arena, cache);
         }
 
-        viewportWidth = float.IsFinite(viewportWidth) && viewportWidth > 0f ? viewportWidth : 0f;
-        viewportHeight = float.IsFinite(viewportHeight) && viewportHeight > 0f ? viewportHeight : 0f;
+        cache.UpdatePassContext(viewportWidth, viewportHeight, rootFs);
         var viewportRect = new LayoutRect(0f, 0f, viewportWidth, viewportHeight);
 
         ref var spec = ref arena.GetLayoutSpec(root);
@@ -311,6 +317,7 @@ public sealed class FlexLayoutEngine
         }
         finally
         {
+            LayoutLength.PopResolutionContext(prevLenCtx);
             _activePercentDims = prevPercentDims;
         }
     }
@@ -358,11 +365,12 @@ public sealed class FlexLayoutEngine
 
         if (!selfNeedsLayout && !subtreeDirty)
         {
-            // When viewportRect or an inherited absolute containing block changes, descendants may contain
-            // position:fixed or position:absolute elements that still need re-positioning.
-            var containingContextChanged = arena.GetTopology(node).ChildCount > 0
+            // When viewportRect, root font-size, or an inherited absolute containing block changes,
+            // descendants may contain position:fixed/absolute elements or vw/vh/rem LayoutLengths that need relayout.
+            var containingContextChanged = (arena.GetTopology(node).ChildCount > 0 || cache.RootFontSizeChangedThisPass)
                 && cache.TryGetFinal(node, _measurerEpoch, out var cachedFinal)
-                && (cachedFinal.ViewportRect != viewportRect
+                && (cache.RootFontSizeChangedThisPass
+                    || cachedFinal.ViewportRect != viewportRect
                     || (position == PositionType.Static && cachedFinal.AbsContainingBlock != absContainingBlock));
             if (!containingContextChanged)
             {
@@ -408,8 +416,18 @@ public sealed class FlexLayoutEngine
             return;
         }
         var pctDims = GetStylePercentDims(node);
-        var hadExplicitW = float.IsFinite(ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth, in pctDims));
-        var hadExplicitH = float.IsFinite(ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight, in pctDims));
+        var prevNodeFs = LayoutLength.SetElementFontSize(arena.GetVisualStyle(node).FontSize);
+        bool hadExplicitW;
+        bool hadExplicitH;
+        try
+        {
+            hadExplicitW = float.IsFinite(ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth, in pctDims));
+            hadExplicitH = float.IsFinite(ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight, in pctDims));
+        }
+        finally
+        {
+            LayoutLength.SetElementFontSize(prevNodeFs);
+        }
 
         box.Margin = resolvedMargin;
         box.Border = spec.Border;
@@ -691,6 +709,9 @@ public sealed class FlexLayoutEngine
             return false;
         }
 
+        var prevCutoffFs = LayoutLength.SetElementFontSize(arena.GetVisualStyle(node).FontSize);
+        try
+        {
         var pctDims = GetStylePercentDims(node);
         if (ext.Position == PositionType.Relative)
         {
@@ -768,6 +789,11 @@ public sealed class FlexLayoutEngine
         }
 
         return true;
+        }
+        finally
+        {
+            LayoutLength.SetElementFontSize(prevCutoffFs);
+        }
     }
 
     private static byte ComputeInsetPresenceMask(in ExtendedLayoutStyle ext, float basisW, float basisH)
@@ -903,48 +929,60 @@ public sealed class FlexLayoutEngine
         var insetsV = spec.Padding.Vertical + spec.Border.Vertical;
         var isContentBox = ext.BoxSizing == LayoutBoxSizing.ContentBox;
 
-        var rawMinW = ResolveMin(ext.MinWidth, spec.MinWidth, parentContentWidth);
-        var rawMaxW = ResolveMax(ext.MaxWidth, parentContentWidth);
-        var rawMinH = ResolveMin(ext.MinHeight, spec.MinHeight, parentContentHeight);
-        var rawMaxH = ResolveMax(ext.MaxHeight, parentContentHeight);
-        if (isContentBox)
+        var prevSizeFs = LayoutLength.SetElementFontSize(arena.GetVisualStyle(node).FontSize);
+        float rawMinW, rawMaxW, rawMinH, rawMaxH;
+        float resolvedMinW, resolvedMaxW, resolvedMinH, resolvedMaxH;
+        float minW, maxW, minH, maxH;
+        StylePercentDimensions pctDims;
+        try
         {
-            if (rawMinW > 0f) rawMinW += insetsH;
-            if (float.IsFinite(rawMaxW)) rawMaxW += insetsH;
-            if (rawMinH > 0f) rawMinH += insetsV;
-            if (float.IsFinite(rawMaxH)) rawMaxH += insetsV;
-        }
-
-        var resolvedMinW = MathF.Max(insetsH, rawMinW);
-        var resolvedMaxW = rawMaxW;
-        var resolvedMinH = MathF.Max(insetsV, rawMinH);
-        var resolvedMaxH = rawMaxH;
-
-        var minW = clampWidth ? resolvedMinW : insetsH;
-        var maxW = clampWidth ? resolvedMaxW : float.PositiveInfinity;
-        var minH = clampHeight ? resolvedMinH : insetsV;
-        var maxH = clampHeight ? resolvedMaxH : float.PositiveInfinity;
-
-        var pctDims = GetStylePercentDims(node);
-
-        if (!float.IsFinite(knownWidth))
-        {
-            var explicitW = ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth, in pctDims);
-            if (float.IsFinite(explicitW))
+            rawMinW = ResolveMin(ext.MinWidth, spec.MinWidth, parentContentWidth);
+            rawMaxW = ResolveMax(ext.MaxWidth, parentContentWidth);
+            rawMinH = ResolveMin(ext.MinHeight, spec.MinHeight, parentContentHeight);
+            rawMaxH = ResolveMax(ext.MaxHeight, parentContentHeight);
+            if (isContentBox)
             {
-                if (isContentBox) explicitW += insetsH;
-                knownWidth = ClampMinMax(explicitW, minW, maxW);
+                if (rawMinW > 0f) rawMinW += insetsH;
+                if (float.IsFinite(rawMaxW)) rawMaxW += insetsH;
+                if (rawMinH > 0f) rawMinH += insetsV;
+                if (float.IsFinite(rawMaxH)) rawMaxH += insetsV;
+            }
+
+            resolvedMinW = MathF.Max(insetsH, rawMinW);
+            resolvedMaxW = rawMaxW;
+            resolvedMinH = MathF.Max(insetsV, rawMinH);
+            resolvedMaxH = rawMaxH;
+
+            minW = clampWidth ? resolvedMinW : insetsH;
+            maxW = clampWidth ? resolvedMaxW : float.PositiveInfinity;
+            minH = clampHeight ? resolvedMinH : insetsV;
+            maxH = clampHeight ? resolvedMaxH : float.PositiveInfinity;
+
+            pctDims = GetStylePercentDims(node);
+
+            if (!float.IsFinite(knownWidth))
+            {
+                var explicitW = ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth, in pctDims);
+                if (float.IsFinite(explicitW))
+                {
+                    if (isContentBox) explicitW += insetsH;
+                    knownWidth = ClampMinMax(explicitW, minW, maxW);
+                }
+            }
+
+            if (!float.IsFinite(knownHeight))
+            {
+                var explicitH = ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight, in pctDims);
+                if (float.IsFinite(explicitH))
+                {
+                    if (isContentBox) explicitH += insetsV;
+                    knownHeight = ClampMinMax(explicitH, minH, maxH);
+                }
             }
         }
-
-        if (!float.IsFinite(knownHeight))
+        finally
         {
-            var explicitH = ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight, in pctDims);
-            if (float.IsFinite(explicitH))
-            {
-                if (isContentBox) explicitH += insetsV;
-                knownHeight = ClampMinMax(explicitH, minH, maxH);
-            }
+            LayoutLength.SetElementFontSize(prevSizeFs);
         }
 
         // CSS aspect-ratio: derive missing definite dimension from the other definite dimension
@@ -971,10 +1009,12 @@ public sealed class FlexLayoutEngine
             return new Size2F(MathF.Max(0f, knownWidth), MathF.Max(0f, knownHeight));
         }
 
-        // Normalize percentage parent keys: nodes without % dimensions are independent of parentContentW/H,
+        // Normalize percentage parent keys: nodes without %/css dimensions are independent of parentContentW/H,
         // preventing spurious cache misses across deep nested auto-sized flex trees (O(2^n) -> O(n)).
-        var usesPercentW = ext.Width.IsPercent || ext.MinWidth.IsPercent || ext.MaxWidth.IsPercent || pctDims.HasWidthPercent;
-        var usesPercentH = ext.Height.IsPercent || ext.MinHeight.IsPercent || ext.MaxHeight.IsPercent || pctDims.HasHeightPercent;
+        var usesPercentW = ext.Width.IsPercent || ext.MinWidth.IsPercent || ext.MaxWidth.IsPercent
+            || ext.Width.IsCss || ext.MinWidth.IsCss || ext.MaxWidth.IsCss || pctDims.HasWidthPercent;
+        var usesPercentH = ext.Height.IsPercent || ext.MinHeight.IsPercent || ext.MaxHeight.IsPercent
+            || ext.Height.IsCss || ext.MinHeight.IsCss || ext.MaxHeight.IsCss || pctDims.HasHeightPercent;
         var keyParentW = usesPercentW ? parentContentWidth : float.NaN;
         var keyParentH = usesPercentH ? parentContentHeight : float.NaN;
 
@@ -1305,6 +1345,9 @@ public sealed class FlexLayoutEngine
                 item.SourceIndex = collected;
                 item.Order = order;
                 item.Position = ce.Position;
+                var prevChildFs = LayoutLength.SetElementFontSize(arena.GetVisualStyle(child).FontSize);
+                try
+                {
                 if (ce.Position == PositionType.Relative)
                 {
                     ComputeRelativeOffset(in ce, percentBasisW, percentBasisH, out item.RelOffsetX, out item.RelOffsetY, isRtl);
@@ -1457,6 +1500,11 @@ public sealed class FlexLayoutEngine
 
                 item.FlexBaseSize = flexBase;
                 item.HypotheticalMainSize = ClampMinMax(flexBase, item.MinMain, item.MaxMain);
+                }
+                finally
+                {
+                    LayoutLength.SetElementFontSize(prevChildFs);
+                }
 
                 collected++;
                 child = arena.GetTopology(child).NextSibling;
@@ -1570,6 +1618,9 @@ public sealed class FlexLayoutEngine
                 ref var line = ref lines[l];
                 var singleLineDefiniteCross = !isWrap && float.IsFinite(containerCrossDefinite);
                 var maxItemCross = 0f;
+                var maxBaselineAscent = 0f;
+                var maxBaselineDescent = 0f;
+                var hasBaselineItem = false;
 
                 for (var i = 0; i < line.Count; i++)
                 {
@@ -1580,8 +1631,17 @@ public sealed class FlexLayoutEngine
                         var ce = extTable is not null ? extTable.GetUnchecked(item.Node) : default;
                         var itemPct = GetStylePercentDims(item.Node);
                         var isCb = ce.BoxSizing == LayoutBoxSizing.ContentBox;
-                        var rawW = ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, percentBasisW, in itemPct);
-                        var rawH = ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, percentBasisH, in itemPct);
+                        var prevCrossFs = LayoutLength.SetElementFontSize(arena.GetVisualStyle(item.Node).FontSize);
+                        float rawW, rawH;
+                        try
+                        {
+                            rawW = ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, percentBasisW, in itemPct);
+                            rawH = ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, percentBasisH, in itemPct);
+                        }
+                        finally
+                        {
+                            LayoutLength.SetElementFontSize(prevCrossFs);
+                        }
                         if (isCb)
                         {
                             if (float.IsFinite(rawW)) rawW += cs.Padding.Horizontal + cs.Border.Horizontal;
@@ -1643,6 +1703,25 @@ public sealed class FlexLayoutEngine
 
                     var outerCross = item.HypotheticalCrossSize + item.MarginCross;
                     if (outerCross > maxItemCross) maxItemCross = outerCross;
+
+                    // W3C CSS Flexbox §9.4: collect first-baseline ascent/descent for baseline-aligned row items.
+                    if (isRow && !isCrossReverse && item.EffectiveAlign == AlignItems.Baseline && !HasCrossAutoMargins(item.AutoMargins, isRow))
+                    {
+                        var bl = ComputeFirstBaselineFromBorderTop(arena, extTable, item.Node, item.TargetMainSize, item.HypotheticalCrossSize, item.MarginBottom);
+                        item.FirstBaseline = bl;
+                        var ascent = item.MarginTop + bl;
+                        var descent = MathF.Max(0f, (item.HypotheticalCrossSize + item.MarginBottom) - bl);
+                        if (ascent > maxBaselineAscent) maxBaselineAscent = ascent;
+                        if (descent > maxBaselineDescent) maxBaselineDescent = descent;
+                        hasBaselineItem = true;
+                    }
+                }
+
+                if (hasBaselineItem)
+                {
+                    line.MaxBaseline = maxBaselineAscent;
+                    var baselineLineCross = maxBaselineAscent + maxBaselineDescent;
+                    if (baselineLineCross > maxItemCross) maxItemCross = baselineLineCross;
                 }
 
                 line.CrossSize = singleLineDefiniteCross ? containerCrossDefinite : maxItemCross;
@@ -1850,6 +1929,7 @@ public sealed class FlexLayoutEngine
                             AlignItems.End => !isCrossReverse
                                 ? (line.CrossSize - item.MarginCrossAfter - item.UsedCrossSize)
                                 : item.MarginCrossBefore,
+                            AlignItems.Baseline when isRow && !isCrossReverse => line.MaxBaseline - item.FirstBaseline,
                             _ => !isCrossReverse
                                 ? item.MarginCrossBefore
                                 : (line.CrossSize - item.MarginCrossAfter - item.UsedCrossSize)
@@ -1975,15 +2055,31 @@ public sealed class FlexLayoutEngine
         var insetsH = cs.Padding.Horizontal + cs.Border.Horizontal;
         var insetsV = cs.Padding.Vertical + cs.Border.Vertical;
 
-        var minW = MathF.Max(insetsH, ResolveMin(ce.MinWidth, cs.MinWidth, cb.Width));
-        var maxW = ResolveMax(ce.MaxWidth, cb.Width);
-        var minH = MathF.Max(insetsV, ResolveMin(ce.MinHeight, cs.MinHeight, cb.Height));
-        var maxH = ResolveMax(ce.MaxHeight, cb.Height);
+        var prevAbsFs = LayoutLength.SetElementFontSize(arena.GetVisualStyle(absNode).FontSize);
+        float minW, maxW, minH, maxH;
+        bool hasLeft, hasRight, hasTop, hasBottom;
+        float insetLeft, insetRight, insetTop, insetBottom;
+        float explicitW, explicitH;
+        try
+        {
+            minW = MathF.Max(insetsH, ResolveMin(ce.MinWidth, cs.MinWidth, cb.Width));
+            maxW = ResolveMax(ce.MaxWidth, cb.Width);
+            minH = MathF.Max(insetsV, ResolveMin(ce.MinHeight, cs.MinHeight, cb.Height));
+            maxH = ResolveMax(ce.MaxHeight, cb.Height);
 
-        var hasLeft = ce.InsetLeft.TryResolve(cb.Width, out var insetLeft);
-        var hasRight = ce.InsetRight.TryResolve(cb.Width, out var insetRight);
-        var hasTop = ce.InsetTop.TryResolve(cb.Height, out var insetTop);
-        var hasBottom = ce.InsetBottom.TryResolve(cb.Height, out var insetBottom);
+            hasLeft = ce.InsetLeft.TryResolve(cb.Width, out insetLeft);
+            hasRight = ce.InsetRight.TryResolve(cb.Width, out insetRight);
+            hasTop = ce.InsetTop.TryResolve(cb.Height, out insetTop);
+            hasBottom = ce.InsetBottom.TryResolve(cb.Height, out insetBottom);
+
+            var absPct = GetStylePercentDims(absNode);
+            explicitW = ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, cb.Width, in absPct);
+            explicitH = ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, cb.Height, in absPct);
+        }
+        finally
+        {
+            LayoutLength.SetElementFontSize(prevAbsFs);
+        }
 
         var autoL = (ce.AutoMargins & AutoMarginEdges.Left) != 0;
         var autoR = (ce.AutoMargins & AutoMarginEdges.Right) != 0;
@@ -1995,9 +2091,6 @@ public sealed class FlexLayoutEngine
         var mT = autoT ? 0f : cs.Margin.Top;
         var mB = autoB ? 0f : cs.Margin.Bottom;
 
-        var absPct = GetStylePercentDims(absNode);
-        var explicitW = ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, cb.Width, in absPct);
-        var explicitH = ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, cb.Height, in absPct);
         var hasExplicitW = float.IsFinite(explicitW);
         var hasExplicitH = float.IsFinite(explicitH);
 
@@ -2557,8 +2650,122 @@ public sealed class FlexLayoutEngine
         {
             effectiveMaxWidth = float.PositiveInfinity;
         }
-        var req = new TextMeasureRequest(text, visual.FontSize, effectiveMaxWidth, FontFamily: fontFamily);
+        var letterSpacing = 0f;
+        var wordBreak = CssWordBreak.Normal;
+        var overflowWrap = CssOverflowWrap.Normal;
+        if (StyleResolver.TryGetComputedTypographyExtras(
+                arena,
+                node,
+                out _,
+                out _,
+                out _,
+                out var textTransform,
+                out letterSpacing,
+                out wordBreak,
+                out overflowWrap,
+                out _))
+        {
+            if (textTransform != CssTextTransform.None && text.Length > 0)
+            {
+                text = ApplyTextTransformForMeasure(text, textTransform);
+            }
+        }
+        var req = new TextMeasureRequest(
+            text,
+            visual.FontSize,
+            effectiveMaxWidth,
+            FontFamily: fontFamily,
+            LetterSpacing: letterSpacing,
+            WordBreak: wordBreak,
+            OverflowWrap: overflowWrap);
         return _textMeasurer.Measure(in req);
+    }
+
+    private static string ApplyTextTransformForMeasure(string text, CssTextTransform transform) => transform switch
+    {
+        CssTextTransform.Uppercase => text.ToUpperInvariant(),
+        CssTextTransform.Lowercase => text.ToLowerInvariant(),
+        CssTextTransform.Capitalize => CapitalizeWords(text),
+        _ => text
+    };
+
+    private static string CapitalizeWords(string text)
+    {
+        var chars = text.ToCharArray();
+        var atWordStart = true;
+        for (var i = 0; i < chars.Length; i++)
+        {
+            var c = chars[i];
+            if (char.IsWhiteSpace(c))
+            {
+                atWordStart = true;
+            }
+            else if (atWordStart)
+            {
+                chars[i] = char.ToUpperInvariant(c);
+                atWordStart = false;
+            }
+        }
+        return new string(chars);
+    }
+
+    /// <summary>
+    /// Computes the first alphabetic baseline offset measured downward from the node's border-box top edge
+    /// per W3C CSS Box Alignment L3 §9.1 / CSS Flexbox §4.4.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal float ComputeFirstBaselineFromBorderTop(
+        NodeArena arena,
+        LayoutStyleTable? extTable,
+        NodeId node,
+        float borderBoxWidth,
+        float borderBoxHeight,
+        float marginBottom,
+        int depth = 0)
+    {
+        ref var spec = ref arena.GetLayoutSpec(node);
+        var isText = arena.GetTag(node) is ElementTag.Text or ElementTag.Input || arena.GetText(node) is { Length: > 0 };
+        if (isText)
+        {
+            var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
+            var innerMaxW = float.IsFinite(borderBoxWidth) && borderBoxWidth > 0f
+                ? MathF.Max(0f, borderBoxWidth - insetsH)
+                : float.PositiveInfinity;
+            var metrics = MeasureNodeText(arena, node, innerMaxW);
+            var fontSize = arena.GetVisualStyle(node).FontSize;
+            var alpha = metrics.AlphabeticBaseline > 0f
+                ? metrics.AlphabeticBaseline
+                : (fontSize > 0f ? fontSize * 0.8f : 11.2f);
+            return spec.Border.Top + spec.Padding.Top + alpha;
+        }
+
+        if (depth < 8)
+        {
+            var ext = extTable is not null ? extTable.GetUnchecked(node) : default;
+            if (!ext.ClipsOverflow)
+            {
+                var child = arena.GetTopology(node).FirstChild;
+                while (!child.IsNone)
+                {
+                    var ce = extTable is not null ? extTable.GetUnchecked(child) : default;
+                    if (ce.Display != LayoutDisplayMode.None
+                        && ce.Position is not (PositionType.Absolute or PositionType.Fixed))
+                    {
+                        ref var cs = ref arena.GetLayoutSpec(child);
+                        var childMarginTop = (ce.AutoMargins & AutoMarginEdges.Top) != 0 ? 0f : cs.Margin.Top;
+                        var childMarginBottom = (ce.AutoMargins & AutoMarginEdges.Bottom) != 0 ? 0f : cs.Margin.Bottom;
+                        var childAvailW = MathF.Max(0f, borderBoxWidth - spec.Padding.Horizontal - spec.Border.Horizontal);
+                        var childAvailH = MathF.Max(0f, borderBoxHeight - spec.Padding.Vertical - spec.Border.Vertical);
+                        var childBl = ComputeFirstBaselineFromBorderTop(arena, extTable, child, childAvailW, childAvailH, childMarginBottom, depth + 1);
+                        return spec.Border.Top + spec.Padding.Top + childMarginTop + childBl;
+                    }
+                    child = arena.GetTopology(child).NextSibling;
+                }
+            }
+        }
+
+        // Synthesized baseline for replaced/empty/overflow-clipping boxes: margin-box bottom edge.
+        return borderBoxHeight + marginBottom;
     }
 
     internal static AvailableSpace ComputeInnerAvailableSpace(
@@ -2655,6 +2862,7 @@ public sealed class FlexLayoutEngine
         AlignSelf.Start => AlignItems.Start,
         AlignSelf.Center => AlignItems.Center,
         AlignSelf.End => AlignItems.End,
+        AlignSelf.Baseline => AlignItems.Baseline,
         _ => parentAlignItems
     };
 

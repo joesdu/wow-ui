@@ -169,9 +169,68 @@ public readonly record struct TextShadowToken(
     float OffsetY,
     float BlurRadius,
     ColorRgba Color,
-    bool HasShadow = false)
+    bool HasShadow = true)
 {
     public static readonly TextShadowToken None = new(0f, 0f, 0f, default, false);
+
+    /// <summary>Zero-reflection parser for CSS <c>text-shadow</c> (<c>none</c> or <c>&lt;x&gt; &lt;y&gt; [&lt;blur&gt;] [&lt;color&gt;]</c>).</summary>
+    public static bool TryParse(string raw, out TextShadowToken token)
+    {
+        token = None;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var s = raw.Trim();
+        if (s.Equals("none", StringComparison.OrdinalIgnoreCase)) return true;
+
+        // Take first layer if comma-separated
+        var commaDepth = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (s[i] == '(') commaDepth++;
+            else if (s[i] == ')' && commaDepth > 0) commaDepth--;
+            else if (s[i] == ',' && commaDepth == 0) { s = s[..i].Trim(); break; }
+        }
+
+        // Tokenize top-level whitespace preserving functional color args like rgba(0, 0, 0, 0.5)
+        Span<float> nums = stackalloc float[3];
+        var numCount = 0;
+        var color = new ColorRgba(0, 0, 0, 128);
+        var hasColor = false;
+        var pos = 0;
+        while (pos < s.Length)
+        {
+            while (pos < s.Length && char.IsWhiteSpace(s[pos])) pos++;
+            if (pos >= s.Length) break;
+            var start = pos;
+            var pDepth = 0;
+            while (pos < s.Length && (!char.IsWhiteSpace(s[pos]) || pDepth > 0))
+            {
+                if (s[pos] == '(') pDepth++;
+                else if (s[pos] == ')' && pDepth > 0) pDepth--;
+                pos++;
+            }
+            var part = s[start..pos];
+            if (CssLength.TryParse(part, out var len) && len.Unit == CssLengthUnit.Px)
+            {
+                if (numCount >= 3) return false;
+                nums[numCount++] = len.PxValue;
+            }
+            else if (ColorRgba.TryParse(part, out var parsedColor))
+            {
+                if (hasColor) return false;
+                color = parsedColor;
+                hasColor = true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        if (numCount < 2) return false;
+        var blur = numCount >= 3 ? MathF.Max(0f, nums[2]) : 0f;
+        token = new TextShadowToken(nums[0], nums[1], blur, color, HasShadow: true);
+        return true;
+    }
 }
 
 /// <summary>CSS <c>outline</c> specification rendered outside <c>BorderBox</c> without affecting layout.</summary>

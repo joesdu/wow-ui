@@ -500,10 +500,23 @@ internal static class GridLayoutEngine
 
                 var itemInsetsH = cs.Padding.Horizontal + cs.Border.Horizontal;
                 var itemInsetsV = cs.Padding.Vertical + cs.Border.Vertical;
-                var itemMinW = MathF.Max(itemInsetsH, FlexLayoutEngine.ResolveMin(ce.MinWidth, cs.MinWidth, areaW));
-                var itemMaxW = FlexLayoutEngine.ResolveMax(ce.MaxWidth, areaW);
-                var itemMinH = MathF.Max(itemInsetsV, FlexLayoutEngine.ResolveMin(ce.MinHeight, cs.MinHeight, areaH));
-                var itemMaxH = FlexLayoutEngine.ResolveMax(ce.MaxHeight, areaH);
+                var prevGridItemFs = LayoutLength.SetElementFontSize(arena.GetVisualStyle(item.Node).FontSize);
+                float itemMinW, itemMaxW, itemMinH, itemMaxH, explicitW, explicitH;
+                try
+                {
+                    itemMinW = MathF.Max(itemInsetsH, FlexLayoutEngine.ResolveMin(ce.MinWidth, cs.MinWidth, areaW));
+                    itemMaxW = FlexLayoutEngine.ResolveMax(ce.MaxWidth, areaW);
+                    itemMinH = MathF.Max(itemInsetsV, FlexLayoutEngine.ResolveMin(ce.MinHeight, cs.MinHeight, areaH));
+                    itemMaxH = FlexLayoutEngine.ResolveMax(ce.MaxHeight, areaH);
+
+                    var itemPct = engine.GetStylePercentDims(item.Node);
+                    explicitW = FlexLayoutEngine.ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, areaW, in itemPct);
+                    explicitH = FlexLayoutEngine.ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, areaH, in itemPct);
+                }
+                finally
+                {
+                    LayoutLength.SetElementFontSize(prevGridItemFs);
+                }
 
                 var autoL = (item.AutoMargins & AutoMarginEdges.Left) != 0;
                 var autoR = (item.AutoMargins & AutoMarginEdges.Right) != 0;
@@ -515,10 +528,7 @@ internal static class GridLayoutEngine
                 var mT = item.MarginTop;
                 var mB = item.MarginBottom;
 
-                var itemPct = engine.GetStylePercentDims(item.Node);
                 var isCb = ce.BoxSizing == LayoutBoxSizing.ContentBox;
-                var explicitW = FlexLayoutEngine.ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, areaW, in itemPct);
-                var explicitH = FlexLayoutEngine.ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, areaH, in itemPct);
                 if (isCb)
                 {
                     if (float.IsFinite(explicitW)) explicitW += cs.Padding.Horizontal + cs.Border.Horizontal;
@@ -668,12 +678,43 @@ internal static class GridLayoutEngine
                 }
                 else
                 {
-                    offsetY = item.EffectiveAlign switch
+                    if (item.EffectiveAlign == AlignItems.Baseline)
                     {
-                        AlignItems.Center => mT + freeY * 0.5f,
-                        AlignItems.End => areaH - mB - childH,
-                        _ => mT
-                    };
+                        // Compute row-group baseline across baseline-aligned items sharing the same starting row
+                        var selfBl = engine.ComputeFirstBaselineFromBorderTop(arena, extTable, item.Node, childW, childH, mB);
+                        var maxRowAscent = mT + selfBl;
+                        for (var k = 0; k < collected; k++)
+                        {
+                            if (k == i) continue;
+                            ref var peer = ref items![k];
+                            if (peer.RowStart != item.RowStart || peer.EffectiveAlign != AlignItems.Baseline) continue;
+                            var peerAreaW = peer.ResolvedAreaWidth > 0f ? peer.ResolvedAreaWidth : areaW;
+                            var peerLastRow = peer.RowStart + peer.RowSpan - 1;
+                            var peerAreaH = MathF.Max(0f, (rowTracks![peerLastRow].Position + rowTracks[peerLastRow].BaseSize) - rowTracks[peer.RowStart].Position);
+                            var peerSize = engine.ComputeNodeSize(
+                                arena, extTable, cache, peer.Node,
+                                knownWidth: float.NaN,
+                                knownHeight: float.NaN,
+                                parentContentWidth: peerAreaW,
+                                parentContentHeight: peerAreaH,
+                                availWidth: FlexLayoutEngine.AvailableSpace.Definite(MathF.Max(0f, peerAreaW - peer.MarginHorizontal)),
+                                availHeight: FlexLayoutEngine.AvailableSpace.Definite(MathF.Max(0f, peerAreaH - peer.MarginVertical)),
+                                ref cacheStats);
+                            var peerBl = engine.ComputeFirstBaselineFromBorderTop(arena, extTable, peer.Node, peerSize.Width, peerSize.Height, peer.MarginBottom);
+                            var peerAsc = peer.MarginTop + peerBl;
+                            if (peerAsc > maxRowAscent) maxRowAscent = peerAsc;
+                        }
+                        offsetY = maxRowAscent - selfBl;
+                    }
+                    else
+                    {
+                        offsetY = item.EffectiveAlign switch
+                        {
+                            AlignItems.Center => mT + freeY * 0.5f,
+                            AlignItems.End => areaH - mB - childH,
+                            _ => mT
+                        };
+                    }
                 }
 
                 var relOffsetX = 0f;

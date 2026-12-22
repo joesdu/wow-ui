@@ -696,6 +696,11 @@ internal static class DevToolsCssEngine
                 decl.RotationDeg = deg;
                 return true;
 
+            case "text-shadow":
+                if (!TextShadowToken.TryParse(val, out var textShadowVal)) { error = Invalid(canonicalProp, val); return false; }
+                decl.TextShadow = textShadowVal;
+                return true;
+
             case "box-shadow":
                 if (!TryParseBoxShadow(val, out var shadow)) { error = Invalid(canonicalProp, val); return false; }
                 decl.BoxShadow = shadow;
@@ -710,6 +715,9 @@ internal static class DevToolsCssEngine
                 decl.RotationDeg = tr.RotationDeg;
                 decl.SkewXDeg = tr.SkewXDeg;
                 decl.SkewYDeg = tr.SkewYDeg;
+                decl.TransformMatrix = tr.HasCustomMatrix
+                    ? new System.Numerics.Matrix3x2(tr.M11, tr.M12, tr.M21, tr.M22, 0f, 0f)
+                    : Optional<System.Numerics.Matrix3x2>.None;
                 return true;
 
             case "transform-origin":
@@ -1010,6 +1018,7 @@ internal static class DevToolsCssEngine
             case "word-break": decl.WordBreak = Optional<CssWordBreak>.None; return true;
             case "overflow-wrap":
             case "word-wrap": decl.OverflowWrap = Optional<CssOverflowWrap>.None; return true;
+            case "text-shadow": decl.TextShadow = Optional<TextShadowToken>.None; return true;
             case "visibility": decl.Visibility = Optional<CssVisibility>.None; return true;
             case "pointer-events": decl.PointerEvents = Optional<CssPointerEvents>.None; return true;
             case "cursor": decl.Cursor = Optional<CssCursor>.None; return true;
@@ -1081,6 +1090,7 @@ internal static class DevToolsCssEngine
                 decl.TranslateX = Optional<float>.None; decl.TranslateY = Optional<float>.None;
                 decl.ScaleX = Optional<float>.None; decl.ScaleY = Optional<float>.None;
                 decl.RotationDeg = Optional<float>.None; decl.SkewXDeg = Optional<float>.None; decl.SkewYDeg = Optional<float>.None;
+                decl.TransformMatrix = Optional<System.Numerics.Matrix3x2>.None;
                 return true;
             case "transform-origin": decl.OriginXRatio = Optional<float>.None; decl.OriginYRatio = Optional<float>.None; return true;
             case "transition": decl.Transitions = null; return true;
