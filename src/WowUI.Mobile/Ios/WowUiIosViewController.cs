@@ -24,6 +24,7 @@ public sealed class WowUiIosViewController : UIViewController
     private readonly float _initialScale;
     private readonly Action<string, FrameMetrics>? _onFrameRendered;
     private readonly Action? _onViewDidAppear;
+    private readonly Action<double> _displayLinkCallback;
 
     private WowUiIosMetalView? _metalView;
     private NSObject? _keyboardChangeObserver;
@@ -32,6 +33,9 @@ public sealed class WowUiIosViewController : UIViewController
     private bool _isRendering;
     private bool _suppressRenderRequests;
     private int _renderPending;
+    private int _vsyncFrameScheduled;
+    private int _touchMoveVsyncPending;
+    private double _lastDisplayLinkSeconds;
     private bool _disposed;
 
     /// <summary>
@@ -56,6 +60,7 @@ public sealed class WowUiIosViewController : UIViewController
         _initialScale = float.IsFinite(initialScale) && initialScale > 0f ? initialScale : 3f;
         _onFrameRendered = onFrameRendered;
         _onViewDidAppear = onViewDidAppear;
+        _displayLinkCallback = OnDisplayLinkVsync;
 
         _session.DarkThemeChanged += OnSessionDarkThemeChanged;
         _session.BackStateChanged += OnSessionBackStateChanged;
@@ -315,6 +320,9 @@ public sealed class WowUiIosViewController : UIViewController
     /// Renders one WowUI frame and flushes the Impeller Metal backend if the surface is attached and the app is foregrounded.
     /// </summary>
     public FrameMetrics RenderAndFlush(string reason, bool forceRender = false)
+        => RenderAndFlushWithDelta(reason, forceRender, deltaMs: 16.0, waitForGpuFlush: true);
+
+    private FrameMetrics RenderAndFlushWithDelta(string reason, bool forceRender, double deltaMs, bool waitForGpuFlush = true)
     {
         if (_disposed || _isRendering || !IsForegroundActive)
         {
@@ -324,10 +332,14 @@ public sealed class WowUiIosViewController : UIViewController
         _isRendering = true;
         try
         {
-            var frame = _session.RenderFrame(forceRender);
+            var frame = _session.RenderFrame(forceRender, deltaMs);
             if (!frame.Skipped)
             {
-                _session.Backend.Flush();
+                if (waitForGpuFlush)
+                {
+                    _session.Backend.Flush();
+                }
+
                 _onFrameRendered?.Invoke(reason, frame);
             }
             return frame;
@@ -335,6 +347,80 @@ public sealed class WowUiIosViewController : UIViewController
         finally
         {
             _isRendering = false;
+            if (IsForegroundActive && _session.Scheduler.HasPendingFrameActions)
+            {
+                ScheduleCoalescedRender("PendingFrameActions");
+            }
+            EnsureContinuousVsyncIfNeeded();
+        }
+    }
+
+    private void EnsureContinuousVsyncIfNeeded()
+    {
+        if (_session.NeedsContinuousFrames
+            || Volatile.Read(ref _touchMoveVsyncPending) != 0)
+        {
+            _ = ScheduleDisplayLinkFrameIfAvailable();
+        }
+    }
+
+    private bool ScheduleDisplayLinkFrameIfAvailable()
+    {
+        if (!IsForegroundActive || _iosHost.DisplayLink.IsPaused)
+        {
+            return false;
+        }
+
+        if (Interlocked.CompareExchange(ref _vsyncFrameScheduled, 1, 0) != 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            _iosHost.DisplayLink.RequestNextFrame(_displayLinkCallback);
+            return true;
+        }
+        catch
+        {
+            Volatile.Write(ref _vsyncFrameScheduled, 0);
+            throw;
+        }
+    }
+
+    private void OnDisplayLinkVsync(double timestampSeconds)
+    {
+        Volatile.Write(ref _vsyncFrameScheduled, 0);
+        if (!IsForegroundActive)
+        {
+            _lastDisplayLinkSeconds = 0.0;
+            Volatile.Write(ref _touchMoveVsyncPending, 0);
+            return;
+        }
+
+        var hadTouchMove = Interlocked.Exchange(ref _touchMoveVsyncPending, 0) != 0;
+        var rawDeltaMs = _lastDisplayLinkSeconds > 0.0 && timestampSeconds > _lastDisplayLinkSeconds
+            ? (timestampSeconds - _lastDisplayLinkSeconds) * 1000.0
+            : 0.0;
+        var deltaMs = rawDeltaMs is > 0.0 and <= 250.0
+            ? Math.Clamp(rawDeltaMs, 4.0, 50.0)
+            : _iosHost.DisplayLink.TargetFrameIntervalMs;
+        _lastDisplayLinkSeconds = timestampSeconds;
+
+        _ = RenderAndFlushWithDelta(
+            hadTouchMove ? "TouchMoveDisplayLink" : "DisplayLink",
+            forceRender: false,
+            deltaMs,
+            waitForGpuFlush: false);
+
+        if (IsForegroundActive
+            && (_session.NeedsContinuousFrames || Volatile.Read(ref _touchMoveVsyncPending) != 0))
+        {
+            EnsureContinuousVsyncIfNeeded();
+        }
+        else
+        {
+            _lastDisplayLinkSeconds = 0.0;
         }
     }
 
@@ -499,7 +585,26 @@ public sealed class WowUiIosViewController : UIViewController
 
         if (IsForegroundActive)
         {
-            _ = RenderAndFlush(isMoveOnly ? "TouchMove" : "Touch", forceRender: !isMoveOnly);
+            if (isMoveOnly)
+            {
+                Interlocked.Exchange(ref _touchMoveVsyncPending, 1);
+                if (!ScheduleDisplayLinkFrameIfAvailable())
+                {
+                    Interlocked.Exchange(ref _touchMoveVsyncPending, 0);
+                    ScheduleCoalescedRender("TouchMove");
+                }
+            }
+            else if (_session.IsFlingActive && ScheduleDisplayLinkFrameIfAvailable())
+            {
+                Interlocked.Exchange(ref _touchMoveVsyncPending, 0);
+            }
+            else
+            {
+                Interlocked.Exchange(ref _touchMoveVsyncPending, 0);
+                _ = RenderAndFlush("Touch", forceRender: true);
+            }
+
+            EnsureContinuousVsyncIfNeeded();
         }
     }
 
@@ -592,6 +697,9 @@ public sealed class WowUiIosViewController : UIViewController
         if (!_disposed)
         {
             _disposed = true;
+            _lastDisplayLinkSeconds = 0.0;
+            Volatile.Write(ref _vsyncFrameScheduled, 0);
+            Volatile.Write(ref _touchMoveVsyncPending, 0);
             if (disposing)
             {
                 _session.DarkThemeChanged -= OnSessionDarkThemeChanged;

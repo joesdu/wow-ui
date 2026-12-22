@@ -25,6 +25,9 @@ public sealed class WowUIMobileOptions
     /// <summary>Optional mobile runtime permission service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
     public IMobilePermissionService? PermissionService { get; set; }
 
+    /// <summary>Optional mobile device feature service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
+    public IMobileDeviceFeatureService? DeviceService { get; set; }
+
     /// <summary>When <see langword="true"/> (default), disposing the session also disposes <see cref="ExistingPlatformHost"/>.</summary>
     public bool OwnsPlatformHost { get; set; } = true;
 
@@ -36,4 +39,10 @@ public sealed class WowUIMobileOptions
 
     /// <summary>Attaches <see cref="MobilePlatformHost.AccessibilityBridge"/> to the session root node automatically. Default <see langword="true"/>.</summary>
     public bool AttachAccessibility { get; set; } = true;
+
+    /// <summary>Enables opt-in auto-fading overlay scrollbars on vertically scrollable containers. Default <see langword="true"/>.</summary>
+    public bool EnableAutoFadingScrollbars { get; set; } = true;
+
+    /// <summary>Enables exponential-decay touch fling momentum scrolling after pan release. Default <see langword="true"/>.</summary>
+    public bool EnableFlingMomentum { get; set; } = true;
 }

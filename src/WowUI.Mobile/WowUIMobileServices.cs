@@ -21,6 +21,7 @@ public interface IWowUIMobileServices
     IAccessibilityBridge Accessibility { get; }
     INotificationCenter Notifications { get; }
     IMobilePermissionService Permissions { get; }
+    IMobileDeviceFeatureService DeviceFeatures { get; }
     IUiDispatcher Dispatcher { get; }
 }
 
@@ -40,6 +41,7 @@ internal sealed class WowUIMobileServices : IWowUIMobileServices
     public IAccessibilityBridge Accessibility => Session.Platform.AccessibilityBridge;
     public INotificationCenter Notifications => Session.Platform.Notifications;
     public IMobilePermissionService Permissions => Session.Platform.Permissions;
+    public IMobileDeviceFeatureService DeviceFeatures => Session.Platform.DeviceFeatures;
     public IUiDispatcher Dispatcher => Session.Dispatcher;
 
     internal void Attach(WowUIMobileSession session) => _session = session;
@@ -47,5 +49,132 @@ internal sealed class WowUIMobileServices : IWowUIMobileServices
     internal void Detach(WowUIMobileSession session)
     {
         if (ReferenceEquals(_session, session)) _session = null;
+    }
+}
+
+/// <summary>
+/// Lightweight <see cref="INotificationCenter"/> proxy breaking the construction order cycle between
+/// <see cref="IMobileDeviceFeatureService"/> and native surface hosts so device features share the
+/// exact host <see cref="INotificationCenter"/> instance.
+/// </summary>
+internal sealed class DeferredNotificationCenter : INotificationCenter
+{
+    private INotificationCenter? _target;
+    private Action<NotificationActivatedEvent>? _activated;
+    private Action<NotificationDismissedEvent>? _dismissed;
+    private bool _disposed;
+
+    public bool IsSupported => _target?.IsSupported ?? false;
+
+    public NotificationPermissionStatus PermissionStatus
+        => _target?.PermissionStatus ?? NotificationPermissionStatus.Unknown;
+
+    public event Action<NotificationActivatedEvent>? Activated
+    {
+        add
+        {
+            if (_target is { } target)
+            {
+                target.Activated += value;
+            }
+            else if (!_disposed)
+            {
+                _activated += value;
+            }
+        }
+        remove
+        {
+            if (_target is { } target)
+            {
+                target.Activated -= value;
+            }
+            else
+            {
+                _activated -= value;
+            }
+        }
+    }
+
+    public event Action<NotificationDismissedEvent>? Dismissed
+    {
+        add
+        {
+            if (_target is { } target)
+            {
+                target.Dismissed += value;
+            }
+            else if (!_disposed)
+            {
+                _dismissed += value;
+            }
+        }
+        remove
+        {
+            if (_target is { } target)
+            {
+                target.Dismissed -= value;
+            }
+            else
+            {
+                _dismissed -= value;
+            }
+        }
+    }
+
+    public void Attach(INotificationCenter target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (_disposed || ReferenceEquals(_target, target))
+        {
+            return;
+        }
+
+        _target = target;
+        if (_activated is { } activated)
+        {
+            target.Activated += activated;
+            _activated = null;
+        }
+
+        if (_dismissed is { } dismissed)
+        {
+            target.Dismissed += dismissed;
+            _dismissed = null;
+        }
+    }
+
+    public ValueTask<NotificationPermissionStatus> RequestPermissionAsync(CancellationToken cancellationToken = default)
+        => _target is { } target
+            ? target.RequestPermissionAsync(cancellationToken)
+            : ValueTask.FromResult(NotificationPermissionStatus.Unsupported);
+
+    public ValueTask<NotificationResult> ShowAsync(NotificationRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return _target is { } target
+            ? target.ShowAsync(request, cancellationToken)
+            : ValueTask.FromResult(new NotificationResult(false, request.ResolveId(), "Notification center is not attached yet."));
+    }
+
+    public bool Dismiss(string notificationId)
+        => _target is { } target && target.Dismiss(notificationId);
+
+    public void ClearAll()
+        => _target?.ClearAll();
+
+    public bool SetBadgeCount(int count)
+        => _target is { } target && target.SetBadgeCount(count);
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _activated = null;
+        _dismissed = null;
+        _target = null;
     }
 }

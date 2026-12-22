@@ -5,15 +5,16 @@ using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
+using WowUI.Router;
 using WowUI.Style;
 
 namespace WowUI.Demo.Mobile;
 
 /// <summary>
-/// Root shell for the 5-tab mobile showcase application authored with <c>WowUI.AntDesign.Mobile</c>
-/// and <c>WowUI.AntDesign.Charts</c> (zero dependency on desktop <c>WowUI.AntDesign</c>).
-/// Holds shared reactive state and platform services while delegating tab UI rendering to page
-/// components under <see cref="Pages"/>.
+/// Root shell for the 5-tab mobile showcase application authored with <c>WowUI.AntDesign.Mobile</c>,
+/// <c>WowUI.AntDesign.Charts</c>, and <c>WowUI.Router</c> (zero dependency on desktop <c>WowUI.AntDesign</c>).
+/// Holds shared reactive state and platform services while delegating page UI rendering to routed components
+/// under <see cref="Pages"/>.
 /// </summary>
 public partial class MobileShowcaseApp : IThemeableComponent
 {
@@ -27,9 +28,12 @@ public partial class MobileShowcaseApp : IThemeableComponent
     ];
 
     private IMobileDeviceFeatureService? _deviceService;
+    private WowRouter? _router;
+    private IDisposable? _routerBeforeSub;
+    private IDisposable? _routerAfterSub;
+    private RouterOutlet? _routerOutlet;
     private NodeArena? _mountedArena;
     private NodeId _scrollContainerNode = NodeId.None;
-    private readonly List<string> _tabHistory = [];
     private int _chartEpoch = 1;
     private int _sentNotificationCount;
 
@@ -63,8 +67,20 @@ public partial class MobileShowcaseApp : IThemeableComponent
     /// <summary>Reactive indicator tracking whether Ant Design Mobile Dark theme is currently active.</summary>
     public Signal<bool> IsDarkTheme { get; } = new(false);
 
-    /// <summary>Reactive active tab key bound to the bottom <see cref="AdmTabBar"/>.</summary>
+    /// <summary>Reactive active tab key synchronized with <see cref="WowRouter"/> and bound to <see cref="AdmTabBar"/>.</summary>
     public Signal<string> ActiveTab { get; } = new("home");
+
+    /// <summary>True when a second-level detail route (<c>/detail/:topic</c>) is currently active.</summary>
+    public Signal<bool> IsDetailRoute { get; } = new(false);
+
+    /// <summary>Active route parameter for <c>/detail/:topic</c>.</summary>
+    public Signal<string> DetailTopic { get; } = new("impeller");
+
+    /// <summary>Normalized active router path (for example <c>"/home"</c> or <c>"/detail/impeller"</c>).</summary>
+    public Signal<string> CurrentRoutePath { get; } = new("/home");
+
+    /// <summary>Enter transition duration applied to <see cref="RouterOutlet"/> (200ms for detail push/pop, 0ms for tab switches).</summary>
+    public Signal<float> RouteTransitionMs { get; } = new(0f);
 
     // ---- Charts page state ----
     public Signal<float> ChartCanvasWidth { get; } = new(360f);
@@ -100,6 +116,7 @@ public partial class MobileShowcaseApp : IThemeableComponent
     public Signal<string> CameraHardwareText { get; } = new("Probing camera hardware...");
     public Signal<string> CameraStatusText { get; } = new("Tap Open Camera to capture photo");
     public Signal<string> CapturedPhotoPath { get; } = new(string.Empty);
+    public Signal<string> ClipboardStatusText { get; } = new("Ready • Native OS Clipboard");
     public Signal<MobileLauncherIconPreset> ActiveLauncherIcon { get; } = new(MobileLauncherIconPreset.Blue);
     public Signal<string> LauncherIconStatusText { get; } = new("Tap an icon to switch Home Screen alias");
 
@@ -120,14 +137,38 @@ public partial class MobileShowcaseApp : IThemeableComponent
     /// <summary>Optional callback invoked when async device events mutate signals and require a GPU redraw.</summary>
     public Action? OnRequestRender { get; set; }
 
-    /// <summary>Optional callback invoked whenever back-navigation availability changes (drives Android Predictive Back registration).</summary>
+    /// <summary>Optional callback invoked whenever app-level back-navigation availability changes.</summary>
     public Action<bool>? OnBackStateChanged { get; set; }
 
-    /// <summary>True when a toast overlay, non-home tab, or tab history entry can be popped by system Back navigation.</summary>
-    public bool CanHandleBack => ToastVisible.Value || _tabHistory.Count > 0 || !string.Equals(ActiveTab.Value, "home", StringComparison.Ordinal);
+    /// <summary>True when an app-level toast overlay can consume a system Back gesture (route history is handled automatically by <see cref="WowRouter"/>).</summary>
+    public bool CanHandleBack => ToastVisible.Value;
 
     /// <summary>Platform permission service used by the Permissions page.</summary>
     public IMobilePermissionService PermissionService { get; set; } = new HeadlessMobilePermissionService();
+
+    /// <summary>Platform clipboard wired to native Android <c>ClipboardManager</c> / iOS <c>UIPasteboard</c> or headless fallback.</summary>
+    public IClipboard? Clipboard { get; set; }
+
+    /// <summary>Binds <paramref name="router"/> so bottom tabs, detail push/pop, and header navigation stay synchronized with the router history stack.</summary>
+    public void AttachRouter(WowRouter router)
+    {
+        ArgumentNullException.ThrowIfNull(router);
+        DetachRouter();
+        _router = router;
+        _routerBeforeSub = router.AddBeforeEach(OnRouterBeforeNavigate);
+        _routerAfterSub = router.AddAfterEach(OnRouterNavigationCompleted);
+        SyncFromRouteMatch(ReactiveScheduler.RunUntracked(() => router.CurrentMatch.Value), resetScroll: false);
+    }
+
+    /// <summary>Detaches from the active <see cref="WowRouter"/> and unsubscribes navigation hooks cleanly.</summary>
+    public void DetachRouter()
+    {
+        _routerBeforeSub?.Dispose();
+        _routerBeforeSub = null;
+        _routerAfterSub?.Dispose();
+        _routerAfterSub = null;
+        _router = null;
+    }
 
     /// <summary>Binds a live or headless <see cref="IMobileDeviceFeatureService"/> and subscribes to async callbacks.</summary>
     public void AttachDeviceService(IMobileDeviceFeatureService service)
@@ -161,6 +202,96 @@ public partial class MobileShowcaseApp : IThemeableComponent
         AudioPlaying.Value = _deviceService.IsAudioPlaying;
         CameraHardwareText.Value = _deviceService.GetCameraHardwareSummary();
         ActiveLauncherIcon.Value = _deviceService.GetActiveLauncherIcon();
+    }
+
+    /// <summary>Pushes the second-level detail route <c>/detail/{topic}</c> onto the router history stack.</summary>
+    public void OpenDetail(string topic)
+    {
+        var normalized = string.IsNullOrWhiteSpace(topic) ? "impeller" : topic.Trim();
+        if (_router is not null)
+        {
+            ObserveNavigation(_router.NavigateAsync($"/detail/{Uri.EscapeDataString(normalized)}"));
+            return;
+        }
+
+        DetailTopic.Value = normalized;
+        IsDetailRoute.Value = true;
+        CurrentRoutePath.Value = $"/detail/{normalized}";
+        NotifyBackStateChanged();
+    }
+
+    /// <summary>Pops one entry from the router history stack (used by the NavBar back arrow and Detail page back action).</summary>
+    public bool NavigateBack()
+    {
+        if (_router is not null)
+        {
+            if (!_router.History.CanGoBack)
+            {
+                return false;
+            }
+
+            var task = _router.BackAsync();
+            if (task.IsCompleted)
+            {
+                return task.GetAwaiter().GetResult().IsSuccess;
+            }
+
+            ObserveNavigation(task);
+            return true;
+        }
+
+        if (IsDetailRoute.Value)
+        {
+            IsDetailRoute.Value = false;
+            CurrentRoutePath.Value = $"/{ActiveTab.Value}";
+            NotifyBackStateChanged();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Copies a live telemetry summary string into the native OS clipboard.</summary>
+    public void CopyTelemetryToClipboard()
+    {
+        var payload = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{TelemetryLine.Value} | Clicks={ClickCount.Value} | Route={CurrentRoutePath.Value}");
+        CopyTextToClipboard(payload);
+    }
+
+    /// <summary>Copies <paramref name="text"/> into the native OS clipboard and updates <see cref="ClipboardStatusText"/>.</summary>
+    public void CopyTextToClipboard(string text)
+    {
+        if (Clipboard is null)
+        {
+            ClipboardStatusText.Value = "Clipboard unavailable";
+            return;
+        }
+
+        var copied = Clipboard.SetText(text ?? string.Empty);
+        ClipboardStatusText.Value = copied
+            ? $"Copied: {text}"
+            : "Clipboard copy failed";
+    }
+
+    /// <summary>Reads plain text from the native OS clipboard into <see cref="ClipboardStatusText"/>.</summary>
+    public void PasteFromClipboard()
+    {
+        if (Clipboard is null)
+        {
+            ClipboardStatusText.Value = "Clipboard unavailable";
+            return;
+        }
+
+        if (Clipboard.TryGetText(out var text) && !string.IsNullOrEmpty(text))
+        {
+            ClipboardStatusText.Value = $"Pasted: {text}";
+        }
+        else
+        {
+            ClipboardStatusText.Value = "Clipboard is empty";
+        }
     }
 
     /// <summary>Increments <see cref="ClickCount"/> by one.</summary>
@@ -219,8 +350,8 @@ public partial class MobileShowcaseApp : IThemeableComponent
     }
 
     /// <summary>
-    /// Handles Android/iOS system back navigation: closes Toast first, then pops tab history back toward Home.
-    /// Returns <see langword="false"/> at the root Home page with no overlays so the OS performs default back/exit.
+    /// Handles app-level Toast dismissal before <see cref="WowRouter"/> unwinds route history through
+    /// <see cref="WowUI.Hosting.WowUIContext"/>'s decoupled back navigation channel.
     /// </summary>
     public bool HandleBackNavigation()
     {
@@ -228,20 +359,6 @@ public partial class MobileShowcaseApp : IThemeableComponent
         {
             ToastVisible.Value = false;
             NotifyBackStateChanged();
-            return true;
-        }
-
-        if (_tabHistory.Count > 0)
-        {
-            var previous = _tabHistory[^1];
-            _tabHistory.RemoveAt(_tabHistory.Count - 1);
-            ActivateTabCore(previous, pushHistory: false);
-            return true;
-        }
-
-        if (!string.Equals(ActiveTab.Value, "home", StringComparison.Ordinal))
-        {
-            ActivateTabCore("home", pushHistory: false);
             return true;
         }
 
@@ -390,7 +507,7 @@ public partial class MobileShowcaseApp : IThemeableComponent
 
     /// <summary>
     /// Applies <paramref name="theme"/> to this showcase root stylesheet and propagates the mobile
-    /// <see cref="AdmThemeToken"/> theme across all mounted child components and active page.
+    /// <see cref="AdmThemeToken"/> theme across all mounted child components and active routed page.
     /// </summary>
     public void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache)
     {
@@ -408,45 +525,144 @@ public partial class MobileShowcaseApp : IThemeableComponent
         }
     }
 
-    private string NavBarTitle() => ActiveTab.Value switch
+    private string NavBarTitle()
     {
-        "charts" => "GPU Charts",
-        "components" => "Mobile Controls",
-        "device" => "Device Features",
-        "permissions" => "Android Permissions",
-        _ => "WowUI Mobile"
-    };
-
-    private void HandleTabChange(string key) => ActivateTabCore(key, pushHistory: true);
-
-    private void ActivateTabCore(string key, bool pushHistory)
-    {
-        var current = ActiveTab.Value;
-        if (pushHistory && !string.Equals(current, key, StringComparison.Ordinal))
+        if (IsDetailRoute.Value)
         {
-            if (_tabHistory.Count >= 16)
+            return DetailTopic.Value.ToLowerInvariant() switch
             {
-                _tabHistory.RemoveAt(0);
-            }
-            _tabHistory.Add(current);
+                "device" => "Device Architecture",
+                "router" => "Router & Back Stack",
+                "impeller" => "Impeller GPU Detail",
+                var topic => $"Detail: {topic}"
+            };
+        }
+
+        return ActiveTab.Value switch
+        {
+            "charts" => "GPU Charts",
+            "components" => "Mobile Controls",
+            "device" => "Device Features",
+            "permissions" => "Android Permissions",
+            _ => "WowUI Mobile"
+        };
+    }
+
+    private void HandleTabChange(string key)
+    {
+        if (_router is not null)
+        {
+            ObserveNavigation(_router.NavigateAsync("/" + key));
+            return;
         }
 
         ToastVisible.Value = false;
+        IsDetailRoute.Value = false;
         ActiveTab.Value = key;
+        CurrentRoutePath.Value = "/" + key;
+        ResetScrollOffset();
+        RefreshPageSignalsForTab(key);
+        NotifyBackStateChanged();
+    }
+
+    private void HandleNavBack() => _ = NavigateBack();
+
+    private NavigationGuardResult OnRouterBeforeNavigate(NavigationContext ctx)
+    {
+        var isDetailTransition = IsDetailPath(ctx.From.Location.Path) || IsDetailPath(ctx.To.Location.Path);
+        var durationMs = isDetailTransition ? 200f : 0f;
+        RouteTransitionMs.Value = durationMs;
+        if (_routerOutlet is not null)
+        {
+            _routerOutlet.TransitionDurationMs = durationMs;
+        }
+
+        return NavigationGuardResult.Allow();
+    }
+
+    private void OnRouterNavigationCompleted(NavigationResult result)
+    {
+        if (result.Status == NavigationStatus.Succeeded)
+        {
+            SyncFromRouteMatch(result.Match, resetScroll: true);
+        }
+    }
+
+    private void SyncFromRouteMatch(RouteMatch match, bool resetScroll)
+    {
+        var path = match.Location.Path;
+        ToastVisible.Value = false;
+        CurrentRoutePath.Value = path;
+
+        if (IsDetailPath(path))
+        {
+            var topic = match.Params.GetString("topic", "impeller");
+            DetailTopic.Value = string.IsNullOrWhiteSpace(topic) ? "impeller" : topic;
+            IsDetailRoute.Value = true;
+        }
+        else
+        {
+            var tabKey = MapPathToTabKey(path);
+            IsDetailRoute.Value = false;
+            ActiveTab.Value = tabKey;
+            RefreshPageSignalsForTab(tabKey);
+        }
+
+        if (resetScroll)
+        {
+            ResetScrollOffset();
+        }
+
+        NotifyBackStateChanged();
+        OnRequestRender?.Invoke();
+    }
+
+    private void RefreshPageSignalsForTab(string tabKey)
+    {
+        if (string.Equals(tabKey, "permissions", StringComparison.Ordinal))
+        {
+            RefreshPermissions();
+        }
+        else if (string.Equals(tabKey, "device", StringComparison.Ordinal))
+        {
+            RefreshDeviceState();
+        }
+    }
+
+    private void ResetScrollOffset()
+    {
         if (_mountedArena is { } arena && !_scrollContainerNode.IsNone && arena.IsAlive(_scrollContainerNode))
         {
             _ = LayoutStyleTable.SetScrollOffset(arena, _scrollContainerNode, 0f, 0f);
         }
-        if (string.Equals(key, "permissions", StringComparison.Ordinal))
+    }
+
+    private static bool IsDetailPath(string path)
+        => path.StartsWith("/detail/", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(path, "/detail", StringComparison.OrdinalIgnoreCase);
+
+    private static string MapPathToTabKey(string path) => path.ToLowerInvariant() switch
+    {
+        "/charts" => "charts",
+        "/components" => "components",
+        "/device" => "device",
+        "/permissions" => "permissions",
+        _ => "home"
+    };
+
+    private static void ObserveNavigation(ValueTask<NavigationResult> task)
+    {
+        if (task.IsCompleted)
         {
-            RefreshPermissions();
-        }
-        else if (string.Equals(key, "device", StringComparison.Ordinal))
-        {
-            RefreshDeviceState();
+            _ = task.GetAwaiter().GetResult();
+            return;
         }
 
-        NotifyBackStateChanged();
+        _ = task.AsTask().ContinueWith(
+            static completed => _ = completed.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private void HandleCloseToast()
@@ -538,6 +754,7 @@ public partial class MobileShowcaseApp : IThemeableComponent
         {
             if (disposing)
             {
+                DetachRouter();
                 DetachDeviceService();
             }
             base.Dispose(disposing);

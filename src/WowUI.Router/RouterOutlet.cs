@@ -28,6 +28,8 @@ public sealed class RouterOutlet : WowComponent, IThemeableComponent
     private bool _hasExplicitTheme;
     private ResolvedTheme _lastTheme;
     private StyleSheetCache? _lastStyleCache;
+    private bool _hasMountedInitialRoute;
+    private int _lastHistoryIndex;
 
     /// <summary>Optional explicit <see cref="WowRouter"/> overriding ambient host or parent router lookup.</summary>
     public WowRouter? Router { get; set; }
@@ -37,6 +39,12 @@ public sealed class RouterOutlet : WowComponent, IThemeableComponent
 
     /// <summary>Optional CSS class names applied to the outlet container <c>&lt;div&gt;</c>.</summary>
     public string? ClassName { get; set; }
+
+    /// <summary>
+    /// Optional compositor-only enter transition duration in milliseconds when switching routes after the initial mount.
+    /// Defaults to <c>0</c> (instant switch with zero animation overhead).
+    /// </summary>
+    public float TransitionDurationMs { get; set; }
 
     /// <summary>Currently mounted child component rendered by this outlet, or <see langword="null"/>.</summary>
     public WowComponent? ActiveChild => _activeChild;
@@ -88,10 +96,16 @@ public sealed class RouterOutlet : WowComponent, IThemeableComponent
         disposables.Add(new ActionDisposable(() =>
         {
             TeardownCurrentChild(arena);
+            if (!_hostNode.IsNone && arena.IsAlive(_hostNode))
+            {
+                ResolveAnimationController(arena)?.CancelAll(_hostNode);
+            }
             _resolvedRouter?.RegisterActiveOutletComponent(_depth, null);
             _resolvedRouter = null;
             _arena = null;
             _hostNode = NodeId.None;
+            _hasMountedInitialRoute = false;
+            _lastHistoryIndex = 0;
         }));
 
         if (router is null)
@@ -121,8 +135,14 @@ public sealed class RouterOutlet : WowComponent, IThemeableComponent
 
     private void ReconcileOutlet(NodeArena arena, NodeId host, WowRouter router, RouteMatch match, long reloadVer)
     {
+        var isSubsequentNavigation = _hasMountedInitialRoute;
+        var currentHistoryIndex = router.History.Index;
+        var isBackNavigation = isSubsequentNavigation && currentHistoryIndex < _lastHistoryIndex;
+
         if (_depth >= match.MatchedChain.Count)
         {
+            _hasMountedInitialRoute = true;
+            _lastHistoryIndex = currentHistoryIndex;
             if (_mountedRoute is not null || _activeChild is not null)
             {
                 TeardownCurrentChild(arena);
@@ -142,6 +162,8 @@ public sealed class RouterOutlet : WowComponent, IThemeableComponent
 
         if (sameRoute)
         {
+            _hasMountedInitialRoute = true;
+            _lastHistoryIndex = currentHistoryIndex;
             return;
         }
 
@@ -153,6 +175,8 @@ public sealed class RouterOutlet : WowComponent, IThemeableComponent
             _mountedRoute = route;
             _mountedSegmentParams = segment.Params;
             _mountedReloadVersion = reloadVer;
+            _hasMountedInitialRoute = true;
+            _lastHistoryIndex = currentHistoryIndex;
             NotifyHostFrame(arena, host);
             return;
         }
@@ -185,10 +209,17 @@ public sealed class RouterOutlet : WowComponent, IThemeableComponent
         _mountedRoute = route;
         _mountedSegmentParams = segment.Params;
         _mountedReloadVersion = reloadVer;
+        _hasMountedInitialRoute = true;
+        _lastHistoryIndex = currentHistoryIndex;
         router.RegisterActiveOutletComponent(_depth, nextComponent);
 
         ApplyActiveThemeToChild(arena, nextComponent);
         NotifyHostFrame(arena, host);
+
+        if (isSubsequentNavigation)
+        {
+            StartEnterTransition(arena, host, nextComponent, isBackNavigation);
+        }
     }
 
     private void ApplyActiveThemeToChild(NodeArena arena, WowComponent child)
@@ -226,6 +257,63 @@ public sealed class RouterOutlet : WowComponent, IThemeableComponent
         }
     }
 
+    private void StartEnterTransition(NodeArena arena, NodeId host, WowComponent nextComponent, bool isBackNavigation)
+    {
+        var durationMs = TransitionDurationMs;
+        if (!float.IsFinite(durationMs) || durationMs <= 0f)
+        {
+            return;
+        }
+
+        var targetNode = !nextComponent.RootNode.IsNone && arena.IsAlive(nextComponent.RootNode)
+            ? nextComponent.RootNode
+            : host;
+        if (targetNode.IsNone || !arena.IsAlive(targetNode))
+        {
+            return;
+        }
+
+        var animations = ResolveAnimationController(arena);
+        if (animations is null)
+        {
+            return;
+        }
+
+        var computed = StyleResolver.GetComputedStyle(arena, targetNode);
+        var targetOpacity = Math.Clamp(computed.Opacity, 0f, 1f);
+        var startOpacity = MathF.Min(targetOpacity, 0.25f);
+        var targetTranslateX = computed.TranslateX;
+        var startTranslateX = targetTranslateX + (isBackNavigation ? -18f : 18f);
+
+        animations.CancelTransitions(targetNode, AnimatableProperty.Opacity | AnimatableProperty.TranslateX);
+
+        var startedOpacity = animations.StartTransition(
+            arena,
+            targetNode,
+            AnimatableProperty.Opacity,
+            from: startOpacity,
+            to: targetOpacity,
+            durationMs: durationMs,
+            easing: CssEasing.MotionEaseOut);
+
+        var startedTranslate = animations.StartTransition(
+            arena,
+            targetNode,
+            AnimatableProperty.TranslateX,
+            from: startTranslateX,
+            to: targetTranslateX,
+            durationMs: durationMs,
+            easing: CssEasing.MotionEaseOut);
+
+        if (startedOpacity || startedTranslate)
+        {
+            WowRouter.TryGetHostContext(arena)?.RequestFrame();
+        }
+    }
+
+    private static AnimationController? ResolveAnimationController(NodeArena arena)
+        => WowRouter.TryGetHostContext(arena)?.Animations ?? StyleResolver.GetAnimationController(arena);
+
     private static void NotifyHostFrame(NodeArena arena, NodeId host)
     {
         if (arena.IsAlive(host))
@@ -256,6 +344,7 @@ public sealed class RouterOutlet : WowComponent, IThemeableComponent
             _activeChild = null;
             if (!prev.RootNode.IsNone && arena.IsAlive(prev.RootNode))
             {
+                ResolveAnimationController(arena)?.CancelAll(prev.RootNode);
                 prev.Unmount(arena);
             }
             prev.Dispose();

@@ -34,6 +34,7 @@ public partial class MobileHomePage : IThemeableComponent
     private void HandleIncrement() => Host.HandleIncrement();
     private void HandleResetCounter() => Host.HandleResetCounter();
     private void HandleToggleTheme() => Host.HandleToggleTheme();
+    private void HandleOpenDetail() => Host.OpenDetail("impeller");
 
     private void HandleDarkSwitchChange(bool next)
     {

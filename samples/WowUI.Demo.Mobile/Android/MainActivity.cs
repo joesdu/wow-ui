@@ -1,9 +1,6 @@
 #if ANDROID
-#pragma warning disable CA1422 // Compatibility across Android API 24..37 SDKs (OnActivityResult)
 using Android.App;
-using Android.Content;
 using Android.Content.PM;
-using Android.Runtime;
 using Android.Util;
 using WowUI.Mobile;
 using WowUI.Mobile.Android;
@@ -31,7 +28,7 @@ public sealed class MainActivity : WowUiAndroidActivity
     private const string LogTag = "WowUI";
 
     private MobileShowcaseHost? _showcase;
-    private AndroidDeviceFeatureService? _deviceService;
+    private int _vsyncLogCounter;
 
     protected override bool OwnsSession => false;
 
@@ -42,16 +39,29 @@ public sealed class MainActivity : WowUiAndroidActivity
         return explicitPreferGles || (!explicitPreferVulkan && base.ResolvePreferOpenGles());
     }
 
+    protected override AndroidMobileDeviceServiceOptions CreateDeviceServiceOptions() => new()
+    {
+        ForegroundServiceController = new TelemetryForegroundServiceController(),
+        LauncherIconAliases = new Dictionary<MobileLauncherIconPreset, string>
+        {
+            [MobileLauncherIconPreset.Blue] = "dev.wowui.demo.mobile.LauncherBlue",
+            [MobileLauncherIconPreset.Dark] = "dev.wowui.demo.mobile.LauncherDark",
+            [MobileLauncherIconPreset.Emerald] = "dev.wowui.demo.mobile.LauncherGreen"
+        },
+        DefaultLauncherIcon = MobileLauncherIconPreset.Blue,
+        PhotoFilePrefix = "wowui_camera_",
+        NotificationIdPrefix = "wowui_demo_"
+    };
+
     protected override WowUIMobileSession CreateCustomSession(
         MobilePlatformHost platformHost,
         AndroidMobilePermissionService permissions)
     {
-        _deviceService = new AndroidDeviceFeatureService(this, platformHost.Notifications, permissions);
         _showcase = new MobileShowcaseHost(
             platformHost,
             ownsPlatformHost: true,
             permissionService: permissions,
-            deviceService: _deviceService);
+            deviceService: platformHost.DeviceFeatures);
         return _showcase.Session;
     }
 
@@ -62,22 +72,18 @@ public sealed class MainActivity : WowUiAndroidActivity
         base.OnResume();
     }
 
-    protected override void OnActivityResult(int requestCode, [GeneratedEnum] Result resultCode, Intent? data)
-    {
-        base.OnActivityResult(requestCode, resultCode, data);
-        _deviceService?.HandleActivityResult(requestCode, resultCode, data);
-        if (IsSurfaceAttached)
-        {
-            RenderAndFlush("ActivityResult", forceRender: true);
-        }
-    }
-
     protected override void OnPermissionsResultHandled(int requestCode, string[] permissions, Permission[] grantResults)
         => _showcase?.App.RefreshPermissions();
 
     protected override void OnFrameRendered(string reason, FrameMetrics frame)
     {
         if (_showcase is null || AndroidHost is null)
+        {
+            return;
+        }
+
+        // Throttle 120Hz VSync diagnostic logcat prints so JNI string formatting never introduces UI-thread scroll jitter.
+        if ((reason == "Vsync" || reason == "TouchMoveVsync") && (++_vsyncLogCounter % 10 != 1))
         {
             return;
         }
@@ -93,10 +99,7 @@ public sealed class MainActivity : WowUiAndroidActivity
         PlatformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Destroyed);
         _showcase?.Dispose();
         _showcase = null;
-        _deviceService?.Dispose();
-        _deviceService = null;
         base.OnDestroy();
     }
 }
-#pragma warning restore CA1422
 #endif

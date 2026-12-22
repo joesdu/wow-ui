@@ -1,40 +1,31 @@
 @namespace WowUI.Demo.Mobile;
 @using WowUI.AntDesign.Mobile;
-@using WowUI.Demo.Mobile.Pages;
+@using WowUI.Router;
 
 @component MobileShowcaseApp() {
   return (
     <div class="mobile-shell">
-      <AdmNavBar Title={NavBarTitle()} BackIcon={false} />
+      <AdmNavBar
+        Title={NavBarTitle()}
+        BackIcon={IsDetailRoute.Value}
+        OnBack={HandleNavBack}
+      />
 
       <div class="mobile-scroll" ref={_scrollContainerNode}>
-        @if (ActiveTab.Value == "home") {
-          <MobileHomePage App={this} />
-        }
-
-        @if (ActiveTab.Value == "charts") {
-          <MobileChartsPage App={this} />
-        }
-
-        @if (ActiveTab.Value == "components") {
-          <MobileControlsPage App={this} />
-        }
-
-        @if (ActiveTab.Value == "device") {
-          <MobileDevicePage App={this} />
-        }
-
-        @if (ActiveTab.Value == "permissions") {
-          <MobilePermissionsPage App={this} />
-        }
+        <RouterOutlet
+          ref={_routerOutlet}
+          TransitionDurationMs={RouteTransitionMs.Value}
+        />
       </div>
 
-      <AdmTabBar
-        ActiveKey={ActiveTab.Value}
-        Items={TabItems}
-        SafeArea={false}
-        OnChange={HandleTabChange}
-      />
+      @if (!IsDetailRoute.Value) {
+        <AdmTabBar
+          ActiveKey={ActiveTab.Value}
+          Items={TabItems}
+          SafeArea={false}
+          OnChange={HandleTabChange}
+        />
+      }
 
       <AdmToast
         Visible={ToastVisible.Value}

@@ -41,6 +41,23 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private const float DefaultCaretWidthPx = 1.5f;
     private const uint DefaultSelectionColorRgba = 0x521677FFu;
 
+    // Auto-fading overlay scrollbar indicator constants (mobile opt-in)
+    private const float ScrollIndicatorHoldMs = 600f;
+    private const float ScrollIndicatorFadeMs = 450f;
+    private const float ScrollIndicatorTotalMs = ScrollIndicatorHoldMs + ScrollIndicatorFadeMs;
+    private const float ScrollIndicatorWidthPx = 3f;
+    private const float ScrollIndicatorRadiusPx = 1.5f;
+    private const float ScrollIndicatorEdgeInsetPx = 3f;
+    private const float ScrollIndicatorMinThumbHeightPx = 28f;
+    private const float ScrollIndicatorMaxAlpha = 0.48f;
+
+    private struct ScrollIndicatorState
+    {
+        public NodeId Node;
+        public float RemainingMs;
+        public float Opacity;
+    }
+
     private sealed class BoundaryCacheEntry
     {
         public NodeId NodeId;
@@ -128,6 +145,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private float _lastViewportWidth;
     private float _lastViewportHeight;
     private float _lastScaleFactor;
+    private float _currentScaleFactor = 1f;
     private int _lastActiveNodes;
     private long _lastSeenReactiveNotifications;
     private long _lastSeenImageRegistryVersion;
@@ -163,6 +181,12 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private TextCaretGeometry _caretCacheGeom;
     private int _caretCacheSelCount;
     private readonly LayoutRect[] _cachedSelectionRects = new LayoutRect[16];
+
+    // Opt-in auto-fading overlay scrollbar state (zero heap allocation on frame hot path)
+    private bool _enableAutoFadingScrollbars;
+    private readonly List<ScrollIndicatorState> _scrollIndicators = new(8);
+    private long _lastScrollIndicatorTimestamp;
+    private bool _hasScrollIndicatorTimestamp;
 
     public FrameMetricsRingBuffer MetricsHistory { get; } = new(240);
 
@@ -359,10 +383,97 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             : EstimatedTextCaretMeasurer.HitTestCaretIndex(text, localX, localY, fontSize, maxWidth, effectiveStyle, _layout.TextMeasurer);
     }
 
-    /// <summary>True while an animation or transition requires continuous frame rendering.</summary>
+    /// <summary>
+    /// Enables opt-in auto-fading overlay scrollbars rendered over vertically scrollable containers
+    /// after <see cref="NotifyScrollActivity(NodeId)"/> is called (default <see langword="false"/>).
+    /// </summary>
+    public bool EnableAutoFadingScrollbars
+    {
+        get => _enableAutoFadingScrollbars;
+        set
+        {
+            if (_enableAutoFadingScrollbars == value) return;
+            _enableAutoFadingScrollbars = value;
+            if (_scrollIndicators.Count > 0)
+            {
+                for (var i = 0; i < _scrollIndicators.Count; i++)
+                {
+                    var node = _scrollIndicators[i].Node;
+                    if (!node.IsNone && _arena.IsAlive(node))
+                    {
+                        _arena.MarkDirty(node, DirtyFlags.Paint);
+                    }
+                }
+                RequestFrame();
+            }
+        }
+    }
+
+    /// <summary>True while any tracked scroll container has an active (visible or fading) overlay scrollbar indicator.</summary>
+    public bool HasActiveScrollIndicator
+    {
+        get
+        {
+            for (var i = 0; i < _scrollIndicators.Count; i++)
+            {
+                if (_scrollIndicators[i].RemainingMs > 0f)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Records or refreshes scroll activity for <paramref name="scrollNode"/>, keeping its overlay scrollbar
+    /// visible for 600ms before smoothly fading out over 450ms, and requests a frame render.
+    /// </summary>
+    public void NotifyScrollActivity(NodeId scrollNode)
+    {
+        if (scrollNode.IsNone || !_arena.IsAlive(scrollNode))
+        {
+            return;
+        }
+
+        if (_scrollIndicators.Count == 0)
+        {
+            _lastScrollIndicatorTimestamp = _animationClock is { } clk ? clk.GetTimestamp() : Stopwatch.GetTimestamp();
+            _hasScrollIndicatorTimestamp = true;
+        }
+
+        for (var i = 0; i < _scrollIndicators.Count; i++)
+        {
+            if (_scrollIndicators[i].Node == scrollNode)
+            {
+                _scrollIndicators[i] = new ScrollIndicatorState
+                {
+                    Node = scrollNode,
+                    RemainingMs = ScrollIndicatorTotalMs,
+                    Opacity = 1f
+                };
+                _arena.MarkDirty(scrollNode, DirtyFlags.Paint);
+                RequestFrame();
+                return;
+            }
+        }
+
+        _scrollIndicators.Add(new ScrollIndicatorState
+        {
+            Node = scrollNode,
+            RemainingMs = ScrollIndicatorTotalMs,
+            Opacity = 1f
+        });
+        _arena.MarkDirty(scrollNode, DirtyFlags.Paint);
+        RequestFrame();
+    }
+
+    /// <summary>True while an animation, transition, or active auto-fading scroll indicator requires continuous frame rendering.</summary>
     public bool HasActiveAnimations
     {
-        get => _manualActiveAnimations || (_animations?.HasActiveAnimations ?? false);
+        get => _manualActiveAnimations
+            || (_animations?.HasActiveAnimations ?? false)
+            || (_enableAutoFadingScrollbars && HasActiveScrollIndicator);
         set => _manualActiveAnimations = value;
     }
 
@@ -877,12 +988,16 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         var treeCountChanged = !_hasRenderedFrame || _arena.ActiveCount != _lastActiveNodes;
         var currentImageVersion = Images.MutationVersion;
         var imageRegistryChanged = !_hasRenderedFrame || currentImageVersion != _lastSeenImageRegistryVersion;
-        var animationActive = hadControllerAnimations || HasActiveAnimations || (AnimationActivePredicate?.Invoke() ?? false);
+        var scrollIndicatorChanged = AdvanceScrollIndicators(explicitDeltaMs);
+        var animationActive = hadControllerAnimations
+            || _manualActiveAnimations
+            || (_animations?.HasActiveAnimations ?? false)
+            || (AnimationActivePredicate?.Invoke() ?? false);
         var caretBlinkToggled = AdvanceCaretBlink(explicitDeltaMs);
         var frameRequested = Volatile.Read(ref _frameRequested) != 0;
         var rootDirty = _arena.GetDirty(root);
 
-        if (!viewportChanged && !treeCountChanged && !imageRegistryChanged && !animationActive && !caretBlinkToggled && !frameRequested && rootDirty == DirtyFlags.None)
+        if (!viewportChanged && !treeCountChanged && !imageRegistryChanged && !animationActive && !caretBlinkToggled && !scrollIndicatorChanged && !frameRequested && rootDirty == DirtyFlags.None)
         {
             _skippedFrames++;
             var tSkip = Stopwatch.GetTimestamp();
@@ -943,6 +1058,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         _deferredFixedNodes.Clear();
 
         _promotedZNodes.Clear();
+        _currentScaleFactor = scaleFactor > 0f && float.IsFinite(scaleFactor) ? scaleFactor : 1f;
         RecordSubtree(
             root,
             _displayList,
@@ -1195,6 +1311,21 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             for (var i = 0; i < _pruneScratch.Count; i++)
             {
                 _nodeImages.Remove(_pruneScratch[i]);
+            }
+        }
+
+        if (_scrollIndicators.Count > 0)
+        {
+            for (var i = _scrollIndicators.Count - 1; i >= 0; i--)
+            {
+                if (!_arena.IsAlive(_scrollIndicators[i].Node))
+                {
+                    _scrollIndicators.RemoveAt(i);
+                }
+            }
+            if (_scrollIndicators.Count == 0)
+            {
+                _hasScrollIndicatorTimestamp = false;
             }
         }
 
@@ -1767,12 +1898,14 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
         var pushedOverflowClip = false;
         var pushedScrollTransform = false;
+        var isScrollableY = false;
+        LayoutRect scrollPaddingBox = default;
         var childOverflowClipDepth = overflowClipDepth;
         if (layoutExtTable is not null
             && layoutExtTable.TryGetOverflowAndScroll(node, out var overflowX, out var overflowY, out var scrollX, out var scrollY, out _)
             && (overflowX != OverflowMode.Visible || overflowY != OverflowMode.Visible))
         {
-            var paddingBox = new LayoutRect(
+            scrollPaddingBox = new LayoutRect(
                 borderBox.X + box.Border.Left,
                 borderBox.Y + box.Border.Top,
                 MathF.Max(0f, borderBox.Width - box.Border.Horizontal),
@@ -1780,19 +1913,25 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             var innerRadius = LayoutStyleTable.ComputeInnerClipRadius(visual.BorderRadius, in box.Border);
             if (innerRadius > 0f)
             {
-                target.PushClipRRect(paddingBox, innerRadius, ClipOperation.Intersect);
+                target.PushClipRRect(scrollPaddingBox, innerRadius, ClipOperation.Intersect);
             }
             else
             {
-                target.PushClipRect(paddingBox, ClipOperation.Intersect);
+                target.PushClipRect(scrollPaddingBox, ClipOperation.Intersect);
             }
             pushedOverflowClip = true;
+            isScrollableY = overflowY == OverflowMode.Scroll;
             childOverflowClipDepth++;
 
             if (scrollX != 0f || scrollY != 0f)
             {
-                target.PushTransform(-scrollX, -scrollY);
-                pushedScrollTransform = true;
+                var snappedScrollX = SnapScrollOffsetToPhysicalPixel(scrollX, _currentScaleFactor);
+                var snappedScrollY = SnapScrollOffsetToPhysicalPixel(scrollY, _currentScaleFactor);
+                if (snappedScrollX != 0f || snappedScrollY != 0f)
+                {
+                    target.PushTransform(-snappedScrollX, -snappedScrollY);
+                    pushedScrollTransform = true;
+                }
             }
         }
 
@@ -1993,6 +2132,14 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
 
         if (pushedScrollTransform) target.PopTransform();
+        if (pushedOverflowClip
+            && _enableAutoFadingScrollbars
+            && isScrollableY
+            && _scrollIndicators.Count > 0
+            && TryGetScrollIndicatorOpacity(node, out var scrollIndicatorAlpha))
+        {
+            RecordAutoFadingVerticalScrollbar(node, target, in scrollPaddingBox, scrollIndicatorAlpha);
+        }
         if (pushedOverflowClip) target.PopClip();
         if (pushedClip) target.PopClip();
         if (pushedSaveLayer) target.PopSaveLayer();
@@ -2981,6 +3128,150 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             cache.Add(new CssTextStyleCacheEntry(effectiveStyle, alignment, maxLines, hasEffectiveEllipsis, created));
         }
         return created;
+    }
+
+    private bool AdvanceScrollIndicators(double explicitDeltaMs)
+    {
+        if (_scrollIndicators.Count == 0)
+        {
+            _hasScrollIndicatorTimestamp = false;
+            return false;
+        }
+
+        double deltaMs;
+        if (explicitDeltaMs >= 0.0)
+        {
+            deltaMs = explicitDeltaMs;
+            _lastScrollIndicatorTimestamp = _animationClock is { } clk ? clk.GetTimestamp() : Stopwatch.GetTimestamp();
+            _hasScrollIndicatorTimestamp = true;
+        }
+        else if (_animationClock is { } clock)
+        {
+            var now = clock.GetTimestamp();
+            deltaMs = _hasScrollIndicatorTimestamp
+                ? Math.Max(0.0, (now - _lastScrollIndicatorTimestamp) * 1000.0 / clock.TimestampFrequency)
+                : 0.0;
+            _lastScrollIndicatorTimestamp = now;
+            _hasScrollIndicatorTimestamp = true;
+        }
+        else
+        {
+            var now = Stopwatch.GetTimestamp();
+            deltaMs = _hasScrollIndicatorTimestamp ? ElapsedMs(_lastScrollIndicatorTimestamp, now) : 0.0;
+            _lastScrollIndicatorTimestamp = now;
+            _hasScrollIndicatorTimestamp = true;
+        }
+
+        var changed = false;
+        var dt = (float)deltaMs;
+        for (var i = _scrollIndicators.Count - 1; i >= 0; i--)
+        {
+            var state = _scrollIndicators[i];
+            if (state.Node.IsNone || !_arena.IsAlive(state.Node))
+            {
+                _scrollIndicators.RemoveAt(i);
+                changed = true;
+                continue;
+            }
+
+            var nextRemaining = state.RemainingMs - dt;
+            if (nextRemaining <= 0f)
+            {
+                _scrollIndicators.RemoveAt(i);
+                _arena.MarkDirty(state.Node, DirtyFlags.Paint);
+                changed = true;
+                continue;
+            }
+
+            var nextOpacity = nextRemaining <= ScrollIndicatorFadeMs
+                ? Math.Clamp(nextRemaining / ScrollIndicatorFadeMs, 0f, 1f)
+                : 1f;
+
+            if (MathF.Abs(nextOpacity - state.Opacity) > 0.0005f)
+            {
+                _arena.MarkDirty(state.Node, DirtyFlags.Paint);
+                changed = true;
+            }
+
+            state.RemainingMs = nextRemaining;
+            state.Opacity = nextOpacity;
+            _scrollIndicators[i] = state;
+        }
+
+        if (_scrollIndicators.Count == 0)
+        {
+            _hasScrollIndicatorTimestamp = false;
+        }
+
+        return changed;
+    }
+
+    private bool TryGetScrollIndicatorOpacity(NodeId node, out float opacity)
+    {
+        for (var i = 0; i < _scrollIndicators.Count; i++)
+        {
+            if (_scrollIndicators[i].Node == node)
+            {
+                opacity = _scrollIndicators[i].Opacity;
+                return opacity > 0.01f;
+            }
+        }
+        opacity = 0f;
+        return false;
+    }
+
+    private void RecordAutoFadingVerticalScrollbar(NodeId node, DisplayList target, in LayoutRect viewportBox, float alpha)
+    {
+        var scroll = LayoutStyleTable.GetScrollState(_arena, node);
+        if (scroll.MaxScrollY <= 1f)
+        {
+            return;
+        }
+
+        var viewportH = scroll.ViewportHeight > 0f ? scroll.ViewportHeight : viewportBox.Height;
+        var contentH = scroll.ScrollContentHeight > viewportH ? scroll.ScrollContentHeight : (viewportH + scroll.MaxScrollY);
+        if (viewportH <= 0f || contentH <= viewportH)
+        {
+            return;
+        }
+
+        var trackInsetY = ScrollIndicatorEdgeInsetPx;
+        var trackHeight = viewportBox.Height - trackInsetY * 2f;
+        if (trackHeight <= 4f || viewportBox.Width <= ScrollIndicatorWidthPx + ScrollIndicatorEdgeInsetPx)
+        {
+            return;
+        }
+
+        var proportionalThumbH = trackHeight * (viewportH / contentH);
+        var minThumbH = MathF.Min(ScrollIndicatorMinThumbHeightPx, trackHeight);
+        var thumbH = Math.Clamp(proportionalThumbH, minThumbH, trackHeight);
+        var maxThumbTravel = MathF.Max(0f, trackHeight - thumbH);
+        var scrollProgress = Math.Clamp(scroll.ScrollOffsetY / scroll.MaxScrollY, 0f, 1f);
+        var thumbY = viewportBox.Y + trackInsetY + maxThumbTravel * scrollProgress;
+        var thumbX = viewportBox.Right - ScrollIndicatorEdgeInsetPx - ScrollIndicatorWidthPx;
+
+        var alphaByte = (byte)Math.Clamp((int)MathF.Round(ScrollIndicatorMaxAlpha * alpha * 255f, MidpointRounding.AwayFromZero), 0, 255);
+        if (alphaByte == 0)
+        {
+            return;
+        }
+
+        // Packed 0xAARRGGBB neutral gray rgba(128, 128, 128, 0.48 * alpha).
+        var colorRgba = ((uint)alphaByte << 24) | 0x00808080u;
+        target.DrawRRect(
+            new LayoutRect(thumbX, thumbY, ScrollIndicatorWidthPx, thumbH),
+            ScrollIndicatorRadiusPx,
+            colorRgba);
+    }
+
+    internal static float SnapScrollOffsetToPhysicalPixel(float scrollOffset, float scaleFactor)
+    {
+        if (scrollOffset == 0f || scaleFactor <= 0f || !float.IsFinite(scaleFactor))
+        {
+            return scrollOffset;
+        }
+
+        return MathF.Round(scrollOffset * scaleFactor) / scaleFactor;
     }
 
     private static double ElapsedMs(long start, long end)

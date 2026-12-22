@@ -29,10 +29,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Platform.Browser" Version="0.1.2" />
-    <PackageReference Include="WowUI.Rendering.Web" Version="0.1.2" />
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.2" />
-    <PackageReference Include="WowUI.Compiler" Version="0.1.2" />
+    <PackageReference Include="WowUI.Platform.Browser" Version="0.1.3" />
+    <PackageReference Include="WowUI.Rendering.Web" Version="0.1.3" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.3" />
+    <PackageReference Include="WowUI.Compiler" Version="0.1.3" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" Condition="'$(EnableWasmTarget)' != 'true'" />
     <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly" Version="4.159.0" Condition="'$(EnableWasmTarget)' == 'true'" />
   </ItemGroup>

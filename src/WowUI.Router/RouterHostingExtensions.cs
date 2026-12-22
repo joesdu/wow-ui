@@ -100,9 +100,20 @@ public sealed class RouterDesignSystem : IWowUIDesignSystem
         var hostScope = WowRouter.AttachHostContext(context.Arena, context);
         var mountScope = WowRouter.Push(context.Arena, _router);
         var subtreeScope = WowRouter.RegisterSubtreeScope(context.Arena, context.Root, _router);
+        var state = new BackAttachmentState(context);
+        var afterEachScope = _router.AddAfterEach(_ => context.NotifyBackNavigationStateChanged());
+        var canGoBackSignal = _router.CanGoBack as Signal<bool>;
+        var backHandlerScope = context.RegisterBackNavigationHandler(
+            canHandleBack: canGoBackSignal is not null
+                ? () => canGoBackSignal.Peek()
+                : () => _router.History.CanGoBack,
+            handleBack: () => HandleContextBack(state));
 
         return new ActionDisposable(() =>
         {
+            Volatile.Write(ref state.Detached, true);
+            afterEachScope.Dispose();
+            backHandlerScope.Dispose();
             subtreeScope.Dispose();
             mountScope.Dispose();
             hostScope.Dispose();
@@ -118,6 +129,68 @@ public sealed class RouterDesignSystem : IWowUIDesignSystem
             outlet.ApplyTheme(context.Arena, in theme, cache);
         }
     }
+
+    private bool HandleContextBack(BackAttachmentState state)
+    {
+        if (Volatile.Read(ref state.Detached))
+        {
+            return false;
+        }
+
+        var backTask = _router.HandleBackPressedAsync();
+        if (backTask.IsCompleted)
+        {
+            return backTask.GetAwaiter().GetResult();
+        }
+
+        // An async navigation guard suspended BackAsync(); observe completion without blocking the UI thread.
+        ObserveAsyncBackNavigation(backTask.AsTask(), state);
+        return true;
+    }
+
+    private static void ObserveAsyncBackNavigation(Task<bool> pendingTask, BackAttachmentState state)
+    {
+        _ = pendingTask.ContinueWith(
+            static (completed, rawState) =>
+            {
+                // Observe any exception to avoid UnobservedTaskException.
+                _ = completed.Exception;
+                var attachment = (BackAttachmentState)rawState!;
+                if (Volatile.Read(ref attachment.Detached))
+                {
+                    return;
+                }
+
+                var ctx = attachment.Context;
+                if (ctx.Scheduler.CheckAccess())
+                {
+                    ctx.NotifyBackNavigationStateChanged();
+                    ctx.RequestFrame();
+                }
+                else
+                {
+                    ctx.Scheduler.PostToFrame(() =>
+                    {
+                        if (!Volatile.Read(ref attachment.Detached))
+                        {
+                            ctx.NotifyBackNavigationStateChanged();
+                            ctx.RequestFrame();
+                        }
+                    });
+                    ctx.RequestFrame();
+                }
+            },
+            state,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private sealed class BackAttachmentState(WowUIContext context)
+    {
+        public WowUIContext Context { get; } = context;
+        public bool Detached;
+    }
 }
 
 /// <summary>Pure C# <see cref="DeclarativeUi"/> helper entry points for mounting <see cref="RouterOutlet"/> and <see cref="RouterLink"/>.</summary>
@@ -127,12 +200,14 @@ public static class RouterUi
     public static UiComponentNode<RouterOutlet> Outlet(
         WowRouter? router = null,
         string? className = null,
-        WowSlot? fallbackSlot = null)
+        WowSlot? fallbackSlot = null,
+        float transitionDurationMs = 0f)
         => Ui.Component(() => new RouterOutlet
         {
             Router = router,
             ClassName = className,
-            FallbackSlot = fallbackSlot
+            FallbackSlot = fallbackSlot,
+            TransitionDurationMs = transitionDurationMs
         });
 
     /// <summary>Creates a <see cref="UiComponentNode{TComponent}"/> mounting a <see cref="RouterLink"/>.</summary>

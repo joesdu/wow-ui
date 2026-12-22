@@ -1,6 +1,7 @@
 #if ANDROID
 #pragma warning disable CA1422 // Compatibility across Android API 24..37 SDKs
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.Content.Res;
 using Android.Graphics;
@@ -45,12 +46,15 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         | ConfigChanges.UiMode;
 
     private readonly Action _coalescedRenderAction;
+    private readonly Action<long> _vsyncCallback;
     private WowUiAndroidSurfaceView? _surfaceView;
     private AndroidSurfaceHost? _androidHost;
     private MobilePlatformHost? _platformHost;
     private WowUIMobileApplication? _mobileApplication;
     private WowUIMobileSession? _session;
     private AndroidMobilePermissionService? _permissionService;
+    private DeferredNotificationCenter? _deferredNotifications;
+    private IMobileDeviceFeatureService? _ownedDeviceService;
     private PredictiveBackCallback? _backInvokedCallback;
     private bool _backCallbackRegistered;
     private float _density = 1f;
@@ -64,12 +68,16 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     private int _coalescedRenderPending;
     private int _coalescedRenderForce;
     private string? _coalescedRenderReason;
+    private int _vsyncFrameScheduled;
+    private int _touchMoveVsyncPending;
+    private long _lastVsyncNanos;
     private bool _destroying;
 
     /// <summary>Initializes a new <see cref="WowUiAndroidActivity"/> instance.</summary>
     protected WowUiAndroidActivity()
     {
         _coalescedRenderAction = ExecuteCoalescedRender;
+        _vsyncCallback = OnChoreographerVsync;
     }
 
     /// <summary>IME-enabled <see cref="WowUiAndroidSurfaceView"/> hosted as this activity's content view.</summary>
@@ -89,6 +97,9 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
 
     /// <summary>Live Android runtime permission service wired into <see cref="AndroidHost"/> and <see cref="OnRequestPermissionsResult"/>.</summary>
     protected AndroidMobilePermissionService? PermissionService => _permissionService;
+
+    /// <summary>Active mobile device feature service wired into <see cref="AndroidHost"/> and <see cref="OnActivityResult"/>.</summary>
+    protected IMobileDeviceFeatureService? DeviceService => _androidHost?.DeviceFeatures ?? _ownedDeviceService;
 
     /// <summary>Current Android display density scale factor (clamped to at least <c>1.0</c>).</summary>
     protected float DisplayDensity => _density;
@@ -119,9 +130,24 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     protected virtual IAndroidNotificationAdapter CreateNotificationAdapter()
         => new AndroidPlatformNotificationAdapter(this);
 
+    /// <summary>Creates the live Android clipboard adapter injected into <see cref="AndroidSurfaceHost"/>.</summary>
+    protected virtual IAndroidClipboardAdapter CreateClipboardAdapter()
+        => new AndroidPlatformClipboardAdapter(this);
+
     /// <summary>Creates the live Android runtime permission service injected into <see cref="AndroidSurfaceHost"/>.</summary>
     protected virtual AndroidMobilePermissionService CreatePermissionService()
         => new AndroidMobilePermissionService(this);
+
+    /// <summary>Creates optional configuration for <see cref="AndroidMobileDeviceService"/> (such as foreground service hooks or launcher icon aliases).</summary>
+    protected virtual AndroidMobileDeviceServiceOptions? CreateDeviceServiceOptions() => null;
+
+    /// <summary>Creates the live Android device feature service injected into <see cref="AndroidSurfaceHost"/>.</summary>
+    /// <param name="notifications">Shared host notification center.</param>
+    /// <param name="permissions">Live Android runtime permission service.</param>
+    protected virtual IMobileDeviceFeatureService? CreateDeviceService(
+        INotificationCenter notifications,
+        AndroidMobilePermissionService permissions)
+        => new AndroidMobileDeviceService(this, notifications, permissions, CreateDeviceServiceOptions());
 
     /// <summary>
     /// Configures services, design systems (e.g. <c>UseAntDesignMobile()</c>), and options on the
@@ -161,6 +187,7 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
             m.ExistingPlatformHost = platformHost;
             m.OwnsPlatformHost = true;
             m.PermissionService = permissions;
+            m.DeviceService = DeviceService;
         });
         ConfigureApplication(builder);
 
@@ -209,6 +236,9 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     /// <param name="reason">Diagnostic label forwarded to <see cref="OnFrameRendered"/>.</param>
     /// <param name="forceRender">When <see langword="true"/>, forces a frame even if no dirty flag was pending.</param>
     protected void RenderAndFlush(string reason, bool forceRender)
+        => RenderAndFlushWithDelta(reason, forceRender, deltaMs: 16.0, waitForGpuFlush: true);
+
+    private void RenderAndFlushWithDelta(string reason, bool forceRender, double deltaMs, bool waitForGpuFlush = true)
     {
         if (_destroying || _isRendering || !_surfaceAttached || _session is null)
         {
@@ -218,10 +248,14 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         _isRendering = true;
         try
         {
-            var frame = _session.RenderFrame(forceRender);
+            var frame = _session.RenderFrame(forceRender, deltaMs);
             if (!frame.Skipped && frame.FrameNumber > 0)
             {
-                _session.Backend.Flush();
+                if (waitForGpuFlush)
+                {
+                    _session.Backend.Flush();
+                }
+
                 OnFrameRendered(reason, frame);
             }
         }
@@ -229,6 +263,13 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         {
             _isRendering = false;
         }
+
+        if (!_destroying && _surfaceAttached && _session.Scheduler.HasPendingFrameActions)
+        {
+            ScheduleCoalescedRender("PendingFrameActions", forceRender: false);
+        }
+
+        EnsureContinuousVsyncIfNeeded();
     }
 
     /// <summary>Returns <see langword="true"/> when running on an Android emulator image (goldfish / ranchu / generic build).</summary>
@@ -264,6 +305,10 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
 
         _permissionService = CreatePermissionService();
         var notificationAdapter = CreateNotificationAdapter();
+        var clipboardAdapter = CreateClipboardAdapter();
+        var deferredNotifications = new DeferredNotificationCenter();
+        _deferredNotifications = deferredNotifications;
+        _ownedDeviceService = CreateDeviceService(deferredNotifications, _permissionService);
 
         _androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
         {
@@ -271,8 +316,11 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
             PreferOpenGles = preferGles,
             InitialSafeArea = initialSafeArea,
             NotificationAdapter = notificationAdapter,
-            PermissionService = _permissionService
+            ClipboardAdapter = clipboardAdapter,
+            PermissionService = _permissionService,
+            DeviceService = _ownedDeviceService
         });
+        deferredNotifications.Attach(_androidHost.Notifications);
 
         _platformHost = new MobilePlatformHost(_androidHost);
         _session = CreateCustomSession(_platformHost, _permissionService)
@@ -331,6 +379,9 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     /// <inheritdoc />
     protected override void OnPause()
     {
+        _lastVsyncNanos = 0;
+        Volatile.Write(ref _touchMoveVsyncPending, 0);
+        _session?.Backend.Flush();
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Paused);
         base.OnPause();
     }
@@ -377,8 +428,15 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         }
 
         _surfaceAttached = false;
+        _lastVsyncNanos = 0;
+        Volatile.Write(ref _vsyncFrameScheduled, 0);
+        Volatile.Write(ref _touchMoveVsyncPending, 0);
         _platformHost = null;
         _androidHost = null;
+        _ownedDeviceService?.Dispose();
+        _ownedDeviceService = null;
+        _deferredNotifications?.Dispose();
+        _deferredNotifications = null;
         _permissionService = null;
         base.OnDestroy();
     }
@@ -467,6 +525,36 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     }
 
     /// <inheritdoc />
+    protected override void OnActivityResult(int requestCode, [GeneratedEnum] Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (_destroying)
+        {
+            return;
+        }
+
+        var handled = false;
+        _suppressCoalescedSchedule = true;
+        try
+        {
+            if (_androidHost?.DeviceFeatures is AndroidMobileDeviceService deviceService
+                && deviceService.HandleActivityResult(requestCode, resultCode, data))
+            {
+                handled = true;
+            }
+        }
+        finally
+        {
+            _suppressCoalescedSchedule = false;
+        }
+
+        if (handled && _surfaceAttached)
+        {
+            RenderAndFlush("ActivityResult", forceRender: true);
+        }
+    }
+
+    /// <inheritdoc />
     public void SurfaceCreated(ISurfaceHolder holder)
     {
         // Defer surface attachment until SurfaceChanged delivers the finalized SurfaceView format and pixel dimensions.
@@ -542,6 +630,8 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     public void SurfaceDestroyed(ISurfaceHolder holder)
     {
         _surfaceAttached = false;
+        _lastVsyncNanos = 0;
+        Volatile.Write(ref _touchMoveVsyncPending, 0);
         _surfaceDestroyedCount++;
         _platformHost?.OnSurfaceDestroyed();
     }
@@ -588,13 +678,27 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         SyncBackCallbackRegistration(_session.CanHandleBack);
         if (action == MotionEventActions.Move)
         {
-            RenderAndFlush("TouchMove", forceRender: false);
+            // Coalesce high-frequency MotionEvent.Move batches onto AChoreographer VSync so every
+            // display refresh presents strictly once with smooth DualThread GPU pipelining (zero double-present judder).
+            Interlocked.Exchange(ref _touchMoveVsyncPending, 1);
+            if (!ScheduleVsyncFrameIfAvailable())
+            {
+                Interlocked.Exchange(ref _touchMoveVsyncPending, 0);
+                ScheduleCoalescedRender("TouchMove", forceRender: false);
+            }
+        }
+        else if (action == MotionEventActions.Up && _session.IsFlingActive && ScheduleVsyncFrameIfAvailable())
+        {
+            // Fling momentum just engaged on lift: keep VSync cadence unbroken with zero synchronous Flush stall.
+            Interlocked.Exchange(ref _touchMoveVsyncPending, 0);
         }
         else
         {
+            Interlocked.Exchange(ref _touchMoveVsyncPending, 0);
             RenderAndFlush(action == MotionEventActions.Up ? "TouchUp" : "Touch", forceRender: true);
         }
 
+        EnsureContinuousVsyncIfNeeded();
         return true;
     }
 
@@ -650,6 +754,77 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         }
 
         RenderAndFlush(reason, forceRender: force);
+    }
+
+    private void EnsureContinuousVsyncIfNeeded()
+    {
+        if (_session is { NeedsContinuousFrames: true }
+            || Volatile.Read(ref _touchMoveVsyncPending) != 0)
+        {
+            _ = ScheduleVsyncFrameIfAvailable();
+        }
+    }
+
+    private bool ScheduleVsyncFrameIfAvailable()
+    {
+        if (_destroying
+            || !_surfaceAttached
+            || _androidHost is not { Choreographer.IsPaused: false } androidHost)
+        {
+            return false;
+        }
+
+        if (Interlocked.CompareExchange(ref _vsyncFrameScheduled, 1, 0) != 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            androidHost.Choreographer.RequestNextFrame(_vsyncCallback);
+            return true;
+        }
+        catch
+        {
+            Volatile.Write(ref _vsyncFrameScheduled, 0);
+            throw;
+        }
+    }
+
+    private void OnChoreographerVsync(long frameTimeNanos)
+    {
+        Volatile.Write(ref _vsyncFrameScheduled, 0);
+        if (_destroying || !_surfaceAttached || _session is null)
+        {
+            _lastVsyncNanos = 0;
+            Volatile.Write(ref _touchMoveVsyncPending, 0);
+            return;
+        }
+
+        var hadTouchMove = Interlocked.Exchange(ref _touchMoveVsyncPending, 0) != 0;
+        var rawDeltaMs = _lastVsyncNanos > 0 && frameTimeNanos > _lastVsyncNanos
+            ? (frameTimeNanos - _lastVsyncNanos) / 1_000_000.0
+            : 0.0;
+        var deltaMs = rawDeltaMs is > 0.0 and <= 250.0
+            ? Math.Clamp(rawDeltaMs, 4.0, 50.0)
+            : 16.667;
+        _lastVsyncNanos = frameTimeNanos;
+
+        RenderAndFlushWithDelta(
+            hadTouchMove ? "TouchMoveVsync" : "Vsync",
+            forceRender: false,
+            deltaMs,
+            waitForGpuFlush: false);
+
+        if (_session is { NeedsContinuousFrames: true }
+            || Volatile.Read(ref _touchMoveVsyncPending) != 0)
+        {
+            EnsureContinuousVsyncIfNeeded();
+        }
+        else
+        {
+            _lastVsyncNanos = 0;
+        }
     }
 
     private void ConfigureEdgeToEdgeWindow()

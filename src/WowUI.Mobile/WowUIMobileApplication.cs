@@ -8,6 +8,8 @@ using WowUI.Core;
 using WowUI.Hosting;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
+using WowUI.Platform.Mobile.Android;
+using WowUI.Platform.Mobile.Ios;
 
 namespace WowUI.Mobile;
 
@@ -85,7 +87,7 @@ public sealed class WowUIMobileApplication : IDisposable
     private WowUIMobileSession CreateSessionCore(Action<WowUIMobileSession, IServiceProvider>? mount)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var platform = Options.ExistingPlatformHost ?? new MobilePlatformHost(Options.Platform, Options.InitialSafeArea, Options.PermissionService);
+        var platform = Options.ExistingPlatformHost ?? CreateDefaultPlatformHost();
         var ownsPlatform = Options.ExistingPlatformHost is null || Options.OwnsPlatformHost;
         WowUIMobileSession? session = null;
         try
@@ -116,6 +118,41 @@ public sealed class WowUIMobileApplication : IDisposable
             }
             throw;
         }
+    }
+
+    private MobilePlatformHost CreateDefaultPlatformHost()
+    {
+        if (Options.DeviceService is null)
+        {
+            return new MobilePlatformHost(Options.Platform, Options.InitialSafeArea, Options.PermissionService);
+        }
+
+        if (Options.Platform == TargetPlatformKind.IOS)
+        {
+            var iosHost = new IosSurfaceHost(new IosSurfaceHostOptions
+            {
+                InitialSafeArea = Options.InitialSafeArea ?? IosSafeAreaObserver.DynamicIslandPortrait,
+                PermissionService = Options.PermissionService,
+                DeviceService = Options.DeviceService
+            });
+            return new MobilePlatformHost(iosHost);
+        }
+
+        if (Options.Platform == TargetPlatformKind.Android)
+        {
+            var androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+            {
+                InitialSafeArea = Options.InitialSafeArea ?? new SafeAreaInsets(Top: 28f, Right: 0f, Bottom: 24f, Left: 0f),
+                PermissionService = Options.PermissionService,
+                DeviceService = Options.DeviceService
+            });
+            return new MobilePlatformHost(androidHost);
+        }
+
+        throw new ArgumentOutOfRangeException(
+            nameof(Options.Platform),
+            Options.Platform,
+            "MobilePlatformHost supports only Android or IOS.");
     }
 
     public void Dispose()
@@ -152,6 +189,7 @@ public sealed class WowUIMobileApplicationBuilder : IWowUIBuilder, IHostApplicat
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Dispatcher);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Notifications);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Permissions);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().DeviceFeatures);
     }
 
     /// <summary>Mobile platform host and viewport options.</summary>

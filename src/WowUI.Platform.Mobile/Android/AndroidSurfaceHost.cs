@@ -60,8 +60,14 @@ public sealed class AndroidSurfaceHostOptions
     /// <summary>Optional Android <c>InputMethodManager</c> / <c>CursorAnchorInfo</c> adapter for live soft-keyboard IME.</summary>
     public IAndroidImePlatformAdapter? ImePlatformAdapter { get; init; }
 
+    /// <summary>Optional Android <c>ClipboardManager</c> adapter for live OS clipboard access.</summary>
+    public IAndroidClipboardAdapter? ClipboardAdapter { get; init; }
+
     /// <summary>Optional mobile runtime permission service (defaults to <see cref="HeadlessMobilePermissionService"/> when omitted).</summary>
     public IMobilePermissionService? PermissionService { get; init; }
+
+    /// <summary>Optional mobile device feature service (defaults to <see cref="HeadlessMobileDeviceFeatureService"/> when omitted).</summary>
+    public IMobileDeviceFeatureService? DeviceService { get; init; }
 }
 
 /// <summary>
@@ -286,6 +292,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
     private readonly IAndroidNativeDriver _driver;
     private readonly IAndroidSurfaceBackendBridge _backendBridge;
     private readonly bool _ownsBackendBridge;
+    private readonly bool _ownsDeviceFeatures;
     private ImpellerRenderBackend? _backend;
     private AndroidVulkanSurfaceProvider? _vulkanProvider;
     private AndroidOpenGlesSurfaceProvider? _glesProvider;
@@ -316,10 +323,12 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
         Choreographer = new AndroidChoreographerPacer(_options.RefreshRateHz, _options.TimeProvider);
         ImeBridge = new AndroidImeBridge(_options.ImePlatformAdapter, onKeyboardHeightChanged: ApplyKeyboardHeight);
-        Clipboard = new AndroidClipboard();
+        Clipboard = new AndroidClipboard(_options.ClipboardAdapter);
         AccessibilityBridge = new AndroidAccessibilityBridge(() => CurrentMetrics.ScaleFactor);
         Notifications = new AndroidNotificationCenter(_options.NotificationAdapter);
         Permissions = _options.PermissionService ?? new HeadlessMobilePermissionService();
+        _ownsDeviceFeatures = _options.DeviceService is null;
+        DeviceFeatures = _options.DeviceService ?? new HeadlessMobileDeviceFeatureService(Notifications);
     }
 
     /// <summary>Android <c>AChoreographer</c> VSync frame pacer.</summary>
@@ -339,6 +348,9 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>Android runtime permission service (native <c>AndroidMobilePermissionService</c> on Android, or headless fallback).</summary>
     public IMobilePermissionService Permissions { get; }
+
+    /// <summary>Android mobile device feature service (native <c>AndroidMobileDeviceService</c> on Android, or headless fallback).</summary>
+    public IMobileDeviceFeatureService DeviceFeatures { get; }
 
     /// <summary>Active GPU backend selected for this Android host.</summary>
     public AndroidGraphicsBackendKind ActiveBackendKind { get; private set; }
@@ -768,6 +780,11 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         Choreographer.Dispose();
         ImeBridge.Dispose();
         AccessibilityBridge.Dispose();
+        if (_ownsDeviceFeatures)
+        {
+            DeviceFeatures.Dispose();
+        }
+
         Notifications.Dispose();
         _backend = null;
         _touchRouter = null;

@@ -49,6 +49,8 @@ public readonly record struct AdmToastOptions(
 public partial class AdmToast
 {
     private ITimer? _autoCloseTimer;
+    private int _armedDurationMs;
+    private ReactiveScheduler? _scheduler;
 
     /// <summary>Controllable clock used for <see cref="Duration"/> auto-dismiss timers (defaults to <see cref="TimeProvider.System"/>).</summary>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
@@ -80,12 +82,31 @@ public partial class AdmToast
 
         if (duration > 0)
         {
-            _autoCloseTimer = TimeProvider.CreateTimer(
-                static state => ((AdmToast)state!).Clear(),
-                this,
-                TimeSpan.FromMilliseconds(duration),
-                Timeout.InfiniteTimeSpan);
+            ArmAutoCloseTimer(duration);
         }
+    }
+
+    private void ArmAutoCloseTimer(int durationMs)
+    {
+        CancelTimer();
+        _armedDurationMs = durationMs;
+        _autoCloseTimer = TimeProvider.CreateTimer(
+            static state => ((AdmToast)state!).OnAutoCloseTimerElapsed(),
+            this,
+            TimeSpan.FromMilliseconds(durationMs),
+            Timeout.InfiniteTimeSpan);
+    }
+
+    private void OnAutoCloseTimerElapsed()
+    {
+        var scheduler = _scheduler;
+        if (scheduler is not null && !scheduler.CheckAccess())
+        {
+            scheduler.PostToFrame(Clear);
+            return;
+        }
+
+        Clear();
     }
 
     /// <summary>Dismisses the toast immediately, cancels any active timer, and invokes <see cref="OnClose"/>.</summary>
@@ -103,6 +124,7 @@ public partial class AdmToast
 
     private void CancelTimer()
     {
+        _armedDurationMs = 0;
         var timer = Interlocked.Exchange(ref _autoCloseTimer, null);
         timer?.Dispose();
     }
@@ -128,9 +150,47 @@ public partial class AdmToast
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        disposables.Add(new ActionDisposable(CancelTimer));
+        var arena = ctx.Arena;
+        var scheduler = ReactiveScheduler.Current;
+        _scheduler = scheduler;
+        disposables.Add(new ActionDisposable(() =>
+        {
+            CancelTimer();
+            _scheduler = null;
+        }));
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            if (rootNode.IsNone || !arena.IsAlive(rootNode))
+            {
+                return;
+            }
+
+            var boundaries = arena.GetBoundaries(rootNode);
+            var next = MaskClickable
+                ? (boundaries | NodeBoundaryFlags.IgnoreHitTest)
+                : (boundaries & ~NodeBoundaryFlags.IgnoreHitTest);
+            if (next != boundaries)
+            {
+                arena.SetBoundaries(rootNode, next);
+            }
+        }, scheduler));
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var visible = Visible;
+            var duration = Duration;
+            if (!visible || duration <= 0)
+            {
+                CancelTimer();
+                return;
+            }
+
+            if (_autoCloseTimer is null || _armedDurationMs != duration)
+            {
+                ArmAutoCloseTimer(duration);
+            }
+        }, scheduler));
         InitializeAdmRoot(
-            ctx.Arena,
+            arena,
             rootNode,
             ref disposables,
             defaultRole: SemanticsRole.Text,
@@ -167,6 +227,7 @@ public sealed class AdmToastHost : AdmComponentBase
     private readonly Signal<AdmToastOptions?> _current = new(null);
     private ITimer? _timer;
     private TimeProvider _timeProvider;
+    private ReactiveScheduler? _scheduler;
 
     /// <summary>Creates an <see cref="AdmToastHost"/> using an optional controllable <paramref name="timeProvider"/>.</summary>
     public AdmToastHost(TimeProvider? timeProvider = null)
@@ -198,11 +259,23 @@ public sealed class AdmToastHost : AdmComponentBase
         if (options.Duration > 0)
         {
             _timer = _timeProvider.CreateTimer(
-                static state => ((AdmToastHost)state!).Clear(),
+                static state => ((AdmToastHost)state!).OnTimerElapsed(),
                 this,
                 TimeSpan.FromMilliseconds(options.Duration),
                 Timeout.InfiniteTimeSpan);
         }
+    }
+
+    private void OnTimerElapsed()
+    {
+        var scheduler = _scheduler;
+        if (scheduler is not null && !scheduler.CheckAccess())
+        {
+            scheduler.PostToFrame(Clear);
+            return;
+        }
+
+        Clear();
     }
 
     /// <summary>Convenience overload showing a toast message with optional icon, position, and duration.</summary>
@@ -231,6 +304,7 @@ public sealed class AdmToastHost : AdmComponentBase
     /// <inheritdoc />
     protected override UiNode Render()
     {
+        _scheduler = ReactiveScheduler.Current;
         var root = Ui.Div("adm-toast-host-container", b =>
         {
             b.Component(() => new AdmToast { TimeProvider = _timeProvider })

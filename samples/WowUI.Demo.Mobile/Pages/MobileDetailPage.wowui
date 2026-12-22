@@ -1,0 +1,151 @@
+@namespace WowUI.Demo.Mobile.Pages;
+@using System;
+@using WowUI.AntDesign.Mobile;
+@using WowUI.Demo.Mobile;
+
+@component MobileDetailPage(MobileShowcaseApp? App = null, string Topic = "impeller") {
+  return (
+    <div class="page-body">
+      <AdmCard Title={TopicTitle()}>
+        <div class="card-stack">
+          <div class="row-between">
+            <text class="route-label">Route: {Host.CurrentRoutePath.Value}</text>
+            <AdmTag Text={TopicBadgeText()} Color={AdmTagColor.Primary} Round={true} />
+          </div>
+
+          <AdmSegmented
+            Options={TopicOptions}
+            Value={NormalizedTopic()}
+            Block={true}
+            OnChange={HandleTopicSwitch}
+          />
+
+          <text class="summary-text">{TopicSummary()}</text>
+        </div>
+      </AdmCard>
+
+      <AdmList Header="Architecture Highlights" Mode={AdmListMode.Card}>
+        <div class="detail-row">
+          <text class="detail-label">Pipeline</text>
+          <text class="detail-value">{PrimaryHighlight()}</text>
+        </div>
+        <div class="detail-row">
+          <text class="detail-label">Runtime</text>
+          <text class="detail-value">{SecondaryHighlight()}</text>
+        </div>
+        <div class="telemetry-row">
+          <text class="telemetry-text">{Host.TelemetryLine.Value}</text>
+        </div>
+        <div class="telemetry-row">
+          <text class="telemetry-text">{Host.SafeAreaDetailLine.Value}</text>
+        </div>
+      </AdmList>
+
+      <AdmCard Title="Detail Actions">
+        <div class="card-stack">
+          <text class="telemetry-text">{Host.ClipboardStatusText.Value}</text>
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Copy Detail"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Middle}
+                Block={true}
+                OnClick={HandleCopyDetail}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="Back to Tab"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Middle}
+                Block={true}
+                OnClick={HandleNavigateBack}
+              />
+            </div>
+          </div>
+        </div>
+      </AdmCard>
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.page-body {
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+  width: 100%;
+}
+
+.card-stack {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.row-between {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  width: 100%;
+}
+
+.route-label {
+  font-size: {token.FontSizeSM};
+  font-weight: 500;
+  color: {token.ColorPrimary};
+}
+
+.summary-text {
+  font-size: {token.FontSizeBase};
+  color: {token.ColorText};
+}
+
+.detail-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 8px 12px;
+  gap: 10px;
+  border-bottom: {token.HairlineWidth} solid {token.ColorBorder};
+}
+
+.detail-label {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorTextSecondary};
+}
+
+.detail-value {
+  font-size: {token.FontSizeSM};
+  font-weight: 500;
+  color: {token.ColorText};
+}
+
+.telemetry-row {
+  flex-direction: row;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
+.telemetry-text {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorTextSecondary};
+}
+
+.action-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.action-flex {
+  flex-direction: column;
+  flex-grow: 1;
+}
+</style>

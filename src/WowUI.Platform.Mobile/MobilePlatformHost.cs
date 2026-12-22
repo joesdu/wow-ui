@@ -51,6 +51,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
             AccessibilityBridge = _iosHost.AccessibilityBridge;
             Notifications = _iosHost.Notifications;
             Permissions = _iosHost.Permissions;
+            DeviceFeatures = _iosHost.DeviceFeatures;
 
             _iosHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
             _iosHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -70,6 +71,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
             AccessibilityBridge = _androidHost.AccessibilityBridge;
             Notifications = _androidHost.Notifications;
             Permissions = _androidHost.Permissions;
+            DeviceFeatures = _androidHost.DeviceFeatures;
 
             _androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
             _androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -93,6 +95,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         AccessibilityBridge = androidHost.AccessibilityBridge;
         Notifications = androidHost.Notifications;
         Permissions = androidHost.Permissions;
+        DeviceFeatures = androidHost.DeviceFeatures;
 
         androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
         androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -114,6 +117,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         AccessibilityBridge = iosHost.AccessibilityBridge;
         Notifications = iosHost.Notifications;
         Permissions = iosHost.Permissions;
+        DeviceFeatures = iosHost.DeviceFeatures;
 
         iosHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
         iosHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -158,6 +162,9 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
 
     /// <summary>Active mobile runtime permission service (native Android/iOS implementation or <see cref="HeadlessMobilePermissionService"/>).</summary>
     public IMobilePermissionService Permissions { get; }
+
+    /// <summary>Active mobile device feature service (native Android/iOS implementation or <see cref="HeadlessMobileDeviceFeatureService"/>).</summary>
+    public IMobileDeviceFeatureService DeviceFeatures { get; }
 
     /// <inheritdoc />
     public SurfaceState SurfaceState => _lifecycleHost.SurfaceState;

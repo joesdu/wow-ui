@@ -6,7 +6,15 @@
 
 @component MobileChartsPage(MobileShowcaseApp? App = null) {
   return (
-    <div class="page-body">
+    <div class="page-root">
+      <AdmPullToRefresh
+        PullingText="Pull down to refresh charts"
+        CanReleaseText="Release to refresh dataset"
+        RefreshingText="Refreshing GPU charts..."
+        CompleteText="Dataset updated"
+        OnRefreshAsync={HandlePullRefreshAsync}
+      >
+        <div class="page-body">
       <AdmCard Title="GPU Vector Charts (AntV)">
         <div class="card-stack">
           <AdmSegmented
@@ -86,11 +94,18 @@
           </div>
         </AdmCard>
       }
+        </div>
+      </AdmPullToRefresh>
     </div>
   );
 }
 
 <style scoped lang="css" token="AdmThemeToken">
+.page-root {
+  flex-direction: column;
+  width: 100%;
+}
+
 .page-body {
   flex-direction: column;
   padding: 12px;

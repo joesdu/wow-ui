@@ -2,6 +2,7 @@
 @using System;
 @using WowUI.AntDesign.Mobile;
 @using WowUI.Demo.Mobile;
+@using WowUI.Platform.Abstractions;
 
 @component MobileDevicePage(MobileShowcaseApp? App = null) {
   return (
@@ -166,6 +167,34 @@
                 OnClick={HandleClearPhoto}
               />
             }
+          </div>
+        </div>
+      </AdmCard>
+
+      <AdmCard Title="Native Clipboard">
+        <div class="card-stack">
+          <text class="telemetry-text">{Host.ClipboardStatusText.Value}</text>
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Copy Status"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleCopyClipboard}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="Paste"
+                Color={AdmButtonColor.Default}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandlePasteClipboard}
+              />
+            </div>
           </div>
         </div>
       </AdmCard>

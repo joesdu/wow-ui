@@ -13,6 +13,7 @@ namespace WowUI.Hosting;
 public sealed class WowUIContext
 {
     private readonly Action _requestFrame;
+    private List<BackNavigationRegistration>? _backHandlers;
     private List<FrameDriverRegistration>? _frameDrivers;
     private bool _themeInvalidated;
 
@@ -76,6 +77,9 @@ public sealed class WowUIContext
     /// <summary>Raised whenever the platform host publishes new safe-area or virtual keyboard insets via <see cref="SetSafeArea"/>.</summary>
     public event Action<SafeAreaInsets>? SafeAreaChanged;
 
+    /// <summary>Raised whenever a registered back-navigation handler is added, removed, or reports a state change.</summary>
+    public event Action? BackNavigationStateChanged;
+
     /// <summary>Surface clear color (packed RGBA) presented behind the UI tree; set by the active design system.</summary>
     public uint ClearColorRgba { get; set; } = 0xFFFFFFFFu;
 
@@ -124,6 +128,34 @@ public sealed class WowUIContext
             {
                 var driver = drivers[i];
                 if (!driver.IsDisposed && (driver.HasPendingWork is null || driver.HasPendingWork()))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>True when at least one registered context back-navigation handler reports that it can currently consume a back gesture.</summary>
+    public bool CanHandleContextBack
+    {
+        get
+        {
+            var handlers = _backHandlers;
+            if (handlers is null || handlers.Count == 0)
+            {
+                return false;
+            }
+
+            if (handlers.Count == 1)
+            {
+                return handlers[0].CanHandleBack();
+            }
+
+            for (var i = handlers.Count - 1; i >= 0; i--)
+            {
+                if (i < handlers.Count && handlers[i].CanHandleBack())
                 {
                     return true;
                 }
@@ -223,6 +255,63 @@ public sealed class WowUIContext
         }
     }
 
+    /// <summary>
+    /// Registers a decoupled LIFO back-navigation handler (such as <c>WowUI.Router</c>) without coupling platform hosts
+    /// to optional packages. Immediately raises <see cref="BackNavigationStateChanged"/>; disposing the returned handle
+    /// removes the handler and raises <see cref="BackNavigationStateChanged"/> again.
+    /// </summary>
+    public IDisposable RegisterBackNavigationHandler(Func<bool> canHandleBack, Func<bool> handleBack)
+    {
+        ArgumentNullException.ThrowIfNull(canHandleBack);
+        ArgumentNullException.ThrowIfNull(handleBack);
+
+        var registration = new BackNavigationRegistration(this, canHandleBack, handleBack);
+        (_backHandlers ??= new List<BackNavigationRegistration>(2)).Add(registration);
+        NotifyBackNavigationStateChanged();
+        return registration;
+    }
+
+    /// <summary>
+    /// Walks registered back-navigation handlers in LIFO order and returns <see langword="true"/> on the first handler
+    /// whose callback consumes the back request.
+    /// </summary>
+    public bool TryHandleContextBack()
+    {
+        var handlers = _backHandlers;
+        if (handlers is null || handlers.Count == 0)
+        {
+            return false;
+        }
+
+        if (handlers.Count == 1)
+        {
+            return handlers[0].HandleBack();
+        }
+
+        var snapshot = handlers.ToArray();
+        for (var i = snapshot.Length - 1; i >= 0; i--)
+        {
+            var entry = snapshot[i];
+            if (!entry.IsDisposed && entry.HandleBack())
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Notifies listeners (such as mobile platform hosts) that <see cref="CanHandleContextBack"/> may have changed.</summary>
+    public void NotifyBackNavigationStateChanged() => BackNavigationStateChanged?.Invoke();
+
+    private void UnregisterBackNavigationHandler(BackNavigationRegistration registration)
+    {
+        if (_backHandlers is not null && _backHandlers.Remove(registration))
+        {
+            NotifyBackNavigationStateChanged();
+        }
+    }
+
     private void UnregisterFrameDriver(FrameDriverRegistration registration)
     {
         _frameDrivers?.Remove(registration);
@@ -248,6 +337,29 @@ public sealed class WowUIContext
 
             _disposed = true;
             owner.UnregisterFrameDriver(this);
+        }
+    }
+
+    private sealed class BackNavigationRegistration(
+        WowUIContext owner,
+        Func<bool> canHandleBack,
+        Func<bool> handleBack) : IDisposable
+    {
+        private bool _disposed;
+
+        public Func<bool> CanHandleBack { get; } = canHandleBack;
+        public Func<bool> HandleBack { get; } = handleBack;
+        public bool IsDisposed => _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            owner.UnregisterBackNavigationHandler(this);
         }
     }
 }

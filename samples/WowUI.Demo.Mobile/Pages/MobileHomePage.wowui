@@ -60,6 +60,14 @@
                   OnClick={HandleResetCounter}
                 />
               </div>
+              <AdmButton
+                Text="Open Detail ›"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.None}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleOpenDetail}
+              />
             </div>
           </div>
         </AdmCard>

@@ -18,6 +18,9 @@ namespace WowUI.Mobile.Ios;
 /// </summary>
 public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
 {
+    private DeferredNotificationCenter? _deferredNotifications;
+    private IMobileDeviceFeatureService? _ownedDeviceService;
+
     /// <inheritdoc />
     public override UIWindow? Window { get; set; }
 
@@ -45,6 +48,9 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
     /// <summary>Active native iOS runtime permission service.</summary>
     protected IosMobilePermissionService? PermissionService { get; private set; }
 
+    /// <summary>Active mobile device feature service wired into <see cref="IosHost"/>.</summary>
+    protected IMobileDeviceFeatureService? DeviceService { get; private set; }
+
     /// <summary>Initial Retina display scale resolved for this <see cref="UIWindowScene"/>.</summary>
     protected float DisplayScale { get; private set; } = 3f;
 
@@ -68,6 +74,17 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
     /// <summary>Creates the native iOS permission service for <see cref="IosSurfaceHostOptions.PermissionService"/>.</summary>
     protected virtual IosMobilePermissionService CreatePermissionService()
         => new IosMobilePermissionService();
+
+    /// <summary>Creates optional configuration for <see cref="IosMobileDeviceService"/> (such as <c>CFBundleAlternateIcons</c> mappings).</summary>
+    protected virtual IosMobileDeviceServiceOptions? CreateDeviceServiceOptions() => null;
+
+    /// <summary>Creates the live iOS device feature service injected into <see cref="IosSurfaceHostOptions.DeviceService"/>.</summary>
+    /// <param name="notifications">Shared host notification center.</param>
+    /// <param name="permissions">Live iOS runtime permission service.</param>
+    protected virtual IMobileDeviceFeatureService? CreateDeviceService(
+        INotificationCenter notifications,
+        IosMobilePermissionService permissions)
+        => new IosMobileDeviceService(notifications, permissions, CreateDeviceServiceOptions());
 
     /// <summary>Configures DI services, design systems (e.g. <c>UseAntDesignMobile</c>), and mobile options on <paramref name="builder"/>.</summary>
     protected virtual void ConfigureApplication(WowUIMobileApplicationBuilder builder) { }
@@ -95,6 +112,7 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
             m.ExistingPlatformHost = platformHost;
             m.OwnsPlatformHost = true;
             m.PermissionService = permissions;
+            m.DeviceService = DeviceService;
         });
         ConfigureApplication(builder);
         MobileApplication = builder.Build();
@@ -130,8 +148,12 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
 
         var notificationAdapter = CreateNotificationAdapter();
         var permissionService = CreatePermissionService();
+        var deferredNotifications = new DeferredNotificationCenter();
+        var deviceService = CreateDeviceService(deferredNotifications, permissionService);
         NotificationAdapter = notificationAdapter;
         PermissionService = permissionService;
+        _deferredNotifications = deferredNotifications;
+        _ownedDeviceService = deviceService;
 
         var iosHost = new IosSurfaceHost(new IosSurfaceHostOptions
         {
@@ -140,8 +162,11 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
             InitialScaleFactor = scale,
             EnableProMotion = EnableProMotion,
             NotificationAdapter = notificationAdapter,
-            PermissionService = permissionService
+            PermissionService = permissionService,
+            DeviceService = deviceService
         });
+        deferredNotifications.Attach(iosHost.Notifications);
+        DeviceService = iosHost.DeviceFeatures;
 
         if (notificationAdapter is IosPlatformNotificationAdapter platformNotifications)
         {
@@ -224,6 +249,13 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
 
         PlatformHost = null;
         IosHost = null;
+
+        _ownedDeviceService?.Dispose();
+        _ownedDeviceService = null;
+        DeviceService = null;
+
+        _deferredNotifications?.Dispose();
+        _deferredNotifications = null;
 
         if (NotificationAdapter is IDisposable disposableNotifications)
         {

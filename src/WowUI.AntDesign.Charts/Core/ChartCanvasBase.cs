@@ -378,7 +378,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
 
     private readonly HashSet<string> _hiddenSeries = new(StringComparer.Ordinal);
     private readonly NodeRef _stageRef = new();
-    private readonly NodeRef _tooltipRef = new();
+    private NodeId _tooltipNode = NodeId.None;
     private ThemeConfig? _themeConfig;
     private bool _hasExplicitTheme;
     private bool _hasExplicitPatch;
@@ -386,6 +386,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
     private ChartHitRegion[] _hitRegions = [];
     private ChartHitShape[] _hitShapes = [];
     private NodeId _canvasNode = NodeId.None;
+    private NodeArena? _canvasArena;
 
     /// <inheritdoc />
     public override ComponentStyleKey StyleKey => ChartStyleKey;
@@ -871,7 +872,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
                         stage.If(
                             () => ShowTooltip && ActiveTooltip.Value is not null,
                             () => Ui.Div("wow-chart-tooltip")
-                                .Ref(_tooltipRef)
+                                .Ref(OnTooltipMounted)
                                 .Boundary(NodeBoundaryFlags.IgnoreHitTest)
                                 .StyleWhen(s =>
                                 {
@@ -986,14 +987,67 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
             : $"{info.Series}: {info.FormattedValue}";
     }
 
-    internal void AttachCanvas(NodeId node) => _canvasNode = node;
+    internal void AttachCanvas(NodeArena arena, NodeId node)
+    {
+        _canvasArena = arena;
+        _canvasNode = node;
+    }
 
     internal void DetachCanvas(NodeId node)
     {
         if (_canvasNode == node)
         {
             _canvasNode = NodeId.None;
+            _canvasArena = null;
+            _tooltipNode = NodeId.None;
         }
+    }
+
+    private void OnTooltipMounted(NodeId tipNode)
+    {
+        _tooltipNode = tipNode;
+        var arena = _canvasArena;
+        if (arena is null || tipNode.IsNone || !arena.IsAlive(tipNode))
+        {
+            return;
+        }
+
+        // Apply out-of-flow absolute positioning synchronously on mount so .wow-chart-tooltip
+        // never participates transiently in .wow-chart-stage flex layout.
+        ApplyTooltipPlacement(arena, tipNode, ReactiveScheduler.RunUntracked(() => ActiveTooltip.Value));
+    }
+
+    internal void ApplyTooltipPlacement(NodeArena arena, NodeId tipNode, ChartTooltipInfo? tip)
+    {
+        if (tipNode.IsNone || !arena.IsAlive(tipNode))
+        {
+            return;
+        }
+
+        ref var tipExt = ref LayoutStyleTable.Edit(arena, tipNode);
+        tipExt.Position = PositionType.Absolute;
+        tipExt.SetZIndex(20);
+
+        if (tip is not null)
+        {
+            var canvasW = MathF.Max(1f, ReactiveScheduler.RunUntracked(() => Width));
+            var canvasH = MathF.Max(1f, ReactiveScheduler.RunUntracked(() => Height));
+            const float estTipW = 148f;
+            const float estTipH = 28f;
+            var left = tip.AnchorX + 10f;
+            if (left + estTipW > canvasW - 4f)
+            {
+                left = tip.AnchorX - estTipW - 10f;
+            }
+            left = Math.Clamp(left, 4f, MathF.Max(4f, canvasW - estTipW - 4f));
+            var top = Math.Clamp(tip.AnchorY - estTipH - 8f, 4f, MathF.Max(4f, canvasH - estTipH - 4f));
+            var maxLeftPct = Math.Clamp((canvasW - MathF.Min(estTipW, canvasW * 0.7f) - 4f) / canvasW * 100f, 1f, 84f);
+
+            tipExt.InsetLeft = LayoutLength.Percent(Math.Clamp(left / canvasW * 100f, 1f, maxLeftPct));
+            tipExt.InsetTop = LayoutLength.Percent(Math.Clamp(top / canvasH * 100f, 2f, 82f));
+        }
+
+        arena.MarkDirty(tipNode, DirtyFlags.Layout | DirtyFlags.Paint);
     }
 
     /// <summary>
@@ -1008,7 +1062,7 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
             var scheduler = ReactiveScheduler.Current;
             var node = ctx.CreateElement(ElementTag.Path, "chart-canvas");
             arena.SetBoundaries(node, NodeBoundaryFlags.RepaintBoundary);
-            owner.AttachCanvas(node);
+            owner.AttachCanvas(arena, node);
 
             // Register cleanup BEFORE ReactiveEffect so LIFO teardown disposes effect first, then clears VectorPathTable.
             disposables.Add(new ActionDisposable(() =>
@@ -1061,10 +1115,50 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
                 }
             }, scheduler));
 
+            var pressedPointerId = -1;
+
+            arena.AddEventListener(node, EventKind.PointerDown, e =>
+            {
+                pressedPointerId = e.PointerId;
+            });
+
             arena.AddEventListener(node, EventKind.PointerMove, e =>
             {
+                // Ignore PointerMove while a pointer is pressed/dragging (e.g. touch scroll gesture)
+                // so scrolling over charts does not spuriously mount/reposition tooltips or trigger layout passes;
+                // desktop mouse hover (no PointerDown) and tap/click inspection remain unaffected.
+                if (pressedPointerId >= 0 && e.PointerId == pressedPointerId)
+                {
+                    return;
+                }
+
                 var (lx, ly) = ToLocalCoords(arena, node, owner.Width, owner.Height, e.PointerX, e.PointerY);
                 owner.HandlePointerMove(lx, ly);
+            });
+
+            arena.AddEventListener(node, EventKind.PointerUp, e =>
+            {
+                if (e.PointerId == pressedPointerId)
+                {
+                    pressedPointerId = -1;
+                }
+            });
+
+            arena.AddEventListener(node, EventKind.PointerCancel, e =>
+            {
+                if (e.PointerId == pressedPointerId)
+                {
+                    pressedPointerId = -1;
+                }
+                owner.HandlePointerLeave();
+            });
+
+            arena.AddEventListener(node, EventKind.Scroll, _ =>
+            {
+                if (owner.ActiveTooltip.Peek() is not null)
+                {
+                    owner.HandlePointerLeave();
+                }
             });
 
             arena.AddEventListener(node, EventKind.PointerLeave, _ =>
@@ -1309,30 +1403,14 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
             {
                 var tip = owner.ActiveTooltip.Value;
                 var show = owner.ShowTooltip;
-                var canvasW = MathF.Max(1f, owner.Width);
-                var canvasH = MathF.Max(1f, owner.Height);
+                _ = owner.Width;
+                _ = owner.Height;
                 if (!show || tip is null) return;
 
-                var tipNode = owner._tooltipRef.Current;
+                var tipNode = owner._tooltipNode;
                 if (tipNode.IsNone || !arena.IsAlive(tipNode)) return;
 
-                const float estTipW = 148f;
-                const float estTipH = 28f;
-                var left = tip.AnchorX + 10f;
-                if (left + estTipW > canvasW - 4f)
-                {
-                    left = tip.AnchorX - estTipW - 10f;
-                }
-                left = Math.Clamp(left, 4f, MathF.Max(4f, canvasW - estTipW - 4f));
-                var top = Math.Clamp(tip.AnchorY - estTipH - 8f, 4f, MathF.Max(4f, canvasH - estTipH - 4f));
-                var maxLeftPct = Math.Clamp((canvasW - MathF.Min(estTipW, canvasW * 0.7f) - 4f) / canvasW * 100f, 1f, 84f);
-
-                ref var tipExt = ref LayoutStyleTable.Edit(arena, tipNode);
-                tipExt.Position = PositionType.Absolute;
-                tipExt.InsetLeft = LayoutLength.Percent(Math.Clamp(left / canvasW * 100f, 1f, maxLeftPct));
-                tipExt.InsetTop = LayoutLength.Percent(Math.Clamp(top / canvasH * 100f, 2f, 82f));
-                tipExt.SetZIndex(20);
-                arena.MarkDirty(tipNode, DirtyFlags.Layout | DirtyFlags.Paint);
+                owner.ApplyTooltipPlacement(arena, tipNode, tip);
             }, scheduler));
 
             return overlayRoot;

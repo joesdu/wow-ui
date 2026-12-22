@@ -49,7 +49,8 @@ public sealed class SceneDelegate : WowUiIosSceneDelegate
         _showcase = new MobileShowcaseHost(
             platformHost,
             ownsPlatformHost: true,
-            permissionService: permissions);
+            permissionService: permissions,
+            deviceService: platformHost.DeviceFeatures);
         return _showcase.Session;
     }
 

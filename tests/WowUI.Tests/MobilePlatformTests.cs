@@ -5,6 +5,7 @@ using Avalonia.NImpeller;
 using WowUI.AntDesign.Mobile;
 using WowUI.Core;
 using WowUI.Demo.Mobile;
+using WowUI.Layout;
 using WowUI.Mobile;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
@@ -369,6 +370,113 @@ public sealed class MobilePlatformTests
             ctx.MountChild(Input, root, ref disposables);
             return root;
         }
+    }
+
+    private sealed class TallScrollableRoot : WowComponent
+    {
+        public NodeId ScrollNode { get; private set; } = NodeId.None;
+        public NodeId ContentNode { get; private set; } = NodeId.None;
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var scroll = ctx.CreateElement(ElementTag.ScrollView, "fling-scroll-viewport");
+            StyleResolver.SetInlineStyle(ctx.Arena, scroll, new StyleDeclaration
+            {
+                Width = 400f,
+                Height = 300f
+            });
+            LayoutStyleTable.Edit(ctx.Arena, scroll).SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
+
+            var content = ctx.CreateElement(ElementTag.Div, "fling-scroll-content");
+            StyleResolver.SetInlineStyle(ctx.Arena, content, new StyleDeclaration
+            {
+                Width = 400f,
+                Height = 1200f,
+                Background = ColorRgba.FromHex("#FFFFFF")
+            });
+            ref var contentExt = ref LayoutStyleTable.Edit(ctx.Arena, content);
+            contentExt.HasFlexShrink = true;
+            contentExt.FlexShrink = 0f;
+
+            ctx.AttachChild(scroll, content);
+            ScrollNode = scroll;
+            ContentNode = content;
+            return scroll;
+        }
+    }
+
+    private sealed class FakeAndroidClipboardAdapter : IAndroidClipboardAdapter
+    {
+        private string? _text;
+
+        public int GetCalls { get; private set; }
+        public int SetCalls { get; private set; }
+        public int ClearCalls { get; private set; }
+
+        public bool TryGetPrimaryPlainText(out string text)
+        {
+            GetCalls++;
+            if (_text is null)
+            {
+                text = string.Empty;
+                return false;
+            }
+
+            text = _text;
+            return true;
+        }
+
+        public bool SetPrimaryPlainText(string text)
+        {
+            SetCalls++;
+            _text = text;
+            return true;
+        }
+
+        public bool ClearPrimaryClip()
+        {
+            ClearCalls++;
+            _text = null;
+            return true;
+        }
+    }
+
+    private sealed class StubMobileDeviceFeatureService : IMobileDeviceFeatureService
+    {
+        public bool IsNativeRuntime => true;
+        public bool IsAudioPlaying { get; private set; }
+        public int DisposeCalls { get; private set; }
+        public MobileLauncherIconPreset ActiveIcon { get; private set; } = MobileLauncherIconPreset.Blue;
+
+        public event Action<MobileBackgroundServiceSnapshot>? BackgroundServiceChanged { add { } remove { } }
+        public event Action<bool, string>? AudioStateChanged { add { } remove { } }
+        public event Action<MobileCameraCaptureResult>? CameraCaptureCompleted { add { } remove { } }
+
+        public string SendNotification(string title, string body, bool urgent, int? badgeCount = null) => $"Stub:{title}";
+        public void ClearNotifications() { }
+        public MobileBackgroundServiceSnapshot GetBackgroundServiceSnapshot() => new(false, 0, "Stub");
+        public string StartBackgroundService() => "StubStarted";
+        public string StopBackgroundService() => "StubStopped";
+        public string StartAudio(MobileAudioPreset preset, float volume01)
+        {
+            IsAudioPlaying = true;
+            return $"StubAudio:{preset}";
+        }
+        public string StopAudio()
+        {
+            IsAudioPlaying = false;
+            return "StubStopped";
+        }
+        public void SetAudioVolume(float volume01) { }
+        public string GetCameraHardwareSummary() => "StubCamera";
+        public string LaunchCameraCapture() => "StubCapture";
+        public MobileLauncherIconPreset GetActiveLauncherIcon() => ActiveIcon;
+        public string SwitchLauncherIcon(MobileLauncherIconPreset preset)
+        {
+            ActiveIcon = preset;
+            return $"StubIcon:{preset}";
+        }
+        public void Dispose() => DisposeCalls++;
     }
 
     // =========================================================================
@@ -2178,6 +2286,279 @@ public sealed class MobilePlatformTests
             var window = backendSource.Substring(idx, Math.Min(600, backendSource.Length - idx));
             Assert.Contains("AppleAutoreleasePoolScope.Enter()", window, StringComparison.Ordinal);
         }
+    }
+
+    // =========================================================================
+    // 13. MOB-07a Fling Momentum + Auto-Fading Scrollbars & MOB-07b Clipboard/DeviceFeatures
+    // =========================================================================
+
+    [Fact]
+    public void WowUIMobileSession_FlingMomentum_DecaysMonotonically_EmitsAutoFadingScrollbar_AndCancelsOnTouchAndIdle()
+    {
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.Android;
+            m.InitialSafeArea = new SafeAreaInsets(0f, 0f, 0f, 0f);
+            m.EnableFlingMomentum = true;
+            m.EnableAutoFadingScrollbars = true;
+        });
+
+        using var app = builder.Build();
+        using var session = app.CreateSession<TallScrollableRoot>();
+        var root = Assert.IsType<TallScrollableRoot>(session.RootComponent);
+
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        session.Platform.OnSurfaceCreated(0xF501, physicalWidth: 800, physicalHeight: 600, scaleFactor: 2f); // 400x300 logical
+        var initialFrame = session.RenderFrame(forceRender: true);
+        Assert.False(initialFrame.Skipped);
+
+        var scrollBounds = session.Layout.GetScrollBounds(session.Arena, root.ScrollNode);
+        Assert.Equal(900f, scrollBounds.MaxScrollY, precision: 1);
+        Assert.False(session.IsFlingActive);
+        Assert.False(session.Pipeline.HasActiveScrollIndicator);
+        Assert.False(session.NeedsContinuousFrames);
+
+        var impulses = new List<TouchScrollImpulse>();
+        session.TouchRouter.ScrollImpulseGenerated += impulses.Add;
+
+        // Fast upward touch pan + release -> emits TouchScrollImpulse with IsFling = true
+        session.DispatchTouch(new TouchPoint(1, 200f, 260f, 1f, TouchPhase.Began), timestampMs: 100);
+        session.DispatchTouch(new TouchPoint(1, 200f, 220f, 1f, TouchPhase.Moved), timestampMs: 116);
+        session.DispatchTouch(new TouchPoint(1, 200f, 160f, 1f, TouchPhase.Moved), timestampMs: 132);
+        session.DispatchTouch(new TouchPoint(1, 200f, 160f, 1f, TouchPhase.Ended), timestampMs: 136);
+
+        Assert.Contains(impulses, static imp => imp.IsFling && imp.VelocityY < -1000f);
+        Assert.True(session.IsFlingActive);
+        Assert.True(session.NeedsContinuousFrames);
+        Assert.True(session.Pipeline.HasActiveScrollIndicator);
+
+        // Step 5 deterministic 16.6ms frames: verify monotonic ScrollOffsetY advance with strictly decaying momentum increments
+        // AND verify the 3dp-wide rounded overlay scrollbar DrawRRect is emitted in DisplayList.
+        var scrollbarRects = new List<LayoutRect>();
+        var scrollbarLock = new object();
+        void CaptureScrollbar(DisplayList dl)
+        {
+            var cmds = dl.Commands;
+            for (var i = 0; i < cmds.Count; i++)
+            {
+                var cmd = cmds[i];
+                if (cmd.Kind == DisplayListCommandKind.DrawRRect
+                    && MathF.Abs(cmd.Rect.Width - 3f) < 0.05f
+                    && MathF.Abs(cmd.Radius - 1.5f) < 0.05f
+                    && cmd.Rect.X >= 390f
+                    && cmd.Rect.Right <= 400f
+                    && (cmd.ColorRgba & 0x00FFFFFFu) == 0x00808080u
+                    && (cmd.ColorRgba >> 24) > 0)
+                {
+                    lock (scrollbarLock)
+                    {
+                        scrollbarRects.Add(cmd.Rect);
+                    }
+                }
+            }
+        }
+
+        var prevOffset = LayoutStyleTable.GetScrollState(session.Arena, root.ScrollNode).ScrollOffsetY;
+        var increments = new float[5];
+        session.Backend.RasterFrameExecuting += CaptureScrollbar;
+        try
+        {
+            for (var i = 0; i < increments.Length; i++)
+            {
+                var frame = session.RenderFrame(forceRender: false, deltaMs: 16.6);
+                Assert.False(frame.Skipped);
+                var currentOffset = LayoutStyleTable.GetScrollState(session.Arena, root.ScrollNode).ScrollOffsetY;
+                var stepDelta = currentOffset - prevOffset;
+                Assert.True(stepDelta > 0f, $"Expected frame {i} fling delta > 0, got {stepDelta:F3}.");
+                increments[i] = stepDelta;
+                prevOffset = currentOffset;
+            }
+            session.Backend.Flush();
+        }
+        finally
+        {
+            session.Backend.RasterFrameExecuting -= CaptureScrollbar;
+        }
+
+        for (var i = 1; i < increments.Length; i++)
+        {
+            Assert.True(
+                increments[i] < increments[i - 1],
+                $"Expected decaying fling momentum increments (frame {i - 1}={increments[i - 1]:F3}, frame {i}={increments[i]:F3}).");
+        }
+
+        lock (scrollbarLock)
+        {
+            Assert.NotEmpty(scrollbarRects);
+            Assert.All(scrollbarRects, static r =>
+            {
+                Assert.Equal(3f, r.Width, precision: 2);
+                Assert.True(r.Height >= 28f);
+            });
+        }
+
+        // Dispatch TouchPhase.Began mid-fling -> cancels fling immediately!
+        Assert.True(session.IsFlingActive);
+        session.DispatchTouch(new TouchPoint(2, 200f, 150f, 1f, TouchPhase.Began), timestampMs: 300);
+        Assert.False(session.IsFlingActive);
+        session.DispatchTouch(new TouchPoint(2, 200f, 150f, 1f, TouchPhase.Ended), timestampMs: 330);
+
+        // Advance idle frames (200ms x 7 = 1400ms > 600ms hold + 450ms fade):
+        // scrollbar fades out cleanly and stops requesting continuous frames (zero wasted idle frames).
+        for (var i = 0; i < 7; i++)
+        {
+            _ = session.RenderFrame(forceRender: false, deltaMs: 200.0);
+        }
+
+        Assert.False(session.Pipeline.HasActiveScrollIndicator);
+        Assert.False(session.NeedsContinuousFrames);
+        var idleFrame = session.RenderFrame(forceRender: false, deltaMs: 16.6);
+        Assert.True(idleFrame.Skipped);
+    }
+
+    [Fact]
+    public void MobilePlatformHost_AndroidClipboardAdapterAndDeviceFeaturesParity_WorkForDefaultAndInjectedServices()
+    {
+        // 1. AndroidClipboard wired via AndroidSurfaceHostOptions.ClipboardAdapter delegates SetText/TryGetText/Clear.
+        var clipboardAdapter = new FakeAndroidClipboardAdapter();
+        using (var androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions { ClipboardAdapter = clipboardAdapter }))
+        using (var androidPlatform = new MobilePlatformHost(androidHost))
+        {
+            Assert.Same(androidHost.Clipboard, androidPlatform.Clipboard);
+
+            Assert.False(androidPlatform.Clipboard.TryGetText(out var initialText));
+            Assert.Equal(string.Empty, initialText);
+            Assert.Equal(1, clipboardAdapter.GetCalls);
+
+            Assert.True(androidPlatform.Clipboard.SetText("WowUI Mobile Clipboard"));
+            Assert.Equal(1, clipboardAdapter.SetCalls);
+
+            Assert.True(androidPlatform.Clipboard.TryGetText(out var roundTripped));
+            Assert.Equal("WowUI Mobile Clipboard", roundTripped);
+            Assert.Equal(2, clipboardAdapter.GetCalls);
+
+            Assert.True(androidPlatform.Clipboard.Clear());
+            Assert.Equal(1, clipboardAdapter.ClearCalls);
+
+            Assert.False(androidPlatform.Clipboard.TryGetText(out var afterClear));
+            Assert.Equal(string.Empty, afterClear);
+            Assert.Equal(3, clipboardAdapter.GetCalls);
+        }
+
+        // 2. MobilePlatformHost.DeviceFeatures exposes default HeadlessMobileDeviceFeatureService on both Android & iOS.
+        using (var defaultAndroid = new MobilePlatformHost(TargetPlatformKind.Android))
+        using (var defaultIos = new MobilePlatformHost(TargetPlatformKind.IOS))
+        {
+            Assert.IsType<HeadlessMobileDeviceFeatureService>(defaultAndroid.DeviceFeatures);
+            Assert.Same(defaultAndroid.AndroidHost!.DeviceFeatures, defaultAndroid.DeviceFeatures);
+            Assert.IsType<HeadlessMobileDeviceFeatureService>(defaultIos.DeviceFeatures);
+            Assert.Same(defaultIos.IosHost!.DeviceFeatures, defaultIos.DeviceFeatures);
+        }
+
+        // 3. Custom injected IMobileDeviceFeatureService is surfaced cleanly on both Android & iOS without disposing caller-owned instance.
+        var customAndroidDevice = new StubMobileDeviceFeatureService();
+        var customIosDevice = new StubMobileDeviceFeatureService();
+        using (var customAndroidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions { DeviceService = customAndroidDevice }))
+        using (var customAndroidPlatform = new MobilePlatformHost(customAndroidHost))
+        using (var customIosHost = new IosSurfaceHost(new IosSurfaceHostOptions { DeviceService = customIosDevice }))
+        using (var customIosPlatform = new MobilePlatformHost(customIosHost))
+        {
+            Assert.Same(customAndroidDevice, customAndroidHost.DeviceFeatures);
+            Assert.Same(customAndroidDevice, customAndroidPlatform.DeviceFeatures);
+            Assert.Same(customIosDevice, customIosHost.DeviceFeatures);
+            Assert.Same(customIosDevice, customIosPlatform.DeviceFeatures);
+        }
+
+        Assert.Equal(0, customAndroidDevice.DisposeCalls);
+        Assert.Equal(0, customIosDevice.DisposeCalls);
+    }
+
+    [Fact]
+    public void ScrollPipelineAndTouchPan_SnapScrollTransformToPhysicalPixels_SuppressPanHoverMove_AndSkipHoldFrames()
+    {
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.Android;
+            m.InitialSafeArea = new SafeAreaInsets(0f, 0f, 0f, 0f);
+            m.EnableFlingMomentum = false;
+            m.EnableAutoFadingScrollbars = true;
+        });
+
+        using var app = builder.Build();
+        using var session = app.CreateSession<TallScrollableRoot>();
+        var root = Assert.IsType<TallScrollableRoot>(session.RootComponent);
+
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        session.Platform.OnSurfaceCreated(0xF603, physicalWidth: 1200, physicalHeight: 900, scaleFactor: 3f); // 400x300 @ 3x
+        _ = session.RenderFrame(forceRender: true);
+
+        // 1. Sub-pixel ScrollOffsetY snaps PushTransform to exact integer physical pixels (40.251px -> 40px = 40/3 dp)
+        // while preserving full float ScrollOffsetY precision in LayoutStyleTable.
+        Assert.True(LayoutStyleTable.SetScrollOffset(session.Arena, root.ScrollNode, 0f, 13.417f));
+        session.Pipeline.NotifyScrollActivity(root.ScrollNode);
+
+        float? capturedTranslateY = null;
+        var captureLock = new object();
+        void CaptureTransform(DisplayList dl)
+        {
+            var cmds = dl.Commands;
+            for (var i = 0; i < cmds.Count; i++)
+            {
+                if (cmds[i].Kind == DisplayListCommandKind.PushTransform && cmds[i].Rect.Y < 0f)
+                {
+                    lock (captureLock)
+                    {
+                        capturedTranslateY = cmds[i].Rect.Y;
+                    }
+                    break;
+                }
+            }
+        }
+
+        session.Backend.RasterFrameExecuting += CaptureTransform;
+        try
+        {
+            var scrollFrame = session.RenderFrame(forceRender: false, deltaMs: 8.33);
+            Assert.False(scrollFrame.Skipped);
+            session.Backend.Flush();
+        }
+        finally
+        {
+            session.Backend.RasterFrameExecuting -= CaptureTransform;
+        }
+
+        Assert.Equal(13.417f, LayoutStyleTable.GetScrollState(session.Arena, root.ScrollNode).ScrollOffsetY, precision: 3);
+        Assert.NotNull(capturedTranslateY);
+        Assert.Equal(-40f / 3f, capturedTranslateY!.Value, precision: 4);
+
+        // 2. During the 600ms constant-opacity scrollbar hold window with no scroll/dirty changes,
+        // idle frames are skipped (zero wasted GPU redraws) while HasActiveScrollIndicator remains true.
+        var holdFrame = session.RenderFrame(forceRender: false, deltaMs: 16.6);
+        Assert.True(holdFrame.Skipped);
+        Assert.True(session.Pipeline.HasActiveScrollIndicator);
+
+        // 3. During touch pan without pointer capture, TouchInputRouter suppresses hover PointerMove while emitting Scroll.
+        var panHoverMoves = 0;
+        var panScrolls = 0;
+        session.Arena.AddEventListener(root.ScrollNode, EventKind.PointerMove, _ =>
+        {
+            if (session.TouchRouter.GestureState == TouchGestureState.Panning)
+            {
+                panHoverMoves++;
+            }
+        });
+        session.Arena.AddEventListener(root.ScrollNode, EventKind.Scroll, _ => panScrolls++);
+
+        session.DispatchTouch(new TouchPoint(7, 200f, 240f, 1f, TouchPhase.Began), timestampMs: 100);
+        session.DispatchTouch(new TouchPoint(7, 200f, 210f, 1f, TouchPhase.Moved), timestampMs: 116); // enters Panning
+        session.DispatchTouch(new TouchPoint(7, 200f, 170f, 1f, TouchPhase.Moved), timestampMs: 132); // already Panning
+        session.DispatchTouch(new TouchPoint(7, 200f, 130f, 1f, TouchPhase.Moved), timestampMs: 148); // already Panning
+        session.DispatchTouch(new TouchPoint(7, 200f, 130f, 1f, TouchPhase.Ended), timestampMs: 164);
+
+        Assert.Equal(0, panHoverMoves);
+        Assert.True(panScrolls >= 3);
     }
 
     private static NodeId FindNodeByText(NodeArena arena, NodeId current, string expectedText)

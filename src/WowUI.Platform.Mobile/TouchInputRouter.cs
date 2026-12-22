@@ -249,8 +249,11 @@ public sealed class TouchInputRouter
             }
         }
 
+        var capturedNode = _arena.GetPointerCapture(touch.PointerId);
+        var hasPointerCapture = !capturedNode.IsNone && _arena.IsAlive(capturedNode);
         var target = ResolveTarget(touch.PointerId, touch.LogicalX, touch.LogicalY, slot.DownTarget);
-        if (!target.IsNone && _arena.IsAlive(target))
+        var suppressHoverMoveDuringPan = GestureState == TouchGestureState.Panning && !hasPointerCapture;
+        if (!suppressHoverMoveDuringPan && !target.IsNone && _arena.IsAlive(target))
         {
             DispatchPointerEvent(EventKind.PointerMove, target, touch.PointerId, touch.LogicalX, touch.LogicalY);
         }

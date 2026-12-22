@@ -49,6 +49,9 @@ public sealed class IosSurfaceHostOptions
 
     /// <summary>Optional runtime permission service overriding <see cref="HeadlessMobilePermissionService"/>.</summary>
     public IMobilePermissionService? PermissionService { get; init; }
+
+    /// <summary>Optional mobile device feature service overriding <see cref="HeadlessMobileDeviceFeatureService"/>.</summary>
+    public IMobileDeviceFeatureService? DeviceService { get; init; }
 }
 
 /// <summary>
@@ -174,6 +177,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     private readonly IIosMetalLayerDriver _metalDriver;
     private readonly IIosSurfaceBackendBridge _backendBridge;
     private readonly bool _ownsBackendBridge;
+    private readonly bool _ownsDeviceFeatures;
     private ImpellerRenderBackend? _backend;
     private IosMetalDrawableSource? _drawableSource;
     private TouchInputRouter? _touchRouter;
@@ -198,6 +202,8 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         AccessibilityBridge = new IosAccessibilityBridge();
         Notifications = new IosNotificationCenter(_options.NotificationAdapter);
         Permissions = _options.PermissionService ?? new HeadlessMobilePermissionService();
+        _ownsDeviceFeatures = _options.DeviceService is null;
+        DeviceFeatures = _options.DeviceService ?? new HeadlessMobileDeviceFeatureService(Notifications);
 
         var scale = MathF.Max(1f, _options.InitialScaleFactor);
         _physicalWidth = Math.Max(1, (int)MathF.Round(_options.InitialLogicalWidth * scale));
@@ -231,6 +237,9 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>Mobile runtime permission service (native iOS frameworks or headless simulator).</summary>
     public IMobilePermissionService Permissions { get; }
+
+    /// <summary>Mobile device feature service (native iOS device capabilities or headless fallback).</summary>
+    public IMobileDeviceFeatureService DeviceFeatures { get; }
 
     /// <summary>Bound <c>UIView</c> native pointer (optional diagnostic handle).</summary>
     public nint ViewHandle => _viewHandle;
@@ -647,6 +656,11 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         DisplayLink.Dispose();
         ImeBridge.Dispose();
         AccessibilityBridge.Dispose();
+        if (_ownsDeviceFeatures)
+        {
+            DeviceFeatures.Dispose();
+        }
+
         Notifications.Dispose();
         _backend = null;
         _touchRouter = null;

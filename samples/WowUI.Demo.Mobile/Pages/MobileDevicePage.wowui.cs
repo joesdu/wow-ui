@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.AntDesign.Mobile;
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.Demo.Mobile.Pages;
@@ -52,6 +53,8 @@ public partial class MobileDevicePage : IThemeableComponent
     private void HandleStopAudio() => Host.StopAudio();
     private void HandleLaunchCamera() => Host.LaunchCamera();
     private void HandleClearPhoto() => Host.ClearCapturedPhoto();
+    private void HandleCopyClipboard() => Host.CopyTelemetryToClipboard();
+    private void HandlePasteClipboard() => Host.PasteFromClipboard();
     private void HandleSelectIconBlue() => Host.SwitchLauncherIcon(MobileLauncherIconPreset.Blue);
     private void HandleSelectIconDark() => Host.SwitchLauncherIcon(MobileLauncherIconPreset.Dark);
     private void HandleSelectIconEmerald() => Host.SwitchLauncherIcon(MobileLauncherIconPreset.Emerald);

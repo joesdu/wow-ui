@@ -8,6 +8,7 @@
   AdmToastIcon Icon = AdmToastIcon.None,
   AdmToastPosition Position = AdmToastPosition.Center,
   int Duration = 2000,
+  bool MaskClickable = true,
   Action? OnClose = null
 ) {
   return (

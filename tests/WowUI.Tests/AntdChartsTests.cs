@@ -1854,6 +1854,70 @@ public sealed class AntdChartsTests
         Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
     }
 
+    [Fact]
+    public void ChartCanvasBase_TouchDragAndScroll_SuppressSpuriousTooltipAndMountTooltipAbsoluteImmediately()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var styleCache = new StyleSheetCache();
+        var layout = new FlexLayoutEngine();
+        var root = CreateRootNode(arena, 440f, 320f);
+
+        using var area = new AreaChart
+        {
+            Width = 380f,
+            Height = 200f,
+            Data = SampleCategoryData,
+            Smooth = true,
+            ShowPoints = true
+        };
+        area.Mount(arena, root);
+        area.ApplyTheme(arena, in LightTheme, styleCache);
+        DrainScheduler(scheduler);
+        layout.ComputeLayout(arena, root, 440f, 320f);
+
+        var canvas = area.CanvasNode;
+        var vpBorder = OverlayPositioner.ComputeNodeViewportRect(arena, canvas);
+        var probeX = vpBorder.X + 160f;
+        var probeY = vpBorder.Y + 100f;
+
+        // 1. Desktop mouse hover (no PointerDown) opens tooltip and mounts .wow-chart-tooltip out-of-flow immediately.
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, canvas) { PointerId = 0, PointerX = probeX, PointerY = probeY });
+        DrainScheduler(scheduler);
+        Assert.NotNull(area.ActiveTooltip.Value);
+
+        var tipNode = FindFirstDescendant(arena, area.RootNode, ElementTag.Div, "wow-chart-tooltip");
+        Assert.False(tipNode.IsNone);
+        var tipExt = LayoutStyleTable.GetStyle(arena, tipNode);
+        Assert.Equal(PositionType.Absolute, tipExt.Position);
+        Assert.Equal(20, tipExt.ZIndex);
+
+        // 2. Scroll event dismisses any open tooltip immediately.
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.Scroll, canvas) { DeltaY = -24f });
+        DrainScheduler(scheduler);
+        Assert.Null(area.ActiveTooltip.Value);
+
+        // 3. Touch drag (PointerDown -> PointerMove -> PointerUp) must NOT flash hover tooltips.
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.PointerDown, canvas) { PointerId = 5, PointerX = probeX, PointerY = probeY });
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, canvas) { PointerId = 5, PointerX = probeX, PointerY = probeY - 30f });
+        DrainScheduler(scheduler);
+        Assert.Null(area.ActiveTooltip.Value);
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, canvas) { PointerId = 5, PointerX = probeX, PointerY = probeY - 30f });
+        DrainScheduler(scheduler);
+
+        // 4. Explicit tap/click still inspects the hit data point.
+        var firstRegion = area.HitRegions[0];
+        var clickX = vpBorder.X + firstRegion.X + firstRegion.Width * 0.5f;
+        var clickY = vpBorder.Y + firstRegion.Y + firstRegion.Height * 0.5f;
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.Click, canvas) { PointerId = 5, PointerX = clickX, PointerY = clickY, ClickCount = 1 });
+        DrainScheduler(scheduler);
+        Assert.NotNull(area.ActiveTooltip.Value);
+
+        area.Unmount(arena);
+        DrainScheduler(scheduler);
+    }
+
     private sealed class ChartCardHost(
         ChartCanvasBase chart,
         string title,

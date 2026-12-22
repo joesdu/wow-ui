@@ -44,4 +44,11 @@ public partial class MobileChartsPage : IThemeableComponent
 
     private void HandleChartViewChange(string mode) => Host.ChartViewMode.Value = mode;
     private void HandleShuffleChartData() => Host.ShuffleChartData();
+
+    private Task HandlePullRefreshAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        Host.ShuffleChartData();
+        return Task.CompletedTask;
+    }
 }

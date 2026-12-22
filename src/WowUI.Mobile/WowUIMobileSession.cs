@@ -20,6 +20,11 @@ namespace WowUI.Mobile;
 /// </summary>
 public sealed class WowUIMobileSession : IDisposable
 {
+    private const float MaxInitialFlingSpeedPxPerSec = 4500f;
+    private const float MinStartFlingSpeedPxPerSec = 60f;
+    private const float MinContinueFlingSpeedPxPerSec = 18f;
+    private const float FlingDecayRatePerSec = 3.2f;
+
     private readonly WowUIMobileOptions _options;
     private readonly IWowUIDesignSystem[] _designSystems;
     private readonly List<IDisposable> _designSystemHandles = [];
@@ -30,6 +35,11 @@ public sealed class WowUIMobileSession : IDisposable
     private readonly bool _ownsPlatformHost;
     private readonly AndroidImeBridge? _androidIme;
     private readonly IosImeBridge? _iosIme;
+    private NodeId _lastScrolledNode = NodeId.None;
+    private NodeId _flingNode = NodeId.None;
+    private float _flingVelocityX;
+    private float _flingVelocityY;
+    private bool _isFlingActive;
     private float _lastContentWidth;
     private float _lastContentHeight;
     private bool _lastIsDarkTheme;
@@ -54,10 +64,14 @@ public sealed class WowUIMobileSession : IDisposable
         var fileDialogs = ((IPlatformHost)platform).FileDialogs;
         _fileDialogAmbientHandle = FileDialogAmbient.Register(Arena, fileDialogs);
         Scheduler = ReactiveScheduler.Current;
+        Scheduler.FrameWorkEnqueued += RequestRender;
         Dispatcher = platform.Dispatcher;
 
         Layout = new FlexLayoutEngine(Backend.TextMeasurer);
-        Pipeline = new RenderFramePipeline(Arena, Scheduler, Layout, Backend);
+        Pipeline = new RenderFramePipeline(Arena, Scheduler, Layout, Backend)
+        {
+            EnableAutoFadingScrollbars = options.EnableAutoFadingScrollbars
+        };
         NodeImageBinding.AttachPipeline(Arena, Pipeline);
         _inputServicesAmbientHandle = InputServicesAmbient.Register(
             Arena,
@@ -77,6 +91,8 @@ public sealed class WowUIMobileSession : IDisposable
         {
             FileDialogs = fileDialogs
         };
+        Context.BackNavigationStateChanged += NotifyBackStateChanged;
+        Pipeline.AnimationActivePredicate = () => _isFlingActive;
         Pipeline.FrameActivePredicate = () => Context.HasActiveFrameDrivers;
 
         var metrics = platform.CurrentMetrics;
@@ -101,6 +117,7 @@ public sealed class WowUIMobileSession : IDisposable
             root,
             options.TimeProvider,
             hitTester: (x, y) => Layout.HitTest(Arena, root, x, y));
+        TouchRouter.ScrollImpulseGenerated += OnTouchScrollImpulse;
         Arena.AddEventListener(root, EventKind.PointerDown, OnRootPointerDown, useCapture: true);
         Arena.AddEventListener(root, EventKind.Scroll, OnRootTouchScroll);
         platform.AttachTouchRouter(TouchRouter);
@@ -169,8 +186,21 @@ public sealed class WowUIMobileSession : IDisposable
     /// <summary>Optional predicate reporting whether <see cref="OnBackRequested"/> currently has state to pop (used for Android 14+ predictive back).</summary>
     public Func<bool>? CanHandleAppBack { get; set; }
 
-    /// <summary>True when either an overlay or the application can consume a system back gesture instead of exiting.</summary>
-    public bool CanHandleBack => !_disposed && (Context.Overlays.HasOpenOverlays || (CanHandleAppBack?.Invoke() ?? false));
+    /// <summary>True when an overlay, a registered context back handler (e.g. <c>WowUI.Router</c>), or the application can consume a system back gesture instead of exiting.</summary>
+    public bool CanHandleBack => !_disposed
+        && (Context.Overlays.HasOpenOverlays
+            || Context.CanHandleContextBack
+            || (CanHandleAppBack?.Invoke() ?? false));
+
+    /// <summary>True while touch fling momentum scrolling is actively decaying across frames.</summary>
+    public bool IsFlingActive => _isFlingActive;
+
+    /// <summary>True while fling momentum, animations/transitions, auto-fading scrollbars, or frame drivers require continuous VSync frames.</summary>
+    public bool NeedsContinuousFrames => !_disposed
+        && (_isFlingActive
+            || Pipeline.HasActiveAnimations
+            || Pipeline.HasActiveScrollIndicator
+            || Context.HasActiveFrameDrivers);
 
     /// <summary>Reactive signal carrying the latest hardware safe-area and virtual-keyboard insets.</summary>
     public Signal<SafeAreaInsets> SafeAreaSignal { get; }
@@ -228,6 +258,15 @@ public sealed class WowUIMobileSession : IDisposable
         component.Mount(Arena, Context.Root);
         ApplyTheme();
         NotifyBackStateChanged();
+    }
+
+    /// <summary>Stops any active touch fling momentum scrolling immediately.</summary>
+    public void CancelFlingMomentum()
+    {
+        _isFlingActive = false;
+        _flingNode = NodeId.None;
+        _flingVelocityX = 0f;
+        _flingVelocityY = 0f;
     }
 
     /// <summary>Evaluates <see cref="CanHandleBack"/> and raises <see cref="BackStateChanged"/> when its value changes.</summary>
@@ -377,7 +416,8 @@ public sealed class WowUIMobileSession : IDisposable
 
     /// <summary>
     /// Handles a mobile system back gesture/button press: dismisses the topmost open overlay first,
-    /// then delegates to <see cref="OnBackRequested"/>. Returns <see langword="false"/> when the OS should exit/minimize.
+    /// then delegates to <see cref="OnBackRequested"/>, then to decoupled context back handlers (such as <c>WowUI.Router</c>).
+    /// Returns <see langword="false"/> when the OS should exit/minimize.
     /// </summary>
     public bool HandleBackNavigation()
     {
@@ -395,6 +435,11 @@ public sealed class WowUIMobileSession : IDisposable
                 handled = true;
             }
             else if (OnBackRequested?.Invoke() == true)
+            {
+                StyleResolver.ResolveDirtyTree(Arena, Context.Root);
+                handled = true;
+            }
+            else if (Context.TryHandleContextBack())
             {
                 StyleResolver.ResolveDirtyTree(Arena, Context.Root);
                 handled = true;
@@ -442,6 +487,7 @@ public sealed class WowUIMobileSession : IDisposable
 
         Context.SetViewport(metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor);
         SyncSafeAreaViewport(metrics, resolveSubtree: true);
+        AdvanceFlingMomentum(deltaMs);
 
         if (forceRender)
         {
@@ -465,7 +511,12 @@ public sealed class WowUIMobileSession : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        CancelFlingMomentum();
+        _lastScrolledNode = NodeId.None;
 
+        Scheduler.FrameWorkEnqueued -= RequestRender;
+        Context.BackNavigationStateChanged -= NotifyBackStateChanged;
+        TouchRouter.ScrollImpulseGenerated -= OnTouchScrollImpulse;
         Platform.SafeAreaChanged -= OnSafeAreaChanged;
         Platform.SurfaceStateChanged -= OnSurfaceStateChanged;
         Platform.ImeBridge.CompositionUpdated -= OnImeCompositionUpdated;
@@ -521,6 +572,9 @@ public sealed class WowUIMobileSession : IDisposable
         {
             return;
         }
+
+        CancelFlingMomentum();
+        _lastScrolledNode = NodeId.None;
 
         var hit = evt.Target;
         if (hit.IsNone || !Arena.IsAlive(hit))
@@ -725,6 +779,11 @@ public sealed class WowUIMobileSession : IDisposable
                 if ((applyDx != 0f || applyDy != 0f)
                     && LayoutStyleTable.ScrollBy(Arena, cur, applyDx, applyDy))
                 {
+                    _lastScrolledNode = cur;
+                    if (Pipeline.EnableAutoFadingScrollbars)
+                    {
+                        Pipeline.NotifyScrollActivity(cur);
+                    }
                     evt.PreventDefault();
                     Pipeline.RequestFrame();
                     return;
@@ -732,6 +791,118 @@ public sealed class WowUIMobileSession : IDisposable
             }
 
             cur = Arena.GetTopology(cur).Parent;
+        }
+    }
+
+    private void OnTouchScrollImpulse(TouchScrollImpulse impulse)
+    {
+        if (_disposed || !_options.EnableFlingMomentum || !impulse.IsFling)
+        {
+            return;
+        }
+
+        var rawVelX = float.IsFinite(impulse.VelocityX) ? impulse.VelocityX : 0f;
+        var rawVelY = float.IsFinite(impulse.VelocityY) ? impulse.VelocityY : 0f;
+        var target = ResolveFlingScrollContainer(impulse.LogicalX, impulse.LogicalY, rawVelX, rawVelY);
+        if (target.IsNone)
+        {
+            return;
+        }
+
+        // Match OnRootTouchScroll sign convention: finger swiping upward yields VelocityY < 0,
+        // which advances ScrollOffsetY downward (positive).
+        var ext = LayoutStyleTable.GetStyle(Arena, target);
+        var vx = ext.IsScrollableX ? -rawVelX : 0f;
+        var vy = ext.IsScrollableY ? -rawVelY : 0f;
+        var speed = float.Hypot(vx, vy);
+        if (speed < MinStartFlingSpeedPxPerSec)
+        {
+            return;
+        }
+
+        if (speed > MaxInitialFlingSpeedPxPerSec)
+        {
+            var scale = MaxInitialFlingSpeedPxPerSec / speed;
+            vx *= scale;
+            vy *= scale;
+        }
+
+        _flingNode = target;
+        _flingVelocityX = vx;
+        _flingVelocityY = vy;
+        _isFlingActive = true;
+        if (Pipeline.EnableAutoFadingScrollbars)
+        {
+            Pipeline.NotifyScrollActivity(target);
+        }
+        RequestRender();
+    }
+
+    private NodeId ResolveFlingScrollContainer(float logicalX, float logicalY, float rawVelX, float rawVelY)
+    {
+        if (!_lastScrolledNode.IsNone && Arena.IsAlive(_lastScrolledNode))
+        {
+            var lastExt = LayoutStyleTable.GetStyle(Arena, _lastScrolledNode);
+            if (lastExt.IsScrollContainer && CanScrollAlong(in lastExt, rawVelX, rawVelY))
+            {
+                return _lastScrolledNode;
+            }
+        }
+
+        var cur = Layout.HitTest(Arena, Context.Root, logicalX, logicalY);
+        while (!cur.IsNone && Arena.IsAlive(cur))
+        {
+            var ext = LayoutStyleTable.GetStyle(Arena, cur);
+            if (ext.IsScrollContainer && CanScrollAlong(in ext, rawVelX, rawVelY))
+            {
+                return cur;
+            }
+
+            cur = Arena.GetTopology(cur).Parent;
+        }
+
+        return NodeId.None;
+    }
+
+    private static bool CanScrollAlong(in ExtendedLayoutStyle ext, float rawVelX, float rawVelY)
+        => (ext.IsScrollableX && MathF.Abs(rawVelX) > 0.0001f)
+            || (ext.IsScrollableY && MathF.Abs(rawVelY) > 0.0001f);
+
+    private void AdvanceFlingMomentum(double deltaMs)
+    {
+        if (!_isFlingActive)
+        {
+            return;
+        }
+
+        if (_flingNode.IsNone || !Arena.IsAlive(_flingNode))
+        {
+            CancelFlingMomentum();
+            return;
+        }
+
+        var dt = double.IsFinite(deltaMs)
+            ? Math.Clamp((float)(deltaMs / 1000.0), 0.001f, 0.05f)
+            : 0.016f;
+        var decay = MathF.Exp(-FlingDecayRatePerSec * dt);
+        var dx = _flingVelocityX * dt;
+        var dy = _flingVelocityY * dt;
+        _flingVelocityX *= decay;
+        _flingVelocityY *= decay;
+
+        var moved = LayoutStyleTable.ScrollBy(Arena, _flingNode, dx, dy);
+        if (moved)
+        {
+            if (Pipeline.EnableAutoFadingScrollbars)
+            {
+                Pipeline.NotifyScrollActivity(_flingNode);
+            }
+            Pipeline.RequestFrame();
+        }
+
+        if (!moved || float.Hypot(_flingVelocityX, _flingVelocityY) < MinContinueFlingSpeedPxPerSec)
+        {
+            CancelFlingMomentum();
         }
     }
 
@@ -752,7 +923,16 @@ public sealed class WowUIMobileSession : IDisposable
 
     private void OnSurfaceStateChanged(SurfaceState state)
     {
-        if (!_disposed && state == SurfaceState.Active)
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (state == SurfaceState.Lost)
+        {
+            CancelFlingMomentum();
+        }
+        else if (state == SurfaceState.Active)
         {
             Arena.MarkDirty(Context.Root, DirtyFlags.Layout | DirtyFlags.Paint);
             RequestRender();

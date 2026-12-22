@@ -9,7 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.1.2" />
-    <PackageReference Include="WowUI.ArcDesign" Version="0.1.2" />
+    <PackageReference Include="WowUI.Desktop" Version="0.1.3" />
+    <PackageReference Include="WowUI.ArcDesign" Version="0.1.3" />
   </ItemGroup>
 </Project>

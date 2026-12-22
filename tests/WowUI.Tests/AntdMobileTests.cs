@@ -5,12 +5,14 @@ using WowUI.Core;
 using WowUI.Demo.Mobile;
 using WowUI.Demo.Mobile.Pages;
 using WowUI.Layout;
+using WowUI.Mobile;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Platform.Mobile.Android;
 using WowUI.Platform.Mobile.Ios;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
+using WowUI.Router;
 using WowUI.Style;
 using Xunit;
 
@@ -320,6 +322,19 @@ public sealed class AntdMobileTests
             androidIme.DispatchSpecialKey(VirtualKey.Enter);
             _ = androidHost.RenderFrame(forceRender: true);
             Assert.True(androidHost.App.ToastVisible.Value);
+            // Regression: AdmToast (MaskClickable=true by default) must NOT block hits to controls underneath (e.g. AdmTabBar or page content).
+            var visibleTabNode = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Home");
+            Assert.False(visibleTabNode.IsNone);
+            var visibleTabBox = androidHost.Arena.GetBoxModel(visibleTabNode).BorderBox;
+            var hitThroughToast = androidHost.Layout.HitTest(
+                androidHost.Arena,
+                androidHost.RootNode,
+                visibleTabBox.X + (visibleTabBox.Width * 0.5f),
+                visibleTabBox.Y + (visibleTabBox.Height * 0.5f));
+            Assert.False(hitThroughToast.IsNone);
+            Assert.True(
+                hitThroughToast == visibleTabNode || androidHost.Arena.GetTopology(visibleTabNode).Parent == hitThroughToast,
+                $"Expected taps to pass through AdmToast overlay onto 'Home' tab, hit={hitThroughToast} ('{androidHost.Arena.GetText(hitThroughToast)}').");
             Assert.True(androidHost.CanHandleBack);
             Assert.True(androidHost.HandleBackNavigation()); // dismisses Toast without leaving Controls tab
             _ = androidHost.RenderFrame(forceRender: true);
@@ -1838,6 +1853,58 @@ public sealed class AntdMobileTests
             Assert.Equal(0, clock.ActiveTimerCount);
             UnmountAndDispose(toast, arena);
 
+            // Declarative AdmToast (Visible={true} with default Duration > 0) automatically arms auto-dismiss timer,
+            // invokes OnClose when elapsed, and cancels cleanly if manually dismissed early.
+            var declClosed = 0;
+            var declToast = new AdmToast { TimeProvider = clock, Duration = 1500, OnClose = () => declClosed++ };
+            declToast.Mount(arena, root);
+            scheduler.FlushFrame();
+            Assert.Equal(0, clock.ActiveTimerCount);
+
+            declToast.Visible = true;
+            scheduler.FlushFrame();
+            Assert.Equal(1, clock.ActiveTimerCount);
+            clock.Advance(TimeSpan.FromMilliseconds(1500));
+            Assert.False(declToast.Visible);
+            Assert.Equal(1, declClosed);
+            Assert.Equal(0, clock.ActiveTimerCount);
+
+            // Re-opening declaratively arms a fresh timer; setting Visible = false early cancels it cleanly.
+            declToast.Visible = true;
+            scheduler.FlushFrame();
+            Assert.Equal(1, clock.ActiveTimerCount);
+            declToast.Visible = false;
+            scheduler.FlushFrame();
+            Assert.Equal(0, clock.ActiveTimerCount);
+
+            // Off-UI-thread timer callback marshals Clear() onto Scheduler.PostToFrame and wakes FrameWorkEnqueued.
+            var wakeCount = 0;
+            Action onWake = () => wakeCount++;
+            scheduler.FrameWorkEnqueued += onWake;
+            try
+            {
+                declToast.Visible = true;
+                scheduler.FlushFrame();
+                Assert.Equal(1, clock.ActiveTimerCount);
+                var bgThread = new Thread(() => clock.Advance(TimeSpan.FromMilliseconds(1500)))
+                {
+                    IsBackground = true
+                };
+                bgThread.Start();
+                bgThread.Join();
+                Assert.True(wakeCount >= 1);
+                Assert.True(scheduler.HasPendingFrameActions);
+                Assert.True(declToast.Visible); // not mutated off UI thread
+                scheduler.FlushFrame();
+                Assert.False(declToast.Visible);
+                Assert.Equal(2, declClosed);
+            }
+            finally
+            {
+                scheduler.FrameWorkEnqueued -= onWake;
+            }
+            UnmountAndDispose(declToast, arena);
+
             var hostClosed = 0;
             var toastHost = new AdmToastHost(clock);
             toastHost.Mount(arena, root);
@@ -2255,6 +2322,230 @@ public sealed class AntdMobileTests
         barNode = FindNodeByClass(iosHost.Arena, iosHost.RootNode, barAtom);
         Assert.False(barNode.IsNone);
         Assert.Equal(AdmThemeToken.DefaultLight.TabBarHeight, iosHost.Arena.GetBoxModel(barNode).BorderBox.Height, precision: 2);
+    }
+
+    // =========================================================================
+    // 9. MOB-07a Live Touch AdmPullToRefresh (Zero Node Leaks)
+    // =========================================================================
+
+    private sealed class PullToRefreshSessionRoot : WowComponent
+    {
+        public AdmPullToRefresh PullToRefresh { get; }
+        public NodeId ScrollNode { get; private set; } = NodeId.None;
+
+        public PullToRefreshSessionRoot(Func<CancellationToken, Task> onRefreshAsync)
+        {
+            PullToRefresh = new AdmPullToRefresh
+            {
+                Threshold = 60f,
+                OnRefreshAsync = onRefreshAsync,
+                DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag d) =>
+                {
+                    var content = ctx.CreateElement(ElementTag.Div, "ptr-body");
+                    StyleResolver.SetInlineStyle(ctx.Arena, content, new StyleDeclaration
+                    {
+                        Width = 390f,
+                        Height = 800f,
+                        Background = ColorRgba.FromHex("#FFFFFF")
+                    });
+                    ref var contentExt = ref LayoutStyleTable.Edit(ctx.Arena, content);
+                    contentExt.HasFlexShrink = true;
+                    contentExt.FlexShrink = 0f;
+                    ctx.AttachChild(parent, content);
+                }
+            };
+        }
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var scroll = ctx.CreateElement(ElementTag.ScrollView, "ptr-scroll");
+            StyleResolver.SetInlineStyle(ctx.Arena, scroll, new StyleDeclaration
+            {
+                Width = 390f,
+                Height = 600f
+            });
+            LayoutStyleTable.Edit(ctx.Arena, scroll).SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
+            ctx.MountChild(PullToRefresh, scroll, ref disposables);
+            ScrollNode = scroll;
+            return scroll;
+        }
+    }
+
+    [Fact]
+    public void AdmPullToRefresh_LiveTouchDragAtScrollTop_ReachesCanReleaseTriggersOnRefreshAsyncAndZeroNodeLeaks()
+    {
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.Android;
+            m.InitialSafeArea = new SafeAreaInsets(0f, 0f, 0f, 0f);
+        });
+        builder.UseAntDesignMobile(opts => opts.Locale = AdmLocale.EnUS);
+
+        using var app = builder.Build();
+        using var session = app.CreateSession();
+        var baselineNodes = session.Arena.ActiveCount;
+
+        var refreshed = 0;
+        var refreshGate = new TaskCompletionSource();
+        var root = new PullToRefreshSessionRoot(_ =>
+        {
+            refreshed++;
+            return refreshGate.Task;
+        });
+        session.Mount(root, ownsComponent: false);
+
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        session.Platform.OnSurfaceCreated(0xF601, physicalWidth: 780, physicalHeight: 1200, scaleFactor: 2f); // 390x600 logical
+        var initialFrame = session.RenderFrame(forceRender: true);
+        Assert.False(initialFrame.Skipped);
+
+        Assert.Equal(0f, LayoutStyleTable.GetScrollState(session.Arena, root.ScrollNode).ScrollOffsetY, precision: 2);
+        Assert.Equal(0f, root.PullToRefresh.PullDistance, precision: 2);
+        Assert.Equal(AdmPullStatus.Pulling, root.PullToRefresh.Status);
+
+        // Downward touch drag at scroll top: Began -> Moved(+60dp, Pulling) -> Moved(+140dp, CanRelease) -> Ended
+        session.DispatchTouch(new TouchPoint(1, 180f, 100f, 1f, TouchPhase.Began), timestampMs: 100);
+        session.DispatchTouch(new TouchPoint(1, 180f, 160f, 1f, TouchPhase.Moved), timestampMs: 120);
+        Assert.True(root.PullToRefresh.PullDistance > 0f);
+        Assert.Equal(AdmPullStatus.Pulling, root.PullToRefresh.Status);
+
+        session.DispatchTouch(new TouchPoint(1, 180f, 240f, 1f, TouchPhase.Moved), timestampMs: 140);
+        _ = session.RenderFrame(forceRender: true);
+        Assert.True(root.PullToRefresh.PullDistance >= root.PullToRefresh.Threshold);
+        Assert.Equal(AdmPullStatus.CanRelease, root.PullToRefresh.Status);
+        Assert.Equal(0f, LayoutStyleTable.GetScrollState(session.Arena, root.ScrollNode).ScrollOffsetY, precision: 2);
+        Assert.Equal(0, refreshed);
+
+        // Release triggers OnRefreshAsync cleanly
+        session.DispatchTouch(new TouchPoint(1, 180f, 240f, 1f, TouchPhase.Ended), timestampMs: 160);
+        Assert.Equal(1, refreshed);
+        Assert.Equal(AdmPullStatus.Refreshing, root.PullToRefresh.Status);
+
+        // Completing async refresh transitions cleanly to Complete and collapses PullDistance to 0
+        refreshGate.SetResult();
+        session.Scheduler.FlushFrame();
+        _ = session.RenderFrame(forceRender: true);
+        Assert.Equal(AdmPullStatus.Complete, root.PullToRefresh.Status);
+        Assert.Equal(0f, root.PullToRefresh.PullDistance, precision: 2);
+        Assert.Equal(1, refreshed);
+
+        // Unmount & dispose verifies zero node leaks
+        root.Unmount(session.Arena);
+        root.Dispose();
+        session.Scheduler.FlushFrame();
+        Assert.Equal(baselineNodes, session.Arena.ActiveCount);
+    }
+
+    [Fact]
+    public void AdmPullToRefresh_ScrollAwayFromTopThenReverseInSameGesture_DoesNotReEngagePullMidScroll()
+    {
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.Android;
+            m.InitialSafeArea = new SafeAreaInsets(0f, 0f, 0f, 0f);
+        });
+        builder.UseAntDesignMobile(opts => opts.Locale = AdmLocale.EnUS);
+
+        using var app = builder.Build();
+        using var session = app.CreateSession();
+        var root = new PullToRefreshSessionRoot(_ => Task.CompletedTask);
+        session.Mount(root, ownsComponent: false);
+
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        session.Platform.OnSurfaceCreated(0xF602, physicalWidth: 780, physicalHeight: 1200, scaleFactor: 2f);
+        _ = session.RenderFrame(forceRender: true);
+
+        // Start touch at scroll top, drag upward to scroll down into content, then reverse downward in same gesture.
+        session.DispatchTouch(new TouchPoint(1, 180f, 200f, 1f, TouchPhase.Began), timestampMs: 100);
+        session.DispatchTouch(new TouchPoint(1, 180f, 140f, 1f, TouchPhase.Moved), timestampMs: 116);
+        Assert.True(LayoutStyleTable.GetScrollState(session.Arena, root.ScrollNode).ScrollOffsetY > 10f);
+        Assert.Equal(0f, root.PullToRefresh.PullDistance, precision: 2);
+
+        // Reverse downward back past start Y in the same continuous touch gesture: must NOT hijack pull-to-refresh.
+        session.DispatchTouch(new TouchPoint(1, 180f, 220f, 1f, TouchPhase.Moved), timestampMs: 132);
+        session.DispatchTouch(new TouchPoint(1, 180f, 290f, 1f, TouchPhase.Moved), timestampMs: 148);
+        Assert.Equal(0f, root.PullToRefresh.PullDistance, precision: 2);
+        Assert.Equal(AdmPullStatus.Pulling, root.PullToRefresh.Status);
+
+        session.DispatchTouch(new TouchPoint(1, 180f, 290f, 1f, TouchPhase.Ended), timestampMs: 164);
+        root.Unmount(session.Arena);
+        root.Dispose();
+    }
+
+    // =========================================================================
+    // 10. MOB-07b / MOB-07c Demo.Mobile Router Push/Pop Detail Page & Clipboard
+    // =========================================================================
+
+    [Fact]
+    public void DemoMobile_RouterPushPopDetailPage_AndNativeClipboard_WorkEndToEnd()
+    {
+        // Device feature contracts resolve cleanly from WowUI.Platform.Abstractions (no Demo.Mobile duplicate).
+        Assert.Equal("WowUI.Platform.Abstractions", typeof(MobileLauncherIconPreset).Namespace);
+        Assert.Equal("WowUI.Platform.Abstractions", typeof(MobileAudioPreset).Namespace);
+        Assert.Equal("WowUI.Platform.Abstractions", typeof(IMobileDeviceFeatureService).Namespace);
+        Assert.Equal("WowUI.Platform.Abstractions", typeof(HeadlessMobileDeviceFeatureService).Namespace);
+        Assert.True(typeof(IThemeableComponent).IsAssignableFrom(typeof(MobileDetailPage)));
+
+        using var androidHost = new MobileShowcaseHost(
+            TargetPlatformKind.Android,
+            new SafeAreaInsets(Top: 32f, Right: 0f, Bottom: 24f, Left: 0f));
+
+        androidHost.PlatformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        androidHost.PlatformHost.OnSurfaceCreated(0xA201, physicalWidth: 1236, physicalHeight: 2745, scaleFactor: 3f);
+        _ = androidHost.RenderFrame(forceRender: true);
+
+        // Initial route is /home via wired WowRouter
+        Assert.NotNull(androidHost.Router);
+        Assert.Equal("/home", androidHost.Router.CurrentLocation.Value.Path);
+        Assert.False(androidHost.App.IsDetailRoute.Value);
+        Assert.False(androidHost.CanHandleBack);
+
+        // Tap "Open Detail ›" on MobileHomePage -> pushes /detail/impeller onto WowRouter
+        var openDetailNode = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Open Detail ›");
+        Assert.False(openDetailNode.IsNone, "Expected 'Open Detail ›' button on MobileHomePage.");
+        var openDetailBox = androidHost.Arena.GetBoxModel(openDetailNode).BorderBox;
+        TapPoint(
+            androidHost,
+            pointerId: 1,
+            openDetailBox.X + (openDetailBox.Width * 0.5f),
+            openDetailBox.Y + (openDetailBox.Height * 0.5f),
+            startMs: 100);
+        _ = androidHost.RenderFrame(forceRender: true);
+
+        Assert.Equal("/detail/impeller", androidHost.Router.CurrentLocation.Value.Path);
+        Assert.Equal("/detail/impeller", androidHost.App.CurrentRoutePath.Value);
+        Assert.True(androidHost.App.IsDetailRoute.Value);
+        Assert.Equal("impeller", androidHost.App.DetailTopic.Value);
+        Assert.True(androidHost.CanHandleBack);
+
+        // Detail route hides bottom AdmTabBar and renders MobileDetailPage actions
+        var tabBarAtom = CssAtomRegistry.Intern("adm-tab-bar");
+        Assert.True(FindNodeByClass(androidHost.Arena, androidHost.RootNode, tabBarAtom).IsNone);
+        Assert.False(FindNodeByText(androidHost.Arena, androidHost.RootNode, "Copy Detail").IsNone);
+        Assert.False(FindNodeByText(androidHost.Arena, androidHost.RootNode, "Back to Tab").IsNone);
+
+        // Native Clipboard copy/paste round-trip updates ClipboardStatusText via PlatformHost.Clipboard
+        androidHost.App.CopyTelemetryToClipboard();
+        Assert.True(androidHost.PlatformHost.Clipboard.TryGetText(out var copiedTelemetry));
+        Assert.Contains("/detail/impeller", copiedTelemetry, StringComparison.Ordinal);
+        Assert.StartsWith("Copied:", androidHost.App.ClipboardStatusText.Value, StringComparison.Ordinal);
+
+        Assert.True(androidHost.PlatformHost.Clipboard.SetText("WowUI Mobile Clipboard Paste"));
+        androidHost.App.PasteFromClipboard();
+        Assert.Equal("Pasted: WowUI Mobile Clipboard Paste", androidHost.App.ClipboardStatusText.Value);
+
+        // System Back pops cleanly from /detail/impeller -> /home via WowRouter and restores AdmTabBar
+        Assert.True(androidHost.HandleBackNavigation());
+        _ = androidHost.RenderFrame(forceRender: true);
+
+        Assert.Equal("/home", androidHost.Router.CurrentLocation.Value.Path);
+        Assert.False(androidHost.App.IsDetailRoute.Value);
+        Assert.Equal("home", androidHost.App.ActiveTab.Value);
+        Assert.False(androidHost.CanHandleBack);
+        Assert.False(androidHost.HandleBackNavigation());
+        Assert.False(FindNodeByClass(androidHost.Arena, androidHost.RootNode, tabBarAtom).IsNone);
     }
 
     private static NodeId FindNodeByClass(NodeArena arena, NodeId current, ushort classAtom)

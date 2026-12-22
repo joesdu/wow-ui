@@ -9,11 +9,11 @@
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <Authors>WowUI Team</Authors>
     <Product>WowUI</Product>
-    <Version>0.1.2</Version>
+    <Version>0.1.3</Version>
     <RepositoryType>git</RepositoryType>
     <RepositoryUrl>https://github.com/joesdu/wow-ui</RepositoryUrl>
     <PackageProjectUrl>https://joesdu.github.io/wow-ui/</PackageProjectUrl>
-    <PackageReleaseNotes>See CHANGELOG.md for 0.1.2 release notes.</PackageReleaseNotes>
+    <PackageReleaseNotes>See CHANGELOG.md for 0.1.3 release notes.</PackageReleaseNotes>
     <!-- Default AOT & Trimming readiness for all net11.0 library/app targets -->
     <IsAotCompatible Condition="'$(TargetFramework)' == 'net11.0'">true</IsAotCompatible>
     <EnableTrimAnalyzer Condition="'$(TargetFramework)' == 'net11.0'">true</EnableTrimAnalyzer>

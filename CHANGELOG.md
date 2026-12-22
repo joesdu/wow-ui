@@ -5,6 +5,31 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.3] - 2026-12-22
+
+Mobile milestone release lifting 90%+ Android/iOS host boilerplate into framework base classes (`WowUiAndroidActivity` & `WowUiIosApplicationDelegate`/`SceneDelegate`/`ViewController`), adding real-device hardware Vulkan 1.3 Android rendering, adaptive Edge-to-Edge `WindowInsets`, native soft-keyboard IME, exponential-decay fling momentum + auto-fading overlay scrollbars, live touch `AdmPullToRefresh`, framework DI for permissions/clipboard/device capabilities, decoupled `WowUI.Router` mobile back integration, and comprehensive iOS parity fixes.
+
+### Added
+
+- **Symmetric Android & iOS Framework Base Hosts (`MOB-06`)**: Added `WowUiAndroidActivity` (`WowUI.Mobile.Android`) and `WowUiIosApplicationDelegate` / `WowUiIosSceneDelegate` / `WowUiIosViewController` (`WowUI.Mobile.Ios`), eliminating ~90% of platform boilerplate from user apps and `dotnet new wowui-mobile` templates (`MainActivity.cs` 506→22 lines, `AppDelegate.cs` 219→30 lines).
+- **Native Soft-Keyboard IME & Input UX (`MOB-05`, `MOB-06`)**: Added `WowUiAndroidSurfaceView` (`OnCreateInputConnection` + `InputMethodManager` + `CursorAnchorInfo`) and `WowUiIosMetalView` (`CAMetalLayer` + `IUIKeyInput` + `UIScreenEdgePanGestureRecognizer`), live CJK Pinyin composing preview and vertical text/caret centering in `AdmInput`, automatic `AdmConfigContext` SafeArea/keyboard sync in `UseAntDesignMobile()`, and built-in `AdmTabBar.HideOnKeyboard = true`.
+- **Fling Momentum, Auto-Fading Scrollbars & Live Touch Pull-to-Refresh (`MOB-07a`)**: Added zero-allocation exponential-decay fling momentum in `WowUIMobileSession` pumped on-demand via `AChoreographer` / `CADisplayLink` VSync (zero idle frames), opt-in auto-fading 3dp overlay scrollbars in `RenderFramePipeline`, and live rubber-band touch drag gestures in `AdmPullToRefresh`.
+- **Framework Mobile Permissions, Clipboard & Device Services DI (`MOB-06`, `MOB-07b`)**: Lifted `IMobilePermissionService` and `IMobileDeviceFeatureService` into `WowUI.Platform.Abstractions` with Android/iOS implementations (`AndroidMobilePermissionService`, `AndroidPlatformNotificationAdapter`, `AndroidPlatformClipboardAdapter`, `AndroidMobileDeviceService`, `IosMobilePermissionService`, `IosPlatformNotificationAdapter`, `IosMobileDeviceService`) registered in `WowUIMobileApplication` DI.
+- **Decoupled Mobile Router & Page Transitions (`MOB-07c`)**: Added `WowUIContext.RegisterBackNavigationHandler` so `RouterDesignSystem` automatically connects `WowRouter` to Android 13+ Predictive Back (`OnBackInvokedDispatcher`) and iOS left-edge swipe back, plus optional compositor `TransitionDurationMs` in `RouterOutlet` and a pushable `/detail/:topic` page in `WowUI.Demo.Mobile`.
+
+### Fixed
+
+- **Android Real-Device Vulkan `1×1` Swapchain Collapse (`FIX-07`)**: Added `AndroidVulkanSurfaceExtentPatcher` in `LiveAndroidNativeDriver` pinning `[minImageExtent, maxImageExtent]` to native `currentExtent` without hooking `[SuppressGCTransition]` `vkDestroySurfaceKHR`.
+- **Scrolled & Stacked Mobile Touch Hit-Testing & Toast Click-Through / Auto-Dismiss (`MOB-06`, `MOB-07a`)**: Wired `TouchInputRouter` in `WowUIMobileSession` to `FlexLayoutEngine.HitTest` (`LayoutStacking.HitTest`) so touch events honor ancestor `ScrollOffset`, `overflow` clip rects, and `z-index`/`fixed` stacking contexts; added `MaskClickable = true` (default) on `AdmToast` setting `NodeBoundaryFlags.IgnoreHitTest`, added declarative `Visible`/`Duration` auto-dismiss timers marshaled safely via `ReactiveScheduler.PostToFrame`, and subscribed `WowUIMobileSession` to `Scheduler.FrameWorkEnqueued` for automatic mobile frame wakeups.
+- **Mobile 120Hz Scroll Jitter & Chart Hover Thrashing (`MOB-07a`)**: Coalesced Android/iOS `TouchMove` events onto `AChoreographer` / `CADisplayLink` VSync with non-blocking `DualThread` GPU pipelining (skipping redundant frames during the 600ms constant-opacity scrollbar hold), snapped scroll `PushTransform` offsets in `RenderFramePipeline` to the physical pixel grid, suppressed hover `PointerMove` during uncaptured touch panning and chart drag/scroll, positioned `.wow-chart-tooltip` `Absolute` immediately on mount, and cleared `AdmPullToRefresh` tracking when scrolling away from top.
+- **Overflow-Page `AdmNavBar` / `AdmTabBar` Flex Shrink (`MOB-04`)**: Added `flex-shrink: 0` on `AdmNavBar` and `AdmTabBar` plus `flex-basis: 0px; min-height: 0px;` on mobile scroll containers.
+- **iOS Parity & Real-Device Crash Guards (`MOB-06`)**: Wrapped Impeller Metal Raster-thread frames in zero-allocation `AppleAutoreleasePoolScope`, wired `IosImeBridge` (`BackwardDeleteRequested` / `SpecialKeyPressed` / `\n` → `Enter`) to `WowUIMobileSession`, prevented 34pt Home Indicator + keyboard double-counting in `IosSafeAreaObserver`, guarded `<= 0` surface sizes and background Metal submissions, added `Info.plist` TCC privacy keys, and synced `IosSurfaceHost` resize flush/rollback.
+- **Visual Studio LSP Transient Diff File Isolation (`MOB-05`)**: Filtered VS `vctmp*` / `.00000000.` and non-`file://` (`git:`/`tfvc:`) snapshots in `WorkspaceSymbolIndex` so Git Diff views no longer emit false `WOW026`/`WOW027` diagnostics.
+
+### Changed
+
+- Synchronized all 34 NuGet packages, all 5 `dotnet new` templates, bilingual READMEs, mobile manifests, and `.github/workflows/release.yml` default tag to `0.1.3`; restored `System.Reactive` to stable `7.0.0` for clean stable NuGet packaging (`MOB-07d`).
+
 ## [0.1.2] - 2026-12-21
 
 Maintenance patch release fixing horizontal/vertical `linear-gradient` backgrounds drawing nothing on Vulkan NImpeller, cutting Windows desktop idle memory by 80–120 MB, adding a CPU-side LRU to `ImageSourceRegistry`, and landing zero-allocation hot paths, pixel-snapped crisp text, CSS-standard default font weight `400`, and minimize/tray memory trimming.

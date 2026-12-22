@@ -3,12 +3,14 @@ using Microsoft.Extensions.Logging;
 using WowUI.AntDesign;
 using WowUI.AntDesign.Mobile;
 using WowUI.Browser;
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Hosting;
 using WowUI.Mobile;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Browser;
 using WowUI.Platform.Mobile;
+using WowUI.Platform.Mobile.Android;
 using WowUI.Reactive;
 using WowUI.Router;
 using WowUI.Style;
@@ -254,6 +256,232 @@ public sealed class MobileAndBrowserHostingTests
     }
 
     [Fact]
+    public void MobileHost_DiResolvesDeviceFeaturesAndClipboard_ForDefaultAndInjectedServices()
+    {
+        // 1. Default DI resolves HeadlessMobileDeviceFeatureService and AndroidClipboard once session starts.
+        var defaultBuilder = WowUIMobileApplication.CreateBuilder();
+        defaultBuilder.Logging.ClearProviders();
+        defaultBuilder.ConfigureMobile(m => m.Platform = TargetPlatformKind.Android);
+        using (var defaultApp = defaultBuilder.Build())
+        {
+            Assert.Throws<InvalidOperationException>(() => defaultApp.Services.GetRequiredService<IMobileDeviceFeatureService>());
+            Assert.Throws<InvalidOperationException>(() => defaultApp.Services.GetRequiredService<IClipboard>());
+
+            using var defaultSession = defaultApp.CreateSession();
+            var mobileServices = defaultApp.Services.GetRequiredService<IWowUIMobileServices>();
+            var resolvedDevice = defaultApp.Services.GetRequiredService<IMobileDeviceFeatureService>();
+            var resolvedClipboard = defaultApp.Services.GetRequiredService<IClipboard>();
+
+            Assert.IsType<HeadlessMobileDeviceFeatureService>(resolvedDevice);
+            Assert.Same(defaultSession.Platform.DeviceFeatures, resolvedDevice);
+            Assert.Same(mobileServices.DeviceFeatures, resolvedDevice);
+            Assert.Same(defaultSession.Platform.Clipboard, resolvedClipboard);
+            Assert.Same(mobileServices.Clipboard, resolvedClipboard);
+            Assert.True(resolvedClipboard.SetText("default-clipboard"));
+            Assert.True(resolvedClipboard.TryGetText(out var defaultText));
+            Assert.Equal("default-clipboard", defaultText);
+        }
+
+        // 2. Injected IMobileDeviceFeatureService via ConfigureMobile(m => m.DeviceService = ...) resolves through DI & constructor injection.
+        var customIosDevice = new TestMobileDeviceFeatureService();
+        var iosBuilder = WowUIMobileApplication.CreateBuilder();
+        iosBuilder.Logging.ClearProviders();
+        iosBuilder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.IOS;
+            m.DeviceService = customIosDevice;
+        });
+        using (var iosApp = iosBuilder.Build())
+        using (var iosSession = iosApp.CreateSession<MobileDeviceAndClipboardDiRoot>())
+        {
+            var root = Assert.IsType<MobileDeviceAndClipboardDiRoot>(iosSession.RootComponent);
+            Assert.Same(customIosDevice, iosApp.Services.GetRequiredService<IMobileDeviceFeatureService>());
+            Assert.Same(customIosDevice, iosSession.Platform.DeviceFeatures);
+            Assert.Same(customIosDevice, root.DeviceFeatures);
+            Assert.Same(iosSession.Platform.Clipboard, root.Clipboard);
+            Assert.Same(iosSession.Platform.Clipboard, iosApp.Services.GetRequiredService<IClipboard>());
+        }
+
+        // 3. Custom AndroidClipboard adapter + custom IMobileDeviceFeatureService via ExistingPlatformHost resolve identically through DI & InputServicesAmbient.
+        var customClipboardAdapter = new TestAndroidClipboardAdapter();
+        var customAndroidDevice = new TestMobileDeviceFeatureService();
+        using var androidSurfaceHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        {
+            ClipboardAdapter = customClipboardAdapter,
+            DeviceService = customAndroidDevice
+        });
+        using var androidPlatform = new MobilePlatformHost(androidSurfaceHost);
+        var androidBuilder = WowUIMobileApplication.CreateBuilder();
+        androidBuilder.Logging.ClearProviders();
+        androidBuilder.ConfigureMobile(m =>
+        {
+            m.ExistingPlatformHost = androidPlatform;
+            m.OwnsPlatformHost = false;
+        });
+        using (var androidApp = androidBuilder.Build())
+        using (var androidSession = androidApp.CreateSession<MobileDeviceAndClipboardDiRoot>())
+        {
+            var root = Assert.IsType<MobileDeviceAndClipboardDiRoot>(androidSession.RootComponent);
+            var diClipboard = androidApp.Services.GetRequiredService<IClipboard>();
+            var diDevice = androidApp.Services.GetRequiredService<IMobileDeviceFeatureService>();
+
+            Assert.Same(customAndroidDevice, diDevice);
+            Assert.Same(customAndroidDevice, root.DeviceFeatures);
+            Assert.Same(androidPlatform.Clipboard, diClipboard);
+            Assert.Same(androidPlatform.Clipboard, root.Clipboard);
+            Assert.Same(androidPlatform.Clipboard, InputServicesAmbient.TryGetClipboard(androidSession.Arena));
+
+            Assert.True(diClipboard.SetText("injected-adapter-payload"));
+            Assert.True(root.Clipboard.TryGetText(out var pasted));
+            Assert.Equal("injected-adapter-payload", pasted);
+            Assert.Equal(1, customClipboardAdapter.SetCalls);
+            Assert.Equal(1, customClipboardAdapter.GetCalls);
+        }
+    }
+
+    [Fact]
+    public async Task MobileHost_UseRouter_WiresBackNavigationAutomatically_AndAnimatesRouterOutletTransitionsZeroLeak()
+    {
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.Android;
+            m.InitialSafeArea = new SafeAreaInsets(0f, 0f, 0f, 0f);
+        });
+        builder.UseRouter(routes => routes
+            .Map("/", static _ => new MobileSimplePage("Root"))
+            .Map("/step1", static _ => new MobileSimplePage("Step 1"))
+            .Map("/step2", static _ => new MobileSimplePage("Step 2")));
+
+        using var app = builder.Build();
+        using var session = app.CreateSession();
+        var router = app.Services.GetRequiredService<WowRouter>();
+
+        // Verify ZERO manual OnBackRequested / CanHandleAppBack wiring is required.
+        Assert.Null(session.OnBackRequested);
+        Assert.Null(session.CanHandleAppBack);
+
+        var backStates = new List<bool>();
+        session.BackStateChanged += backStates.Add;
+
+        var baselineBeforeMount = session.Arena.ActiveCount;
+        var root = new MobileRouterOutletRoot(transitionDurationMs: 200f);
+        session.Mount(root, ownsComponent: false);
+
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        session.Platform.OnSurfaceCreated(0x2201, physicalWidth: 800, physicalHeight: 1200, scaleFactor: 2f);
+        var initialFrame = session.RenderFrame(forceRender: true);
+        Assert.False(initialFrame.Skipped);
+
+        Assert.Equal("/", router.CurrentLocation.Value.Path);
+        Assert.False(session.CanHandleBack);
+        Assert.False(session.HandleBackNavigation());
+        Assert.Empty(backStates);
+        // Initial mount skips enter transition (instant mount).
+        Assert.Equal(0, session.Context.Animations.ActiveTransitionCount);
+        var nodesAtRoot = session.Arena.ActiveCount;
+
+        // 1. Navigate / -> /step1: automatically enables CanHandleBack, fires BackStateChanged(true),
+        //    and starts Opacity + TranslateX enter transitions on RouterOutlet's active child.
+        var nav1 = await router.NavigateAsync("/step1");
+        Assert.Equal(NavigationStatus.Succeeded, nav1.Status);
+        session.Scheduler.FlushFrame();
+
+        Assert.Equal("/step1", router.CurrentLocation.Value.Path);
+        Assert.True(session.CanHandleBack);
+        Assert.Equal([true], backStates);
+
+        var step1Node = root.Outlet.ActiveChild!.RootNode;
+        Assert.False(step1Node.IsNone);
+        Assert.True(session.Context.Animations.HasActiveTransition(step1Node, AnimatableProperty.Opacity));
+        Assert.True(session.Context.Animations.HasActiveTransition(step1Node, AnimatableProperty.TranslateX));
+        Assert.True(session.NeedsContinuousFrames);
+
+        // Step mid-transition (100ms of 200ms): verify compositor opacity & translateX interpolate cleanly.
+        _ = session.RenderFrame(forceRender: false, deltaMs: 50.0);
+        _ = session.RenderFrame(forceRender: false, deltaMs: 50.0);
+        var midVisual = session.Arena.GetVisualStyle(step1Node);
+        Assert.InRange(midVisual.Opacity, 0.25f, 1f);
+        Assert.InRange(midVisual.TranslateX, 0f, 18f);
+
+        // Finish forward transition (> 200ms total).
+        for (var i = 0; i < 3; i++)
+        {
+            _ = session.RenderFrame(forceRender: false, deltaMs: 50.0);
+        }
+        Assert.Equal(0, session.Context.Animations.ActiveTransitionCount);
+        Assert.False(session.Context.Animations.HasActiveAnimations);
+        Assert.False(session.NeedsContinuousFrames);
+        Assert.Equal(1f, session.Arena.GetVisualStyle(step1Node).Opacity, precision: 2);
+        Assert.Equal(0f, session.Arena.GetVisualStyle(step1Node).TranslateX, precision: 2);
+
+        // 2. Navigate /step1 -> /step2: CanHandleBack stays true (no duplicate event) and transitions finish cleanly.
+        var nav2 = await router.NavigateAsync("/step2");
+        Assert.Equal(NavigationStatus.Succeeded, nav2.Status);
+        session.Scheduler.FlushFrame();
+
+        Assert.Equal("/step2", router.CurrentLocation.Value.Path);
+        Assert.True(session.CanHandleBack);
+        Assert.Equal([true], backStates);
+
+        var step2Node = root.Outlet.ActiveChild!.RootNode;
+        Assert.True(session.Context.Animations.HasActiveTransition(step2Node, AnimatableProperty.Opacity));
+        Assert.True(session.Context.Animations.HasActiveTransition(step2Node, AnimatableProperty.TranslateX));
+        for (var i = 0; i < 5; i++)
+        {
+            _ = session.RenderFrame(forceRender: false, deltaMs: 50.0);
+        }
+        Assert.Equal(0, session.Context.Animations.ActiveTransitionCount);
+
+        // 3. Unwind /step2 -> /step1 via session.HandleBackNavigation() with ZERO manual OnBackRequested wiring.
+        Assert.True(session.HandleBackNavigation());
+        session.Scheduler.FlushFrame();
+        Assert.Equal("/step1", router.CurrentLocation.Value.Path);
+        Assert.True(session.CanHandleBack);
+        Assert.Equal([true], backStates);
+
+        var backStep1Node = root.Outlet.ActiveChild!.RootNode;
+        Assert.True(session.Context.Animations.HasActiveTransition(backStep1Node, AnimatableProperty.Opacity));
+        Assert.True(session.Context.Animations.HasActiveTransition(backStep1Node, AnimatableProperty.TranslateX));
+        _ = session.RenderFrame(forceRender: false, deltaMs: 16.0);
+        Assert.True(
+            session.Arena.GetVisualStyle(backStep1Node).TranslateX < 0f,
+            $"Expected back transition to enter from negative TranslateX, got {session.Arena.GetVisualStyle(backStep1Node).TranslateX:F2}.");
+        for (var i = 0; i < 5; i++)
+        {
+            _ = session.RenderFrame(forceRender: false, deltaMs: 50.0);
+        }
+        Assert.Equal(0, session.Context.Animations.ActiveTransitionCount);
+
+        // 4. Unwind /step1 -> /: CanHandleBack transitions to false and fires BackStateChanged(false).
+        Assert.True(session.HandleBackNavigation());
+        session.Scheduler.FlushFrame();
+        Assert.Equal("/", router.CurrentLocation.Value.Path);
+        Assert.False(session.CanHandleBack);
+        Assert.Equal([true, false], backStates);
+        for (var i = 0; i < 5; i++)
+        {
+            _ = session.RenderFrame(forceRender: false, deltaMs: 50.0);
+        }
+        Assert.Equal(0, session.Context.Animations.ActiveTransitionCount);
+        Assert.False(session.NeedsContinuousFrames);
+
+        // 5. At history root (/): HandleBackNavigation() yields false to OS.
+        Assert.False(session.HandleBackNavigation());
+        Assert.Equal("/", router.CurrentLocation.Value.Path);
+        Assert.Equal([true, false], backStates);
+        Assert.Equal(nodesAtRoot, session.Arena.ActiveCount);
+
+        // 6. Unmounting root + RouterOutlet leaves zero leaked nodes and zero active transitions.
+        root.Unmount(session.Arena);
+        root.Dispose();
+        session.Scheduler.FlushFrame();
+        Assert.Equal(baselineBeforeMount, session.Arena.ActiveCount);
+        Assert.Equal(0, session.Context.Animations.ActiveTransitionCount);
+    }
+
+    [Fact]
     public async Task BrowserHost_UnifiedBuilder_SupportsDiAntDesignRouterFileDialogsAriaAndRafLoop()
     {
         var jsHost = new InMemoryBrowserJsHost { AutoFlushAnimationFrames = false };
@@ -442,6 +670,106 @@ public sealed class MobileAndBrowserHostingTests
         {
             var root = ctx.CreateElement(ElementTag.Text, "browser-page");
             ctx.Arena.SetText(root, title);
+            return root;
+        }
+    }
+
+    private sealed class MobileRouterOutletRoot(float transitionDurationMs) : WowComponent
+    {
+        public RouterOutlet Outlet { get; } = new() { TransitionDurationMs = transitionDurationMs };
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var root = ctx.CreateElement(ElementTag.Div, "mobile-router-root");
+            ctx.MountChild(Outlet, root, ref disposables);
+            return root;
+        }
+    }
+
+    private sealed class TestAndroidClipboardAdapter : IAndroidClipboardAdapter
+    {
+        private string? _text;
+        public int GetCalls { get; private set; }
+        public int SetCalls { get; private set; }
+        public int ClearCalls { get; private set; }
+
+        public bool TryGetPrimaryPlainText(out string text)
+        {
+            GetCalls++;
+            if (_text is null)
+            {
+                text = string.Empty;
+                return false;
+            }
+            text = _text;
+            return true;
+        }
+
+        public bool SetPrimaryPlainText(string text)
+        {
+            SetCalls++;
+            _text = text;
+            return true;
+        }
+
+        public bool ClearPrimaryClip()
+        {
+            ClearCalls++;
+            _text = null;
+            return true;
+        }
+    }
+
+    private sealed class TestMobileDeviceFeatureService : IMobileDeviceFeatureService
+    {
+        public bool IsNativeRuntime => true;
+        public bool IsAudioPlaying { get; private set; }
+        public MobileLauncherIconPreset ActiveIcon { get; private set; } = MobileLauncherIconPreset.Blue;
+
+        public event Action<MobileBackgroundServiceSnapshot>? BackgroundServiceChanged { add { } remove { } }
+        public event Action<bool, string>? AudioStateChanged { add { } remove { } }
+        public event Action<MobileCameraCaptureResult>? CameraCaptureCompleted { add { } remove { } }
+
+        public string SendNotification(string title, string body, bool urgent, int? badgeCount = null) => title;
+        public void ClearNotifications() { }
+        public MobileBackgroundServiceSnapshot GetBackgroundServiceSnapshot() => new(false, 0, "Test");
+        public string StartBackgroundService() => "Started";
+        public string StopBackgroundService() => "Stopped";
+        public string StartAudio(MobileAudioPreset preset, float volume01)
+        {
+            IsAudioPlaying = true;
+            return preset.ToString();
+        }
+        public string StopAudio()
+        {
+            IsAudioPlaying = false;
+            return "Stopped";
+        }
+        public void SetAudioVolume(float volume01) { }
+        public string GetCameraHardwareSummary() => "Test Camera";
+        public string LaunchCameraCapture() => "Test Capture";
+        public MobileLauncherIconPreset GetActiveLauncherIcon() => ActiveIcon;
+        public string SwitchLauncherIcon(MobileLauncherIconPreset preset)
+        {
+            ActiveIcon = preset;
+            return preset.ToString();
+        }
+        public void Dispose() { }
+    }
+
+    public sealed class MobileDeviceAndClipboardDiRoot(
+        IMobileDeviceFeatureService deviceFeatures,
+        IClipboard clipboard) : WowComponent
+    {
+        public IMobileDeviceFeatureService DeviceFeatures { get; } = deviceFeatures;
+        public IClipboard Clipboard { get; } = clipboard;
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var root = ctx.CreateElement(ElementTag.Div, "mobile-device-di-root");
+            var label = ctx.CreateElement(ElementTag.Text, "mobile-device-di-label");
+            ctx.Arena.SetText(label, DeviceFeatures.GetCameraHardwareSummary());
+            ctx.AttachChild(root, label);
             return root;
         }
     }
