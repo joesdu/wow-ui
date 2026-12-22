@@ -71,6 +71,7 @@ public sealed class WowUIBrowserSession : IDisposable
         {
             FileDialogs = platform.FileDialogs
         };
+        Pipeline.FrameActivePredicate = () => Context.HasActiveFrameDrivers;
         var metrics = platform.CurrentMetrics;
         Context.SetViewport(metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor);
 
@@ -213,6 +214,7 @@ public sealed class WowUIBrowserSession : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var scope = Scheduler.EnterScope();
         FrameStarting?.Invoke(deltaMs);
+        Context.AdvanceFrameDrivers(deltaMs);
         if (Context.IsThemeInvalidated)
         {
             ApplyTheme();

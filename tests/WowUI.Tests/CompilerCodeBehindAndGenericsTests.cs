@@ -33,8 +33,8 @@ public sealed class CompilerCodeBehindAndGenericsTests
         Assert.Contains("public partial class SampleAlert : AntComponentBase", code, StringComparison.Ordinal);
         Assert.Contains("private ResolvedStyleSheet? RegisterGeneratedStyleSheet(NodeArena arena, in ResolvedTheme theme, in AlertToken token, StyleSheetCache cache, uint componentTokenHash = 0u)", code, StringComparison.Ordinal);
         Assert.DoesNotContain("public ResolvedStyleSheet? ActiveStyleSheet { get; private set; }", code, StringComparison.Ordinal);
-        Assert.Contains("partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables);", code, StringComparison.Ordinal);
-        Assert.Contains("partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables);", code, StringComparison.Ordinal);
+        Assert.Contains("partial void OnBuilding(ref ComponentMountContext ctx, ref global::WowUI.Core.DisposableBag disposables);", code, StringComparison.Ordinal);
+        Assert.Contains("partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref global::WowUI.Core.DisposableBag disposables);", code, StringComparison.Ordinal);
         Assert.Contains("OnBuilding(ref ctx, ref disposables);", code, StringComparison.Ordinal);
         Assert.Contains("OnBuilt(ref ctx, __n0, ref disposables);", code, StringComparison.Ordinal);
         Assert.Contains("ElementStateFlags.Disabled", code, StringComparison.Ordinal);

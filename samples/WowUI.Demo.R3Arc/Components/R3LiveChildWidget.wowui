@@ -1,0 +1,110 @@
+@namespace WowUI.Demo.R3Arc.Components;
+@inherits ArcComponentBase
+@stylekey "R3LiveChildWidget"
+@using R3;
+@using WowUI.ArcDesign;
+@using WowUI.Core;
+@using WowUI.Reactive;
+@using WowUI.Reactive.R3;
+@using WowUI.Style;
+
+@component R3LiveChildWidget(
+  Observable<string>? SharedBus = null,
+  Action<int>? OnActiveCountChanged = null
+) {
+  return (
+    <div class="r3-child-card">
+      <div class="r3-child-head">
+        <div class="r3-child-title-row">
+          <ArcIcon Name={ArcIconName.Wifi} Size={15f} />
+          <text class="r3-child-title">Mounted R3 Subscriber Child</text>
+        </div>
+        <ArcBadge Text={StatusBadgeText} Status={StatusBadgeTone} Dot={true} />
+      </div>
+      <div class="r3-child-grid">
+        <div class="r3-child-stat">
+          <text class="r3-child-label">LATEST BUS MESSAGE</text>
+          <text class="r3-child-value">{LatestBusMessage}</text>
+        </div>
+        <div class="r3-child-stat">
+          <text class="r3-child-label">BUS EMISSIONS</text>
+          <text class="r3-child-value">{BusEmissionCountText}</text>
+        </div>
+        <div class="r3-child-stat">
+          <text class="r3-child-label">LOCAL FRAME HEARTBEATS (12f)</text>
+          <text class="r3-child-value">{HeartbeatCountText}</text>
+        </div>
+      </div>
+      @if (LastErrorText is not null) {
+        <ArcAlert Status={ArcStatus.Warning}
+                  Title="Recovered via R3 OnErrorResume"
+                  Description={LastErrorText} />
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.r3-child-card {
+  display: flex;
+  flex-direction: column;
+  gap: {token.Space3};
+  padding: {token.Space4};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Accent};
+  border-radius: {token.RadiusPanel};
+}
+
+.r3-child-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.r3-child-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.r3-child-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: {token.Foreground};
+}
+
+.r3-child-grid {
+  display: flex;
+  flex-direction: row;
+  gap: {token.Space3};
+}
+
+.r3-child-stat {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  flex-basis: 0px;
+  gap: 4px;
+  padding: {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+}
+
+.r3-child-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: {token.TextMuted};
+}
+
+.r3-child-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: {token.Foreground};
+}
+</style>

@@ -260,12 +260,12 @@ public static class WowUiCodeEmitter
 
         if (emitHooks)
         {
-            AppendLf(sb, "    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables);");
-            AppendLf(sb, "    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables);");
+            AppendLf(sb, "    partial void OnBuilding(ref ComponentMountContext ctx, ref global::WowUI.Core.DisposableBag disposables);");
+            AppendLf(sb, "    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref global::WowUI.Core.DisposableBag disposables);");
             sb.Append('\n');
         }
 
-        AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)");
+        AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref global::WowUI.Core.DisposableBag disposables)");
         AppendLf(sb, "    {");
         foreach (var p in doc.Params)
         {
@@ -389,12 +389,12 @@ public static class WowUiCodeEmitter
 
         if (emitHooks)
         {
-            AppendLf(sb, "    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables);");
-            AppendLf(sb, "    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables);");
+            AppendLf(sb, "    partial void OnBuilding(ref ComponentMountContext ctx, ref global::WowUI.Core.DisposableBag disposables);");
+            AppendLf(sb, "    partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref global::WowUI.Core.DisposableBag disposables);");
             sb.Append('\n');
         }
 
-        AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables) => NodeId.None;");
+        AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref global::WowUI.Core.DisposableBag disposables) => NodeId.None;");
         AppendLf(sb, "}");
 
         return sb.ToString();
@@ -534,7 +534,7 @@ public static class WowUiCodeEmitter
         EmitSvgParamProperty(sb, "Action?", "OnClick", defaultExpr: null);
         sb.Append('\n');
 
-        AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)");
+        AppendLf(sb, "    protected override NodeId Build(ref ComponentMountContext ctx, ref global::WowUI.Core.DisposableBag disposables)");
         AppendLf(sb, "    {");
         EmitSvgParamSignalInit(sb, "float", "Size");
         EmitSvgParamSignalInit(sb, "float?", "Width");
@@ -1169,12 +1169,12 @@ public static class WowUiCodeEmitter
         if (emitCtx.NeedsForHelper)
         {
             sb.Append('\n');
-            AppendLf(sb, "    private delegate void __ForBody<TItem>(Signal<TItem> item, Signal<int> index, ref ComponentMountContext ctx, NodeId parent, NodeId insertBefore, ref DisposableBag disposables);");
+            AppendLf(sb, "    private delegate void __ForBody<TItem>(Signal<TItem> item, Signal<int> index, ref ComponentMountContext ctx, NodeId parent, NodeId insertBefore, ref global::WowUI.Core.DisposableBag disposables);");
             sb.Append('\n');
             AppendLf(sb, "    private static KeyedListReconciler<TItem, TKey> __BindFor<TItem, TKey>(");
             AppendLf(sb, "        NodeArena arena,");
             AppendLf(sb, "        NodeId parent,");
-            AppendLf(sb, "        ref DisposableBag disposables,");
+            AppendLf(sb, "        ref global::WowUI.Core.DisposableBag disposables,");
             AppendLf(sb, "        Func<global::System.Collections.Generic.IEnumerable<TItem>?> itemsGetter,");
             AppendLf(sb, "        Func<TItem, TKey> keySelector,");
             AppendLf(sb, "        __ForBody<TItem> mountBody,");
@@ -1188,7 +1188,7 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "            ref disposables,");
             AppendLf(sb, "            itemsGetter,");
             AppendLf(sb, "            keySelector,");
-            AppendLf(sb, "            (TItem initialItem, int initialIndex, ref ComponentMountContext ctx, NodeId p, NodeId before, ref DisposableBag d) =>");
+            AppendLf(sb, "            (TItem initialItem, int initialIndex, ref ComponentMountContext ctx, NodeId p, NodeId before, ref global::WowUI.Core.DisposableBag d) =>");
             AppendLf(sb, "            {");
             AppendLf(sb, "                var key = keySelector(initialItem);");
             AppendLf(sb, "                var itemSig = new Signal<TItem>(initialItem);");
@@ -1221,7 +1221,7 @@ public static class WowUiCodeEmitter
         {
             sb.Append('\n');
             AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(2)]");
-            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<global::System.Threading.Tasks.Task>? handler)");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Func<global::System.Threading.Tasks.Task>? handler)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        if (handler is null) return;");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(handler);");
@@ -1230,7 +1230,7 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "    }");
             sb.Append('\n');
             AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(2)]");
-            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<RoutedEvent, global::System.Threading.Tasks.Task>? handler)");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Func<RoutedEvent, global::System.Threading.Tasks.Task>? handler)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        if (handler is null) return;");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = e => global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(() => handler(e));");
@@ -1239,7 +1239,7 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "    }");
             sb.Append('\n');
             AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(1)]");
-            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<global::System.Threading.Tasks.ValueTask>? handler)");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Func<global::System.Threading.Tasks.ValueTask>? handler)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        if (handler is null) return;");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(handler);");
@@ -1248,7 +1248,7 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "    }");
             sb.Append('\n');
             AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(1)]");
-            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<RoutedEvent, global::System.Threading.Tasks.ValueTask>? handler)");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Func<RoutedEvent, global::System.Threading.Tasks.ValueTask>? handler)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        if (handler is null) return;");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = e => global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(() => handler(e));");
@@ -1256,7 +1256,7 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
             AppendLf(sb, "    }");
             sb.Append('\n');
-            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Action? handler)");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Action? handler)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        if (handler is null) return;");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => handler();");
@@ -1264,7 +1264,7 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
             AppendLf(sb, "    }");
             sb.Append('\n');
-            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Action<RoutedEvent>? handler)");
+            AppendLf(sb, "    private static void __BindEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Action<RoutedEvent>? handler)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        if (handler is null) return;");
             AppendLf(sb, "        arena.AddEventListener(node, kind, handler);");
@@ -1276,7 +1276,7 @@ public static class WowUiCodeEmitter
         {
             sb.Append('\n');
             AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(2)]");
-            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Func<global::System.Threading.Tasks.Task>?> handlerFactory)");
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Func<Func<global::System.Threading.Tasks.Task>?> handlerFactory)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => { var h = handlerFactory(); if (h is not null) global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(h); };");
             AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
@@ -1284,7 +1284,7 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "    }");
             sb.Append('\n');
             AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(2)]");
-            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Func<RoutedEvent, global::System.Threading.Tasks.Task>?> handlerFactory)");
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Func<Func<RoutedEvent, global::System.Threading.Tasks.Task>?> handlerFactory)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = e => { var h = handlerFactory(); if (h is not null) global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(() => h(e)); };");
             AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
@@ -1292,7 +1292,7 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "    }");
             sb.Append('\n');
             AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(1)]");
-            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Func<global::System.Threading.Tasks.ValueTask>?> handlerFactory)");
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Func<Func<global::System.Threading.Tasks.ValueTask>?> handlerFactory)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => { var h = handlerFactory(); if (h is not null) global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(h); };");
             AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
@@ -1300,21 +1300,21 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "    }");
             sb.Append('\n');
             AppendLf(sb, "    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(1)]");
-            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Func<RoutedEvent, global::System.Threading.Tasks.ValueTask>?> handlerFactory)");
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Func<Func<RoutedEvent, global::System.Threading.Tasks.ValueTask>?> handlerFactory)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = e => { var h = handlerFactory(); if (h is not null) global::WowUI.Core.UiAsyncRuntime.RunFireAndForget(() => h(e)); };");
             AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
             AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
             AppendLf(sb, "    }");
             sb.Append('\n');
-            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Action?> handlerFactory)");
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Func<Action?> handlerFactory)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = _ => handlerFactory()?.Invoke();");
             AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
             AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { if (arena.IsAlive(node)) arena.RemoveEventListener(node, kind, wrapper); }));");
             AppendLf(sb, "    }");
             sb.Append('\n');
-            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref DisposableBag disposables, Func<Action<RoutedEvent>?> handlerFactory)");
+            AppendLf(sb, "    private static void __BindLoopEvent(NodeArena arena, NodeId node, EventKind kind, ref global::WowUI.Core.DisposableBag disposables, Func<Action<RoutedEvent>?> handlerFactory)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        Action<RoutedEvent> wrapper = e => handlerFactory()?.Invoke(e);");
             AppendLf(sb, "        arena.AddEventListener(node, kind, wrapper);");
@@ -1327,7 +1327,7 @@ public static class WowUiCodeEmitter
             emitCtx.NeedsInpcHelper = true;
             emitCtx.NeedsUntrackedHelper = true;
             sb.Append('\n');
-            AppendLf(sb, "    private static void __BindTwoWayCore(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<string> readText, Action<string> writeText, Action<__InpcObserver>? watchInpc)");
+            AppendLf(sb, "    private static void __BindTwoWayCore(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<string> readText, Action<string> writeText, Action<__InpcObserver>? watchInpc)");
             AppendLf(sb, "    {");
             AppendLf(sb, "        var scheduler = ReactiveScheduler.Current;");
             AppendLf(sb, "        var disposed = false;");
@@ -1436,29 +1436,29 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "        disposables.Add(effect);");
             AppendLf(sb, "    }");
             sb.Append('\n');
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<string?> getter, Action<string> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<string?> getter, Action<string> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter() ?? string.Empty, setter, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<int> getter, Action<int> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<int> getter, Action<int> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter().ToString(global::System.Globalization.CultureInfo.InvariantCulture), s => { if (int.TryParse(s, global::System.Globalization.NumberStyles.Integer, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<float> getter, Action<float> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<float> getter, Action<float> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter().ToString(global::System.Globalization.CultureInfo.InvariantCulture), s => { if (float.TryParse(s, global::System.Globalization.NumberStyles.Float, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<double> getter, Action<double> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<double> getter, Action<double> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter().ToString(global::System.Globalization.CultureInfo.InvariantCulture), s => { if (double.TryParse(s, global::System.Globalization.NumberStyles.Float, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<decimal> getter, Action<decimal> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<decimal> getter, Action<decimal> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter().ToString(global::System.Globalization.CultureInfo.InvariantCulture), s => { if (decimal.TryParse(s, global::System.Globalization.NumberStyles.Number, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<bool> getter, Action<bool> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<bool> getter, Action<bool> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => getter() ? \"true\" : \"false\", s => { if (bool.TryParse(s, out var v)) setter(v); }, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<(bool HasValue, string? Value)> getter, Action<string> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<(bool HasValue, string? Value)> getter, Action<string> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => { var r = getter(); return r.HasValue ? r.Value ?? string.Empty : string.Empty; }, setter, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<(bool HasValue, int Value)> getter, Action<int> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<(bool HasValue, int Value)> getter, Action<int> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => { var r = getter(); return r.HasValue ? r.Value.ToString(global::System.Globalization.CultureInfo.InvariantCulture) : string.Empty; }, s => { if (int.TryParse(s, global::System.Globalization.NumberStyles.Integer, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<(bool HasValue, float Value)> getter, Action<float> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<(bool HasValue, float Value)> getter, Action<float> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => { var r = getter(); return r.HasValue ? r.Value.ToString(global::System.Globalization.CultureInfo.InvariantCulture) : string.Empty; }, s => { if (float.TryParse(s, global::System.Globalization.NumberStyles.Float, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<(bool HasValue, double Value)> getter, Action<double> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<(bool HasValue, double Value)> getter, Action<double> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => { var r = getter(); return r.HasValue ? r.Value.ToString(global::System.Globalization.CultureInfo.InvariantCulture) : string.Empty; }, s => { if (double.TryParse(s, global::System.Globalization.NumberStyles.Float, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<(bool HasValue, decimal Value)> getter, Action<decimal> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<(bool HasValue, decimal Value)> getter, Action<decimal> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => { var r = getter(); return r.HasValue ? r.Value.ToString(global::System.Globalization.CultureInfo.InvariantCulture) : string.Empty; }, s => { if (decimal.TryParse(s, global::System.Globalization.NumberStyles.Number, global::System.Globalization.CultureInfo.InvariantCulture, out var v)) setter(v); }, watchInpc);");
-            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref DisposableBag disposables, Func<(bool HasValue, bool Value)> getter, Action<bool> setter, Action<__InpcObserver>? watchInpc = null)");
+            AppendLf(sb, "    private static void __BindValue(NodeArena arena, NodeId node, ref global::WowUI.Core.DisposableBag disposables, Func<(bool HasValue, bool Value)> getter, Action<bool> setter, Action<__InpcObserver>? watchInpc = null)");
             AppendLf(sb, "        => __BindTwoWayCore(arena, node, ref disposables, () => { var r = getter(); return r.HasValue ? (r.Value ? \"true\" : \"false\") : string.Empty; }, s => { if (bool.TryParse(s, out var v)) setter(v); }, watchInpc);");
         }
 
@@ -4639,7 +4639,7 @@ public static class WowUiCodeEmitter
         sb.Append("(ref ComponentMountContext ").Append(cVar)
           .Append(", NodeId ").Append(pVar)
           .Append(", NodeId ").Append(ibVar)
-          .Append(", ref DisposableBag ").Append(dVar).Append(") =>\n");
+          .Append(", ref global::WowUI.Core.DisposableBag ").Append(dVar).Append(") =>\n");
         sb.Append(indent).Append("{\n");
 
         var bodyScope = new EmitScope(cVar, dVar, pVar, ibVar, isDirectSlotChild: true, inDynamicScope: true, indent: indent + "    ");

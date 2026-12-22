@@ -92,7 +92,7 @@ public sealed class CompilerTokenCodegenTests
                     StyleResolver.ApplyStyleTree(arena, node, sheet);
                 }
 
-                protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+                protected override NodeId Build(ref ComponentMountContext ctx, ref global::WowUI.Core.DisposableBag disposables)
                 {
                     var __n0 = ctx.CreateElement(ElementTag.Button, "button");
                     StyleResolver.SetNodeScope(ctx.Arena, __n0, StyleKey.ScopeId);

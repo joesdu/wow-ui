@@ -339,7 +339,10 @@ flowchart LR
 > 而现代 .NET 生态中的 **R3** 是专为 Native AOT 与高性能帧循环打造的零分配响应式库，使用 `TimeProvider` 与 `FrameProvider` 替代了笨重的 `IScheduler`，且无 `ThreadPool` 依赖，天然适配单线程 WebAssembly。
 
 WowUI 已正式确认 **双轨策略（`D-02`）**：
-1. **`WowUI.Reactive.R3`（官方首选推荐主轴）**：将每个 WowUI 窗口的 Vsync / `requestAnimationFrame` 循环封装为独立的 `WowUiR3FrameProvider`（绑定到窗口级 `ReactiveScheduler`），并提供 `ToSignal`、`BindToSignal`、`DebounceFrame`、`ThrottleFirstFrame`、`ThrottleLastFrame` 及组件生命周期绑定的 `SubscribeWith` 扩展，实现全六端零分配、AOT-Safe 且无 `ThreadPool` 依赖的流式编程。
+1. **`WowUI.Reactive.R3`（官方首选推荐主轴）**：
+   - **三端统一宿主集成（`builder.UseR3()`）**：基于平台无关 `WowUIContext.RegisterFrameDriver` 与 `RenderFramePipeline.FrameActivePredicate`，在 Desktop（含多窗口）、Mobile、Browser 三端自动为每个窗口挂载隔离的 `WowUiR3FrameProvider`（经 DI 与 `R3Ambient` 暴露）。有活跃帧算子时在每帧 `ReactiveFlush` 之前同帧推进（零 1 帧滞后），无活跃项时自动回到 0% CPU 空载休眠，并默认将 R3 未处理异常桥接至 `UiAsyncRuntime.ReportUnhandledException`。
+   - **双向桥接与零泄漏组件人体工学**：支持 `Observable<T>` ↔ `Signal<T>` 双向转换（`ToSignal` / `BindToSignal` / `Signal.ToObservable` / `Computed.ToObservable` / `ToReadOnlyReactiveProperty`）、版本守卫无回环的 `ReactiveProperty<T>` 双向同步（`BindTwoWay` / `ToTwoWaySignal`）、完整状态流容器 `R3StreamState<T>`（`ToStreamState` 跟踪 `Value`/`HasValue`/`EmissionCount`/`LastError`/`IsFaulted`/`IsCompleted`）、跨线程帧作用域封送 `ObserveOnFrame`、帧同步算子（`IntervalFrame`/`TimerFrame`/`EveryUpdate`/`DebounceFrame`/`ThrottleFirstFrame`/`ThrottleLastFrame`/`DelayFrame`/`ChunkFrame`）、支持 `Drop`/`Switch`/`Sequential`/`Parallel` 的 `WowR3AsyncCommand` 与 `IReadOnlySignal<bool>.ToReactiveCommand`，以及 `WowComponent` 的 `AddTo(this)` / `UseObservable` / `UseReactiveProperty` / `UseTwoWayReactiveProperty` / `UseStreamState` / `UseFrameProvider`（`WowUiCodeEmitter` 已全限定 `global::WowUI.Core.DisposableBag` 以原生兼容 `.wowui` 中的 `@using R3;`）。
+   - **交互示例**：参见基于 `WowUI.ArcDesign` 构建的四页签演示应用 `samples/WowUI.Demo.R3Arc`。
 2. **`WowUI.Reactive.Rx`（官方兼容包）**：为已有基于 `System.Reactive`（Rx.NET / ReactiveUI）的业务代码库提供零编译警告、100% 完整可用的兼容适配，内置支持可控 `TimeProvider` 与每窗口作用域的 `WowUiRxFrameScheduler` 与 `IObservable<T>.ToSignal` 桥接。
 
 ---

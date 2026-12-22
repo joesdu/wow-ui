@@ -90,6 +90,16 @@ public abstract class WowComponent : IDisposable
     public NodeId RootNode { get; private set; } = NodeId.None;
 
     /// <summary>
+    /// Registers <paramref name="disposable"/> with this component's lifetime bag so it is automatically
+    /// disposed in LIFO order when the component unmounts or disposes.
+    /// </summary>
+    public void AddDisposable(IDisposable disposable)
+    {
+        ArgumentNullException.ThrowIfNull(disposable);
+        _disposables.Add(disposable);
+    }
+
+    /// <summary>
     /// Component-scoped <see cref="CancellationToken"/> automatically canceled when this component unmounts or disposes.
     /// Lazily allocated on first access so purely synchronous components incur zero overhead.
     /// </summary>

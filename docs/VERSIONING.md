@@ -33,6 +33,7 @@ flowchart BT
     CORE["WowUI.Core"]
     REACTIVE["WowUI.Reactive"] --> CORE
     R3["WowUI.Reactive.R3"] --> REACTIVE
+    R3 --> HOST
     RX["WowUI.Reactive.Rx"] --> REACTIVE
     MVVM["WowUI.Mvvm"] --> REACTIVE
     STYLE["WowUI.Style"] --> CORE
@@ -114,7 +115,7 @@ flowchart BT
 | :--- | :--- | :--- | :-: | :--- | :--- |
 | **核心与响应式（5）** | `WowUI.Core` | `net11.0` | 是 | 无 | `NodeArena`（SoA）、`NodeId`、`WowComponent`、路由事件、`FocusManager`、`DragDropCoordinator`、`SemanticsTree`、零反射 i18n 基础契约；含 `buildTransitive/WowUI.Core.props` & `.targets` |
 | | `WowUI.Reactive` | `net11.0` | 是 | 无 | Glitch-Free `Signal<T>`、`Computed<T>`、`ReactiveEffect`、`ReactiveScheduler`、`Batch()` |
-| | `WowUI.Reactive.R3` | `net11.0` | 是 | `R3` | **官方首选响应式流适配（`D-02`）**：零分配、Native AOT / WASM 优先，`WowUiR3FrameProvider`、`ToSignal`、`BindToSignal`、`DebounceFrame`、`SubscribeWith` |
+| | `WowUI.Reactive.R3` | `net11.0` | 是 | `R3`（传递 `WowUI.Hosting`） | **官方首选响应式流适配（`D-02`）**：零分配、Native AOT / WASM 优先，`UseR3()` 三端宿主集成、`WowUiR3FrameProvider`、双向 `Signal`/`ReactiveProperty` 桥接、`ObserveOnFrame`、`R3StreamState`、`WowR3AsyncCommand` 与组件级 `UseObservable`/`AddTo` |
 | | `WowUI.Reactive.Rx` | `net11.0` | 是 | `System.Reactive` | **官方 Rx.NET 兼容包（`D-02`）**：面向既有 `System.Reactive` / ReactiveUI 代码库的帧调度器与 `ToSignal` 适配（零警告、完整支持） |
 | | `WowUI.Mvvm` | `net11.0` | 是 | `CommunityToolkit.Mvvm`（透传源生成器） | 零反射多段属性路径绑定与异步命令桥接 |
 | **样式与布局（2）** | `WowUI.Style` | `net11.0` | 是 | 无 | AntD v5 三层 Design Token、`FastColor`、CSS-in-C#、位掩码选择器、动画引擎、`direction: rtl` 继承属性 |

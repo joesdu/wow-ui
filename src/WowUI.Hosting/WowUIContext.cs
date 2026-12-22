@@ -13,6 +13,7 @@ namespace WowUI.Hosting;
 public sealed class WowUIContext
 {
     private readonly Action _requestFrame;
+    private List<FrameDriverRegistration>? _frameDrivers;
     private bool _themeInvalidated;
 
     public WowUIContext(
@@ -102,6 +103,36 @@ public sealed class WowUIContext
     /// <summary>True when a theme re-application is pending.</summary>
     public bool IsThemeInvalidated => _themeInvalidated;
 
+    /// <summary>True when at least one registered frame driver (such as <c>WowUI.Reactive.R3</c>) has active work requiring frame ticks.</summary>
+    public bool HasActiveFrameDrivers
+    {
+        get
+        {
+            var drivers = _frameDrivers;
+            if (drivers is null || drivers.Count == 0)
+            {
+                return false;
+            }
+
+            if (drivers.Count == 1)
+            {
+                var only = drivers[0];
+                return !only.IsDisposed && (only.HasPendingWork is null || only.HasPendingWork());
+            }
+
+            for (var i = 0; i < drivers.Count; i++)
+            {
+                var driver = drivers[i];
+                if (!driver.IsDisposed && (driver.HasPendingWork is null || driver.HasPendingWork()))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>Updates viewport metrics. Called by the platform host.</summary>
     public void SetViewport(float width, float height, float scaleFactor)
     {
@@ -139,4 +170,84 @@ public sealed class WowUIContext
 
     /// <summary>Requests a new frame from the host render loop.</summary>
     public void RequestFrame() => _requestFrame();
+
+    /// <summary>
+    /// Registers a decoupled per-frame driver (such as <c>WowUI.Reactive.R3</c>'s <c>WowUiR3FrameProvider</c>) executed
+    /// at the start of every host frame before reactive flush and layout. When <paramref name="hasPendingWork"/> returns
+    /// <see langword="true"/>, on-demand render loops stay awake at VSync / <c>requestAnimationFrame</c> cadence and return
+    /// to idle automatically once all work completes.
+    /// </summary>
+    public IDisposable RegisterFrameDriver(Action<double> onFrameTick, Func<bool>? hasPendingWork = null)
+    {
+        ArgumentNullException.ThrowIfNull(onFrameTick);
+
+        var registration = new FrameDriverRegistration(this, onFrameTick, hasPendingWork);
+        (_frameDrivers ??= new List<FrameDriverRegistration>(2)).Add(registration);
+        if (hasPendingWork is null || hasPendingWork())
+        {
+            _requestFrame();
+        }
+        return registration;
+    }
+
+    /// <summary>
+    /// Advances all registered frame drivers in registration order. Called by platform hosts at the start of each frame
+    /// inside the owning <see cref="ReactiveScheduler"/> scope.
+    /// </summary>
+    public void AdvanceFrameDrivers(double deltaMs)
+    {
+        var drivers = _frameDrivers;
+        if (drivers is null || drivers.Count == 0)
+        {
+            return;
+        }
+
+        if (drivers.Count == 1)
+        {
+            var only = drivers[0];
+            if (!only.IsDisposed)
+            {
+                only.OnFrameTick(deltaMs);
+            }
+            return;
+        }
+
+        var snapshot = drivers.ToArray();
+        for (var i = 0; i < snapshot.Length; i++)
+        {
+            var driver = snapshot[i];
+            if (!driver.IsDisposed)
+            {
+                driver.OnFrameTick(deltaMs);
+            }
+        }
+    }
+
+    private void UnregisterFrameDriver(FrameDriverRegistration registration)
+    {
+        _frameDrivers?.Remove(registration);
+    }
+
+    private sealed class FrameDriverRegistration(
+        WowUIContext owner,
+        Action<double> onFrameTick,
+        Func<bool>? hasPendingWork) : IDisposable
+    {
+        private bool _disposed;
+
+        public Action<double> OnFrameTick { get; } = onFrameTick;
+        public Func<bool>? HasPendingWork { get; } = hasPendingWork;
+        public bool IsDisposed => _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            owner.UnregisterFrameDriver(this);
+        }
+    }
 }

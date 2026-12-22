@@ -369,6 +369,13 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     /// <summary>Optional dynamic predicate queried each tick to determine whether animations are running.</summary>
     public Func<bool>? AnimationActivePredicate { get; set; }
 
+    /// <summary>
+    /// Optional dynamic predicate queried by <see cref="NeedsFrame"/> to keep on-demand frame loops alive while
+    /// non-visual frame drivers (for example <c>WowUI.Reactive.R3</c>'s <c>WowUiR3FrameProvider</c>) have pending work,
+    /// without forcing GPU re-recording on frames where no nodes become dirty.
+    /// </summary>
+    public Func<bool>? FrameActivePredicate { get; set; }
+
     /// <summary>Total number of frames actually recorded and submitted to the render backend.</summary>
     public long RenderedFrames => _frameNumber;
 
@@ -749,6 +756,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
         if (Volatile.Read(ref _frameRequested) != 0) return true;
         if (HasActiveAnimations || (AnimationActivePredicate?.Invoke() ?? false)) return true;
+        if (FrameActivePredicate?.Invoke() ?? false) return true;
         if (_reactive.HasPendingFrameActions) return true;
         if (_reactive.TotalNotifications != _lastSeenReactiveNotifications) return true;
         if (Images.MutationVersion != _lastSeenImageRegistryVersion) return true;

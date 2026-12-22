@@ -139,6 +139,7 @@
     <Project Path="samples/WowUI.Demo.QuickStart/WowUI.Demo.QuickStart.csproj" />
     <Project Path="samples/WowUI.Demo.Gallery/WowUI.Demo.Gallery.csproj" />
     <Project Path="samples/WowUI.Demo.ArcGallery/WowUI.Demo.ArcGallery.csproj" />
+    <Project Path="samples/WowUI.Demo.R3Arc/WowUI.Demo.R3Arc.csproj" />
     <Project Path="samples/WowUI.Demo.HotReload/WowUI.Demo.HotReload.csproj" />
     <Project Path="samples/WowUI.Demo.Mobile/WowUI.Demo.Mobile.csproj">
       <Deploy />

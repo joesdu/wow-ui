@@ -1,0 +1,907 @@
+@namespace WowUI.Demo.R3Arc;
+@inherits ArcComponentBase
+@stylekey "R3ArcWorkbench"
+@using System.Collections.Generic;
+@using WowUI.ArcDesign;
+@using WowUI.Core;
+@using WowUI.Demo.R3Arc.Components;
+@using WowUI.Style;
+
+@component R3ArcWorkbench(
+  string ActiveTabKey = "telemetry"
+) {
+  return (
+    <div class="r3-root">
+      <div class="r3-topbar">
+        <div class="r3-brand">
+          <div class="r3-brand-badge">
+            <ArcIcon Name={ArcIconName.Zap} Size={16f} />
+          </div>
+          <div class="r3-brand-copy">
+            <text class="r3-title">WowUI · R3 Reactive Lab</text>
+            <text class="r3-subtitle">WowUI.Reactive.R3 + ArcDesign · Native AOT</text>
+          </div>
+          <ArcBadge Text="R3 1.3.1" Status={ArcStatus.Info} Pill={true} />
+          <ArcBadge Text={FrameBadgeText} Status={FrameWorkBadgeStatus} Dot={true} />
+        </div>
+
+        <div class="r3-theme-bar">
+          <ArcButton Text="Light" Size={ArcControlSize.Small} Variant={IsLight ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectLight} />
+          <ArcButton Text="Dark" Size={ArcControlSize.Small} Variant={IsDark ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectDark} />
+          <ArcButton Text="Default" Size={ArcControlSize.Small} Variant={!IsCompact ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectDefaultDensity} />
+          <ArcButton Text="Compact" Size={ArcControlSize.Small} Variant={IsCompact ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={SelectCompactDensity} />
+          @if (ShowRuntimeControls) {
+            <ArcButton Text={TargetFpsButtonText} Size={ArcControlSize.Small} Variant={IsCustomFps ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={HandleCycleTargetFps} />
+            <ArcButton Text={ExecutionModeLabel} Size={ArcControlSize.Small} Variant={IsSingleThreaded ? ArcButtonVariant.Primary : ArcButtonVariant.Outline} OnClick={HandleToggleExecutionMode} />
+          }
+        </div>
+      </div>
+
+      <div class="r3-options-bar">
+        <div class="r3-opt-group">
+          <text class="r3-opt-heading">ACCENT</text>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveAccent == ArcAccentPreset.Neutral} onClick={() => SelectAccent(ArcAccentPreset.Neutral)}>
+            <div class="r3-swatch r3-swatch-neutral"></div>
+            <text class="r3-opt-label">Neutral</text>
+          </button>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveAccent == ArcAccentPreset.Blue} onClick={() => SelectAccent(ArcAccentPreset.Blue)}>
+            <div class="r3-swatch r3-swatch-blue"></div>
+            <text class="r3-opt-label">Blue</text>
+          </button>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveAccent == ArcAccentPreset.Violet} onClick={() => SelectAccent(ArcAccentPreset.Violet)}>
+            <div class="r3-swatch r3-swatch-violet"></div>
+            <text class="r3-opt-label">Violet</text>
+          </button>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveAccent == ArcAccentPreset.Green} onClick={() => SelectAccent(ArcAccentPreset.Green)}>
+            <div class="r3-swatch r3-swatch-green"></div>
+            <text class="r3-opt-label">Green</text>
+          </button>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveAccent == ArcAccentPreset.Amber} onClick={() => SelectAccent(ArcAccentPreset.Amber)}>
+            <div class="r3-swatch r3-swatch-amber"></div>
+            <text class="r3-opt-label">Amber</text>
+          </button>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveAccent == ArcAccentPreset.Orange} onClick={() => SelectAccent(ArcAccentPreset.Orange)}>
+            <div class="r3-swatch r3-swatch-orange"></div>
+            <text class="r3-opt-label">Orange</text>
+          </button>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveAccent == ArcAccentPreset.Coral} onClick={() => SelectAccent(ArcAccentPreset.Coral)}>
+            <div class="r3-swatch r3-swatch-coral"></div>
+            <text class="r3-opt-label">Coral</text>
+          </button>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveAccent == ArcAccentPreset.Rose} onClick={() => SelectAccent(ArcAccentPreset.Rose)}>
+            <div class="r3-swatch r3-swatch-rose"></div>
+            <text class="r3-opt-label">Rose</text>
+          </button>
+        </div>
+
+        <div class="r3-opt-divider"></div>
+
+        <div class="r3-opt-group">
+          <text class="r3-opt-heading">CORNERS</text>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveCornerStyle == ArcCornerStyle.AntD} onClick={() => SelectCornerStyle(ArcCornerStyle.AntD)}>
+            <text class="r3-opt-label">AntD</text>
+          </button>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveCornerStyle == ArcCornerStyle.Compact} onClick={() => SelectCornerStyle(ArcCornerStyle.Compact)}>
+            <text class="r3-opt-label">Compact</text>
+          </button>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveCornerStyle == ArcCornerStyle.Square} onClick={() => SelectCornerStyle(ArcCornerStyle.Square)}>
+            <text class="r3-opt-label">Square</text>
+          </button>
+          <button class="r3-opt-pill" class:r3-opt-pill-active={ActiveCornerStyle == ArcCornerStyle.ArcOriginal} onClick={() => SelectCornerStyle(ArcCornerStyle.ArcOriginal)}>
+            <text class="r3-opt-label">Original</text>
+          </button>
+          <button class="r3-opt-pill" onClick={ResetThemeOptions}>
+            <text class="r3-opt-label">Reset</text>
+          </button>
+        </div>
+
+        @if (ShowRuntimeControls) {
+          <div class="r3-opt-divider"></div>
+          <div class="r3-opt-group">
+            <text class="r3-opt-heading">TOOLS</text>
+            <button class="r3-opt-pill" onClick={HandleOpenSecondaryWindow}>
+              <ArcIcon Name={ArcIconName.Monitor} Size={12f} />
+              <text class="r3-opt-label">+ Window</text>
+            </button>
+            <button class="r3-opt-pill" onClick={HandleCaptureScreenshot}>
+              <ArcIcon Name={ArcIconName.Camera} Size={12f} />
+              <text class="r3-opt-label">Screenshot</text>
+            </button>
+            @if (IsDevToolsAvailable) {
+              <button class="r3-opt-pill" onClick={HandleToggleDevTools}>
+                <ArcIcon Name={ArcIconName.Terminal} Size={12f} />
+                <text class="r3-opt-label">F12</text>
+              </button>
+            }
+          </div>
+        }
+      </div>
+
+      <scroll-view ref={_mainScrollNode} class="r3-scroll">
+        <div class="r3-container">
+          @if (RuntimeStatusBanner is not null) {
+            <ArcAlert Status={ArcStatus.Info}
+                      Title="Runtime Action"
+                      Description={RuntimeStatusBanner}
+                      Closable={true}
+                      OnClose={ClearRuntimeStatusBanner} />
+          }
+
+          <div class="r3-kpi-grid">
+            <ArcMetricCard Label="R3 Frame Provider"
+                           Value={KpiFrameValue}
+                           Delta={KpiWorkItemsDelta}
+                           Trend={HasActiveWork ? ArcMetricTrend.Up : ArcMetricTrend.Flat}
+                           Icon={ArcIconName.Cpu}
+                           Caption="Auto-driven by UseR3(); 0% CPU when idle" />
+            <ArcMetricCard Label="Telemetry Samples"
+                           Value={KpiSamplesValue}
+                           Delta={KpiChunkDelta}
+                           Trend={ArcMetricTrend.Up}
+                           Icon={ArcIconName.Activity}
+                           Caption="IntervalFrame + ChunkFrame + ObserveOnFrame" />
+            <ArcMetricCard Label="Search Efficiency"
+                           Value={KpiSearchSavedValue}
+                           Delta={KpiSearchRatioDelta}
+                           Trend={ArcMetricTrend.Up}
+                           Icon={ArcIconName.Search}
+                           Caption="Signal.ToObservable -> Debounce -> Switch" />
+            <ArcMetricCard Label="Async Command Runs"
+                           Value={KpiCommandRunsValue}
+                           Delta={KpiCommandPolicyDelta}
+                           Trend={ArcMetricTrend.Flat}
+                           Icon={ArcIconName.Command}
+                           Caption="WowR3AsyncCommand ICommand + Loading" />
+          </div>
+
+          <div class="r3-nav-bar">
+            <ArcTabs Items={TabItems}
+                     ActiveKey={ActiveTabKey}
+                     Variant={ArcTabsVariant.Pill}
+                     Size={ArcControlSize.Medium}
+                     OnChange={SelectTab} />
+            <text class="r3-theme-stream-note">{ThemeObservableNotice}</text>
+          </div>
+
+          @if (ActiveTabKey == "telemetry") {
+            <div class="r3-two-col">
+              <div class="r3-col-main">
+                <ArcCard Title="Frame-Synchronized Telemetry Stream"
+                         Subtitle="IntervalFrame(N) + Scan smoothing + ArcRealtimeStream GPU vector chart — pause to watch ActiveWorkItemCount drop to 0">
+                  <div class="r3-control-row">
+                    <ArcSwitch Checked={StreamRunningValue}
+                               Label="Live Stream Active"
+                               Description="Pausing disposes IntervalFrame so the window sleeps at 0% CPU"
+                               OnChange={SetStreamRunning} />
+                    <div class="r3-btn-group">
+                      <ArcButton Text="Simulate 240-Event BG Burst"
+                                 Variant={ArcButtonVariant.Primary}
+                                 Size={ArcControlSize.Small}
+                                 Icon={ArcIconName.Zap}
+                                 OnClick={TriggerBackgroundBurst} />
+                      <ArcButton Text="Reset Telemetry"
+                                 Variant={ArcButtonVariant.Outline}
+                                 Size={ArcControlSize.Small}
+                                 Icon={ArcIconName.RotateCcw}
+                                 OnClick={ResetTelemetry} />
+                    </div>
+                  </div>
+
+                  <div class="r3-slider-row">
+                    <div class="r3-slider-box">
+                      <text class="r3-field-label">{CadenceLabelText}</text>
+                      <ArcSlider Value={CadenceValue} Min={1.0} Max={20.0} Step={1.0} ShowValue={true} OnChange={SetCadence} />
+                    </div>
+                    <div class="r3-slider-box">
+                      <text class="r3-field-label">{AmplitudeLabelText}</text>
+                      <ArcSlider Value={AmplitudeValue} Min={4.0} Max={36.0} Step={2.0} ShowValue={true} OnChange={SetAmplitude} />
+                    </div>
+                  </div>
+
+                  <R3LiveStreamChart Title="Smoothed CPU / Signal Load (IntervalFrame + Scan)"
+                                     Unit="%"
+                                     MaxPoints={48}
+                                     WidthPx={620f}
+                                     HeightPx={170f}
+                                     Status={LoadGaugeStatus}
+                                     SeedSamples={TelemetryHistorySnapshot}
+                                     Stream={SmoothedLoadStream} />
+
+                  <div class="r3-burst-strip">
+                    <ArcBadge Text={BurstSummaryBadge} Status={ArcStatus.Info} />
+                    <ArcBadge Text={ChunkSummaryBadge} Status={ArcStatus.Success} />
+                    <ArcBadge Text={LastDeltaBadge} Variant={ArcBadgeVariant.Outline} />
+                  </div>
+                </ArcCard>
+              </div>
+
+              <div class="r3-col-side">
+                <ArcCard Title="Live Gauges & ChunkFrame Sparkline"
+                         Subtitle="Zero-allocation per-frame signal updates">
+                  <div class="r3-gauge-row">
+                    <ArcGauge Value={CurrentLoadValue}
+                              Min={0.0}
+                              Max={100.0}
+                              Label="Smoothed Load"
+                              Unit="%"
+                              SizePx={148f}
+                              Status={LoadGaugeStatus} />
+                    <ArcProgressRing Value={PeakLoadPercent}
+                                     SizePx={96f}
+                                     StrokeWidth={7f}
+                                     Status={ArcStatus.Info}
+                                     Label="Chunk Peak" />
+                  </div>
+                  <div class="r3-spark-box">
+                    <div class="r3-spark-head">
+                      <text class="r3-field-label">ChunkFrame(4) Peak Series</text>
+                      <text class="r3-muted-text">{ChunkPeakLatestText}</text>
+                    </div>
+                    <ArcSparkline Values={ChunkPeakHistory}
+                                  WidthPx={320f}
+                                  HeightPx={46f}
+                                  ShowArea={true}
+                                  Status={ArcStatus.Success} />
+                  </div>
+                </ArcCard>
+
+                <ArcCodeBlock Title="UseR3() + IntervalFrame"
+                              Language="csharp"
+                              Compact={true}
+                              ShowLineNumbers={false}
+                              Code={TelemetrySnippet} />
+              </div>
+            </div>
+          }
+
+          @if (ActiveTabKey == "search") {
+            <div class="r3-two-col">
+              <div class="r3-col-main">
+                <ArcCard Title="Search-as-You-Type (Signal.ToObservable + SelectAwait Switch)"
+                         Subtitle="Switch between TimeProvider Debounce, FrameProvider DebounceFrame, and ThrottleFirst; rapid inputs auto-cancel stale async requests">
+                  <div class="r3-search-toolbar">
+                    <div class="r3-search-input-wrap">
+                      <ArcInput Value={SearchInputValue}
+                                Placeholder="Type to search WowUI / R3 / ArcDesign catalog (e.g. Frame, Chart, AOT, Command)..."
+                                PrefixIcon={ArcIconName.Search}
+                                AllowClear={true}
+                                OnChange={HandleSearchInput} />
+                    </div>
+                    <ArcSegmentedControl Options={SearchModeOptions}
+                                         SelectedValue={SearchModeValue}
+                                         Size={ArcControlSize.Small}
+                                         OnChange={SetSearchMode} />
+                  </div>
+
+                  <div class="r3-slider-box">
+                    <text class="r3-field-label">{SearchLatencyLabelText}</text>
+                    <ArcSlider Value={SearchLatencyMsValue} Min={0.0} Max={600.0} Step={20.0} ShowValue={true} OnChange={SetSearchLatencyMs} />
+                  </div>
+
+                  <div class="r3-preset-row">
+                    <text class="r3-field-label">Quick Queries:</text>
+                    <ArcButton Text="Frame" Size={ArcControlSize.Small} Variant={ArcButtonVariant.Outline} OnClick={() => ApplySearchPreset("Frame")} />
+                    <ArcButton Text="Chart" Size={ArcControlSize.Small} Variant={ArcButtonVariant.Outline} OnClick={() => ApplySearchPreset("Chart")} />
+                    <ArcButton Text="Command" Size={ArcControlSize.Small} Variant={ArcButtonVariant.Outline} OnClick={() => ApplySearchPreset("Command")} />
+                    <ArcButton Text="AOT" Size={ArcControlSize.Small} Variant={ArcButtonVariant.Outline} OnClick={() => ApplySearchPreset("AOT")} />
+                    <ArcButton Text="Rapid Burst (Switch)" Size={ArcControlSize.Small} Variant={ArcButtonVariant.Primary} Icon={ArcIconName.Zap} OnClick={SimulateRapidTypingBurst} />
+                    <ArcButton Text="Clear" Size={ArcControlSize.Small} Variant={ArcButtonVariant.Ghost} OnClick={() => ApplySearchPreset("")} />
+                  </div>
+
+                  <ArcProgress Value={SearchProgressValue}
+                               Indeterminate={IsSearchingValue}
+                               Status={IsSearchingValue ? ArcStatus.Info : ArcStatus.Success}
+                               ShowLabel={true}
+                               Label={SearchStatusLabel} />
+
+                  <div class="r3-results-grid">
+                    @for (var item in SearchMatches; key: item.Id) {
+                      <div class="r3-result-item">
+                        <div class="r3-result-head">
+                          <text class="r3-result-name">{item.Name}</text>
+                          <ArcBadge Text={item.Category} Status={item.Status} />
+                        </div>
+                        <text class="r3-result-desc">{item.Summary}</text>
+                      </div>
+                    }
+                  </div>
+                </ArcCard>
+              </div>
+
+              <div class="r3-col-side">
+                <ArcCard Title="Pipeline Telemetry" Subtitle="Measured live on each keystroke">
+                  <div class="r3-stat-list">
+                    <div class="r3-stat-row">
+                      <text class="r3-muted-text">Raw Input Events</text>
+                      <text class="r3-stat-val">{RawKeystrokesText}</text>
+                    </div>
+                    <div class="r3-stat-row">
+                      <text class="r3-muted-text">Dispatched Async Queries</text>
+                      <text class="r3-stat-val">{DispatchedQueriesText}</text>
+                    </div>
+                    <div class="r3-stat-row">
+                      <text class="r3-muted-text">Completed Queries</text>
+                      <text class="r3-stat-val">{CompletedQueriesText}</text>
+                    </div>
+                    <div class="r3-stat-row">
+                      <text class="r3-muted-text">Canceled by AwaitOperation.Switch</text>
+                      <text class="r3-stat-val">{CanceledQueriesText}</text>
+                    </div>
+                    <div class="r3-stat-row">
+                      <text class="r3-muted-text">Active Matches</text>
+                      <text class="r3-stat-val">{MatchCountText}</text>
+                    </div>
+                  </div>
+                </ArcCard>
+
+                <ArcCodeBlock Title="Bidirectional Signal -> R3 -> Signal"
+                              Language="csharp"
+                              Compact={true}
+                              ShowLineNumbers={false}
+                              Code={SearchSnippet} />
+              </div>
+            </div>
+          }
+
+          @if (ActiveTabKey == "form") {
+            <div class="r3-two-col">
+              <div class="r3-col-main">
+                <ArcCard Title="ReactiveProperty Two-Way Binding & CombineLatest"
+                         Subtitle="Pure R3 ViewModel (zero WowUI dependency) synced via ToTwoWaySignal() & UseReactiveProperty()">
+                  <div class="r3-form-grid">
+                    <div class="r3-field-group">
+                      <text class="r3-field-label">Project Slug (min 3 chars, no spaces)</text>
+                      <ArcInput Value={ProjectNameValue}
+                                Placeholder="e.g. wowui-cluster"
+                                Status={CanDeployValue ? ArcStatus.Success : ArcStatus.Danger}
+                                AllowClear={true}
+                                OnChange={SetProjectName} />
+                    </div>
+
+                    <div class="r3-slider-row">
+                      <div class="r3-slider-box">
+                        <text class="r3-field-label">{SeatCountLabelText}</text>
+                        <ArcSlider Value={SeatCountValue} Min={1.0} Max={120.0} Step={1.0} ShowValue={true} OnChange={SetSeatCount} />
+                      </div>
+                      <div class="r3-slider-box">
+                        <text class="r3-field-label">{DeployDurationLabelText}</text>
+                        <ArcSlider Value={DeployDelayMsValue} Min={0.0} Max={1500.0} Step={50.0} ShowValue={true} OnChange={SetDeployDelayMs} />
+                      </div>
+                    </div>
+
+                    <div class="r3-toggle-row">
+                      <ArcSwitch Checked={AnnualBillingValue} Label="Annual Billing (-15%)" OnChange={SetAnnualBilling} />
+                      <ArcSwitch Checked={IncludeSlaValue} Label="24/7 Enterprise SLA" OnChange={SetIncludeSla} />
+                      <ArcSwitch Checked={SimulateFailureValue} Label="Simulate Command Fault" OnChange={SetSimulateFailure} />
+                    </div>
+                  </div>
+
+                  <ArcAlert Status={CanDeployValue ? ArcStatus.Success : ArcStatus.Warning}
+                            Title={PricingSummaryTitle}
+                            Description={PricingValidationHint} />
+
+                  <div class="r3-cmd-bar">
+                    <div class="r3-cmd-policy">
+                      <text class="r3-field-label">WowR3AsyncCommand Policy:</text>
+                      <ArcSegmentedControl Options={CommandPolicyOptions}
+                                           SelectedValue={CommandPolicyValue}
+                                           Size={ArcControlSize.Small}
+                                           OnChange={SetCommandPolicy} />
+                    </div>
+
+                    <div class="r3-btn-group">
+                      <ArcButton Text={DeployButtonText}
+                                 Variant={ArcButtonVariant.Primary}
+                                 Icon={ArcIconName.Send}
+                                 Command={ActiveDeployCommand}
+                                 Loading={IsDeployRunning} />
+                      <ArcButton Text="Cancel Active"
+                                 Variant={ArcButtonVariant.Outline}
+                                 Disabled={!IsDeployRunning}
+                                 OnClick={CancelActiveDeploy} />
+                      <ArcButton Text="Mutate From BG Thread"
+                                 Variant={ArcButtonVariant.Secondary}
+                                 OnClick={MutateSeatsFromBackground} />
+                    </div>
+                  </div>
+
+                  @if (DeployErrorText is not null) {
+                    <ArcAlert Status={ArcStatus.Danger}
+                              Title="Command Captured Error (UI Remained Responsive)"
+                              Description={DeployErrorText} />
+                  }
+                </ArcCard>
+              </div>
+
+              <div class="r3-col-side">
+                <ArcCard Title="R3 Command Audit Timeline"
+                         Subtitle="Execution, cancellation, and error events">
+                  <div class="r3-stat-list">
+                    <div class="r3-stat-row">
+                      <text class="r3-muted-text">Monthly Total</text>
+                      <text class="r3-stat-val">{MonthlyTotalText}</text>
+                    </div>
+                    <div class="r3-stat-row">
+                      <text class="r3-muted-text">Annual Total</text>
+                      <text class="r3-stat-val">{AnnualTotalText}</text>
+                    </div>
+                    <div class="r3-stat-row">
+                      <text class="r3-muted-text">Completed / Canceled</text>
+                      <text class="r3-stat-val">{CommandStatsText}</text>
+                    </div>
+                  </div>
+                  <ArcTimeline Items={CommandTimelineItems} Compact={true} />
+                </ArcCard>
+
+                <ArcCodeBlock Title="Two-Way R3 + AsyncCommand"
+                              Language="csharp"
+                              Compact={true}
+                              ShowLineNumbers={false}
+                              Code={FormSnippet} />
+              </div>
+            </div>
+          }
+
+          @if (ActiveTabKey == "lifecycle") {
+            <div class="r3-two-col">
+              <div class="r3-col-main">
+                <ArcCard Title="Dynamic Child Mount / Unmount & Zero-Leak Verification"
+                         Subtitle="Toggle the child component below to prove AddTo(this), UseStreamState(), and UseFrameProvider().IntervalFrame() release cleanly">
+                  <div class="r3-control-row">
+                    <ArcSwitch Checked={ChildMountedValue}
+                               Label="Mount R3LiveChildWidget"
+                               Description="Unmounting disposes all child R3 subscriptions and frame work items in LIFO order"
+                               OnChange={SetChildMounted} />
+                    <div class="r3-btn-group">
+                      <ArcButton Text="Broadcast Event"
+                                 Variant={ArcButtonVariant.Primary}
+                                 Size={ArcControlSize.Small}
+                                 Icon={ArcIconName.Send}
+                                 OnClick={SendBusBroadcast} />
+                      <ArcButton Text="Emit OnErrorResume"
+                                 Variant={ArcButtonVariant.Outline}
+                                 Size={ArcControlSize.Small}
+                                 Icon={ArcIconName.TriangleAlert}
+                                 OnClick={SendBusRecoverableError} />
+                    </div>
+                  </div>
+
+                  <div class="r3-lifecycle-metrics">
+                    <ArcBadge Text={ChildSubCountBadge} Status={ActiveChildSubs > 0 ? ArcStatus.Success : ArcStatus.Default} />
+                    <ArcBadge Text={FrameWorkItemsBadge} Status={HasActiveWork ? ArcStatus.Info : ArcStatus.Success} />
+                    <ArcBadge Text={MergedFeedCountBadge} Variant={ArcBadgeVariant.Outline} />
+                  </div>
+
+                  @if (ChildMountedValue) {
+                    <R3LiveChildWidget SharedBus={ViewModelSharedBus}
+                                       OnActiveCountChanged={HandleChildActiveCountChanged} />
+                  } @else {
+                    <ArcAlert Status={ArcStatus.Success}
+                              Title="Child Unmounted — 0 Active Child Subscriptions"
+                              Description="All child R3 UseStreamState and IntervalFrame subscriptions have been automatically disposed by WowComponent.Unmount()." />
+                  }
+                </ArcCard>
+              </div>
+
+              <div class="r3-col-side">
+                <ArcCard Title="Merged Activity Stream (Observable.Merge)"
+                         Subtitle="Combines bus broadcasts, theme switches, and lifecycle changes">
+                  <ArcTimeline Items={LifecycleTimelineItems} Compact={true} />
+                </ArcCard>
+
+                <ArcCodeBlock Title="Component-Scoped R3 Helpers"
+                              Language="csharp"
+                              Compact={true}
+                              ShowLineNumbers={false}
+                              Code={LifecycleSnippet} />
+              </div>
+            </div>
+          }
+        </div>
+      </scroll-view>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.r3-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: {token.Background};
+  color: {token.Foreground};
+}
+
+.r3-topbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  gap: {token.Space3};
+  padding: 10px 18px;
+  background: {token.Surface};
+  border-bottom: 1px solid {token.Border};
+}
+
+.r3-brand {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.r3-brand-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: {token.RadiusControl};
+  background: {token.Accent};
+  color: {token.AccentForeground};
+}
+
+.r3-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.r3-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: {token.Foreground};
+}
+
+.r3-subtitle {
+  font-size: 11px;
+  color: {token.TextMuted};
+}
+
+.r3-theme-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.r3-options-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 10px;
+  padding: 6px 18px;
+  background: {token.Surface};
+  border-bottom: 1px solid {token.BorderSubtle};
+}
+
+.r3-opt-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.r3-opt-heading {
+  font-size: 11px;
+  font-weight: 600;
+  color: {token.TextMuted};
+  padding: 0px 4px;
+}
+
+.r3-opt-divider {
+  width: 1px;
+  height: 18px;
+  background: {token.Border};
+  flex-shrink: 0;
+}
+
+.r3-opt-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0px 8px;
+  background: transparent;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    border-color: {token.Border};
+    color: {token.Foreground};
+  }
+
+  &.r3-opt-pill-active {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.Accent};
+  }
+}
+
+.r3-opt-label {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.r3-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: {token.RadiusPill};
+  border-width: 1px;
+  border-color: {token.BorderStrong};
+  flex-shrink: 0;
+
+  &.r3-swatch-neutral { background: #353535; }
+  &.r3-swatch-blue { background: #0562EF; }
+  &.r3-swatch-violet { background: #7747FF; }
+  &.r3-swatch-green { background: #0DB879; }
+  &.r3-swatch-amber { background: #F3AD20; }
+  &.r3-swatch-orange { background: #F48120; }
+  &.r3-swatch-coral { background: #F15F55; }
+  &.r3-swatch-rose { background: #ED4E9D; }
+}
+
+.r3-scroll {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-height: 0px;
+  overflow-y: scroll;
+}
+
+.r3-container {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 20px 24px 20px;
+}
+
+.r3-kpi-grid {
+  display: flex;
+  flex-direction: row;
+  gap: 12px;
+}
+
+.r3-nav-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.r3-theme-stream-note {
+  font-size: 12px;
+  color: {token.TextMuted};
+}
+
+.r3-two-col {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.r3-col-main {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 0px;
+  gap: 14px;
+}
+
+.r3-col-side {
+  display: flex;
+  flex-direction: column;
+  width: 410px;
+  flex-shrink: 0;
+  gap: 14px;
+}
+
+.r3-control-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.r3-btn-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.r3-slider-row {
+  display: flex;
+  flex-direction: row;
+  gap: 16px;
+}
+
+.r3-slider-box {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  flex-basis: 0px;
+  gap: 6px;
+}
+
+.r3-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: {token.Foreground};
+}
+
+.r3-muted-text {
+  font-size: 12px;
+  color: {token.TextMuted};
+}
+
+.r3-burst-strip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.r3-gauge-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-around;
+  gap: 12px;
+}
+
+.r3-spark-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0px 0px 0px;
+  border-top: 1px solid {token.Border};
+}
+
+.r3-spark-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.r3-search-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.r3-search-input-wrap {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  flex-basis: 0px;
+}
+
+.r3-preset-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.r3-results-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.r3-result-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+}
+
+.r3-result-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.r3-result-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: {token.Foreground};
+}
+
+.r3-result-desc {
+  font-size: 12px;
+  color: {token.TextMuted};
+}
+
+.r3-stat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.r3-stat-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0px 0px 6px 0px;
+  border-bottom: 1px solid {token.Border};
+}
+
+.r3-stat-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: {token.Foreground};
+}
+
+.r3-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.r3-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.r3-toggle-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.r3-cmd-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.r3-cmd-policy {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.r3-lifecycle-metrics {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+</style>

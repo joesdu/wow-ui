@@ -2,11 +2,12 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Reactive.R3</RootNamespace>
-    <Description>Primary recommended reactive stream adapter for WowUI (R3 zero-allocation, Native AOT and WebAssembly first: WowUiR3FrameProvider, ToSignal, BindToSignal, DebounceFrame, SubscribeWith).</Description>
+    <Description>Primary recommended reactive stream adapter for WowUI (R3 zero-allocation, Native AOT and WebAssembly first: UseR3() hosting, per-window WowUiR3FrameProvider, bidirectional Signal/ReactiveProperty bridges, ObserveOnFrame, WowR3AsyncCommand, and component lifecycle helpers).</Description>
     <PackageTags>wowui;reactive;r3;primary;aot;wasm;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="R3" />
     <ProjectReference Include="..\WowUI.Reactive\WowUI.Reactive.csproj" />
+    <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" />
   </ItemGroup>
 </Project>

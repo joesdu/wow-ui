@@ -110,10 +110,15 @@ public sealed partial class WowUIDesktopSession : IDisposable
         var focus = new FocusManager(Arena);
         var overlays = PortalOverlayManager.Create(Arena, root, focus);
 
-        Context = new WowUIContext(Arena, root, Scheduler, layout, focus, overlays, animations, services, Pipeline.RequestFrame)
+        Context = new WowUIContext(Arena, root, Scheduler, layout, focus, overlays, animations, services, () =>
+        {
+            Pipeline.RequestFrame();
+            window.PostWakeUp();
+        })
         {
             FileDialogs = FileDialogs
         };
+        Pipeline.FrameActivePredicate = () => Context.HasActiveFrameDrivers;
         Context.SetViewport(window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
 
         foreach (var designSystem in _designSystems)
@@ -382,6 +387,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
             _devToolsAttachment?.OnFirstFrameStarting();
         }
         FrameStarting?.Invoke(deltaMs);
+        Context.AdvanceFrameDrivers(deltaMs);
         if (Context.IsThemeInvalidated)
         {
             ApplyTheme();
@@ -493,7 +499,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
             hasSecondary = _windowManager is { HasSecondaryWindows: true };
             var secondaryBusy = hasSecondary && _windowManager!.TickSecondaryWindows(deltaMs) > 0;
-            if (renderedAny || secondaryBusy)
+            if (renderedAny || secondaryBusy || Context.HasActiveFrameDrivers)
             {
                 _pacer.RecordFrameRendered(now);
             }

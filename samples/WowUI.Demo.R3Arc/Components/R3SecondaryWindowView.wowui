@@ -1,0 +1,113 @@
+@namespace WowUI.Demo.R3Arc.Components;
+@inherits ArcComponentBase
+@stylekey "R3SecondaryWindowView"
+@using WowUI.ArcDesign;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component R3SecondaryWindowView(
+  string WindowLabel = "Secondary Window"
+) {
+  return (
+    <div class="r3-sec-root">
+      <div class="r3-sec-head">
+        <div class="r3-sec-title-row">
+          <ArcIcon Name={ArcIconName.Monitor} Size={16f} />
+          <text class="r3-sec-title">{WindowLabel}</text>
+        </div>
+        <ArcBadge Text={FrameBadgeText} Status={IsTicking ? ArcStatus.Success : ArcStatus.Default} Dot={true} />
+      </div>
+
+      <ArcAlert Status={ArcStatus.Info}
+                Title="Isolated Per-Window WowUiR3FrameProvider"
+                Description={IsolationDetailText} />
+
+      <div class="r3-sec-stats">
+        <ArcMetricCard Label="Window R3 Frame"
+                       Value={FrameCountText}
+                       Delta={WorkItemsDeltaText}
+                       Trend={IsTicking ? ArcMetricTrend.Up : ArcMetricTrend.Flat}
+                       Icon={ArcIconName.Cpu}
+                       Caption="Independent of main window" />
+        <ArcMetricCard Label="Local IntervalFrame(5)"
+                       Value={LocalTicksText}
+                       Delta="Isolated"
+                       Trend={ArcMetricTrend.Up}
+                       Icon={ArcIconName.Activity}
+                       Caption="Driven by this window's UseR3()" />
+      </div>
+
+      <div class="r3-sec-controls">
+        <ArcSwitch Checked={IsTicking}
+                   Label="Run Local R3 Stream"
+                   Description="Pausing only idles this window"
+                   OnChange={SetTicking} />
+        <ArcButton Text="Broadcast to Main Bus"
+                   Variant={ArcButtonVariant.Primary}
+                   Size={ArcControlSize.Small}
+                   Icon={ArcIconName.Send}
+                   OnClick={BroadcastToMain} />
+      </div>
+
+      <text class="r3-sec-bus">{LastBusMessageText}</text>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.r3-sec-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  gap: 12px;
+  padding: 16px;
+  background: {token.Background};
+  color: {token.Foreground};
+}
+
+.r3-sec-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.r3-sec-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.r3-sec-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: {token.Foreground};
+}
+
+.r3-sec-stats {
+  display: flex;
+  flex-direction: row;
+  gap: 10px;
+}
+
+.r3-sec-controls {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+}
+
+.r3-sec-bus {
+  font-size: 12px;
+  color: {token.TextMuted};
+}
+</style>

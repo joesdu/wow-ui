@@ -77,6 +77,7 @@ public sealed class WowUIMobileSession : IDisposable
         {
             FileDialogs = fileDialogs
         };
+        Pipeline.FrameActivePredicate = () => Context.HasActiveFrameDrivers;
 
         var metrics = platform.CurrentMetrics;
         SafeAreaSignal = new Signal<SafeAreaInsets>(metrics.SafeArea);
@@ -431,7 +432,9 @@ public sealed class WowUIMobileSession : IDisposable
             return default;
         }
 
+        using var frameScope = Scheduler.EnterScope();
         FrameStarting?.Invoke(deltaMs);
+        Context.AdvanceFrameDrivers(deltaMs);
         if (Context.IsThemeInvalidated)
         {
             ApplyTheme();
