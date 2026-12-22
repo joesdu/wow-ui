@@ -186,6 +186,7 @@ $steps.Add(@{ Name = 'Pack'; Action = {
     $run = Invoke-Native 'dotnet' @(
         'pack', 'WowUI.slnx',
         '-c', $Configuration,
+        '-p:EnableAndroidTarget=false',
         '-o', $outputFullPath,
         '-warnaserror',
         '-nologo',
@@ -806,7 +807,7 @@ namespace DesktopSmoke
                     return New-StepResult $false "dotnet new $shortName did not produce $appName.csproj" $newRun.Output
                 }
 
-                $buildRun = Invoke-Native 'dotnet' @(
+                $buildCmdArgs = @(
                     'build', $csprojPath,
                     '-c', $Configuration,
                     "-p:RestorePackagesPath=$packagesDir",
@@ -814,11 +815,17 @@ namespace DesktopSmoke
                     '-nologo',
                     '-v', 'q'
                 )
+                $runExtraProps = @()
+                if ($shortName -eq 'wowui-mobile') {
+                    $buildCmdArgs += '-p:EnableAndroidTarget=false'
+                    $runExtraProps += '-p:EnableAndroidTarget=false'
+                }
+                $buildRun = Invoke-Native 'dotnet' $buildCmdArgs
                 if ($buildRun.ExitCode -ne 0) {
                     return New-StepResult $false "template $shortName dotnet build failed (exit $($buildRun.ExitCode))" $buildRun.Output
                 }
 
-                $runArgs = @('run', '--project', $csprojPath, '-c', $Configuration, '--no-build') + $tc.RunArgs
+                $runArgs = @('run', '--project', $csprojPath, '-c', $Configuration, '--no-build') + $runExtraProps + $tc.RunArgs
                 $execRun = Invoke-Native 'dotnet' $runArgs
                 if ($execRun.ExitCode -ne 0) {
                     return New-StepResult $false "template $shortName headless run failed (exit $($execRun.ExitCode))" $execRun.Output

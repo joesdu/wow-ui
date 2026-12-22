@@ -5,7 +5,7 @@
   "identity": "WowUI.Templates.Mobile",
   "name": "WowUI Mobile App (Android / iOS + Ant Design Mobile)",
   "shortName": "wowui-mobile",
-  "description": "Cross-platform Android/iOS mobile app built on WowUI.Platform.Mobile, Impeller GPU rendering, and Ant Design Mobile v5 (runs headless on net11.0 without mobile workloads).",
+  "description": "Cross-platform Android/iOS mobile app built on WowUI.Mobile, Impeller GPU rendering, adaptive WindowInsets, and Ant Design Mobile v5 (auto-enables net11.0-android for Visual Studio F5 device debugging when the Android workload is installed, and runs headless on net11.0 on CLI/CI).",
   "sourceName": "WowUIMobileApp",
   "preferNameDirectory": true,
   "tags": {
@@ -39,6 +39,14 @@
       "datatype": "string",
       "defaultValue": "com.example.wowuimobileapp",
       "replaces": "com.example.wowuimobileapp"
+    },
+    "MobileApplicationType": {
+      "type": "generated",
+      "generator": "constant",
+      "parameters": {
+        "value": "WowUIMobileApplication"
+      },
+      "replaces": "__WOWUI_MOBILE_APPLICATION__"
     }
   }
 }

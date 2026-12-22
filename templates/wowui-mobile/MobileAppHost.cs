@@ -1,99 +1,130 @@
+using Microsoft.Extensions.DependencyInjection;
 using WowUI.AntDesign.Mobile;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Mobile;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
-using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
-using WowUI.Style;
 
 namespace WowUIMobileApp;
 
-/// <summary>Cross-platform mobile host mounting <see cref="MobileHomeView"/> over <see cref="MobilePlatformHost"/>.</summary>
+/// <summary>
+/// Cross-platform mobile host mounting <see cref="MobileHomeView"/> through the unified
+/// <see cref="__WOWUI_MOBILE_APPLICATION__"/> (<c>IWowUIBuilder</c> + <c>.UseAntDesignMobile()</c>) host.
+/// </summary>
 public sealed class MobileAppHost : IDisposable
 {
+    private readonly __WOWUI_MOBILE_APPLICATION__ _app;
+    private readonly WowUIMobileSession _session;
     private readonly AdmConfigContext _config;
     private bool _dark;
     private bool _disposed;
 
     public MobileAppHost(TargetPlatformKind platform = TargetPlatformKind.Android, SafeAreaInsets? safeArea = null)
+        : this(new MobilePlatformHost(platform, safeArea), ownsPlatformHost: true)
     {
-        PlatformHost = new MobilePlatformHost(platform, safeArea);
-        Backend = (ImpellerRenderBackend)PlatformHost.CreateRenderBackend();
-        Arena = new NodeArena();
-        Layout = new FlexLayoutEngine(Backend.TextMeasurer);
-        Pipeline = new RenderFramePipeline(Arena, ReactiveScheduler.Current, Layout, Backend);
-
-        var metrics = PlatformHost.CurrentMetrics;
-        var insets = metrics.SafeArea;
-        _config = new AdmConfigContext(
-            theme: AdmThemeRegistry.ResolveLightTheme(),
-            locale: AdmLocale.EnUS,
-            safeAreaTop: insets.Top,
-            safeAreaBottom: insets.Bottom + insets.KeyboardHeight,
-            safeAreaLeft: insets.Left,
-            safeAreaRight: insets.Right);
-        AdmConfigContext.SetForArena(Arena, _config);
-
-        var contentW = MathF.Max(1f, (metrics.LogicalWidth > 0f ? metrics.LogicalWidth : 393f) - insets.Left - insets.Right);
-        var contentH = MathF.Max(1f, (metrics.LogicalHeight > 0f ? metrics.LogicalHeight : 852f) - insets.Top - insets.Bottom);
-        StyleResolver.SetViewportSize(Arena, contentW, contentH);
-
-        RootNode = Arena.CreateNode(ElementTag.Root, "MobileRoot");
-        View = new MobileHomeView { OnToggleTheme = ToggleTheme };
-        using (_config.EnterScope())
-        {
-            View.Mount(Arena, RootNode);
-        }
-
-        ApplyTheme();
     }
 
-    public MobilePlatformHost PlatformHost { get; }
-    public ImpellerRenderBackend Backend { get; }
-    public NodeArena Arena { get; }
-    public FlexLayoutEngine Layout { get; }
-    public RenderFramePipeline Pipeline { get; }
-    public NodeId RootNode { get; }
+    public MobileAppHost(MobilePlatformHost platformHost, bool ownsPlatformHost = false)
+    {
+        ArgumentNullException.ThrowIfNull(platformHost);
+
+        var initialSafeArea = platformHost.CurrentMetrics.SafeArea;
+        var builder = __WOWUI_MOBILE_APPLICATION__.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.ExistingPlatformHost = platformHost;
+            m.OwnsPlatformHost = ownsPlatformHost;
+        });
+        builder.UseAntDesignMobile(opts =>
+        {
+            opts.Locale = AdmLocale.EnUS;
+            opts.SafeAreaTop = initialSafeArea.Top;
+            opts.SafeAreaBottom = initialSafeArea.Bottom + initialSafeArea.KeyboardHeight;
+            opts.SafeAreaLeft = initialSafeArea.Left;
+            opts.SafeAreaRight = initialSafeArea.Right;
+        });
+
+        _app = builder.Build();
+        _session = _app.CreateSession<MobileHomeView>();
+        _config = _app.Services.GetRequiredService<AdmConfigContext>();
+
+        View = (MobileHomeView)_session.RootComponent!;
+        View.OnToggleTheme = ToggleTheme;
+        _session.SafeAreaUpdated += OnSafeAreaUpdated;
+        SyncSafeAreaText(initialSafeArea);
+        SyncThemePresentation();
+    }
+
+    /// <summary>Optional platform hook invoked when Light/Dark theme toggles (syncs OS status bar icon contrast).</summary>
+    public Action<bool>? OnThemeChanged { get; set; }
+
+    public MobilePlatformHost PlatformHost => _session.Platform;
+    public ImpellerRenderBackend Backend => _session.Backend;
+    public NodeArena Arena => _session.Arena;
+    public FlexLayoutEngine Layout => _session.Layout;
+    public RenderFramePipeline Pipeline => _session.Pipeline;
+    public NodeId RootNode => _session.Context.Root;
     public MobileHomeView View { get; }
+    public bool IsDarkTheme => _dark;
 
     public void ToggleTheme()
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         _dark = !_dark;
-        ApplyTheme();
+        _config.UpdateTheme(_dark ? AdmThemeRegistry.CreateDarkConfig() : AdmThemeRegistry.CreateLightConfig());
+        _session.ApplyTheme();
+        SyncThemePresentation();
+        OnThemeChanged?.Invoke(_dark);
     }
 
-    public FrameMetrics RenderFrame()
+    public void DispatchTouch(in TouchPoint touch, double? timestampMs = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var m = PlatformHost.CurrentMetrics;
-        var w = m.LogicalWidth > 0f ? m.LogicalWidth : 393f;
-        var h = m.LogicalHeight > 0f ? m.LogicalHeight : 852f;
-        StyleResolver.SetViewportSize(Arena, w, h);
-        StyleResolver.SetInlineStyle(Arena, RootNode, new StyleDeclaration { Width = w, Height = h });
-        StyleResolver.ResolveDirtyTree(Arena, RootNode);
-        Pipeline.RequestFrame();
-        return Pipeline.TickFrame(RootNode, w, h, m.ScaleFactor);
+        _session.DispatchTouch(in touch, timestampMs);
     }
 
-    private void ApplyTheme()
+    public void DispatchTouches(ReadOnlySpan<TouchPoint> touches, double? timestampMs = null)
     {
-        var theme = _config.UpdateTheme(_dark ? AdmThemeRegistry.CreateDarkConfig() : AdmThemeRegistry.CreateLightConfig());
-        AdmThemeRegistry.RegisterAllWowUiSheets(Arena, in theme, _config.StyleCache);
-        AdmThemeRegistry.ApplyThemeTree(View, Arena, in theme, _config.StyleCache);
-        Pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
-        StyleResolver.ResolveTree(Arena, RootNode);
-        Pipeline.RequestFrame();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _session.DispatchTouches(touches, timestampMs);
+    }
+
+    public FrameMetrics RenderFrame(bool forceRender = false)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        SyncSafeAreaText(PlatformHost.CurrentMetrics.SafeArea);
+        return _session.RenderFrame(forceRender);
+    }
+
+    private void OnSafeAreaUpdated(SafeAreaInsets safeArea)
+    {
+        _config.SafeAreaTop = MathF.Max(0f, safeArea.Top);
+        _config.SafeAreaRight = MathF.Max(0f, safeArea.Right);
+        _config.SafeAreaBottom = MathF.Max(0f, safeArea.Bottom + safeArea.KeyboardHeight);
+        _config.SafeAreaLeft = MathF.Max(0f, safeArea.Left);
+        SyncSafeAreaText(safeArea);
+    }
+
+    private void SyncSafeAreaText(SafeAreaInsets sa)
+    {
+        View.SafeAreaText.Value = $"SafeArea: Top {sa.Top:F0}dp • Bottom {sa.Bottom:F0}dp • IME {sa.KeyboardHeight:F0}dp";
+    }
+
+    private void SyncThemePresentation()
+    {
+        Pipeline.ClearColorRgba = _config.ResolvedToken.ColorBox.Packed;
+        View.IsDarkTheme.Value = _dark;
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        View.Unmount(Arena);
-        View.Dispose();
-        Backend.Dispose();
-        PlatformHost.Dispose();
+        _session.SafeAreaUpdated -= OnSafeAreaUpdated;
+        _session.Dispose();
+        _app.Dispose();
     }
 }

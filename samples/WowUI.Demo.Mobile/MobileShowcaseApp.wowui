@@ -1,79 +1,47 @@
 @namespace WowUI.Demo.Mobile;
-@using System;
 @using WowUI.AntDesign.Mobile;
+@using WowUI.Demo.Mobile.Pages;
 
 @component MobileShowcaseApp() {
   return (
     <div class="mobile-shell">
-      <AdmNavBar Title="WowUI Mobile" BackIcon={false} />
+      <AdmNavBar Title={NavBarTitle()} BackIcon={false} />
 
-      <AdmNoticeBar
-        Content="Ant Design Mobile v5 • Native GPU Impeller"
-        Color={AdmNoticeBarColor.Info}
-      />
+      <div class="mobile-scroll" ref={_scrollContainerNode}>
+        @if (ActiveTab.Value == "home") {
+          <MobileHomePage App={this} />
+        }
 
-      <div class="mobile-body">
-        <AdmCard Title="Reactive Signal Counter">
-          <div class="card-stack">
-            <text class="theme-status">{LiveThemeText.Value}</text>
+        @if (ActiveTab.Value == "charts") {
+          <MobileChartsPage App={this} />
+        }
 
-            <div class="counter-row">
-              <text class="counter-value">{ClickCount.Value}</text>
-              <div class="tag-strip">
-                <AdmBadge Count={ClickCount.Value}>
-                  <AdmTag Text="Clicks" Color={AdmTagColor.Primary} Round={true} />
-                </AdmBadge>
-                <AdmTag
-                  Text={ActiveTabLabel()}
-                  Color={AdmTagColor.Success}
-                  Fill={AdmTagFill.Outline}
-                  Round={true}
-                />
-              </div>
-            </div>
+        @if (ActiveTab.Value == "components") {
+          <MobileControlsPage App={this} />
+        }
 
-            <div class="action-stack">
-              <AdmButton
-                Text="+1 Reactive Click"
-                Color={AdmButtonColor.Primary}
-                Fill={AdmButtonFill.Solid}
-                Size={AdmButtonSize.Large}
-                OnClick={HandleIncrement}
-              />
-              <AdmButton
-                Text="Switch Theme (T)"
-                Color={AdmButtonColor.Primary}
-                Fill={AdmButtonFill.Outline}
-                Size={AdmButtonSize.Large}
-                OnClick={HandleToggleTheme}
-              />
-            </div>
-          </div>
-        </AdmCard>
+        @if (ActiveTab.Value == "device") {
+          <MobileDevicePage App={this} />
+        }
 
-        <AdmList Header="Mobile Controls" Mode={AdmListMode.Card}>
-          <div class="control-row">
-            <text class="control-label">Dark Theme</text>
-            <AdmSwitch
-              Checked={IsDarkTheme.Value}
-              CheckedText="On"
-              UncheckedText="Off"
-              OnChange={HandleDarkSwitchChange}
-            />
-          </div>
-          <div class="telemetry-row">
-            <text class="telemetry-text">{TelemetryLine.Value}</text>
-          </div>
-        </AdmList>
+        @if (ActiveTab.Value == "permissions") {
+          <MobilePermissionsPage App={this} />
+        }
       </div>
-
-      <div class="mobile-spacer" />
 
       <AdmTabBar
         ActiveKey={ActiveTab.Value}
         Items={TabItems}
         SafeArea={false}
         OnChange={HandleTabChange}
+      />
+
+      <AdmToast
+        Visible={ToastVisible.Value}
+        Content={ToastMessage.Value}
+        Icon={AdmToastIcon.Success}
+        Position={AdmToastPosition.Center}
+        OnClose={HandleCloseToast}
       />
     </div>
   );
@@ -88,76 +56,12 @@
   color: {token.ColorText};
 }
 
-.mobile-body {
+.mobile-scroll {
   flex-direction: column;
-  padding: 12px;
-  gap: 12px;
-  width: 100%;
-}
-
-.card-stack {
-  flex-direction: column;
-  gap: 10px;
-}
-
-.theme-status {
-  font-size: {token.FontSizeMD};
-  color: {token.ColorPrimary};
-  font-weight: 500;
-}
-
-.counter-row {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 0px;
-}
-
-.counter-value {
-  font-size: 36px;
-  font-weight: 600;
-  color: {token.ColorPrimary};
-}
-
-.tag-strip {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-}
-
-.action-stack {
-  flex-direction: column;
-  gap: 10px;
-}
-
-.control-row {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 48px;
-  padding: 8px 12px;
-  border-width: {token.HairlineWidth};
-  border-color: {token.ColorBorder};
-}
-
-.control-label {
-  font-size: {token.FontSizeBase};
-  color: {token.ColorText};
-}
-
-.telemetry-row {
-  flex-direction: row;
-  align-items: center;
-  min-height: 40px;
-  padding: 8px 12px;
-}
-
-.telemetry-text {
-  font-size: {token.FontSizeSM};
-  color: {token.ColorTextSecondary};
-}
-
-.mobile-spacer {
   flex-grow: 1;
+  flex-basis: 0px;
+  min-height: 0px;
+  width: 100%;
+  overflow-y: scroll;
 }
 </style>

@@ -3,6 +3,7 @@ using WowUI.AntDesign.Mobile;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Demo.Mobile;
+using WowUI.Demo.Mobile.Pages;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
@@ -147,6 +148,12 @@ public sealed class AntdMobileTests
             new SafeAreaInsets(Top: 32f, Right: 0f, Bottom: 24f, Left: 0f)))
         {
             Assert.IsType<MobileShowcaseApp>(androidHost.App);
+            Assert.IsAssignableFrom<IThemeableComponent>(androidHost.App);
+            Assert.True(typeof(IThemeableComponent).IsAssignableFrom(typeof(MobileHomePage)));
+            Assert.True(typeof(IThemeableComponent).IsAssignableFrom(typeof(MobileChartsPage)));
+            Assert.True(typeof(IThemeableComponent).IsAssignableFrom(typeof(MobileControlsPage)));
+            Assert.True(typeof(IThemeableComponent).IsAssignableFrom(typeof(MobileDevicePage)));
+            Assert.True(typeof(IThemeableComponent).IsAssignableFrom(typeof(MobilePermissionsPage)));
             androidHost.PlatformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
             androidHost.PlatformHost.OnSurfaceCreated(0xA101, physicalWidth: 1236, physicalHeight: 2745, scaleFactor: 3f);
 
@@ -155,6 +162,29 @@ public sealed class AntdMobileTests
             Assert.Equal(32f, androidHost.RootPadding.Top);
             Assert.Equal(24f, androidHost.RootPadding.Bottom);
             Assert.Equal(AdmThemeToken.DefaultLight.ColorBox.Packed, androidHost.Pipeline.ClearColorRgba);
+
+            // Verify MobileShowcaseApp's own <style scoped> stylesheet was applied via IThemeableComponent
+            // (regression guard: .counter-value 36px, .mobile-shell flex-grow:1 pinning TabBar to bottom).
+            var counterNode = FindNodeByText(androidHost.Arena, androidHost.RootNode, "0");
+            Assert.False(counterNode.IsNone, "Expected reactive counter '0' text node.");
+            Assert.Equal(36f, androidHost.Arena.GetVisualStyle(counterNode).FontSize);
+            Assert.Equal(1f, androidHost.Arena.GetLayoutSpec(androidHost.App.RootNode).FlexGrow);
+            var homeTabNode = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Home");
+            Assert.False(homeTabNode.IsNone, "Expected bottom AdmTabBar 'Home' item.");
+            Assert.True(
+                androidHost.Arena.GetBoxModel(homeTabNode).BorderBox.Y > 700f,
+                $"Expected bottom AdmTabBar pinned near viewport bottom (Y > 700), got Y={androidHost.Arena.GetBoxModel(homeTabNode).BorderBox.Y:F1}.");
+            var navBarNode = FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("adm-nav-bar"));
+            var tabBarWrapNode = FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("adm-tab-bar-wrap"));
+            var tabBarInnerNode = FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("adm-tab-bar"));
+            Assert.False(navBarNode.IsNone);
+            Assert.False(tabBarWrapNode.IsNone);
+            Assert.False(tabBarInnerNode.IsNone);
+            var baselineNavBarHeight = androidHost.Arena.GetBoxModel(navBarNode).BorderBox.Height;
+            var baselineTabBarWrapHeight = androidHost.Arena.GetBoxModel(tabBarWrapNode).BorderBox.Height;
+            var baselineTabBarInnerHeight = androidHost.Arena.GetBoxModel(tabBarInnerNode).BorderBox.Height;
+            Assert.Equal(AdmThemeToken.DefaultLight.NavBarHeight, baselineNavBarHeight, precision: 2);
+            Assert.Equal(AdmThemeToken.DefaultLight.TabBarHeight, baselineTabBarInnerHeight, precision: 2);
 
             var plusNode = FindNodeByText(androidHost.Arena, androidHost.RootNode, "+1 Reactive Click");
             Assert.False(plusNode.IsNone, "Expected '+1 Reactive Click' text inside AdmButton.");
@@ -181,6 +211,148 @@ public sealed class AntdMobileTests
             Assert.Equal(1, summary.ClickCount);
             Assert.True(summary.IsDarkTheme);
             Assert.True(summary.ActiveNodeCount > 10);
+
+            // Adaptive bottom navigation bar: collapses to 0dp when hidden and expands live when system nav bar appears.
+            androidHost.PlatformHost.OnSafeAreaChanged(new SafeAreaInsets(Top: 56f, Right: 0f, Bottom: 0f, Left: 0f));
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal(0f, androidHost.RootPadding.Bottom);
+            Assert.False(androidHost.App.IsNavBarVisible.Value);
+            Assert.Equal("Hidden (0dp)", androidHost.App.NavBarStatusText.Value);
+            var tabBottomWhenHidden = androidHost.Arena.GetBoxModel(homeTabNode).BorderBox.Bottom;
+
+            androidHost.PlatformHost.OnSafeAreaChanged(new SafeAreaInsets(Top: 56f, Right: 0f, Bottom: 48f, Left: 0f));
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal(48f, androidHost.RootPadding.Bottom);
+            Assert.True(androidHost.App.IsNavBarVisible.Value);
+            Assert.Equal("Visible (48dp)", androidHost.App.NavBarStatusText.Value);
+            var tabBottomWhenShown = androidHost.Arena.GetBoxModel(homeTabNode).BorderBox.Bottom;
+            Assert.True(
+                tabBottomWhenHidden - tabBottomWhenShown > 40f,
+                $"Expected bottom TabBar to lift by ~48dp when system nav bar appears (hidden={tabBottomWhenHidden:F1}, shown={tabBottomWhenShown:F1}).");
+
+            // Switch to Controls tab, verify interactive controls mount and touch-pan scrolling updates scroll offset on compact viewport.
+            var controlsTabNode = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Controls");
+            Assert.False(controlsTabNode.IsNone, "Expected 'Controls' tab in bottom AdmTabBar.");
+            var controlsTabBox = androidHost.Arena.GetBoxModel(controlsTabNode).BorderBox;
+            TapPoint(androidHost, pointerId: 3, controlsTabBox.X + (controlsTabBox.Width * 0.5f), controlsTabBox.Y + (controlsTabBox.Height * 0.5f), startMs: 450);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal("components", androidHost.App.ActiveTab.Value);
+            Assert.False(FindNodeByText(androidHost.Arena, androidHost.RootNode, "GPU Vector Progress").IsNone);
+            var controlsBody = FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("page-body"));
+            Assert.False(controlsBody.IsNone, "Expected MobileControlsPage .page-body root.");
+            Assert.Equal(12f, androidHost.Arena.GetLayoutSpec(controlsBody).Padding.Left);
+
+            // Shrink height so Controls tab overflows and verify upward finger pan scrolls the scroll container.
+            androidHost.PlatformHost.OnSurfaceChanged(physicalWidth: 1080, physicalHeight: 1500, scaleFactor: 3f);
+            _ = androidHost.RenderFrame(forceRender: true);
+            androidHost.DispatchTouch(new TouchPoint(4, 180f, 340f, 1f, TouchPhase.Began), timestampMs: 600);
+            androidHost.DispatchTouch(new TouchPoint(4, 180f, 310f, 1f, TouchPhase.Moved), timestampMs: 616);
+            androidHost.DispatchTouch(new TouchPoint(4, 180f, 220f, 1f, TouchPhase.Moved), timestampMs: 632);
+            androidHost.DispatchTouch(new TouchPoint(4, 180f, 220f, 1f, TouchPhase.Ended), timestampMs: 650);
+            _ = androidHost.RenderFrame(forceRender: true);
+            var scrollNode = FindFirstScrollContainer(androidHost.Arena, androidHost.RootNode);
+            Assert.False(scrollNode.IsNone, "Expected scrollable content container in MobileShowcaseApp.");
+            Assert.True(LayoutStyleTable.GetScrollState(androidHost.Arena, scrollNode).ScrollOffsetY > 0f, "Expected upward touch pan to scroll container downward.");
+
+            // Switch to Permissions tab and verify runtime permission request updates status signal cleanly.
+            androidHost.PlatformHost.OnSurfaceChanged(physicalWidth: 1236, physicalHeight: 2745, scaleFactor: 3f);
+            _ = androidHost.RenderFrame(forceRender: true);
+            var permsTabNode = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Permissions");
+            Assert.False(permsTabNode.IsNone, "Expected 'Permissions' tab in bottom AdmTabBar.");
+            var permsTabBox = androidHost.Arena.GetBoxModel(permsTabNode).BorderBox;
+            TapPoint(androidHost, pointerId: 5, permsTabBox.X + (permsTabBox.Width * 0.5f), permsTabBox.Y + (permsTabBox.Height * 0.5f), startMs: 750);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal("permissions", androidHost.App.ActiveTab.Value);
+            var permsBody = FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("page-body"));
+            Assert.False(permsBody.IsNone, "Expected MobilePermissionsPage .page-body root.");
+            Assert.Equal(12f, androidHost.Arena.GetLayoutSpec(permsBody).Padding.Left);
+            Assert.Equal(MobilePermissionStatus.Granted, androidHost.App.NetworkPerm.Value);
+            Assert.Equal(MobilePermissionStatus.NotRequested, androidHost.App.LocationPerm.Value);
+            var reqBtn = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Request");
+            Assert.False(reqBtn.IsNone, "Expected 'Request' button on Permissions tab.");
+            var reqBox = androidHost.Arena.GetBoxModel(reqBtn).BorderBox;
+            TapPoint(androidHost, pointerId: 6, reqBox.X + (reqBox.Width * 0.5f), reqBox.Y + (reqBox.Height * 0.5f), startMs: 850);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal(MobilePermissionStatus.Granted, androidHost.App.NotificationPerm.Value);
+
+            // Switch to Charts tab: verify GPU vector charts (Area/Column/Pie/Gauge) mount and Refresh updates dataset.
+            var chartsTabNode = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Charts");
+            Assert.False(chartsTabNode.IsNone, "Expected 'Charts' tab in bottom AdmTabBar.");
+            var chartsTabBox = androidHost.Arena.GetBoxModel(chartsTabNode).BorderBox;
+            TapPoint(androidHost, pointerId: 7, chartsTabBox.X + (chartsTabBox.Width * 0.5f), chartsTabBox.Y + (chartsTabBox.Height * 0.5f), startMs: 950);
+            var chartsFrame = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal("charts", androidHost.App.ActiveTab.Value);
+            var chartsBody = FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("page-body"));
+            Assert.False(chartsBody.IsNone, "Expected MobileChartsPage .page-body root.");
+            Assert.Equal(12f, androidHost.Arena.GetLayoutSpec(chartsBody).Padding.Left);
+            Assert.Equal(baselineNavBarHeight, androidHost.Arena.GetBoxModel(navBarNode).BorderBox.Height, precision: 2);
+            Assert.Equal(baselineTabBarWrapHeight, androidHost.Arena.GetBoxModel(tabBarWrapNode).BorderBox.Height, precision: 2);
+            Assert.Equal(baselineTabBarInnerHeight, androidHost.Arena.GetBoxModel(tabBarInnerNode).BorderBox.Height, precision: 2);
+            Assert.True(chartsFrame.DrawCommands > 40, $"Expected rich chart draw commands (>40), got {chartsFrame.DrawCommands}.");
+            Assert.False(FindNodeByText(androidHost.Arena, androidHost.RootNode, "FPS & Throughput Trend (Area)").IsNone);
+            var refreshChartBtn = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Refresh Live Dataset");
+            Assert.False(refreshChartBtn.IsNone, "Expected 'Refresh Live Dataset' button on Charts tab.");
+            var refreshChartBox = androidHost.Arena.GetBoxModel(refreshChartBtn).BorderBox;
+            TapPoint(androidHost, pointerId: 8, refreshChartBox.X + (refreshChartBox.Width * 0.5f), refreshChartBox.Y + (refreshChartBox.Height * 0.5f), startMs: 1050);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal(2, androidHost.App.ChartEpoch.Value);
+
+            // Switch to Device tab: verify Notifications, Foreground Service, Audio, Camera, and Dynamic Launcher Icon.
+            var deviceTabNode = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Device");
+            Assert.False(deviceTabNode.IsNone, "Expected 'Device' tab in bottom AdmTabBar.");
+            var deviceTabBox = androidHost.Arena.GetBoxModel(deviceTabNode).BorderBox;
+            TapPoint(androidHost, pointerId: 9, deviceTabBox.X + (deviceTabBox.Width * 0.5f), deviceTabBox.Y + (deviceTabBox.Height * 0.5f), startMs: 1150);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal("device", androidHost.App.ActiveTab.Value);
+            var deviceBody = FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("page-body"));
+            Assert.False(deviceBody.IsNone, "Expected MobileDevicePage .page-body root.");
+            Assert.Equal(12f, androidHost.Arena.GetLayoutSpec(deviceBody).Padding.Left);
+            Assert.Equal(baselineNavBarHeight, androidHost.Arena.GetBoxModel(navBarNode).BorderBox.Height, precision: 2);
+            Assert.Equal(baselineTabBarWrapHeight, androidHost.Arena.GetBoxModel(tabBarWrapNode).BorderBox.Height, precision: 2);
+            Assert.Equal(baselineTabBarInnerHeight, androidHost.Arena.GetBoxModel(tabBarInnerNode).BorderBox.Height, precision: 2);
+
+            var sendNoticeBtn = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Send Notice");
+            Assert.False(sendNoticeBtn.IsNone, "Expected 'Send Notice' button on Device tab.");
+            var sendNoticeBox = androidHost.Arena.GetBoxModel(sendNoticeBtn).BorderBox;
+            TapPoint(androidHost, pointerId: 10, sendNoticeBox.X + (sendNoticeBox.Width * 0.5f), sendNoticeBox.Y + (sendNoticeBox.Height * 0.5f), startMs: 1250);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal(1, androidHost.App.SentNotifications.Value);
+
+            var startSvcBtn = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Start Service");
+            Assert.False(startSvcBtn.IsNone, "Expected 'Start Service' button on Device tab.");
+            var startSvcBox = androidHost.Arena.GetBoxModel(startSvcBtn).BorderBox;
+            TapPoint(androidHost, pointerId: 11, startSvcBox.X + (startSvcBox.Width * 0.5f), startSvcBox.Y + (startSvcBox.Height * 0.5f), startMs: 1350);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.True(androidHost.App.BgServiceRunning.Value);
+
+            var stopSvcBtn = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Stop Service");
+            Assert.False(stopSvcBtn.IsNone, "Expected 'Stop Service' button on Device tab.");
+            var stopSvcBox = androidHost.Arena.GetBoxModel(stopSvcBtn).BorderBox;
+            TapPoint(androidHost, pointerId: 12, stopSvcBox.X + (stopSvcBox.Width * 0.5f), stopSvcBox.Y + (stopSvcBox.Height * 0.5f), startMs: 1450);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.False(androidHost.App.BgServiceRunning.Value);
+
+            var playAudioBtn = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Play Audio");
+            Assert.False(playAudioBtn.IsNone, "Expected 'Play Audio' button on Device tab.");
+            var playAudioBox = androidHost.Arena.GetBoxModel(playAudioBtn).BorderBox;
+            TapPoint(androidHost, pointerId: 13, playAudioBox.X + (playAudioBox.Width * 0.5f), playAudioBox.Y + (playAudioBox.Height * 0.5f), startMs: 1550);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.True(androidHost.App.AudioPlaying.Value);
+
+            var stopAudioBtn = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Stop Audio");
+            Assert.False(stopAudioBtn.IsNone, "Expected 'Stop Audio' button on Device tab.");
+            var stopAudioBox = androidHost.Arena.GetBoxModel(stopAudioBtn).BorderBox;
+            TapPoint(androidHost, pointerId: 14, stopAudioBox.X + (stopAudioBox.Width * 0.5f), stopAudioBox.Y + (stopAudioBox.Height * 0.5f), startMs: 1650);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.False(androidHost.App.AudioPlaying.Value);
+
+            Assert.Contains("Camera", androidHost.App.CameraHardwareText.Value, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(MobileLauncherIconPreset.Blue, androidHost.App.ActiveLauncherIcon.Value);
+            var switchResult = androidHost.DeviceService.SwitchLauncherIcon(MobileLauncherIconPreset.Dark);
+            Assert.Contains("Dark", switchResult, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(MobileLauncherIconPreset.Dark, androidHost.DeviceService.GetActiveLauncherIcon());
+            var camMsg = androidHost.DeviceService.LaunchCameraCapture();
+            Assert.Contains("capture", camMsg, StringComparison.OrdinalIgnoreCase);
         }
 
         // iOS host: Dynamic Island safe area + Light/Dark toggle + clean disposal
@@ -1831,6 +2003,32 @@ public sealed class AntdMobileTests
         while (!child.IsNone)
         {
             var found = FindNodeByText(arena, child, expectedText);
+            if (!found.IsNone)
+            {
+                return found;
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
+
+        return NodeId.None;
+    }
+
+    private static NodeId FindFirstScrollContainer(NodeArena arena, NodeId current)
+    {
+        if (current.IsNone || !arena.IsAlive(current))
+        {
+            return NodeId.None;
+        }
+
+        if (LayoutStyleTable.GetStyle(arena, current).IsScrollContainer)
+        {
+            return current;
+        }
+
+        var child = arena.GetTopology(current).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindFirstScrollContainer(arena, child);
             if (!found.IsNone)
             {
                 return found;

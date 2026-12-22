@@ -86,6 +86,7 @@ public sealed class WowUIMobileSession : IDisposable
         }
 
         TouchRouter = new TouchInputRouter(Arena, root, options.TimeProvider);
+        Arena.AddEventListener(root, EventKind.Scroll, OnRootTouchScroll);
         platform.AttachTouchRouter(TouchRouter);
         if (options.AttachAccessibility)
         {
@@ -301,6 +302,43 @@ public sealed class WowUIMobileSession : IDisposable
         }
         Disposed?.Invoke();
         Disposed = null;
+    }
+
+    private void OnRootTouchScroll(RoutedEvent evt)
+    {
+        if (_disposed || evt.IsDefaultPrevented)
+        {
+            return;
+        }
+
+        // Touch pan deltas use screen-space pointer movement (dragging finger upward yields DeltaY < 0,
+        // which should advance scrollOffset downward by -DeltaY).
+        var scrollDeltaX = -evt.DeltaX;
+        var scrollDeltaY = -evt.DeltaY;
+        if (MathF.Abs(scrollDeltaX) <= 0.0001f && MathF.Abs(scrollDeltaY) <= 0.0001f)
+        {
+            return;
+        }
+
+        var cur = evt.Target;
+        while (!cur.IsNone && Arena.IsAlive(cur))
+        {
+            var ext = LayoutStyleTable.GetStyle(Arena, cur);
+            if (ext.IsScrollContainer)
+            {
+                var applyDx = ext.IsScrollableX ? scrollDeltaX : 0f;
+                var applyDy = ext.IsScrollableY ? scrollDeltaY : 0f;
+                if ((applyDx != 0f || applyDy != 0f)
+                    && LayoutStyleTable.ScrollBy(Arena, cur, applyDx, applyDy))
+                {
+                    evt.PreventDefault();
+                    Pipeline.RequestFrame();
+                    return;
+                }
+            }
+
+            cur = Arena.GetTopology(cur).Parent;
+        }
     }
 
     private void OnSafeAreaChanged(SafeAreaInsets safeArea)

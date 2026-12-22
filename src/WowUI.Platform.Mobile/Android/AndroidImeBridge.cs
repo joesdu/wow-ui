@@ -19,20 +19,9 @@ public interface IAndroidImePlatformAdapter
 /// Bridges soft-keyboard composing text (<c>setComposingText</c>), committed text (<c>commitText</c>),
 /// selection updates, and <c>WindowInsets.Type.ime()</c> height changes into <see cref="WindowMetrics.SafeArea"/>.
 /// </summary>
-public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, IDisposable
+public sealed class AndroidImeBridge(IAndroidImePlatformAdapter? platformAdapter = null, Action<float>? onKeyboardHeightChanged = null) : IImeBridge, IVirtualKeyboardController, IDisposable
 {
-    private readonly IAndroidImePlatformAdapter? _platformAdapter;
-    private readonly Action<float>? _onKeyboardHeightChanged;
-    private string _composingText = string.Empty;
     private bool _disposed;
-
-    public AndroidImeBridge(
-        IAndroidImePlatformAdapter? platformAdapter = null,
-        Action<float>? onKeyboardHeightChanged = null)
-    {
-        _platformAdapter = platformAdapter;
-        _onKeyboardHeightChanged = onKeyboardHeightChanged;
-    }
 
     /// <inheritdoc />
     public bool IsTextInputActive { get; private set; }
@@ -44,7 +33,7 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
     public LayoutRect CaretRect { get; private set; }
 
     /// <summary>Current active preedit (composing) text managed by Android <c>InputConnection</c>.</summary>
-    public string ComposingText => _composingText;
+    public string ComposingText { get; private set; } = string.Empty;
 
     /// <summary>Current selection start index reported by <c>setSelection</c>.</summary>
     public int SelectionStart { get; private set; }
@@ -92,7 +81,7 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
 
         IsTextInputActive = true;
         CaretRect = caretRect;
-        _platformAdapter?.UpdateCursorAnchor(caretRect);
+        platformAdapter?.UpdateCursorAnchor(caretRect);
         ShowKeyboard();
     }
 
@@ -124,7 +113,7 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
         CaretRect = caretRect;
         if (IsTextInputActive || IsComposing)
         {
-            _platformAdapter?.UpdateCursorAnchor(caretRect);
+            platformAdapter?.UpdateCursorAnchor(caretRect);
         }
     }
 
@@ -138,7 +127,7 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
 
         ShowKeyboardRequestCount++;
         IsKeyboardVisible = true;
-        _platformAdapter?.RequestShowSoftInput();
+        platformAdapter?.RequestShowSoftInput();
     }
 
     /// <inheritdoc />
@@ -151,7 +140,7 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
 
         HideKeyboardRequestCount++;
         IsKeyboardVisible = false;
-        _platformAdapter?.RequestHideSoftInput();
+        platformAdapter?.RequestHideSoftInput();
         UpdateKeyboardHeight(0f);
     }
 
@@ -186,7 +175,7 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
             CompositionStarted?.Invoke();
         }
 
-        _composingText = text;
+        ComposingText = text;
         // Android InputConnection contract: newCursorPosition > 0 places cursor after composing text,
         // <= 0 places cursor before it; clamp explicitly into [0, text.Length].
         var caretIndex = newCursorPosition > 0
@@ -205,7 +194,7 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
             return;
         }
 
-        _composingText = string.Empty;
+        ComposingText = string.Empty;
         CompositionCommitted?.Invoke(text);
 
         if (newCursorPosition > 0)
@@ -230,8 +219,8 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
             return;
         }
 
-        var pending = _composingText;
-        _composingText = string.Empty;
+        var pending = ComposingText;
+        ComposingText = string.Empty;
         if (pending.Length > 0)
         {
             CompositionCommitted?.Invoke(pending);
@@ -249,7 +238,7 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
             return;
         }
 
-        _composingText = string.Empty;
+        ComposingText = string.Empty;
         IsComposing = false;
         CompositionEnded?.Invoke();
     }
@@ -285,7 +274,7 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
         }
 
         KeyboardHeight = clampedHeight;
-        _onKeyboardHeightChanged?.Invoke(clampedHeight);
+        onKeyboardHeightChanged?.Invoke(clampedHeight);
         KeyboardInsetChanged?.Invoke(clampedHeight);
     }
 
@@ -297,7 +286,7 @@ public sealed class AndroidImeBridge : IImeBridge, IVirtualKeyboardController, I
         }
 
         _disposed = true;
-        _composingText = string.Empty;
+        ComposingText = string.Empty;
         IsComposing = false;
         IsTextInputActive = false;
         IsKeyboardVisible = false;

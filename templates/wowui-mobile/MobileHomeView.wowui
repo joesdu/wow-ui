@@ -6,32 +6,57 @@
 <script>
 public Action? OnToggleTheme { get; set; }
 public Signal<int> TapCount { get; } = new(0);
+public Signal<bool> IsDarkTheme { get; } = new(false);
+public Signal<string> SafeAreaText { get; } = new("SafeArea: adaptive");
 
 public void Increment() => TapCount.Value++;
 public void HandleToggleTheme() => OnToggleTheme?.Invoke();
+private void HandleDarkSwitch(bool next)
+{
+    if (next != IsDarkTheme.Value)
+    {
+        OnToggleTheme?.Invoke();
+    }
+}
 </script>
 
 <template>
   <div class="mobile-page">
     <AdmNavBar Title="WowUIMobileApp" BackIcon={false} />
-    <div class="mobile-content">
-      <AdmCard Title="WowUI Mobile + Impeller">
-        <div class="card-body">
-          <text class="counter-text">Taps: {TapCount.Value}</text>
-          <AdmButton
-            Text="Tap Me"
-            Color={AdmButtonColor.Primary}
-            Fill={AdmButtonFill.Solid}
-            Block={true}
-            OnClick={Increment} />
-          <AdmButton
-            Text="Toggle Dark Theme"
-            Color={AdmButtonColor.Primary}
-            Fill={AdmButtonFill.Outline}
-            Block={true}
-            OnClick={HandleToggleTheme} />
-        </div>
-      </AdmCard>
+    <div class="mobile-scroll">
+      <div class="mobile-content">
+        <AdmCard Title="WowUI Mobile + Impeller">
+          <div class="card-body">
+            <text class="counter-text">Taps: {TapCount.Value}</text>
+            <AdmButton
+              Text="Tap Me"
+              Color={AdmButtonColor.Primary}
+              Fill={AdmButtonFill.Solid}
+              Block={true}
+              OnClick={Increment} />
+            <AdmButton
+              Text="Toggle Dark Theme"
+              Color={AdmButtonColor.Primary}
+              Fill={AdmButtonFill.Outline}
+              Block={true}
+              OnClick={HandleToggleTheme} />
+          </div>
+        </AdmCard>
+
+        <AdmList Header="Display & SafeArea" Mode={AdmListMode.Card}>
+          <div class="setting-row">
+            <text class="setting-label">Dark Theme</text>
+            <AdmSwitch
+              Checked={IsDarkTheme.Value}
+              CheckedText="On"
+              UncheckedText="Off"
+              OnChange={HandleDarkSwitch} />
+          </div>
+          <div class="meta-row">
+            <text class="meta-text">{SafeAreaText.Value}</text>
+          </div>
+        </AdmList>
+      </div>
     </div>
   </div>
 </template>
@@ -40,7 +65,17 @@ public void HandleToggleTheme() => OnToggleTheme?.Invoke();
 .mobile-page {
   flex-direction: column;
   flex-grow: 1;
+  width: 100%;
   background: {token.ColorBgLayout};
+}
+
+.mobile-scroll {
+  flex-direction: column;
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-height: 0px;
+  width: 100%;
+  overflow-y: scroll;
 }
 
 .mobile-content {
@@ -57,5 +92,31 @@ public void HandleToggleTheme() => OnToggleTheme?.Invoke();
 .counter-text {
   font-size: {token.FontSizeHeading4};
   color: {token.ColorText};
+}
+
+.setting-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-bottom: 1px solid {token.ColorBorderSecondary};
+}
+
+.setting-label {
+  font-size: {token.FontSize};
+  color: {token.ColorText};
+}
+
+.meta-row {
+  flex-direction: row;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
+.meta-text {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorTextSecondary};
 }
 </style>

@@ -1,0 +1,340 @@
+@namespace WowUI.Demo.Mobile.Pages;
+@using System;
+@using WowUI.AntDesign.Mobile;
+@using WowUI.Demo.Mobile;
+
+@component MobileDevicePage(MobileShowcaseApp? App = null) {
+  return (
+    <div class="page-body">
+      <AdmCard Title="Local Notifications">
+        <div class="card-stack">
+          <div class="row-between">
+            <text class="telemetry-text">{Host.NotificationStatusText.Value}</text>
+            <AdmTag Text={NotificationCountText()} Color={AdmTagColor.Primary} Round={true} />
+          </div>
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Send Notice"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleSendNormalNotification}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="Urgent Alert"
+                Color={AdmButtonColor.Warning}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleSendUrgentNotification}
+              />
+            </div>
+            <AdmButton
+              Text="Clear"
+              Color={AdmButtonColor.Default}
+              Fill={AdmButtonFill.Outline}
+              Size={AdmButtonSize.Small}
+              OnClick={HandleClearNotifications}
+            />
+          </div>
+        </div>
+      </AdmCard>
+
+      <AdmCard Title="Background Foreground Service">
+        <div class="card-stack">
+          <div class="row-between">
+            <text class="control-label">Telemetry Heartbeat</text>
+            <AdmTag
+              Text={Host.BgServiceRunning.Value ? "Running" : "Stopped"}
+              Color={Host.BgServiceRunning.Value ? AdmTagColor.Success : AdmTagColor.Default}
+              Round={true}
+            />
+          </div>
+          <text class="telemetry-text">{Host.BgServiceStatusText.Value}</text>
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Start Service"
+                Color={AdmButtonColor.Success}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                Disabled={Host.BgServiceRunning.Value}
+                OnClick={HandleStartBgService}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="Stop Service"
+                Color={AdmButtonColor.Danger}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                Disabled={!Host.BgServiceRunning.Value}
+                OnClick={HandleStopBgService}
+              />
+            </div>
+          </div>
+        </div>
+      </AdmCard>
+
+      <AdmCard Title="Audio Playback (44.1kHz PCM)">
+        <div class="card-stack">
+          <AdmSegmented
+            Options={AudioPresetOptions}
+            Value={Host.AudioPresetKey.Value}
+            Block={true}
+            OnChange={HandleAudioPresetChange}
+          />
+          <div class="row-between">
+            <text class="telemetry-text">{Host.AudioStatusText.Value}</text>
+            <AdmTag
+              Text={Host.AudioPlaying.Value ? "Playing" : "Idle"}
+              Color={Host.AudioPlaying.Value ? AdmTagColor.Success : AdmTagColor.Default}
+              Round={true}
+            />
+          </div>
+          <div class="slider-block">
+            <div class="row-between">
+              <text class="control-label">Volume</text>
+              <AdmTag Text={AudioVolumeBadgeText()} Color={AdmTagColor.Primary} Fill={AdmTagFill.Outline} Round={true} />
+            </div>
+            <AdmSlider
+              Min={0f}
+              Max={100f}
+              Step={5f}
+              Value={Host.AudioVolumePercent.Value}
+              OnChange={HandleAudioVolumeChange}
+            />
+          </div>
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Play Audio"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandlePlayAudio}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="Stop Audio"
+                Color={AdmButtonColor.Default}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                Disabled={!Host.AudioPlaying.Value}
+                OnClick={HandleStopAudio}
+              />
+            </div>
+          </div>
+        </div>
+      </AdmCard>
+
+      <AdmCard Title="Camera & GPU Photo Preview">
+        <div class="card-stack">
+          <text class="telemetry-text">{Host.CameraHardwareText.Value}</text>
+          <text class="telemetry-text">{Host.CameraStatusText.Value}</text>
+          @if (!string.IsNullOrEmpty(Host.CapturedPhotoPath.Value)) {
+            <div class="camera-preview-frame">
+              <img src={Host.CapturedPhotoPath.Value} fit="cover" class="camera-preview-img" />
+            </div>
+          }
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Open Camera"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleLaunchCamera}
+              />
+            </div>
+            @if (!string.IsNullOrEmpty(Host.CapturedPhotoPath.Value)) {
+              <AdmButton
+                Text="Clear Photo"
+                Color={AdmButtonColor.Default}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                OnClick={HandleClearPhoto}
+              />
+            }
+          </div>
+        </div>
+      </AdmCard>
+
+      <AdmCard Title="Dynamic App Launcher Icon">
+        <div class="card-stack">
+          <text class="telemetry-text">{Host.LauncherIconStatusText.Value}</text>
+          <div class="icon-picker-row">
+            <div class="icon-option" onClick={HandleSelectIconBlue}>
+              <div class="icon-swatch icon-swatch-blue">
+                <text class="icon-swatch-letter">W</text>
+              </div>
+              <text class="icon-option-label">Blue</text>
+              <AdmTag
+                Text={Host.ActiveLauncherIcon.Value == MobileLauncherIconPreset.Blue ? "Active" : "Use"}
+                Color={Host.ActiveLauncherIcon.Value == MobileLauncherIconPreset.Blue ? AdmTagColor.Success : AdmTagColor.Default}
+                Round={true}
+              />
+            </div>
+
+            <div class="icon-option" onClick={HandleSelectIconDark}>
+              <div class="icon-swatch icon-swatch-dark">
+                <text class="icon-swatch-letter icon-swatch-letter-neon">W</text>
+              </div>
+              <text class="icon-option-label">Dark</text>
+              <AdmTag
+                Text={Host.ActiveLauncherIcon.Value == MobileLauncherIconPreset.Dark ? "Active" : "Use"}
+                Color={Host.ActiveLauncherIcon.Value == MobileLauncherIconPreset.Dark ? AdmTagColor.Success : AdmTagColor.Default}
+                Round={true}
+              />
+            </div>
+
+            <div class="icon-option" onClick={HandleSelectIconEmerald}>
+              <div class="icon-swatch icon-swatch-green">
+                <text class="icon-swatch-letter">W</text>
+              </div>
+              <text class="icon-option-label">Emerald</text>
+              <AdmTag
+                Text={Host.ActiveLauncherIcon.Value == MobileLauncherIconPreset.Emerald ? "Active" : "Use"}
+                Color={Host.ActiveLauncherIcon.Value == MobileLauncherIconPreset.Emerald ? AdmTagColor.Success : AdmTagColor.Default}
+                Round={true}
+              />
+            </div>
+          </div>
+        </div>
+      </AdmCard>
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.page-body {
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+  width: 100%;
+}
+
+.card-stack {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.action-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.action-flex {
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.row-between {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  width: 100%;
+}
+
+.slider-block {
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.control-label {
+  font-size: {token.FontSizeBase};
+  color: {token.ColorText};
+}
+
+.telemetry-text {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorTextSecondary};
+}
+
+.camera-preview-frame {
+  width: 100%;
+  height: 180px;
+  border-radius: {token.RadiusM};
+  overflow: hidden;
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+  background: {token.ColorBox};
+}
+
+.camera-preview-img {
+  width: 100%;
+  height: 180px;
+}
+
+.icon-picker-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-around;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 0px;
+}
+
+.icon-option {
+  flex-direction: column;
+  align-items: center;
+  flex-grow: 1;
+  gap: 6px;
+  padding: 10px 6px;
+  border-radius: {token.RadiusM};
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+  background: {token.ColorBox};
+}
+
+.icon-swatch {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+}
+
+.icon-swatch-blue {
+  background: #1677FF;
+}
+
+.icon-swatch-dark {
+  background: #0F172A;
+}
+
+.icon-swatch-green {
+  background: #00B578;
+}
+
+.icon-swatch-letter {
+  font-size: 24px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+.icon-swatch-letter-neon {
+  color: #38BDF8;
+}
+
+.icon-option-label {
+  font-size: {token.FontSizeSM};
+  font-weight: 500;
+  color: {token.ColorText};
+}
+</style>

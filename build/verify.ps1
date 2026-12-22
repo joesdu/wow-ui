@@ -111,7 +111,7 @@ $steps.Add(@{ Name = 'Build'; Action = {
 } })
 
 $steps.Add(@{ Name = 'Test'; Action = {
-    $run = Invoke-Native 'dotnet' @('test', '--solution', 'WowUI.slnx', '-c', $Configuration, '--no-build')
+    $run = Invoke-Native 'dotnet' @('test', '--solution', 'WowUI.slnx', '-c', $Configuration, '--no-build', '-p:EnableAndroidTarget=false')
     $summary = ($run.Output | Where-Object { $_ -match 'WowUI\.Tests\.dll.*\[\+\d+/x\d+/\?\d+\]' } | Select-Object -Last 1)
     if ($run.ExitCode -ne 0) { return New-StepResult $false "dotnet test failed (exit $($run.ExitCode))" $run.Output }
     if (-not $summary) { $summary = 'tests passed' }

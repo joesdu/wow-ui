@@ -1,23 +1,28 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <!-- Default builds on net11.0 without mobile workloads;
-         pass -p:EnableAndroidTarget=true (with android workload), -p:EnableIosTarget=true (with ios workload),
-         or -p:EnableMobileTargets=true (both). -->
-    <TargetFrameworks Condition="'$(EnableMobileTargets)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
-    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' != 'true'">net11.0;net11.0-android</TargetFrameworks>
-    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableIosTarget)' == 'true' and '$(EnableAndroidTarget)' != 'true'">net11.0;net11.0-ios</TargetFrameworks>
-    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
+    <!-- Auto-enable net11.0-android whenever the .NET Android workload is installed on the host machine
+         (consistent across Visual Studio CPS initial load, design-time build, NuGet restore, and CLI),
+         listing net11.0-android first so VS activates the Android device/emulator dropdown in F5.
+         Machines without the Android workload stay on net11.0; pass -p:EnableAndroidTarget=false to opt out. -->
+    <_WowUiHasAndroidWorkload Condition="Exists('$(NetCoreRoot)packs\Microsoft.Android.Sdk.Windows') or Exists('$(NetCoreRoot)packs/Microsoft.Android.Sdk.Darwin') or Exists('$(NetCoreRoot)packs/Microsoft.Android.Sdk.Linux')">true</_WowUiHasAndroidWorkload>
+    <EnableAndroidTarget Condition="'$(EnableAndroidTarget)' == '' and '$(_WowUiHasAndroidWorkload)' == 'true'">true</EnableAndroidTarget>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' == 'true'">net11.0-android;net11.0-ios;net11.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' != 'true'">net11.0-android;net11.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableIosTarget)' == 'true' and '$(EnableAndroidTarget)' != 'true'">net11.0-ios;net11.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' == 'true'">net11.0-android;net11.0-ios;net11.0</TargetFrameworks>
     <TargetFramework Condition="'$(TargetFrameworks)' == ''">net11.0</TargetFramework>
     <RootNamespace>WowUI.Demo.Mobile</RootNamespace>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-android'">
+    <AndroidApplication>true</AndroidApplication>
     <ApplicationId>dev.wowui.demo.mobile</ApplicationId>
     <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion>0.1.2</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
+    <AndroidManifest>Platforms\Android\AndroidManifest.xml</AndroidManifest>
     <DefineConstants>$(DefineConstants);ANDROID</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Android build uses Mono/CoreCLR Android packager rather than desktop SingleFile/NativeAOT analyzers -->
@@ -51,6 +56,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.Mobile\WowUI.Mobile.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign.Mobile\WowUI.AntDesign.Mobile.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.AntDesign.Charts\WowUI.AntDesign.Charts.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Compiler\WowUI.Compiler.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"

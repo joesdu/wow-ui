@@ -1,0 +1,128 @@
+@namespace WowUI.Demo.Mobile.Pages;
+@using System;
+@using WowUI.AntDesign.Charts;
+@using WowUI.AntDesign.Mobile;
+@using WowUI.Demo.Mobile;
+
+@component MobileChartsPage(MobileShowcaseApp? App = null) {
+  return (
+    <div class="page-body">
+      <AdmCard Title="GPU Vector Charts (AntV)">
+        <div class="card-stack">
+          <AdmSegmented
+            Options={ChartViewOptions}
+            Value={Host.ChartViewMode.Value}
+            Block={true}
+            OnChange={HandleChartViewChange}
+          />
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Refresh Live Dataset"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleShuffleChartData}
+              />
+            </div>
+            <AdmTag Text={ChartEpochBadgeText()} Color={AdmTagColor.Success} Fill={AdmTagFill.Outline} Round={true} />
+          </div>
+        </div>
+      </AdmCard>
+
+      @if (Host.ChartViewMode.Value == "all" || Host.ChartViewMode.Value == "trend") {
+        <AdmCard Title="FPS & Throughput Trend (Area)">
+          <div class="chart-stage">
+            <AreaChart
+              Width={Host.ChartCanvasWidth.Value}
+              Height={200f}
+              Data={Host.AreaChartData.Value}
+              Smooth={true}
+              ShowPoints={true}
+              ShowLegend={true}
+            />
+          </div>
+        </AdmCard>
+      }
+
+      @if (Host.ChartViewMode.Value == "all" || Host.ChartViewMode.Value == "compare") {
+        <AdmCard Title="Vulkan vs GLES Comparison (Column)">
+          <div class="chart-stage">
+            <ColumnChart
+              Width={Host.ChartCanvasWidth.Value}
+              Height={200f}
+              Data={Host.ColumnChartData.Value}
+              CornerRadius={4f}
+              ShowLegend={true}
+            />
+          </div>
+        </AdmCard>
+      }
+
+      @if (Host.ChartViewMode.Value == "all" || Host.ChartViewMode.Value == "radial") {
+        <AdmCard Title="Frame Budget Breakdown (Donut)">
+          <div class="chart-stage">
+            <PieChart
+              Width={Host.ChartCanvasWidth.Value}
+              Height={200f}
+              Data={Host.PieChartData.Value}
+              InnerRadius={0.56f}
+              ShowLegend={true}
+            />
+          </div>
+        </AdmCard>
+
+        <AdmCard Title="GPU Headroom Gauge">
+          <div class="card-stack">
+            <div class="chart-stage">
+              <GaugeChart
+                Width={Host.ChartCanvasWidth.Value}
+                Height={185f}
+                Percent={Host.GaugeLoadValue.Value}
+              />
+            </div>
+            <text class="telemetry-text">{GaugeSummaryText()}</text>
+          </div>
+        </AdmCard>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.page-body {
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+  width: 100%;
+}
+
+.card-stack {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.action-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.action-flex {
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.chart-stage {
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+.telemetry-text {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorTextSecondary};
+}
+</style>

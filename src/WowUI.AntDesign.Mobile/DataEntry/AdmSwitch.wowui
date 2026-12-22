@@ -74,6 +74,7 @@
   flex-direction: row;
   justify-content: center;
   align-items: center;
+  flex-shrink: 0;
   width: 27px;
   height: 27px;
   border-radius: 14px;
@@ -83,6 +84,8 @@
   padding: 0px 4px;
   font-size: {token.FontSizeSM};
   color: {token.ColorWhite};
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .adm-switch-label-unchecked {
   color: {token.ColorTextSecondary};

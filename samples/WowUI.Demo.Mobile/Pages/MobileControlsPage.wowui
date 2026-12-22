@@ -1,0 +1,165 @@
+@namespace WowUI.Demo.Mobile.Pages;
+@using System;
+@using WowUI.AntDesign.Mobile;
+@using WowUI.Demo.Mobile;
+
+@component MobileControlsPage(MobileShowcaseApp? App = null) {
+  return (
+    <div class="page-body">
+      <AdmCard Title="Interactive Controls">
+        <div class="card-stack">
+          <AdmSegmented
+            Options={ComponentFilterOptions}
+            Value={Host.ComponentFilter.Value}
+            Block={true}
+            OnChange={HandleFilterChange}
+          />
+
+          @if (Host.ComponentFilter.Value == "all" || Host.ComponentFilter.Value == "visual") {
+            <div class="visual-row">
+              <AdmProgressCircle Percent={Host.SliderValue.Value} Size={72f} TrackWidth={6f} />
+              <div class="visual-meta">
+                <text class="control-label">GPU Vector Progress</text>
+                <text class="telemetry-text">{SliderHintText()}</text>
+                <AdmProgressBar Percent={Host.SliderValue.Value} ShowText={true} />
+              </div>
+            </div>
+          }
+
+          @if (Host.ComponentFilter.Value == "all" || Host.ComponentFilter.Value == "inputs") {
+            <div class="slider-block">
+              <div class="row-between">
+                <text class="control-label">Completion Slider</text>
+                <AdmTag Text={SliderBadgeText()} Color={AdmTagColor.Primary} Round={true} />
+              </div>
+              <AdmSlider
+                Min={0f}
+                Max={100f}
+                Step={5f}
+                Value={Host.SliderValue.Value}
+                OnChange={HandleSliderChange}
+              />
+            </div>
+
+            <div class="row-between">
+              <text class="control-label">Quantity Stepper</text>
+              <AdmStepper
+                Min={0}
+                Max={20}
+                Step={1}
+                Value={Host.StepperValue.Value}
+                OnChange={HandleStepperChange}
+              />
+            </div>
+
+            <div class="row-between">
+              <text class="control-label">{RatingLabelText()}</text>
+              <AdmRate
+                Count={5}
+                AllowHalf={true}
+                Value={Host.RatingValue.Value}
+                OnChange={HandleRatingChange}
+              />
+            </div>
+          }
+        </div>
+      </AdmCard>
+
+      <AdmCard Title="Feature Checklist & Feedback">
+        <div class="card-stack">
+          <AdmCheckbox
+            Checked={Host.CheckVulkan.Value}
+            Label="Hardware Vulkan 1.3 Live GPU"
+            OnChange={HandleCheckVulkan}
+          />
+          <AdmCheckbox
+            Checked={Host.CheckEdgeToEdge.Value}
+            Label="Adaptive Edge-to-Edge WindowInsets"
+            OnChange={HandleCheckEdgeToEdge}
+          />
+          <AdmCheckbox
+            Checked={Host.CheckTouchScroll.Value}
+            Label="Touch Pan Scroll Containers"
+            OnChange={HandleCheckTouchScroll}
+          />
+
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text={Host.ToastVisible.Value ? "Hide Toast" : "Show Toast Overlay"}
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Middle}
+                Block={true}
+                OnClick={HandleToggleToast}
+              />
+            </div>
+          </div>
+        </div>
+      </AdmCard>
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.page-body {
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+  width: 100%;
+}
+
+.card-stack {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.action-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.action-flex {
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.row-between {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  width: 100%;
+}
+
+.visual-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 0px;
+}
+
+.visual-meta {
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 6px;
+}
+
+.slider-block {
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.control-label {
+  font-size: {token.FontSizeBase};
+  color: {token.ColorText};
+}
+
+.telemetry-text {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorTextSecondary};
+}
+</style>

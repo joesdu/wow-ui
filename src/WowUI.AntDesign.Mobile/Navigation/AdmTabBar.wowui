@@ -51,6 +51,7 @@
 <style scoped lang="css" token="AdmThemeToken">
 .adm-tab-bar-wrap {
   flex-direction: column;
+  flex-shrink: 0;
   width: 100%;
   background: {token.ColorBackground};
   border-width: {token.HairlineWidth};
@@ -58,6 +59,7 @@
 }
 .adm-tab-bar {
   flex-direction: row;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-around;
   width: 100%;

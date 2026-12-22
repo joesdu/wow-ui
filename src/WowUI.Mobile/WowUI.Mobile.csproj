@@ -1,11 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- Default builds as net11.0 without mobile workloads; pass -p:EnableAndroidTarget=true,
-         -p:EnableIosTarget=true, or -p:EnableMobileTargets=true when mobile workloads are installed. -->
-    <TargetFrameworks Condition="'$(EnableMobileTargets)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
-    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' != 'true'">net11.0;net11.0-android</TargetFrameworks>
-    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableIosTarget)' == 'true' and '$(EnableAndroidTarget)' != 'true'">net11.0;net11.0-ios</TargetFrameworks>
-    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' == 'true'">net11.0;net11.0-android;net11.0-ios</TargetFrameworks>
+    <!-- Auto-enable net11.0-android whenever the .NET Android workload is installed on the host machine
+         (consistent across Visual Studio CPS initial load, design-time build, NuGet restore, and CLI),
+         listing net11.0-android first so VS activates the Android device/emulator dropdown in F5.
+         Machines without the Android workload stay on net11.0; pass -p:EnableAndroidTarget=false to opt out. -->
+    <_WowUiHasAndroidWorkload Condition="Exists('$(NetCoreRoot)packs\Microsoft.Android.Sdk.Windows') or Exists('$(NetCoreRoot)packs/Microsoft.Android.Sdk.Darwin') or Exists('$(NetCoreRoot)packs/Microsoft.Android.Sdk.Linux')">true</_WowUiHasAndroidWorkload>
+    <EnableAndroidTarget Condition="'$(EnableAndroidTarget)' == '' and '$(_WowUiHasAndroidWorkload)' == 'true'">true</EnableAndroidTarget>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' == 'true'">net11.0-android;net11.0-ios;net11.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' != 'true'">net11.0-android;net11.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableIosTarget)' == 'true' and '$(EnableAndroidTarget)' != 'true'">net11.0-ios;net11.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' == 'true'">net11.0-android;net11.0-ios;net11.0</TargetFrameworks>
     <TargetFramework Condition="'$(TargetFrameworks)' == ''">net11.0</TargetFramework>
     <RootNamespace>WowUI.Mobile</RootNamespace>
     <Description>One-package WowUI mobile application host (Android / iOS): unified IWowUIBuilder generic host with DI, MobilePlatformHost, Impeller GPU backend, touch routing, safe-area/keyboard handling, and the .wowui source generator.</Description>

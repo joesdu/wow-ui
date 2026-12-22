@@ -1610,6 +1610,66 @@ public sealed class MobilePlatformTests
         Assert.Equal(1, bClickCount);
     }
 
+    [Fact]
+    public void AndroidVulkanSurfaceExtentPatcher_PinsMinMaxToNativeExtent_ForExplicitAndUnconstrainedCaps()
+    {
+        // Guard exact Vulkan C ABI struct sizes against accidental layout drift.
+        Assert.Equal(8, System.Runtime.CompilerServices.Unsafe.SizeOf<VkExtent2D>());
+        Assert.Equal(52, System.Runtime.CompilerServices.Unsafe.SizeOf<VkSurfaceCapabilitiesKHR>());
+
+        // 1. Typical Android Vulkan driver (e.g. Adreno Android 17): currentExtent=1440x3200, min=1x1, max=4096x4096.
+        // Impeller's ImpellerVulkanSwapchainCreateNew clamps its 1x1 placeholder to [min, max], so pinning min/max
+        // to currentExtent prevents 1x1 swapchain/render-target collapse.
+        var explicitCaps = new VkSurfaceCapabilitiesKHR
+        {
+            MinImageCount = 2,
+            MaxImageCount = 8,
+            CurrentExtent = new VkExtent2D { Width = 1440, Height = 3200 },
+            MinImageExtent = new VkExtent2D { Width = 1, Height = 1 },
+            MaxImageExtent = new VkExtent2D { Width = 4096, Height = 4096 },
+            CurrentTransform = 1
+        };
+
+        var patchedExplicit = AndroidVulkanSurfaceExtentPatcher.PatchSurfaceCapabilities(0x5501UL, ref explicitCaps);
+        Assert.True(patchedExplicit);
+        Assert.Equal(1440u, explicitCaps.CurrentExtent.Width);
+        Assert.Equal(3200u, explicitCaps.CurrentExtent.Height);
+        Assert.Equal(1440u, explicitCaps.MinImageExtent.Width);
+        Assert.Equal(3200u, explicitCaps.MinImageExtent.Height);
+        Assert.Equal(1440u, explicitCaps.MaxImageExtent.Width);
+        Assert.Equal(3200u, explicitCaps.MaxImageExtent.Height);
+
+        // 2. Unconstrained sentinel (0xFFFFFFFF, 0xFFFFFFFF): resolves from registered ANativeWindow dimensions.
+        const ulong surfHandle = 0x5502UL;
+        AndroidVulkanSurfaceExtentPatcher.RegisterSurfaceExtent(surfHandle, 1080, 2400);
+        try
+        {
+            var unconstrainedCaps = new VkSurfaceCapabilitiesKHR
+            {
+                CurrentExtent = new VkExtent2D
+                {
+                    Width = AndroidVulkanSurfaceExtentPatcher.UnconstrainedExtentSentinel,
+                    Height = AndroidVulkanSurfaceExtentPatcher.UnconstrainedExtentSentinel
+                },
+                MinImageExtent = new VkExtent2D { Width = 1, Height = 1 },
+                MaxImageExtent = new VkExtent2D { Width = 4096, Height = 4096 }
+            };
+
+            var patchedUnconstrained = AndroidVulkanSurfaceExtentPatcher.PatchSurfaceCapabilities(surfHandle, ref unconstrainedCaps);
+            Assert.True(patchedUnconstrained);
+            Assert.Equal(1080u, unconstrainedCaps.CurrentExtent.Width);
+            Assert.Equal(2400u, unconstrainedCaps.CurrentExtent.Height);
+            Assert.Equal(1080u, unconstrainedCaps.MinImageExtent.Width);
+            Assert.Equal(2400u, unconstrainedCaps.MinImageExtent.Height);
+            Assert.Equal(1080u, unconstrainedCaps.MaxImageExtent.Width);
+            Assert.Equal(2400u, unconstrainedCaps.MaxImageExtent.Height);
+        }
+        finally
+        {
+            AndroidVulkanSurfaceExtentPatcher.UnregisterSurface(surfHandle);
+        }
+    }
+
     private static NodeId FindNodeByText(NodeArena arena, NodeId current, string expectedText)
     {
         if (current.IsNone || !arena.IsAlive(current))

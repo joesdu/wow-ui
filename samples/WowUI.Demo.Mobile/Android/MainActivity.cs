@@ -1,31 +1,38 @@
 #if ANDROID
-#pragma warning disable CA1422 // Compatibility across Android API 24..36 SDKs
+#pragma warning disable CA1422 // Compatibility across Android API 24..37 SDKs
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
 using Android.OS;
+using Android.Provider;
 using Android.Runtime;
 using Android.Util;
 using Android.Views;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Platform.Mobile.Android;
+using AndroidUri = Android.Net.Uri;
 
 namespace WowUI.Demo.Mobile.Android;
 
 /// <summary>
-/// Android <c>Activity</c> entrypoint hosting <see cref="MobileShowcaseHost"/> inside a full-screen
-/// <see cref="SurfaceView"/> and forwarding Android surface, lifecycle, insets, and multi-touch callbacks.
-/// Compiled when building with <c>-p:EnableAndroidTarget=true -f net11.0-android</c>.
+/// Android <c>Activity</c> entrypoint hosting <see cref="MobileShowcaseHost"/> inside an edge-to-edge
+/// <see cref="SurfaceView"/> with live adaptive <see cref="WindowInsets"/>, theme-synced status/navigation bar
+/// icon contrast, multi-touch routing, real Android runtime permissions, notifications, foreground service,
+/// real-time PCM AudioTrack synthesis, camera capture preview, and dynamic <c>&lt;activity-alias&gt;</c> icon switching.
+/// Note: <c>MainLauncher = false</c> because launcher entries are provided by the 3 <c>&lt;activity-alias&gt;</c>
+/// declarations in <c>Platforms/Android/AndroidManifest.xml</c> (preventing duplicate home-screen icons while keeping
+/// <c>Exported = true</c> for direct ADB / VS F5 launch).
 /// </summary>
 [Activity(
     Name = "dev.wowui.demo.mobile.MainActivity",
     Label = "WowUI Mobile Showcase",
     Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
-    MainLauncher = true,
+    MainLauncher = false,
     Exported = true,
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.Density)]
-public sealed class MainActivity : Activity, ISurfaceHolderCallback
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.Density | ConfigChanges.UiMode)]
+public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApplyWindowInsetsListener
 {
     private const string LogTag = "WowUI";
 
@@ -33,13 +40,20 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     private AndroidSurfaceHost? _androidHost;
     private MobilePlatformHost? _platformHost;
     private MobileShowcaseHost? _showcase;
+    private AndroidPermissionService? _permissionService;
+    private AndroidDeviceFeatureService? _deviceService;
     private float _density = 1f;
     private int _surfaceCreatedCount;
     private int _surfaceDestroyedCount;
+    private bool _surfaceAttached;
+    private SafeAreaInsets _lastReportedInsets;
+    private bool _hasReportedInsets;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+
+        ConfigureEdgeToEdgeWindow();
 
         _density = MathF.Max(1f, Resources?.DisplayMetrics?.Density ?? 1f);
         var explicitPreferGles = Intent?.HasExtra("prefer_gles") == true && Intent.GetBooleanExtra("prefer_gles", false);
@@ -47,23 +61,46 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         var preferGles = explicitPreferGles || (!explicitPreferVulkan && IsAndroidEmulator());
         var initialTopDp = ReadStatusBarHeightDp();
 
+        // Start with Bottom=0dp before the first OnApplyWindowInsets pass; once attached, Android delivers
+        // exact live navigationBars + displayCutout + IME insets (0dp when hidden, exact bar height when shown).
+        var initialSafeArea = new SafeAreaInsets(Top: initialTopDp, Right: 0f, Bottom: 0f, Left: 0f);
+        _lastReportedInsets = initialSafeArea;
+
         _androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
         {
             InitialDensity = _density,
             PreferOpenGles = preferGles,
-            InitialSafeArea = new SafeAreaInsets(Top: initialTopDp, Right: 0f, Bottom: 24f, Left: 0f),
+            InitialSafeArea = initialSafeArea,
             NotificationAdapter = new AndroidPlatformNotificationAdapter(this)
         });
 
+        _permissionService = new AndroidPermissionService(this);
         _platformHost = new MobilePlatformHost(_androidHost);
-        _showcase = new MobileShowcaseHost(_platformHost, ownsPlatformHost: true);
+        _deviceService = new AndroidDeviceFeatureService(this, _platformHost.Notifications, _permissionService);
+        _showcase = new MobileShowcaseHost(
+            _platformHost,
+            ownsPlatformHost: true,
+            permissionService: _permissionService,
+            deviceService: _deviceService);
+        _showcase.OnThemeChanged = SyncSystemBarsAppearance;
+        _showcase.OnRenderRequested = () => RunOnUiThread(() =>
+        {
+            if (_surfaceAttached && _showcase is not null)
+            {
+                _ = _showcase.RenderFrame(forceRender: true);
+                _showcase.Backend.Flush();
+            }
+        });
 
         _surfaceView = new SurfaceView(this);
         _surfaceView.Holder?.AddCallback(this);
+        _surfaceView.SetOnApplyWindowInsetsListener(this);
         SetContentView(_surfaceView);
+        SyncSystemBarsAppearance(_showcase.IsDarkTheme);
+        Window?.DecorView?.RequestApplyInsets();
 
         _platformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Created);
-        Log.Info(LogTag, $"OnCreate | Density={_density:F2} | PreferGles={preferGles} | TopInsetDp={initialTopDp:F0}");
+        Log.Info(LogTag, $"OnCreate | Density={_density:F2} | PreferGles={preferGles} | InitialTopInsetDp={initialTopDp:F0}");
     }
 
     protected override void OnStart()
@@ -76,6 +113,16 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
     {
         base.OnResume();
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        _showcase?.App.RefreshPermissions();
+        _showcase?.App.RefreshDeviceState();
+        if (Window?.DecorView?.RootWindowInsets is { } rootInsets)
+        {
+            ApplyWindowInsets(rootInsets);
+        }
+        else
+        {
+            Window?.DecorView?.RequestApplyInsets();
+        }
         RenderAndLog("OnResume", forceRender: true);
     }
 
@@ -97,53 +144,95 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Destroyed);
         _showcase?.Dispose();
         _showcase = null;
+        _deviceService?.Dispose();
+        _deviceService = null;
         _platformHost = null;
         _androidHost = null;
+        _permissionService = null;
         Log.Info(LogTag, "OnDestroy | Clean disposal complete");
         base.OnDestroy();
     }
 
+    public WindowInsets OnApplyWindowInsets(View v, WindowInsets insets)
+    {
+        ApplyWindowInsets(insets);
+        return v.OnApplyWindowInsets(insets) ?? insets;
+    }
+
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, [GeneratedEnum] Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+        _permissionService?.HandleRequestResult(requestCode, permissions, grantResults);
+        _showcase?.App.RefreshPermissions();
+        RenderAndLog("PermissionResult", forceRender: true);
+    }
+
+    protected override void OnActivityResult(int requestCode, [GeneratedEnum] Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        _deviceService?.HandleActivityResult(requestCode, resultCode, data);
+        if (_surfaceAttached)
+        {
+            RenderAndLog("ActivityResult", forceRender: true);
+        }
+    }
+
     public void SurfaceCreated(ISurfaceHolder holder)
     {
-        var surface = holder.Surface;
-        if (surface is null || _platformHost is null)
-        {
-            return;
-        }
-
-        // Convert Java android.view.Surface jobject handle into native ANativeWindow* via ANativeWindow_fromSurface.
-        var nativeWindow = AndroidNativeWindowInterop.FromJavaSurface(JNIEnv.Handle, surface.Handle);
-        if (nativeWindow == 0)
-        {
-            Log.Error(LogTag, "SurfaceCreated | ANativeWindow_fromSurface returned 0");
-            return;
-        }
-
-        try
-        {
-            var frame = holder.SurfaceFrame;
-            var width = frame?.Width() ?? (_surfaceView?.Width ?? 0);
-            var height = frame?.Height() ?? (_surfaceView?.Height ?? 0);
-            _surfaceCreatedCount++;
-            _platformHost.OnSurfaceCreated(nativeWindow, width, height, _density);
-            RenderAndLog(_surfaceCreatedCount > 1 ? "SurfaceRecreated" : "SurfaceCreated", forceRender: true);
-        }
-        finally
-        {
-            // AndroidSurfaceHost.OnSurfaceCreated acquires its own lease via ANativeWindow_acquire;
-            // balance the reference returned by ANativeWindow_fromSurface here.
-            AndroidNativeWindowInterop.Release(nativeWindow);
-        }
+        // Defer surface attachment until SurfaceChanged delivers the finalized SurfaceView format and pixel dimensions.
     }
 
     public void SurfaceChanged(ISurfaceHolder holder, [GeneratedEnum] Format format, int width, int height)
     {
-        _platformHost?.OnSurfaceChanged(width, height, _density);
+        if (_platformHost is null || width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        if (!_surfaceAttached)
+        {
+            var surface = holder.Surface;
+            if (surface is null)
+            {
+                return;
+            }
+
+            var nativeWindow = AndroidNativeWindowInterop.FromJavaSurface(JNIEnv.Handle, surface.Handle);
+            if (nativeWindow == 0)
+            {
+                Log.Error(LogTag, "SurfaceChanged | ANativeWindow_fromSurface returned 0");
+                return;
+            }
+
+            try
+            {
+                _surfaceCreatedCount++;
+                _surfaceAttached = true;
+                _platformHost.OnSurfaceCreated(nativeWindow, width, height, _density);
+                if (Window?.DecorView?.RootWindowInsets is { } rootInsets)
+                {
+                    ApplyWindowInsets(rootInsets);
+                }
+                RenderAndLog(_surfaceCreatedCount > 1 ? "SurfaceRecreated" : "SurfaceCreated", forceRender: true);
+            }
+            finally
+            {
+                AndroidNativeWindowInterop.Release(nativeWindow);
+            }
+            return;
+        }
+
+        _platformHost.OnSurfaceChanged(width, height, _density);
+        if (Window?.DecorView?.RootWindowInsets is { } updatedInsets)
+        {
+            ApplyWindowInsets(updatedInsets);
+        }
         RenderAndLog("SurfaceChanged", forceRender: true);
     }
 
     public void SurfaceDestroyed(ISurfaceHolder holder)
     {
+        _surfaceAttached = false;
         _surfaceDestroyedCount++;
         _platformHost?.OnSurfaceDestroyed();
         Log.Info(LogTag, $"SurfaceDestroyed #{_surfaceDestroyedCount} | State={_platformHost?.SurfaceState} | PreservedClicks={_showcase?.App.ClickCount.Peek() ?? 0} | PreservedDark={_showcase?.IsDarkTheme ?? false}");
@@ -173,8 +262,150 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         }
 
         _showcase.DispatchTouches(batch, e.EventTime);
-        RenderAndLog(action == MotionEventActions.Up ? "TouchUp" : "Touch", forceRender: true);
+        if (action == MotionEventActions.Move)
+        {
+            _ = _showcase.RenderFrame(forceRender: false);
+            _showcase.Backend.Flush();
+        }
+        else
+        {
+            RenderAndLog(action == MotionEventActions.Up ? "TouchUp" : "Touch", forceRender: true);
+        }
         return true;
+    }
+
+    private void ConfigureEdgeToEdgeWindow()
+    {
+        var window = Window;
+        if (window is null)
+        {
+            return;
+        }
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            window.SetDecorFitsSystemWindows(false);
+        }
+        else if (window.DecorView is { } decor)
+        {
+            decor.SystemUiFlags = SystemUiFlags.LayoutStable
+                | SystemUiFlags.LayoutFullscreen
+                | SystemUiFlags.LayoutHideNavigation;
+        }
+
+        if (!OperatingSystem.IsAndroidVersionAtLeast(35))
+        {
+            window.AddFlags(WindowManagerFlags.DrawsSystemBarBackgrounds);
+            window.SetStatusBarColor(Color.Transparent);
+            window.SetNavigationBarColor(Color.Transparent);
+        }
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(28) && window.Attributes is { } attrs)
+        {
+            attrs.LayoutInDisplayCutoutMode = OperatingSystem.IsAndroidVersionAtLeast(30)
+                ? LayoutInDisplayCutoutMode.Always
+                : LayoutInDisplayCutoutMode.ShortEdges;
+            window.Attributes = attrs;
+        }
+    }
+
+    private void SyncSystemBarsAppearance(bool isDark)
+    {
+        var window = Window;
+        if (window is null || window.DecorView is null)
+        {
+            return;
+        }
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            var controller = window.InsetsController;
+            if (controller is not null)
+            {
+                const int mask = (int)WindowInsetsControllerAppearance.LightStatusBars
+                    | (int)WindowInsetsControllerAppearance.LightNavigationBars;
+                var appearance = isDark ? 0 : mask;
+                controller.SetSystemBarsAppearance(appearance, mask);
+            }
+        }
+        else if (window.DecorView is { } decor)
+        {
+            var flags = decor.SystemUiFlags;
+            var lightMask = SystemUiFlags.LightStatusBar;
+            if (OperatingSystem.IsAndroidVersionAtLeast(26))
+            {
+                lightMask |= SystemUiFlags.LightNavigationBar;
+            }
+            decor.SystemUiFlags = isDark ? (flags & ~lightMask) : (flags | lightMask);
+        }
+    }
+
+    private void ApplyWindowInsets(WindowInsets insets)
+    {
+        if (_platformHost is null)
+        {
+            return;
+        }
+
+        float topDp;
+        float rightDp;
+        float bottomDp;
+        float leftDp;
+        float keyboardDp = 0f;
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            var bars = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout());
+            var ime = insets.GetInsets(WindowInsets.Type.Ime());
+            topDp = bars.Top / _density;
+            rightDp = bars.Right / _density;
+            bottomDp = bars.Bottom / _density;
+            leftDp = bars.Left / _density;
+            var imeExtraPx = Math.Max(0, ime.Bottom - bars.Bottom);
+            keyboardDp = imeExtraPx / _density;
+        }
+        else
+        {
+            var topPx = insets.SystemWindowInsetTop;
+            var rightPx = insets.SystemWindowInsetRight;
+            var bottomPx = insets.SystemWindowInsetBottom;
+            var leftPx = insets.SystemWindowInsetLeft;
+            if (OperatingSystem.IsAndroidVersionAtLeast(28) && insets.DisplayCutout is { } cutout)
+            {
+                topPx = Math.Max(topPx, cutout.SafeInsetTop);
+                rightPx = Math.Max(rightPx, cutout.SafeInsetRight);
+                bottomPx = Math.Max(bottomPx, cutout.SafeInsetBottom);
+                leftPx = Math.Max(leftPx, cutout.SafeInsetLeft);
+            }
+            topDp = topPx / _density;
+            rightDp = rightPx / _density;
+            bottomDp = bottomPx / _density;
+            leftDp = leftPx / _density;
+        }
+
+        var next = new SafeAreaInsets(
+            Top: MathF.Round(MathF.Max(0f, topDp), 1),
+            Right: MathF.Round(MathF.Max(0f, rightDp), 1),
+            Bottom: MathF.Round(MathF.Max(0f, bottomDp), 1),
+            Left: MathF.Round(MathF.Max(0f, leftDp), 1),
+            KeyboardHeight: MathF.Round(MathF.Max(0f, keyboardDp), 1));
+
+        if (_hasReportedInsets && next == _lastReportedInsets)
+        {
+            return;
+        }
+
+        _hasReportedInsets = true;
+        _lastReportedInsets = next;
+        _platformHost.OnSafeAreaChanged(next);
+        Log.Info(
+            LogTag,
+            $"WindowInsets | Top={next.Top:F1}dp | Bottom={next.Bottom:F1}dp | Left={next.Left:F1}dp | Right={next.Right:F1}dp | IME={next.KeyboardHeight:F1}dp");
+
+        if (_surfaceAttached)
+        {
+            RenderAndLog("WindowInsets", forceRender: true);
+        }
     }
 
     private void RenderAndLog(string reason, bool forceRender)
@@ -189,7 +420,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         var summary = _showcase.GetSummary();
         Log.Info(
             LogTag,
-            $"{reason} | GpuApi={_androidHost.ActiveBackendKind} | NativeGpu={_showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={_showcase.Backend.GpuPresentedFrames} | Fonts={_showcase.Backend.RegisteredFontCount} | DrawCmds={frame.DrawCommands} | Clicks={summary.ClickCount} | Theme={(summary.IsDarkTheme ? "Dark" : "Light")} | SurfaceCreated={_surfaceCreatedCount} | SurfaceDestroyed={_surfaceDestroyedCount}");
+            $"{reason} | GpuApi={_androidHost.ActiveBackendKind} | NativeGpu={_showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={_showcase.Backend.GpuPresentedFrames} | Fonts={_showcase.Backend.RegisteredFontCount} | DrawCmds={frame.DrawCommands} | Clicks={summary.ClickCount} | Theme={(summary.IsDarkTheme ? "Dark" : "Light")} | SafeArea=({summary.ActiveSafeArea.Top:F0},{summary.ActiveSafeArea.Bottom:F0},{summary.ActiveSafeArea.Left:F0},{summary.ActiveSafeArea.Right:F0}) | SurfaceCreated={_surfaceCreatedCount} | SurfaceDestroyed={_surfaceDestroyedCount} | VkDiag={LiveAndroidNativeDriver.LastVulkanSwapchainDiagnostics}");
     }
 
     private float ReadStatusBarHeightDp()
@@ -237,6 +468,175 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         MotionEventActions.Cancel => TouchPhase.Cancelled,
         _ => TouchPhase.Stationary
     };
+
+    private sealed class AndroidPermissionService(Activity activity) : IMobilePermissionService
+    {
+        private const int BaseRequestCode = 9100;
+
+        private readonly Dictionary<int, (MobilePermissionKind Kind, Action<MobilePermissionKind, MobilePermissionStatus> Callback)> _pending = new();
+        private readonly HashSet<MobilePermissionKind> _requestedBefore = [];
+
+        public bool IsNativeRuntime => true;
+
+        public string RuntimeLabel => $"Android {Build.VERSION.Release ?? "?"} (API {(int)Build.VERSION.SdkInt})";
+
+        public MobilePermissionStatus CheckStatus(MobilePermissionKind permission)
+        {
+            switch (permission)
+            {
+                case MobilePermissionKind.Network:
+                    return activity.CheckSelfPermission("android.permission.INTERNET") == Permission.Granted
+                        ? MobilePermissionStatus.Granted
+                        : MobilePermissionStatus.Denied;
+
+                case MobilePermissionKind.Notifications:
+                    if (OperatingSystem.IsAndroidVersionAtLeast(33))
+                    {
+                        return ResolveDangerousStatus(permission, "android.permission.POST_NOTIFICATIONS");
+                    }
+                    var manager = activity.GetSystemService(NotificationService) as NotificationManager;
+                    return manager?.AreNotificationsEnabled() == true
+                        ? MobilePermissionStatus.Granted
+                        : MobilePermissionStatus.Denied;
+
+                case MobilePermissionKind.Location:
+                    if (activity.CheckSelfPermission("android.permission.ACCESS_FINE_LOCATION") == Permission.Granted)
+                    {
+                        return MobilePermissionStatus.Granted;
+                    }
+                    if (activity.CheckSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == Permission.Granted)
+                    {
+                        return MobilePermissionStatus.Limited;
+                    }
+                    return ResolveDeniedOrBlocked(permission, "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION");
+
+                case MobilePermissionKind.MediaFiles:
+                    if (OperatingSystem.IsAndroidVersionAtLeast(33))
+                    {
+                        if (activity.CheckSelfPermission("android.permission.READ_MEDIA_IMAGES") == Permission.Granted)
+                        {
+                            return MobilePermissionStatus.Granted;
+                        }
+                        if (OperatingSystem.IsAndroidVersionAtLeast(34)
+                            && activity.CheckSelfPermission("android.permission.READ_MEDIA_VISUAL_USER_SELECTED") == Permission.Granted)
+                        {
+                            return MobilePermissionStatus.Limited;
+                        }
+                        return ResolveDeniedOrBlocked(permission, "android.permission.READ_MEDIA_IMAGES");
+                    }
+                    return ResolveDangerousStatus(permission, "android.permission.READ_EXTERNAL_STORAGE");
+
+                case MobilePermissionKind.Camera:
+                    return ResolveDangerousStatus(permission, "android.permission.CAMERA");
+
+                default:
+                    return MobilePermissionStatus.Unsupported;
+            }
+        }
+
+        public void RequestPermission(MobilePermissionKind permission, Action<MobilePermissionKind, MobilePermissionStatus> onCompleted)
+        {
+            ArgumentNullException.ThrowIfNull(onCompleted);
+            var current = CheckStatus(permission);
+            if (current == MobilePermissionStatus.Granted)
+            {
+                onCompleted(permission, current);
+                return;
+            }
+
+            if (current == MobilePermissionStatus.PermanentlyDenied)
+            {
+                _ = OpenAppSettings();
+                onCompleted(permission, current);
+                return;
+            }
+
+            var androidPerms = GetAndroidPermissions(permission);
+            if (androidPerms.Length == 0)
+            {
+                onCompleted(permission, CheckStatus(permission));
+                return;
+            }
+
+            var reqCode = BaseRequestCode + (int)permission;
+            _requestedBefore.Add(permission);
+            _pending[reqCode] = (permission, onCompleted);
+            activity.RequestPermissions(androidPerms, reqCode);
+        }
+
+        public void HandleRequestResult(int requestCode, string[] permissions, Permission[] grantResults)
+        {
+            if (!_pending.Remove(requestCode, out var entry))
+            {
+                return;
+            }
+
+            var resolved = CheckStatus(entry.Kind);
+            Log.Info(LogTag, $"Permission | Kind={entry.Kind} | Result={resolved} | Perms=[{string.Join(',', permissions)}]");
+            entry.Callback(entry.Kind, resolved);
+        }
+
+        public bool OpenAppSettings()
+        {
+            try
+            {
+                using var intent = new Intent(Settings.ActionApplicationDetailsSettings);
+                intent.SetData(AndroidUri.FromParts("package", activity.PackageName, null));
+                intent.AddFlags(ActivityFlags.NewTask);
+                activity.StartActivity(intent);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(LogTag, $"OpenAppSettings failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        private MobilePermissionStatus ResolveDangerousStatus(MobilePermissionKind kind, string androidPerm)
+        {
+            if (activity.CheckSelfPermission(androidPerm) == Permission.Granted)
+            {
+                return MobilePermissionStatus.Granted;
+            }
+
+            return ResolveDeniedOrBlocked(kind, androidPerm);
+        }
+
+        private MobilePermissionStatus ResolveDeniedOrBlocked(MobilePermissionKind kind, params string[] androidPerms)
+        {
+            if (!_requestedBefore.Contains(kind))
+            {
+                return MobilePermissionStatus.NotRequested;
+            }
+
+            for (var i = 0; i < androidPerms.Length; i++)
+            {
+                if (activity.ShouldShowRequestPermissionRationale(androidPerms[i]))
+                {
+                    return MobilePermissionStatus.Denied;
+                }
+            }
+
+            return MobilePermissionStatus.PermanentlyDenied;
+        }
+
+        private static string[] GetAndroidPermissions(MobilePermissionKind permission) => permission switch
+        {
+            MobilePermissionKind.Network => ["android.permission.INTERNET"],
+            MobilePermissionKind.Notifications => OperatingSystem.IsAndroidVersionAtLeast(33)
+                ? ["android.permission.POST_NOTIFICATIONS"]
+                : [],
+            MobilePermissionKind.Location => ["android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"],
+            MobilePermissionKind.MediaFiles => OperatingSystem.IsAndroidVersionAtLeast(34)
+                ? ["android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"]
+                : OperatingSystem.IsAndroidVersionAtLeast(33)
+                    ? ["android.permission.READ_MEDIA_IMAGES"]
+                    : ["android.permission.READ_EXTERNAL_STORAGE"],
+            MobilePermissionKind.Camera => ["android.permission.CAMERA"],
+            _ => []
+        };
+    }
 
     private sealed class AndroidPlatformNotificationAdapter(Activity activity) : IAndroidNotificationAdapter
     {
@@ -287,6 +687,13 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
         {
             if (_manager is null) return false;
             EnsureChannel(channel);
+            using var launchIntent = new Intent(activity, typeof(MainActivity));
+            launchIntent.AddFlags(ActivityFlags.SingleTop | ActivityFlags.ClearTop);
+            var piFlags = OperatingSystem.IsAndroidVersionAtLeast(23)
+                ? PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent
+                : PendingIntentFlags.UpdateCurrent;
+            using var pendingIntent = PendingIntent.GetActivity(activity, id, launchIntent, piFlags);
+
             using var builder = OperatingSystem.IsAndroidVersionAtLeast(26)
                 ? new Notification.Builder(activity, channel.Id)
                 : new Notification.Builder(activity);
@@ -294,6 +701,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback
                    .SetContentText(request.Body)
                    .SetSmallIcon(global::Android.Resource.Drawable.IcDialogInfo)
                    .SetAutoCancel(true);
+            if (pendingIntent is not null) builder.SetContentIntent(pendingIntent);
             if (!string.IsNullOrWhiteSpace(request.Subtitle)) builder.SetSubText(request.Subtitle);
             if (request.BadgeCount.HasValue) builder.SetNumber(Math.Max(0, request.BadgeCount.Value));
             _manager.Notify(tag, id, builder.Build());

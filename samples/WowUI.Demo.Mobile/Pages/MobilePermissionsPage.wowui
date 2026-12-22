@@ -1,0 +1,220 @@
+@namespace WowUI.Demo.Mobile.Pages;
+@using System;
+@using WowUI.AntDesign.Mobile;
+@using WowUI.Demo.Mobile;
+
+@component MobilePermissionsPage(MobileShowcaseApp? App = null) {
+  return (
+    <div class="page-body">
+      <AdmCard Title="Android Permissions">
+        <div class="card-stack">
+          <text class="telemetry-text">Runtime: {Host.RuntimeLabelText.Value}</text>
+          <text class="telemetry-text">Manifest normal permissions are auto-granted; dangerous permissions invoke the live OS prompt.</text>
+
+          <div class="perm-row">
+            <div class="perm-info">
+              <text class="control-label">Network</text>
+              <text class="perm-key">INTERNET (Normal)</text>
+            </div>
+            <div class="perm-actions">
+              <AdmTag
+                Text={StatusLabel(Host.NetworkPerm.Value)}
+                Color={StatusColor(Host.NetworkPerm.Value)}
+                Round={true}
+              />
+            </div>
+          </div>
+
+          <div class="perm-row">
+            <div class="perm-info">
+              <text class="control-label">Notifications</text>
+              <text class="perm-key">POST_NOTIFICATIONS (API 33+)</text>
+            </div>
+            <div class="perm-actions">
+              <AdmTag
+                Text={StatusLabel(Host.NotificationPerm.Value)}
+                Color={StatusColor(Host.NotificationPerm.Value)}
+                Round={true}
+              />
+              <AdmButton
+                Text={ActionButtonLabel(Host.NotificationPerm.Value)}
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Mini}
+                Disabled={Host.NotificationPerm.Value == MobilePermissionStatus.Granted}
+                OnClick={RequestNotifications}
+              />
+            </div>
+          </div>
+
+          <div class="perm-row">
+            <div class="perm-info">
+              <text class="control-label">Location</text>
+              <text class="perm-key">ACCESS_FINE / COARSE_LOCATION</text>
+            </div>
+            <div class="perm-actions">
+              <AdmTag
+                Text={StatusLabel(Host.LocationPerm.Value)}
+                Color={StatusColor(Host.LocationPerm.Value)}
+                Round={true}
+              />
+              <AdmButton
+                Text={ActionButtonLabel(Host.LocationPerm.Value)}
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Mini}
+                Disabled={Host.LocationPerm.Value == MobilePermissionStatus.Granted}
+                OnClick={RequestLocation}
+              />
+            </div>
+          </div>
+
+          <div class="perm-row">
+            <div class="perm-info">
+              <text class="control-label">Media & Files</text>
+              <text class="perm-key">READ_MEDIA_IMAGES / STORAGE</text>
+            </div>
+            <div class="perm-actions">
+              <AdmTag
+                Text={StatusLabel(Host.MediaPerm.Value)}
+                Color={StatusColor(Host.MediaPerm.Value)}
+                Round={true}
+              />
+              <AdmButton
+                Text={ActionButtonLabel(Host.MediaPerm.Value)}
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Mini}
+                Disabled={Host.MediaPerm.Value == MobilePermissionStatus.Granted}
+                OnClick={RequestMediaFiles}
+              />
+            </div>
+          </div>
+
+          <div class="perm-row">
+            <div class="perm-info">
+              <text class="control-label">Camera</text>
+              <text class="perm-key">android.permission.CAMERA</text>
+            </div>
+            <div class="perm-actions">
+              <AdmTag
+                Text={StatusLabel(Host.CameraPerm.Value)}
+                Color={StatusColor(Host.CameraPerm.Value)}
+                Round={true}
+              />
+              <AdmButton
+                Text={ActionButtonLabel(Host.CameraPerm.Value)}
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Mini}
+                Disabled={Host.CameraPerm.Value == MobilePermissionStatus.Granted}
+                OnClick={RequestCamera}
+              />
+            </div>
+          </div>
+
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Refresh"
+                Color={AdmButtonColor.Default}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Middle}
+                Block={true}
+                OnClick={HandleRefreshPermissions}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="App Settings"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Middle}
+                Block={true}
+                OnClick={HandleOpenAppSettings}
+              />
+            </div>
+          </div>
+        </div>
+      </AdmCard>
+
+      <AdmList Header="Device Telemetry" Mode={AdmListMode.Card}>
+        <div class="telemetry-row">
+          <text class="telemetry-text">{Host.SafeAreaDetailLine.Value}</text>
+        </div>
+        <div class="telemetry-row">
+          <text class="telemetry-text">{Host.TelemetryLine.Value}</text>
+        </div>
+      </AdmList>
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.page-body {
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+  width: 100%;
+}
+
+.card-stack {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.action-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.action-flex {
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.control-label {
+  font-size: {token.FontSizeBase};
+  color: {token.ColorText};
+}
+
+.telemetry-row {
+  flex-direction: row;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
+.telemetry-text {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorTextSecondary};
+}
+
+.perm-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0px;
+  border-bottom: {token.HairlineWidth} solid {token.ColorBorder};
+}
+
+.perm-info {
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 2px;
+}
+
+.perm-key {
+  font-size: {token.FontSizeXS};
+  color: {token.ColorWeak};
+}
+
+.perm-actions {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+</style>

@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Normal (install-time) permissions: auto-granted when declared here, no runtime dialog needed -->
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+  <!-- Foreground / Background Service permissions (Android 9+ / API 28+, typed FGS required on Android 14+ / API 34+) -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+  <!-- Dangerous (runtime) permissions: must ALSO be requested at runtime via Activity.RequestPermissions -->
+  <!-- Notifications (Android 13 / API 33+) -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <!-- Location (request COARSE + FINE together on Android 12+ so user can choose approximate or precise) -->
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+  <!-- Camera -->
+  <uses-permission android:name="android.permission.CAMERA" />
+
+  <!-- Scoped Media & Legacy Storage -->
+  <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+  <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+  <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
+  <application
+    android:allowBackup="true"
+    android:icon="@mipmap/ic_launcher_blue"
+    android:roundIcon="@mipmap/ic_launcher_blue"
+    android:label="WowUI Mobile"
+    android:supportsRtl="true">
+
+    <!-- Dynamic Launcher Icon Aliases (switched at runtime via PackageManager.SetComponentEnabledSetting).
+         MainActivity stays Exported=true with MainLauncher=false so only ONE active alias icon appears on Home Screen. -->
+    <activity-alias
+      android:name="dev.wowui.demo.mobile.LauncherBlue"
+      android:enabled="true"
+      android:exported="true"
+      android:icon="@mipmap/ic_launcher_blue"
+      android:roundIcon="@mipmap/ic_launcher_blue"
+      android:label="WowUI Mobile"
+      android:targetActivity="dev.wowui.demo.mobile.MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+
+    <activity-alias
+      android:name="dev.wowui.demo.mobile.LauncherDark"
+      android:enabled="false"
+      android:exported="true"
+      android:icon="@mipmap/ic_launcher_dark"
+      android:roundIcon="@mipmap/ic_launcher_dark"
+      android:label="WowUI Dark"
+      android:targetActivity="dev.wowui.demo.mobile.MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+
+    <activity-alias
+      android:name="dev.wowui.demo.mobile.LauncherGreen"
+      android:enabled="false"
+      android:exported="true"
+      android:icon="@mipmap/ic_launcher_green"
+      android:roundIcon="@mipmap/ic_launcher_green"
+      android:label="WowUI Emerald"
+      android:targetActivity="dev.wowui.demo.mobile.MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+  </application>
+</manifest>

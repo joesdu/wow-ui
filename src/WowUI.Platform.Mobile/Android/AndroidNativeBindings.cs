@@ -1,9 +1,201 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia.NImpeller;
 using WowUI.Rendering.Impeller;
 
 namespace WowUI.Platform.Mobile.Android;
+
+/// <summary>Blittable Khronos <c>VkExtent2D</c> matching <c>vulkan_core.h</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct VkExtent2D
+{
+    public uint Width;
+    public uint Height;
+}
+
+/// <summary>Blittable Khronos <c>VkSurfaceCapabilitiesKHR</c> matching <c>vulkan_core.h</c> (52 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct VkSurfaceCapabilitiesKHR
+{
+    public uint MinImageCount;
+    public uint MaxImageCount;
+    public VkExtent2D CurrentExtent;
+    public VkExtent2D MinImageExtent;
+    public VkExtent2D MaxImageExtent;
+    public uint MaxImageArrayLayers;
+    public uint SupportedTransforms;
+    public uint CurrentTransform;
+    public uint SupportedCompositeAlpha;
+    public uint SupportedUsageFlags;
+}
+
+/// <summary>Blittable Khronos <c>VkPhysicalDeviceSurfaceInfo2KHR</c> matching <c>vulkan_core.h</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct VkPhysicalDeviceSurfaceInfo2KHR
+{
+    public uint StructureType;
+    public nint Next;
+    public ulong Surface;
+}
+
+/// <summary>Blittable Khronos <c>VkSurfaceCapabilities2KHR</c> matching <c>vulkan_core.h</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct VkSurfaceCapabilities2KHR
+{
+    public uint StructureType;
+    public nint Next;
+    public VkSurfaceCapabilitiesKHR SurfaceCapabilities;
+}
+
+/// <summary>
+/// Resolves Android <c>VkSurfaceCapabilitiesKHR</c> extents so <c>ImpellerContext.VulkanSwapchainCreateNew</c>
+/// (which initializes <c>KHRSwapchainImplVK</c> with a <c>1x1</c> placeholder clamped to
+/// <c>[minImageExtent, maxImageExtent]</c>) creates swapchain images, render targets, and viewports at full
+/// native <c>ANativeWindow</c> resolution instead of collapsing to <c>1x1</c>.
+/// </summary>
+internal static class AndroidVulkanSurfaceExtentPatcher
+{
+    internal const uint UnconstrainedExtentSentinel = 0xFFFFFFFFu;
+
+    private static readonly Lock s_lock = new();
+    private static readonly Dictionary<ulong, (int Width, int Height)> s_surfaceExtents = new();
+    private static int s_lastKnownWidth;
+    private static int s_lastKnownHeight;
+    private static string s_lastDiagnostics = "none";
+
+    internal static string LastDiagnostics
+    {
+        get
+        {
+            lock (s_lock)
+            {
+                return s_lastDiagnostics;
+            }
+        }
+    }
+
+    internal static void RegisterSurfaceExtent(ulong vkSurface, int width, int height)
+    {
+        if (vkSurface == 0 || width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        lock (s_lock)
+        {
+            if (s_surfaceExtents.Count >= 16)
+            {
+                s_surfaceExtents.Clear();
+            }
+
+            s_surfaceExtents[vkSurface] = (width, height);
+            s_lastKnownWidth = width;
+            s_lastKnownHeight = height;
+        }
+    }
+
+    internal static void UnregisterSurface(ulong vkSurface)
+    {
+        if (vkSurface == 0)
+        {
+            return;
+        }
+
+        lock (s_lock)
+        {
+            s_surfaceExtents.Remove(vkSurface);
+        }
+    }
+
+    internal static bool TryGetRegisteredExtent(ulong vkSurface, out int width, out int height)
+    {
+        lock (s_lock)
+        {
+            if (vkSurface != 0 && s_surfaceExtents.TryGetValue(vkSurface, out var pair))
+            {
+                width = pair.Width;
+                height = pair.Height;
+                return width > 0 && height > 0;
+            }
+
+            if (s_lastKnownWidth > 0 && s_lastKnownHeight > 0)
+            {
+                width = s_lastKnownWidth;
+                height = s_lastKnownHeight;
+                return true;
+            }
+        }
+
+        width = 0;
+        height = 0;
+        return false;
+    }
+
+    internal static bool PatchSurfaceCapabilities(ulong vkSurface, ref VkSurfaceCapabilitiesKHR caps)
+    {
+        var rawW = caps.CurrentExtent.Width;
+        var rawH = caps.CurrentExtent.Height;
+        var rawMinW = caps.MinImageExtent.Width;
+        var rawMinH = caps.MinImageExtent.Height;
+        var rawMaxW = caps.MaxImageExtent.Width;
+        var rawMaxH = caps.MaxImageExtent.Height;
+
+        uint targetW;
+        uint targetH;
+        if (rawW != UnconstrainedExtentSentinel && rawH != UnconstrainedExtentSentinel && rawW > 1u && rawH > 1u)
+        {
+            targetW = rawW;
+            targetH = rawH;
+        }
+        else if (TryGetRegisteredExtent(vkSurface, out var regW, out var regH) && regW > 1 && regH > 1)
+        {
+            var minW = Math.Max(1u, rawMinW);
+            var minH = Math.Max(1u, rawMinH);
+            var maxW = rawMaxW >= minW ? rawMaxW : (uint)regW;
+            var maxH = rawMaxH >= minH ? rawMaxH : (uint)regH;
+            targetW = Math.Clamp((uint)regW, minW, maxW);
+            targetH = Math.Clamp((uint)regH, minH, maxH);
+        }
+        else
+        {
+            lock (s_lock)
+            {
+                s_lastDiagnostics =
+                    $"caps raw=0x{rawW:X}x0x{rawH:X} min={rawMinW}x{rawMinH} max={rawMaxW}x{rawMaxH} skipped=True";
+            }
+            return false;
+        }
+
+        // Avalonia.NImpeller's ImpellerVulkanSwapchainCreateNew passes a 1x1 placeholder size into
+        // KHRSwapchainImplVK and clamps it against [minImageExtent, maxImageExtent]. Android's libvulkan
+        // reports minImageExtent=(1,1) and maxImageExtent=(4096,4096) even when currentExtent is full-screen,
+        // so clamping collapses Impeller's swapchain AND internal render-target/viewport size to 1x1.
+        // Pinning [minImageExtent, maxImageExtent] to targetExtent matches Win32/X11 semantics and lets
+        // Impeller create swapchain images, MSAA/depth attachments, and viewports at full native resolution.
+        var patched = caps.CurrentExtent.Width != targetW
+            || caps.CurrentExtent.Height != targetH
+            || caps.MinImageExtent.Width != targetW
+            || caps.MinImageExtent.Height != targetH
+            || caps.MaxImageExtent.Width != targetW
+            || caps.MaxImageExtent.Height != targetH;
+
+        caps.CurrentExtent.Width = targetW;
+        caps.CurrentExtent.Height = targetH;
+        caps.MinImageExtent.Width = targetW;
+        caps.MinImageExtent.Height = targetH;
+        caps.MaxImageExtent.Width = targetW;
+        caps.MaxImageExtent.Height = targetH;
+
+        lock (s_lock)
+        {
+            s_lastDiagnostics =
+                $"caps raw=0x{rawW:X}x0x{rawH:X} rawMin={rawMinW}x{rawMinH} rawMax={rawMaxW}x{rawMaxH} -> pinned={targetW}x{targetH} patched={patched} xform={caps.CurrentTransform}";
+        }
+
+        return patched;
+    }
+}
 
 /// <summary>Khronos EGL 1.4/1.5 constants used by Android OpenGL ES 3.0 fallback.</summary>
 public static class AndroidEglConstants
@@ -170,6 +362,12 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
     private nint _vkLibHandle;
     private delegate* unmanaged[Cdecl]<nint, nint, nint> _vkGetInstanceProcAddr;
 
+    private static nint s_realGetSurfaceCaps;
+    private static nint s_realGetSurfaceCaps2;
+
+    /// <summary>Diagnostic summary of the most recent Android Vulkan surface capability negotiation.</summary>
+    public static string LastVulkanSwapchainDiagnostics => AndroidVulkanSurfaceExtentPatcher.LastDiagnostics;
+
     private nint _eglLibHandle;
     private delegate* unmanaged[Cdecl]<nint, nint> _eglGetDisplay;
     private delegate* unmanaged[Cdecl]<nint, int*, int*, int> _eglInitialize;
@@ -215,7 +413,73 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
             return 0;
         }
 
-        return _vkGetInstanceProcAddr(vkInstance, procNameUtf8);
+        var realPtr = _vkGetInstanceProcAddr(vkInstance, procNameUtf8);
+        if (realPtr == 0)
+        {
+            return 0;
+        }
+
+        // Only intercept surface-capability queries (called from non-SuppressGCTransition ImpellerVulkanSwapchainCreateNew
+        // and AcquireNextSurfaceNew). Never intercept vkDestroySurfaceKHR because Avalonia.NImpeller 3.50.0.7 marks
+        // ImpellerVulkanSwapchainRelease with [SuppressGCTransition], where reverse P/Invoke into [UnmanagedCallersOnly] aborts CoreCLR.
+        var nameSpan = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)procNameUtf8);
+        if (nameSpan.SequenceEqual("vkGetPhysicalDeviceSurfaceCapabilitiesKHR"u8))
+        {
+            Volatile.Write(ref s_realGetSurfaceCaps, realPtr);
+            return (nint)(delegate* unmanaged[Cdecl]<nint, ulong, VkSurfaceCapabilitiesKHR*, int>)&HookGetPhysicalDeviceSurfaceCapabilitiesKHR;
+        }
+
+        if (nameSpan.SequenceEqual("vkGetPhysicalDeviceSurfaceCapabilities2KHR"u8))
+        {
+            Volatile.Write(ref s_realGetSurfaceCaps2, realPtr);
+            return (nint)(delegate* unmanaged[Cdecl]<nint, VkPhysicalDeviceSurfaceInfo2KHR*, VkSurfaceCapabilities2KHR*, int>)&HookGetPhysicalDeviceSurfaceCapabilities2KHR;
+        }
+
+        return realPtr;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int HookGetPhysicalDeviceSurfaceCapabilitiesKHR(
+        nint physicalDevice,
+        ulong surface,
+        VkSurfaceCapabilitiesKHR* pSurfaceCapabilities)
+    {
+        var realPtr = Volatile.Read(ref s_realGetSurfaceCaps);
+        if (realPtr == 0)
+        {
+            return -13; // VK_ERROR_UNKNOWN
+        }
+
+        var realFn = (delegate* unmanaged[Cdecl]<nint, ulong, VkSurfaceCapabilitiesKHR*, int>)realPtr;
+        var result = realFn(physicalDevice, surface, pSurfaceCapabilities);
+        if (result == 0 && pSurfaceCapabilities != null)
+        {
+            _ = AndroidVulkanSurfaceExtentPatcher.PatchSurfaceCapabilities(surface, ref *pSurfaceCapabilities);
+        }
+
+        return result;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int HookGetPhysicalDeviceSurfaceCapabilities2KHR(
+        nint physicalDevice,
+        VkPhysicalDeviceSurfaceInfo2KHR* pSurfaceInfo,
+        VkSurfaceCapabilities2KHR* pSurfaceCapabilities)
+    {
+        var realPtr = Volatile.Read(ref s_realGetSurfaceCaps2);
+        if (realPtr == 0)
+        {
+            return -13; // VK_ERROR_UNKNOWN
+        }
+
+        var realFn = (delegate* unmanaged[Cdecl]<nint, VkPhysicalDeviceSurfaceInfo2KHR*, VkSurfaceCapabilities2KHR*, int>)realPtr;
+        var result = realFn(physicalDevice, pSurfaceInfo, pSurfaceCapabilities);
+        if (result == 0 && pSurfaceInfo != null && pSurfaceCapabilities != null)
+        {
+            _ = AndroidVulkanSurfaceExtentPatcher.PatchSurfaceCapabilities(pSurfaceInfo->Surface, ref pSurfaceCapabilities->SurfaceCapabilities);
+        }
+
+        return result;
     }
 
     public nint CreateAndroidVulkanSurface(nint vkInstance, nint nativeWindow)
@@ -253,6 +517,10 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
                 $"VkSurfaceKHR handle 0x{surface:X16} exceeds 32-bit nint width expected by Avalonia.NImpeller.");
         }
 
+        var nwW = AndroidNativeInterop.ANativeWindowGetWidth(nativeWindow);
+        var nwH = AndroidNativeInterop.ANativeWindowGetHeight(nativeWindow);
+        AndroidVulkanSurfaceExtentPatcher.RegisterSurfaceExtent(surface, nwW, nwH);
+
         return unchecked((nint)surface);
     }
 
@@ -268,6 +536,7 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
 
     private void DestroyVulkanSurfaceRaw(nint vkInstance, ulong vkSurface)
     {
+        AndroidVulkanSurfaceExtentPatcher.UnregisterSurface(vkSurface);
         if (!OperatingSystem.IsAndroid() || vkInstance == 0 || vkSurface == 0)
         {
             return;
