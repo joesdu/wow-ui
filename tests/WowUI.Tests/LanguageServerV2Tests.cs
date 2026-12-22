@@ -1344,6 +1344,81 @@ public sealed class LanguageServerV2Tests
         Assert.Empty(buildNoise);
     }
 
+    [Fact]
+    public void LanguageServer_IsolatesTransientVsDiffTempFiles_AndSupportsBorderBottomAndWhiteSpace()
+    {
+        var lsp = new WowUiLanguageService();
+        var workspaceDir = Path.Combine(Path.GetTempPath(), "wowui-lsp-diff-ws-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(workspaceDir);
+        try
+        {
+            const string switchSrc = """
+                @namespace WowUI.AntDesign.Mobile;
+                @component AdmSwitch(bool Checked = false) {
+                  return (<button class="adm-switch"><text class="adm-switch-label">Off</text></button>);
+                }
+                <style scoped lang="css" token="AdmThemeToken">
+                .adm-switch-label {
+                  white-space: nowrap;
+                  flex-shrink: 0;
+                }
+                </style>
+                """;
+            const string hostSrc = """
+                @namespace WowUIMobileApp;
+                @using WowUI.AntDesign.Mobile;
+                <template>
+                  <div class="setting-row"><AdmSwitch Checked={true} /></div>
+                </template>
+                <style scoped lang="less" token="AliasToken">
+                .setting-row {
+                  border-bottom: 1px solid {token.ColorBorderSecondary};
+                }
+                </style>
+                """;
+
+            var realSwitchPath = Path.Combine(workspaceDir, "AdmSwitch.wowui");
+            var realHostPath = Path.Combine(workspaceDir, "MobileHomeView.wowui");
+            File.WriteAllText(realSwitchPath, switchSrc);
+            File.WriteAllText(realHostPath, hostSrc);
+
+            lsp.InitializeWorkspace(new Uri(workspaceDir).AbsoluteUri);
+
+            var realSwitchUri = new Uri(realSwitchPath).AbsoluteUri;
+            var realHostUri = new Uri(realHostPath).AbsoluteUri;
+            var vsTempDiffUri = new Uri(Path.Combine(Path.GetTempPath(), "vctmp27612_540534.AdmSwitch.00000000.wowui")).AbsoluteUri;
+            const string gitDiffUri = "git:/G:/wow-ui/src/WowUI.AntDesign.Mobile/DataEntry/AdmSwitch.wowui";
+
+            // Opening real workspace files must emit ZERO WOW011/WOW026/WOW027 diagnostics.
+            var switchDiags = lsp.OpenDocument(realSwitchUri, switchSrc, version: 1);
+            var hostDiags = lsp.OpenDocument(realHostUri, hostSrc, version: 1);
+            Assert.DoesNotContain(switchDiags, d => d.Code is "WOW011" or "WOW026" or "WOW027");
+            Assert.DoesNotContain(hostDiags, d => d.Code is "WOW011" or "WOW026" or "WOW027");
+
+            // Opening VS vctmp*.00000000.wowui and git: diff snapshots alongside workspace files must NOT trigger WOW026 or WOW027!
+            var tempDiffDiags = lsp.OpenDocument(vsTempDiffUri, switchSrc, version: 1);
+            var gitDiffDiags = lsp.OpenDocument(gitDiffUri, switchSrc, version: 1);
+            Assert.DoesNotContain(tempDiffDiags, d => d.Code is "WOW026" or "WOW027" or "WOW011");
+            Assert.DoesNotContain(gitDiffDiags, d => d.Code is "WOW026" or "WOW027" or "WOW011");
+
+            // Re-evaluating real files while diff snapshots are open must STILL have ZERO WOW026/WOW027.
+            var realSwitchAfter = lsp.UpdateDocument(realSwitchUri, switchSrc);
+            var realHostAfter = lsp.UpdateDocument(realHostUri, hostSrc);
+            Assert.DoesNotContain(realSwitchAfter, d => d.Code is "WOW026" or "WOW027");
+            Assert.DoesNotContain(realHostAfter, d => d.Code is "WOW026" or "WOW027");
+
+            // Closing transient diff snapshots leaves real workspace component resolution intact.
+            lsp.CloseDocument(vsTempDiffUri);
+            lsp.CloseDocument(gitDiffUri);
+            var realHostFinal = lsp.UpdateDocument(realHostUri, hostSrc);
+            Assert.DoesNotContain(realHostFinal, d => d.Code is "WOW026" or "WOW027");
+        }
+        finally
+        {
+            try { Directory.Delete(workspaceDir, recursive: true); } catch { }
+        }
+    }
+
     private static JsonElement FindResponse(List<JsonElement> messages, int id)
     {
         foreach (var msg in messages)

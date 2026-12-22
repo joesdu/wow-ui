@@ -26,7 +26,7 @@
         tabindex={Disabled ? -1 : 0}
         state:disabled={Disabled}
       />
-      @if (string.IsNullOrEmpty(BoundValue.Value) && !string.IsNullOrEmpty(Placeholder)) {
+      @if (string.IsNullOrEmpty(BoundValue.Value) && string.IsNullOrEmpty(ComposingPreview.Value) && !string.IsNullOrEmpty(Placeholder)) {
         <text class="adm-input-placeholder">{Placeholder}</text>
       }
       @if (Clearable && !ReadOnly && !Disabled && !string.IsNullOrEmpty(BoundValue.Value)) {

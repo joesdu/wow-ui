@@ -56,6 +56,9 @@ public sealed class AndroidSurfaceHostOptions
 
     /// <summary>Optional Android notification manager adapter for live OS alerts.</summary>
     public IAndroidNotificationAdapter? NotificationAdapter { get; init; }
+
+    /// <summary>Optional Android <c>InputMethodManager</c> / <c>CursorAnchorInfo</c> adapter for live soft-keyboard IME.</summary>
+    public IAndroidImePlatformAdapter? ImePlatformAdapter { get; init; }
 }
 
 /// <summary>
@@ -309,7 +312,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
             _baseSafeArea);
 
         Choreographer = new AndroidChoreographerPacer(_options.RefreshRateHz, _options.TimeProvider);
-        ImeBridge = new AndroidImeBridge(onKeyboardHeightChanged: ApplyKeyboardHeight);
+        ImeBridge = new AndroidImeBridge(_options.ImePlatformAdapter, onKeyboardHeightChanged: ApplyKeyboardHeight);
         Clipboard = new AndroidClipboard();
         AccessibilityBridge = new AndroidAccessibilityBridge(() => CurrentMetrics.ScaleFactor);
         Notifications = new AndroidNotificationCenter(_options.NotificationAdapter);

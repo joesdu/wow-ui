@@ -1,13 +1,16 @@
 #pragma warning disable CA1422 // Compatibility across Android API 24..37 SDKs
 using Android.App;
 using Android.Content.PM;
+using Android.Content.Res;
 using Android.Graphics;
 using Android.OS;
 using Android.Runtime;
 using Android.Views;
+using Android.Window;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Platform.Mobile.Android;
+using AndroidOrientation = Android.Content.Res.Orientation;
 
 namespace WowUIMobileApp.Android;
 
@@ -22,12 +25,15 @@ namespace WowUIMobileApp.Android;
     Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     MainLauncher = true,
     Exported = true,
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.Density | ConfigChanges.UiMode)]
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.Density | ConfigChanges.UiMode)]
 public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApplyWindowInsetsListener
 {
-    private SurfaceView? _surfaceView;
+    private WowUiAndroidSurfaceView? _surfaceView;
+    private AndroidSurfaceHost? _androidHost;
     private MobilePlatformHost? _platformHost;
     private MobileAppHost? _appHost;
+    private IOnBackInvokedCallback? _backInvokedCallback;
+    private bool _backCallbackRegistered;
     private float _density = 1f;
     private bool _surfaceAttached;
     private SafeAreaInsets _lastInsets;
@@ -43,22 +49,34 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
         var initialSafeArea = new SafeAreaInsets(Top: ReadStatusBarHeightDp(), Right: 0f, Bottom: 0f, Left: 0f);
         _lastInsets = initialSafeArea;
 
-        var androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
+        _androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
         {
             InitialDensity = _density,
             PreferOpenGles = IsAndroidEmulator(),
             InitialSafeArea = initialSafeArea
         });
 
-        _platformHost = new MobilePlatformHost(androidHost);
+        _platformHost = new MobilePlatformHost(_androidHost);
         _appHost = new MobileAppHost(_platformHost, ownsPlatformHost: true);
         _appHost.OnThemeChanged = SyncSystemBarsAppearance;
 
-        _surfaceView = new SurfaceView(this);
+        _surfaceView = new WowUiAndroidSurfaceView(
+            this,
+            _androidHost.ImeBridge,
+            onInputDelivered: () => RunOnUiThread(() =>
+            {
+                if (_surfaceAttached)
+                {
+                    RenderAndFlush(forceRender: true);
+                }
+            }),
+            density: _density);
         _surfaceView.Holder?.AddCallback(this);
         _surfaceView.SetOnApplyWindowInsetsListener(this);
         SetContentView(_surfaceView);
         SyncSystemBarsAppearance(_appHost.IsDarkTheme);
+        SyncOrientationFromConfig(Resources?.Configuration);
+        SyncBackCallbackRegistration(_appHost.CanHandleBack);
         Window?.DecorView?.RequestApplyInsets();
 
         _platformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Created);
@@ -99,11 +117,48 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
 
     protected override void OnDestroy()
     {
+        SyncBackCallbackRegistration(canHandleBack: false);
+        _backInvokedCallback = null;
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Destroyed);
         _appHost?.Dispose();
         _appHost = null;
+        _surfaceView?.Dispose();
+        _surfaceView = null;
         _platformHost = null;
+        _androidHost = null;
         base.OnDestroy();
+    }
+
+    public override void OnConfigurationChanged(Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        _density = MathF.Max(1f, Resources?.DisplayMetrics?.Density ?? _density);
+        _surfaceView?.UpdateDensity(_density);
+        SyncOrientationFromConfig(newConfig);
+        if (_appHost is not null)
+        {
+            SyncSystemBarsAppearance(_appHost.IsDarkTheme);
+        }
+        _hasInsets = false;
+        Window?.DecorView?.RequestApplyInsets();
+        if (_surfaceAttached)
+        {
+            RenderAndFlush(forceRender: true);
+        }
+    }
+
+    public override void OnBackPressed()
+    {
+        if (_appHost is not null && _appHost.HandleBackNavigation())
+        {
+            if (_surfaceAttached)
+            {
+                RenderAndFlush(forceRender: true);
+            }
+            return;
+        }
+
+        base.OnBackPressed();
     }
 
     public WindowInsets OnApplyWindowInsets(View v, WindowInsets insets)
@@ -192,6 +247,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
         }
 
         _appHost.DispatchTouches(batch, e.EventTime);
+        SyncBackCallbackRegistration(_appHost.CanHandleBack);
         RenderAndFlush(forceRender: action != MotionEventActions.Move);
         return true;
     }
@@ -327,6 +383,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
 
         _hasInsets = true;
         _lastInsets = next;
+        _androidHost?.ImeBridge.OnWindowInsetsKeyboardHeightChanged(next.KeyboardHeight);
         _platformHost.OnSafeAreaChanged(next);
         if (_surfaceAttached)
         {
@@ -367,6 +424,72 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
             || hardware.Contains("goldfish", StringComparison.OrdinalIgnoreCase)
             || model.Contains("Emulator", StringComparison.OrdinalIgnoreCase)
             || model.Contains("Android SDK built for", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void SyncOrientationFromConfig(Configuration? config)
+    {
+        if (config is null || _androidHost is null)
+        {
+            return;
+        }
+
+        var rotation = OperatingSystem.IsAndroidVersionAtLeast(30)
+            ? Display?.Rotation
+            : WindowManager?.DefaultDisplay?.Rotation;
+        var orientation = rotation switch
+        {
+            SurfaceOrientation.Rotation90 => MobileOrientation.LandscapeLeft,
+            SurfaceOrientation.Rotation180 => MobileOrientation.PortraitUpsideDown,
+            SurfaceOrientation.Rotation270 => MobileOrientation.LandscapeRight,
+            _ => config.Orientation == AndroidOrientation.Landscape
+                ? MobileOrientation.LandscapeLeft
+                : MobileOrientation.Portrait
+        };
+        _androidHost.SetOrientation(orientation);
+    }
+
+    private void SyncBackCallbackRegistration(bool canHandleBack)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            return;
+        }
+
+        var dispatcher = OnBackInvokedDispatcher;
+        if (dispatcher is null)
+        {
+            return;
+        }
+
+        if (canHandleBack)
+        {
+            if (!_backCallbackRegistered)
+            {
+                _backInvokedCallback ??= new PredictiveBackCallback(this);
+                dispatcher.RegisterOnBackInvokedCallback(IOnBackInvokedDispatcher.PriorityDefault, _backInvokedCallback);
+                _backCallbackRegistered = true;
+            }
+        }
+        else if (_backCallbackRegistered && _backInvokedCallback is not null)
+        {
+            dispatcher.UnregisterOnBackInvokedCallback(_backInvokedCallback);
+            _backCallbackRegistered = false;
+        }
+    }
+
+    private sealed class PredictiveBackCallback(MainActivity activity) : Java.Lang.Object, IOnBackInvokedCallback
+    {
+        public void OnBackInvoked()
+        {
+            if (activity._appHost is not null && activity._appHost.HandleBackNavigation())
+            {
+                activity.SyncBackCallbackRegistration(activity._appHost.CanHandleBack);
+                if (activity._surfaceAttached)
+                {
+                    activity.RenderAndFlush(forceRender: true);
+                }
+            }
+        }
     }
 
     private static TouchPhase MapTouchPhase(MotionEventActions action, bool isActionPointer) => action switch

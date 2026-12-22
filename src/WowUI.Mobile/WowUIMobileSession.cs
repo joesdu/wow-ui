@@ -4,6 +4,7 @@ using WowUI.Hosting;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
+using WowUI.Platform.Mobile.Android;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
@@ -26,6 +27,7 @@ public sealed class WowUIMobileSession : IDisposable
     private readonly StyleSheetCache _defaultStyleCache = new();
     private readonly ResolvedTheme _defaultTheme = ThemeEngine.Resolve();
     private readonly bool _ownsPlatformHost;
+    private readonly AndroidImeBridge? _androidIme;
     private float _lastContentWidth;
     private float _lastContentHeight;
     private bool _ownsRootComponent;
@@ -86,8 +88,19 @@ public sealed class WowUIMobileSession : IDisposable
         }
 
         TouchRouter = new TouchInputRouter(Arena, root, options.TimeProvider);
+        Arena.AddEventListener(root, EventKind.PointerDown, OnRootPointerDown, useCapture: true);
         Arena.AddEventListener(root, EventKind.Scroll, OnRootTouchScroll);
         platform.AttachTouchRouter(TouchRouter);
+
+        platform.ImeBridge.CompositionUpdated += OnImeCompositionUpdated;
+        platform.ImeBridge.CompositionCommitted += OnImeCompositionCommitted;
+        platform.ImeBridge.CompositionEnded += OnImeCompositionEnded;
+        if (platform.ImeBridge is AndroidImeBridge androidIme)
+        {
+            _androidIme = androidIme;
+            androidIme.SurroundingTextDeleteRequested += OnAndroidSurroundingTextDelete;
+            androidIme.SpecialKeyPressed += OnAndroidSpecialKeyPressed;
+        }
         if (options.AttachAccessibility)
         {
             platform.AccessibilityBridge.Attach(Arena, root);
@@ -117,6 +130,21 @@ public sealed class WowUIMobileSession : IDisposable
 
     /// <summary>Raised whenever hardware safe-area or virtual-keyboard insets change.</summary>
     public event Action<SafeAreaInsets>? SafeAreaUpdated;
+
+    /// <summary>Raised whenever the active IME composing (preedit) string changes (empty when composition ends).</summary>
+    public event Action<string>? ImeCompositionChanged;
+
+    /// <summary>Optional application-level back navigation handler invoked when no overlay consumes system back.</summary>
+    public Func<bool>? OnBackRequested { get; set; }
+
+    /// <summary>Optional predicate reporting whether <see cref="OnBackRequested"/> currently has state to pop (used for Android 14+ predictive back).</summary>
+    public Func<bool>? CanHandleAppBack { get; set; }
+
+    /// <summary>True when either an overlay or the application can consume a system back gesture instead of exiting.</summary>
+    public bool CanHandleBack => !_disposed && (Context.Overlays.HasOpenOverlays || (CanHandleAppBack?.Invoke() ?? false));
+
+    /// <summary>Current active IME preedit (composing) text, or empty string when idle.</summary>
+    public string ActiveCompositionText { get; private set; } = string.Empty;
 
     /// <summary>Underlying mobile platform host (Android or iOS).</summary>
     public MobilePlatformHost Platform { get; }
@@ -224,6 +252,81 @@ public sealed class WowUIMobileSession : IDisposable
         Pipeline.RequestFrame();
     }
 
+    /// <summary>Dispatches committed text input to the currently focused node (typically an <c>&lt;input&gt;</c>).</summary>
+    public void DispatchTextInput(string text)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        using var scope = Scheduler.EnterScope();
+        var focused = Context.Focus.FocusedNode;
+        if (focused.IsNone || !Arena.IsAlive(focused))
+        {
+            return;
+        }
+
+        Arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, focused)
+        {
+            Text = text,
+            IsIncrementalTextInput = true
+        });
+        Platform.ImeBridge.UpdateCaretRect(Arena.GetBoxModel(focused).BorderBox);
+        StyleResolver.ResolveDirtyTree(Arena, Context.Root);
+        Pipeline.RequestFrame();
+    }
+
+    /// <summary>Dispatches a virtual key press (such as Backspace or Enter from IME/hardware keyboard) to the currently focused node.</summary>
+    public void DispatchKeyDown(VirtualKey key, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var scope = Scheduler.EnterScope();
+        var focused = Context.Focus.FocusedNode;
+        if (focused.IsNone || !Arena.IsAlive(focused))
+        {
+            return;
+        }
+
+        Arena.DispatchEvent(new RoutedEvent(EventKind.KeyDown, focused)
+        {
+            KeyCode = (ushort)key,
+            Modifiers = modifiers
+        });
+        StyleResolver.ResolveDirtyTree(Arena, Context.Root);
+        Pipeline.RequestFrame();
+    }
+
+    /// <summary>
+    /// Handles a mobile system back gesture/button press: dismisses the topmost open overlay first,
+    /// then delegates to <see cref="OnBackRequested"/>. Returns <see langword="false"/> when the OS should exit/minimize.
+    /// </summary>
+    public bool HandleBackNavigation()
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        using var scope = Scheduler.EnterScope();
+        if (Context.Overlays.HandleKeyDown(VirtualKey.Escape, KeyModifiers.None))
+        {
+            StyleResolver.ResolveDirtyTree(Arena, Context.Root);
+            Pipeline.RequestFrame();
+            return true;
+        }
+
+        if (OnBackRequested?.Invoke() == true)
+        {
+            StyleResolver.ResolveDirtyTree(Arena, Context.Root);
+            Pipeline.RequestFrame();
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Executes one frame of the WowUI pipeline using <see cref="MobilePlatformHost.CurrentMetrics"/>.
     /// Skips cleanly while <see cref="SurfaceState.Lost"/> is active or viewport dimensions are zero.
@@ -275,6 +378,19 @@ public sealed class WowUIMobileSession : IDisposable
 
         Platform.SafeAreaChanged -= OnSafeAreaChanged;
         Platform.SurfaceStateChanged -= OnSurfaceStateChanged;
+        Platform.ImeBridge.CompositionUpdated -= OnImeCompositionUpdated;
+        Platform.ImeBridge.CompositionCommitted -= OnImeCompositionCommitted;
+        Platform.ImeBridge.CompositionEnded -= OnImeCompositionEnded;
+        if (_androidIme is not null)
+        {
+            _androidIme.SurroundingTextDeleteRequested -= OnAndroidSurroundingTextDelete;
+            _androidIme.SpecialKeyPressed -= OnAndroidSpecialKeyPressed;
+        }
+        if (Arena.IsAlive(Context.Root))
+        {
+            Arena.RemoveEventListener(Context.Root, EventKind.PointerDown, OnRootPointerDown, useCapture: true);
+            Arena.RemoveEventListener(Context.Root, EventKind.Scroll, OnRootTouchScroll);
+        }
         Platform.AttachTouchRouter(null);
         if (_options.AttachAccessibility)
         {
@@ -302,6 +418,176 @@ public sealed class WowUIMobileSession : IDisposable
         }
         Disposed?.Invoke();
         Disposed = null;
+    }
+
+    private void OnRootPointerDown(RoutedEvent evt)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var hit = evt.Target;
+        if (hit.IsNone || !Arena.IsAlive(hit))
+        {
+            return;
+        }
+
+        var focusTarget = FindNearestFocusable(hit);
+        if (focusTarget.IsNone)
+        {
+            focusTarget = FindContainedFocusableInput(hit);
+        }
+
+        if (!focusTarget.IsNone && Arena.GetTag(focusTarget) == ElementTag.Input)
+        {
+            _ = Context.Focus.Focus(focusTarget, FocusOrigin.PointerInput);
+            Platform.ImeBridge.BeginTextInput(Arena.GetBoxModel(focusTarget).BorderBox);
+            Pipeline.RequestFrame();
+            return;
+        }
+
+        // Preserve active text input focus when tapping an auxiliary button inside the same input wrapper (e.g. AdmInput clear button).
+        var currentFocused = Context.Focus.FocusedNode;
+        if (!currentFocused.IsNone
+            && Arena.IsAlive(currentFocused)
+            && Arena.GetTag(currentFocused) == ElementTag.Input
+            && IsSiblingWithinSameInputWrapper(currentFocused, hit))
+        {
+            return;
+        }
+
+        if (!focusTarget.IsNone)
+        {
+            _ = Context.Focus.Focus(focusTarget, FocusOrigin.PointerInput);
+        }
+        else
+        {
+            Context.Focus.ClearFocus();
+        }
+
+        if (Platform.ImeBridge.IsTextInputActive)
+        {
+            Platform.ImeBridge.EndTextInput();
+            Pipeline.RequestFrame();
+        }
+    }
+
+    private void OnImeCompositionUpdated(ImeCompositionUpdate update)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        ActiveCompositionText = update.Text ?? string.Empty;
+        ImeCompositionChanged?.Invoke(ActiveCompositionText);
+        Pipeline.RequestFrame();
+    }
+
+    private void OnImeCompositionCommitted(string text)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (ActiveCompositionText.Length > 0)
+        {
+            ActiveCompositionText = string.Empty;
+            ImeCompositionChanged?.Invoke(string.Empty);
+        }
+
+        DispatchTextInput(text);
+    }
+
+    private void OnImeCompositionEnded()
+    {
+        if (_disposed || ActiveCompositionText.Length == 0)
+        {
+            return;
+        }
+
+        ActiveCompositionText = string.Empty;
+        ImeCompositionChanged?.Invoke(string.Empty);
+        Pipeline.RequestFrame();
+    }
+
+    private void OnAndroidSurroundingTextDelete(int beforeLength, int afterLength)
+    {
+        if (_disposed || beforeLength <= 0)
+        {
+            return;
+        }
+
+        var count = Math.Min(beforeLength, 64);
+        for (var i = 0; i < count; i++)
+        {
+            DispatchKeyDown(VirtualKey.Backspace);
+        }
+    }
+
+    private void OnAndroidSpecialKeyPressed(VirtualKey key, KeyModifiers modifiers)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        DispatchKeyDown(key, modifiers);
+    }
+
+    private NodeId FindNearestFocusable(NodeId node)
+    {
+        var cur = node;
+        while (!cur.IsNone && Arena.IsAlive(cur))
+        {
+            if (Arena.IsFocusable(cur))
+            {
+                return cur;
+            }
+            cur = Arena.GetTopology(cur).Parent;
+        }
+        return NodeId.None;
+    }
+
+    private NodeId FindContainedFocusableInput(NodeId node)
+    {
+        var cur = node;
+        for (var depth = 0; depth < 3 && !cur.IsNone && Arena.IsAlive(cur); depth++)
+        {
+            var child = Arena.GetTopology(cur).FirstChild;
+            while (!child.IsNone)
+            {
+                if (Arena.IsAlive(child) && Arena.GetTag(child) == ElementTag.Input && Arena.IsFocusable(child))
+                {
+                    return child;
+                }
+                child = Arena.GetTopology(child).NextSibling;
+            }
+            cur = Arena.GetTopology(cur).Parent;
+        }
+        return NodeId.None;
+    }
+
+    private bool IsSiblingWithinSameInputWrapper(NodeId focusedInput, NodeId hit)
+    {
+        var inputParent = Arena.GetTopology(focusedInput).Parent;
+        if (inputParent.IsNone || !Arena.IsAlive(inputParent))
+        {
+            return false;
+        }
+
+        var cur = hit;
+        for (var depth = 0; depth < 4 && !cur.IsNone && Arena.IsAlive(cur); depth++)
+        {
+            if (cur == inputParent)
+            {
+                return true;
+            }
+            cur = Arena.GetTopology(cur).Parent;
+        }
+        return false;
     }
 
     private void OnRootTouchScroll(RoutedEvent evt)

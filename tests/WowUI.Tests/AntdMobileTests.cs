@@ -7,6 +7,7 @@ using WowUI.Demo.Mobile.Pages;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
+using WowUI.Platform.Mobile.Android;
 using WowUI.Reactive;
 using WowUI.Style;
 using Xunit;
@@ -242,6 +243,43 @@ public sealed class AntdMobileTests
             Assert.False(controlsBody.IsNone, "Expected MobileControlsPage .page-body root.");
             Assert.Equal(12f, androidHost.Arena.GetLayoutSpec(controlsBody).Padding.Left);
 
+            // Live Android IME wiring: tapping AdmInput focuses inner <input>, starts IME, shows CJK composing preview, commits, deletes, and submits Enter.
+            var imePlaceholder = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Tap to type (English / 中文拼音)...");
+            Assert.False(imePlaceholder.IsNone, "Expected AdmInput placeholder on Controls tab.");
+            var imeBox = androidHost.Arena.GetBoxModel(imePlaceholder).BorderBox;
+            TapPoint(androidHost, pointerId: 30, imeBox.X + 12f, imeBox.Y + (imeBox.Height * 0.5f), startMs: 480);
+            _ = androidHost.RenderFrame(forceRender: true);
+            var androidIme = Assert.IsType<AndroidImeBridge>(androidHost.PlatformHost.ImeBridge);
+            Assert.True(androidIme.IsTextInputActive, "Tapping AdmInput must activate AndroidImeBridge.");
+            Assert.True(androidIme.ShowKeyboardRequestCount >= 1);
+            var focusedInput = androidHost.Session.Context.Focus.FocusedNode;
+            Assert.False(focusedInput.IsNone);
+            Assert.Equal(ElementTag.Input, androidHost.Arena.GetTag(focusedInput));
+
+            androidIme.SetComposingText("nihao", newCursorPosition: 1);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal("nihao", androidHost.Arena.GetText(focusedInput));
+            Assert.True(FindNodeByText(androidHost.Arena, androidHost.RootNode, "Tap to type (English / 中文拼音)...").IsNone);
+
+            androidIme.CommitText("你好", newCursorPosition: 1);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal("你好", androidHost.App.ImeInputText.Value);
+            Assert.Equal("你好", androidHost.Arena.GetText(focusedInput));
+
+            androidIme.DeleteSurroundingText(beforeLength: 1, afterLength: 0);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal("你", androidHost.App.ImeInputText.Value);
+
+            androidIme.DispatchSpecialKey(VirtualKey.Enter);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.True(androidHost.App.ToastVisible.Value);
+            Assert.True(androidHost.CanHandleBack);
+            Assert.True(androidHost.HandleBackNavigation()); // dismisses Toast without leaving Controls tab
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.False(androidHost.App.ToastVisible.Value);
+            Assert.Equal("components", androidHost.App.ActiveTab.Value);
+            androidIme.EndTextInput();
+
             // Shrink height so Controls tab overflows and verify upward finger pan scrolls the scroll container.
             androidHost.PlatformHost.OnSurfaceChanged(physicalWidth: 1080, physicalHeight: 1500, scaleFactor: 3f);
             _ = androidHost.RenderFrame(forceRender: true);
@@ -353,6 +391,31 @@ public sealed class AntdMobileTests
             Assert.Equal(MobileLauncherIconPreset.Dark, androidHost.DeviceService.GetActiveLauncherIcon());
             var camMsg = androidHost.DeviceService.LaunchCameraCapture();
             Assert.Contains("capture", camMsg, StringComparison.OrdinalIgnoreCase);
+
+            // In-place landscape rotation: swaps surface dimensions + landscape cutout while preserving ClickCount, Dark theme, and fixed bar heights.
+            androidHost.PlatformHost.AndroidHost!.SetOrientation(MobileOrientation.LandscapeLeft);
+            androidHost.PlatformHost.OnSurfaceChanged(physicalWidth: 2745, physicalHeight: 1236, scaleFactor: 3f);
+            androidHost.PlatformHost.OnSafeAreaChanged(new SafeAreaInsets(Top: 0f, Right: 0f, Bottom: 0f, Left: 32f));
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal(MobileOrientation.LandscapeLeft, androidHost.PlatformHost.Orientation);
+            Assert.Equal(1, androidHost.App.ClickCount.Value);
+            Assert.True(androidHost.IsDarkTheme);
+            Assert.True(androidHost.App.ChartCanvasWidth.Value > 520f, $"Expected widened landscape chart canvas (>520dp), got {androidHost.App.ChartCanvasWidth.Value}.");
+            Assert.Equal(baselineNavBarHeight, androidHost.Arena.GetBoxModel(navBarNode).BorderBox.Height, precision: 2);
+            Assert.Equal(baselineTabBarInnerHeight, androidHost.Arena.GetBoxModel(tabBarInnerNode).BorderBox.Height, precision: 2);
+
+            // Predictive Back stack unwinds cleanly: device -> charts -> permissions -> components -> home, then yields to OS (false).
+            Assert.True(androidHost.CanHandleBack);
+            Assert.True(androidHost.HandleBackNavigation());
+            Assert.Equal("charts", androidHost.App.ActiveTab.Value);
+            Assert.True(androidHost.HandleBackNavigation());
+            Assert.Equal("permissions", androidHost.App.ActiveTab.Value);
+            Assert.True(androidHost.HandleBackNavigation());
+            Assert.Equal("components", androidHost.App.ActiveTab.Value);
+            Assert.True(androidHost.HandleBackNavigation());
+            Assert.Equal("home", androidHost.App.ActiveTab.Value);
+            Assert.False(androidHost.CanHandleBack);
+            Assert.False(androidHost.HandleBackNavigation());
         }
 
         // iOS host: Dynamic Island safe area + Light/Dark toggle + clean disposal

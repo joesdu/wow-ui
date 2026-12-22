@@ -28,6 +28,7 @@ public partial class MobileShowcaseApp : IThemeableComponent
     private IMobileDeviceFeatureService? _deviceService;
     private NodeArena? _mountedArena;
     private NodeId _scrollContainerNode = NodeId.None;
+    private readonly List<string> _tabHistory = [];
     private int _chartEpoch = 1;
     private int _sentNotificationCount;
 
@@ -80,6 +81,8 @@ public partial class MobileShowcaseApp : IThemeableComponent
     public Signal<bool> CheckTouchScroll { get; } = new(true);
     public Signal<bool> ToastVisible { get; } = new(false);
     public Signal<string> ToastMessage { get; } = new("Ant Design Mobile • Vulkan GPU");
+    public Signal<string> ImeInputText { get; } = new(string.Empty);
+    public Signal<string> ImeStatusText { get; } = new("Tap input above to open Android soft keyboard");
 
     // ---- Device page state ----
     public Signal<string> NotificationStatusText { get; } = new("Ready to post Android NotificationChannel alerts");
@@ -112,6 +115,12 @@ public partial class MobileShowcaseApp : IThemeableComponent
 
     /// <summary>Optional callback invoked when async device events mutate signals and require a GPU redraw.</summary>
     public Action? OnRequestRender { get; set; }
+
+    /// <summary>Optional callback invoked whenever back-navigation availability changes (drives Android Predictive Back registration).</summary>
+    public Action<bool>? OnBackStateChanged { get; set; }
+
+    /// <summary>True when a toast overlay, non-home tab, or tab history entry can be popped by system Back navigation.</summary>
+    public bool CanHandleBack => ToastVisible.Value || _tabHistory.Count > 0 || !string.Equals(ActiveTab.Value, "home", StringComparison.Ordinal);
 
     /// <summary>Platform permission service used by the Permissions page.</summary>
     public IMobilePermissionService PermissionService { get; set; } = new HeadlessMobilePermissionService();
@@ -173,6 +182,7 @@ public partial class MobileShowcaseApp : IThemeableComponent
         if (ToastVisible.Value)
         {
             ToastVisible.Value = false;
+            NotifyBackStateChanged();
             return;
         }
 
@@ -180,6 +190,58 @@ public partial class MobileShowcaseApp : IThemeableComponent
             CultureInfo.InvariantCulture,
             $"Progress {SliderValue.Value:F0}% • Rating {RatingValue.Value:F1}★");
         ToastVisible.Value = true;
+        NotifyBackStateChanged();
+    }
+
+    /// <summary>Updates the live Android IME demo text signal and status readout.</summary>
+    public void UpdateImeInput(string value)
+    {
+        ImeInputText.Value = value ?? string.Empty;
+        ImeStatusText.Value = string.IsNullOrEmpty(value)
+            ? "Input cleared • tap to type again"
+            : string.Create(CultureInfo.InvariantCulture, $"Typed ({value.Length} chars): {value}");
+    }
+
+    /// <summary>Handles IME Done / Enter submission on the Controls page input box.</summary>
+    public void SubmitImeInput()
+    {
+        var text = ImeInputText.Value;
+        ImeStatusText.Value = string.IsNullOrWhiteSpace(text)
+            ? "Submitted empty input"
+            : $"Submitted: \"{text}\"";
+        ToastMessage.Value = string.IsNullOrWhiteSpace(text) ? "IME Done" : $"Submitted: {text}";
+        ToastVisible.Value = true;
+        NotifyBackStateChanged();
+    }
+
+    /// <summary>
+    /// Handles Android/iOS system back navigation: closes Toast first, then pops tab history back toward Home.
+    /// Returns <see langword="false"/> at the root Home page with no overlays so the OS performs default back/exit.
+    /// </summary>
+    public bool HandleBackNavigation()
+    {
+        if (ToastVisible.Value)
+        {
+            ToastVisible.Value = false;
+            NotifyBackStateChanged();
+            return true;
+        }
+
+        if (_tabHistory.Count > 0)
+        {
+            var previous = _tabHistory[^1];
+            _tabHistory.RemoveAt(_tabHistory.Count - 1);
+            ActivateTabCore(previous, pushHistory: false);
+            return true;
+        }
+
+        if (!string.Equals(ActiveTab.Value, "home", StringComparison.Ordinal))
+        {
+            ActivateTabCore("home", pushHistory: false);
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Posts a standard local notification through the bound device service.</summary>
@@ -302,6 +364,7 @@ public partial class MobileShowcaseApp : IThemeableComponent
         {
             ToastMessage.Value = "App Settings available on Android device";
             ToastVisible.Value = true;
+            NotifyBackStateChanged();
         }
     }
 
@@ -350,8 +413,20 @@ public partial class MobileShowcaseApp : IThemeableComponent
         _ => "WowUI Mobile"
     };
 
-    private void HandleTabChange(string key)
+    private void HandleTabChange(string key) => ActivateTabCore(key, pushHistory: true);
+
+    private void ActivateTabCore(string key, bool pushHistory)
     {
+        var current = ActiveTab.Value;
+        if (pushHistory && !string.Equals(current, key, StringComparison.Ordinal))
+        {
+            if (_tabHistory.Count >= 16)
+            {
+                _tabHistory.RemoveAt(0);
+            }
+            _tabHistory.Add(current);
+        }
+
         ToastVisible.Value = false;
         ActiveTab.Value = key;
         if (_mountedArena is { } arena && !_scrollContainerNode.IsNone && arena.IsAlive(_scrollContainerNode))
@@ -366,9 +441,17 @@ public partial class MobileShowcaseApp : IThemeableComponent
         {
             RefreshDeviceState();
         }
+
+        NotifyBackStateChanged();
     }
 
-    private void HandleCloseToast() => ToastVisible.Value = false;
+    private void HandleCloseToast()
+    {
+        ToastVisible.Value = false;
+        NotifyBackStateChanged();
+    }
+
+    private void NotifyBackStateChanged() => OnBackStateChanged?.Invoke(CanHandleBack);
 
     private void ApplyChartDataset(int epoch)
     {

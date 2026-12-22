@@ -52,4 +52,6 @@ public partial class MobileControlsPage : IThemeableComponent
     private void HandleCheckEdgeToEdge(bool value) => Host.CheckEdgeToEdge.Value = value;
     private void HandleCheckTouchScroll(bool value) => Host.CheckTouchScroll.Value = value;
     private void HandleToggleToast() => Host.ToggleControlsToast();
+    private void HandleImeInputChange(string value) => Host.UpdateImeInput(value);
+    private void HandleImeInputSubmit() => Host.SubmitImeInput();
 }

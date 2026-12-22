@@ -61,6 +61,16 @@ public sealed class MobileAppHost : IDisposable
     /// <summary>Optional platform hook invoked when Light/Dark theme toggles (syncs OS status bar icon contrast).</summary>
     public Action<bool>? OnThemeChanged { get; set; }
 
+    /// <summary>True when an overlay or app handler can consume a system Back gesture instead of exiting.</summary>
+    public bool CanHandleBack => _session.CanHandleBack;
+
+    /// <summary>Routes an OS back button / swipe-back gesture into the mobile session.</summary>
+    public bool HandleBackNavigation()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _session.HandleBackNavigation();
+    }
+
     public MobilePlatformHost PlatformHost => _session.Platform;
     public ImpellerRenderBackend Backend => _session.Backend;
     public NodeArena Arena => _session.Arena;

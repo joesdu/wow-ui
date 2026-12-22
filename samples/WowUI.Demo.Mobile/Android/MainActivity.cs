@@ -3,15 +3,18 @@
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Content.Res;
 using Android.Graphics;
 using Android.OS;
 using Android.Provider;
 using Android.Runtime;
 using Android.Util;
 using Android.Views;
+using Android.Window;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Platform.Mobile.Android;
+using AndroidOrientation = Android.Content.Res.Orientation;
 using AndroidUri = Android.Net.Uri;
 
 namespace WowUI.Demo.Mobile.Android;
@@ -31,17 +34,19 @@ namespace WowUI.Demo.Mobile.Android;
     Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     MainLauncher = false,
     Exported = true,
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.Density | ConfigChanges.UiMode)]
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.Density | ConfigChanges.UiMode)]
 public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApplyWindowInsetsListener
 {
     private const string LogTag = "WowUI";
 
-    private SurfaceView? _surfaceView;
+    private WowUiAndroidSurfaceView? _surfaceView;
     private AndroidSurfaceHost? _androidHost;
     private MobilePlatformHost? _platformHost;
     private MobileShowcaseHost? _showcase;
     private AndroidPermissionService? _permissionService;
     private AndroidDeviceFeatureService? _deviceService;
+    private IOnBackInvokedCallback? _backInvokedCallback;
+    private bool _backCallbackRegistered;
     private float _density = 1f;
     private int _surfaceCreatedCount;
     private int _surfaceDestroyedCount;
@@ -81,8 +86,11 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
             _platformHost,
             ownsPlatformHost: true,
             permissionService: _permissionService,
-            deviceService: _deviceService);
-        _showcase.OnThemeChanged = SyncSystemBarsAppearance;
+            deviceService: _deviceService)
+        {
+            OnThemeChanged = SyncSystemBarsAppearance,
+            OnBackStateChanged = SyncBackCallbackRegistration
+        };
         _showcase.OnRenderRequested = () => RunOnUiThread(() =>
         {
             if (_surfaceAttached && _showcase is not null)
@@ -92,11 +100,23 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
             }
         });
 
-        _surfaceView = new SurfaceView(this);
+        _surfaceView = new WowUiAndroidSurfaceView(
+            this,
+            _androidHost.ImeBridge,
+            onInputDelivered: () => RunOnUiThread(() =>
+            {
+                if (_surfaceAttached && _showcase is not null)
+                {
+                    RenderAndLog("ImeInput", forceRender: true);
+                }
+            }),
+            density: _density);
         _surfaceView.Holder?.AddCallback(this);
         _surfaceView.SetOnApplyWindowInsetsListener(this);
         SetContentView(_surfaceView);
         SyncSystemBarsAppearance(_showcase.IsDarkTheme);
+        SyncOrientationFromConfig(Resources?.Configuration);
+        SyncBackCallbackRegistration(_showcase.CanHandleBack);
         Window?.DecorView?.RequestApplyInsets();
 
         _platformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Created);
@@ -141,16 +161,53 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
 
     protected override void OnDestroy()
     {
+        SyncBackCallbackRegistration(canHandleBack: false);
+        _backInvokedCallback = null;
         _platformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Destroyed);
         _showcase?.Dispose();
         _showcase = null;
         _deviceService?.Dispose();
         _deviceService = null;
+        _surfaceView?.Dispose();
+        _surfaceView = null;
         _platformHost = null;
         _androidHost = null;
         _permissionService = null;
         Log.Info(LogTag, "OnDestroy | Clean disposal complete");
         base.OnDestroy();
+    }
+
+    public override void OnConfigurationChanged(Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        _density = MathF.Max(1f, Resources?.DisplayMetrics?.Density ?? _density);
+        _surfaceView?.UpdateDensity(_density);
+        SyncOrientationFromConfig(newConfig);
+        if (_showcase is not null)
+        {
+            SyncSystemBarsAppearance(_showcase.IsDarkTheme);
+        }
+        _hasReportedInsets = false;
+        Window?.DecorView?.RequestApplyInsets();
+        Log.Info(LogTag, $"OnConfigurationChanged | Orientation={newConfig.Orientation} | Density={_density:F2} | PreservedClicks={_showcase?.App.ClickCount.Peek() ?? 0}");
+        if (_surfaceAttached)
+        {
+            RenderAndLog("ConfigChanged", forceRender: true);
+        }
+    }
+
+    public override void OnBackPressed()
+    {
+        if (_showcase is not null && _showcase.HandleBackNavigation())
+        {
+            if (_surfaceAttached)
+            {
+                RenderAndLog("BackPressed", forceRender: true);
+            }
+            return;
+        }
+
+        base.OnBackPressed();
     }
 
     public WindowInsets OnApplyWindowInsets(View v, WindowInsets insets)
@@ -262,6 +319,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
         }
 
         _showcase.DispatchTouches(batch, e.EventTime);
+        SyncBackCallbackRegistration(_showcase.CanHandleBack);
         if (action == MotionEventActions.Move)
         {
             _ = _showcase.RenderFrame(forceRender: false);
@@ -397,6 +455,7 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
 
         _hasReportedInsets = true;
         _lastReportedInsets = next;
+        _androidHost?.ImeBridge.OnWindowInsetsKeyboardHeightChanged(next.KeyboardHeight);
         _platformHost.OnSafeAreaChanged(next);
         Log.Info(
             LogTag,
@@ -468,6 +527,72 @@ public sealed class MainActivity : Activity, ISurfaceHolderCallback, View.IOnApp
         MotionEventActions.Cancel => TouchPhase.Cancelled,
         _ => TouchPhase.Stationary
     };
+
+    private void SyncOrientationFromConfig(Configuration? config)
+    {
+        if (config is null || _androidHost is null)
+        {
+            return;
+        }
+
+        var rotation = OperatingSystem.IsAndroidVersionAtLeast(30)
+            ? Display?.Rotation
+            : WindowManager?.DefaultDisplay?.Rotation;
+        var orientation = rotation switch
+        {
+            SurfaceOrientation.Rotation90 => MobileOrientation.LandscapeLeft,
+            SurfaceOrientation.Rotation180 => MobileOrientation.PortraitUpsideDown,
+            SurfaceOrientation.Rotation270 => MobileOrientation.LandscapeRight,
+            _ => config.Orientation == AndroidOrientation.Landscape
+                ? MobileOrientation.LandscapeLeft
+                : MobileOrientation.Portrait
+        };
+        _androidHost.SetOrientation(orientation);
+    }
+
+    private void SyncBackCallbackRegistration(bool canHandleBack)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            return;
+        }
+
+        var dispatcher = OnBackInvokedDispatcher;
+        if (dispatcher is null)
+        {
+            return;
+        }
+
+        if (canHandleBack)
+        {
+            if (!_backCallbackRegistered)
+            {
+                _backInvokedCallback ??= new PredictiveBackCallback(this);
+                dispatcher.RegisterOnBackInvokedCallback(IOnBackInvokedDispatcher.PriorityDefault, _backInvokedCallback);
+                _backCallbackRegistered = true;
+            }
+        }
+        else if (_backCallbackRegistered && _backInvokedCallback is not null)
+        {
+            dispatcher.UnregisterOnBackInvokedCallback(_backInvokedCallback);
+            _backCallbackRegistered = false;
+        }
+    }
+
+    private sealed class PredictiveBackCallback(MainActivity activity) : Java.Lang.Object, IOnBackInvokedCallback
+    {
+        public void OnBackInvoked()
+        {
+            if (activity._showcase is not null && activity._showcase.HandleBackNavigation())
+            {
+                activity.SyncBackCallbackRegistration(activity._showcase.CanHandleBack);
+                if (activity._surfaceAttached)
+                {
+                    activity.RenderAndLog("BackInvoked", forceRender: true);
+                }
+            }
+        }
+    }
 
     private sealed class AndroidPermissionService(Activity activity) : IMobilePermissionService
     {

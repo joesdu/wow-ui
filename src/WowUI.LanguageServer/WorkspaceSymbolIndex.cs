@@ -687,12 +687,77 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     }
 
     /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="uriOrPath"/> identifies a transient IDE diff snapshot
+    /// or virtual document (e.g. Visual Studio <c>vctmp*.00000000.wowui</c>, non-<c>file://</c> schemes like
+    /// <c>git:</c>/<c>tfvc:</c>/<c>untitled:</c>, or OS temp files outside all scanned workspace roots) that should
+    /// receive single-file editor diagnostics without polluting workspace-wide component exports (<c>WOW026</c>/<c>WOW027</c>).
+    /// </summary>
+    public bool IsTransientDocument(string? uriOrPath)
+    {
+        if (string.IsNullOrWhiteSpace(uriOrPath))
+        {
+            return false;
+        }
+
+        var colonIdx = uriOrPath.IndexOf(':');
+        if (colonIdx > 1)
+        {
+            var scheme = uriOrPath.AsSpan(0, colonIdx);
+            var isValidScheme = true;
+            for (var i = 0; i < scheme.Length; i++)
+            {
+                var ch = scheme[i];
+                if (!(char.IsLetterOrDigit(ch) || ch is '+' or '-' or '.'))
+                {
+                    isValidScheme = false;
+                    break;
+                }
+            }
+            if (isValidScheme && !scheme.Equals("file".AsSpan(), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        var localPath = TryToLocalPath(uriOrPath) ?? uriOrPath;
+        var fileName = Path.GetFileName(localPath);
+        if (!string.IsNullOrEmpty(fileName))
+        {
+            if (fileName.StartsWith("vctmp", StringComparison.OrdinalIgnoreCase)
+                && fileName.Length > 5
+                && char.IsDigit(fileName[5]))
+            {
+                return true;
+            }
+
+            if (fileName.Contains(".00000000.", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        if (_workspaceRoots.Count > 0 && Path.IsPathRooted(localPath) && FindContainingWorkspaceRoot(localPath) is null)
+        {
+            var normFile = WowUiPathResolver.NormalizePath(localPath);
+            var normTemp = WowUiPathResolver.NormalizePath(Path.GetTempPath()).TrimEnd('/');
+            if (!string.IsNullOrEmpty(normTemp)
+                && normFile.StartsWith(normTemp + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Ensures that when a file is opened directly (e.g. single-file open in Visual Studio without a prior
     /// <c>rootUri</c> or outside previously scanned roots), its owning solution/project workspace and
     /// referenced NuGet/bin assembly metadata are lazily indexed once.
     /// </summary>
     public void EnsureWorkspaceAndReferencesIndexedForFile(string? uriOrPath)
     {
+        if (IsTransientDocument(uriOrPath)) return;
         var localPath = TryToLocalPath(uriOrPath);
         if (string.IsNullOrEmpty(localPath)) return;
 
@@ -868,8 +933,14 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     {
         var filePath = TryToLocalPath(uri) ?? uri;
         var key = NormalizeKey(filePath);
-        var hadPrev = _byKey.TryGetValue(key, out var prev);
         var indexed = BuildIndexedDocument(uri, filePath, key, buffer.Text, isOpenBuffer, buffer, ast);
+        if (IsTransientDocument(uri))
+        {
+            publicSurfaceChanged = false;
+            return indexed;
+        }
+
+        var hadPrev = _byKey.TryGetValue(key, out var prev);
         _byKey[key] = indexed;
         if (!hadPrev)
         {
@@ -914,6 +985,16 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     {
         var filePath = TryToLocalPath(uri) ?? uri;
         var key = NormalizeKey(filePath);
+        if (IsTransientDocument(uri))
+        {
+            if (_byKey.Remove(key))
+            {
+                _knownFilesVersion++;
+                InvalidateContracts();
+            }
+            return;
+        }
+
         if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
         {
             try
@@ -951,6 +1032,13 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     {
         var filePath = TryToLocalPath(uri) ?? uri;
         var key = NormalizeKey(filePath);
+        if (IsTransientDocument(uri))
+        {
+            RemoveCSharpFileByKey(key);
+            InvalidateCSharpContracts();
+            return;
+        }
+
         if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
         {
             try
@@ -985,6 +1073,15 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     {
         var filePath = TryToLocalPath(uri) ?? uri;
         var key = NormalizeKey(filePath);
+        if (IsTransientDocument(uri))
+        {
+            if (_styleFiles.Remove(key))
+            {
+                _knownFilesVersion++;
+            }
+            return;
+        }
+
         if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
         {
             try
@@ -1019,6 +1116,14 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         var filePath = TryToLocalPath(uri) ?? uri;
         var key = NormalizeKey(filePath);
         _openSvgBuffers.Remove(key);
+        if (IsTransientDocument(uri))
+        {
+            if (_svgByKey.Remove(key))
+            {
+                InvalidateContracts();
+            }
+            return;
+        }
 
         if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
         {

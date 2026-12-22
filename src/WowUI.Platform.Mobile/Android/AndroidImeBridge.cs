@@ -21,7 +21,19 @@ public interface IAndroidImePlatformAdapter
 /// </summary>
 public sealed class AndroidImeBridge(IAndroidImePlatformAdapter? platformAdapter = null, Action<float>? onKeyboardHeightChanged = null) : IImeBridge, IVirtualKeyboardController, IDisposable
 {
+    private IAndroidImePlatformAdapter? _platformAdapter = platformAdapter;
     private bool _disposed;
+
+    /// <summary>Attaches or replaces the native Android <see cref="IAndroidImePlatformAdapter"/> (e.g. a <c>SurfaceView</c> hosting <c>InputMethodManager</c>).</summary>
+    public void AttachPlatformAdapter(IAndroidImePlatformAdapter? adapter)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _platformAdapter = adapter;
+    }
 
     /// <inheritdoc />
     public bool IsTextInputActive { get; private set; }
@@ -71,6 +83,9 @@ public sealed class AndroidImeBridge(IAndroidImePlatformAdapter? platformAdapter
     /// <summary>Raised when Android <c>InputConnection.deleteSurroundingText</c> requests deletion around the caret.</summary>
     public event Action<int, int>? SurroundingTextDeleteRequested;
 
+    /// <summary>Raised when Android IME editor actions or soft/hardware keys dispatch a special key (e.g. Backspace or Enter).</summary>
+    public event Action<VirtualKey, KeyModifiers>? SpecialKeyPressed;
+
     /// <inheritdoc />
     public void BeginTextInput(LayoutRect caretRect)
     {
@@ -81,7 +96,7 @@ public sealed class AndroidImeBridge(IAndroidImePlatformAdapter? platformAdapter
 
         IsTextInputActive = true;
         CaretRect = caretRect;
-        platformAdapter?.UpdateCursorAnchor(caretRect);
+        _platformAdapter?.UpdateCursorAnchor(caretRect);
         ShowKeyboard();
     }
 
@@ -113,7 +128,7 @@ public sealed class AndroidImeBridge(IAndroidImePlatformAdapter? platformAdapter
         CaretRect = caretRect;
         if (IsTextInputActive || IsComposing)
         {
-            platformAdapter?.UpdateCursorAnchor(caretRect);
+            _platformAdapter?.UpdateCursorAnchor(caretRect);
         }
     }
 
@@ -127,7 +142,7 @@ public sealed class AndroidImeBridge(IAndroidImePlatformAdapter? platformAdapter
 
         ShowKeyboardRequestCount++;
         IsKeyboardVisible = true;
-        platformAdapter?.RequestShowSoftInput();
+        _platformAdapter?.RequestShowSoftInput();
     }
 
     /// <inheritdoc />
@@ -140,7 +155,7 @@ public sealed class AndroidImeBridge(IAndroidImePlatformAdapter? platformAdapter
 
         HideKeyboardRequestCount++;
         IsKeyboardVisible = false;
-        platformAdapter?.RequestHideSoftInput();
+        _platformAdapter?.RequestHideSoftInput();
         UpdateKeyboardHeight(0f);
     }
 
@@ -266,6 +281,17 @@ public sealed class AndroidImeBridge(IAndroidImePlatformAdapter? platformAdapter
         SurroundingTextDeleteRequested?.Invoke(Math.Max(0, beforeLength), Math.Max(0, afterLength));
     }
 
+    /// <summary>Dispatches a non-text key press (such as <see cref="VirtualKey.Backspace"/> or <see cref="VirtualKey.Enter"/>) from Android IME or hardware keyboard.</summary>
+    public void DispatchSpecialKey(VirtualKey key, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        SpecialKeyPressed?.Invoke(key, modifiers);
+    }
+
     private void UpdateKeyboardHeight(float clampedHeight)
     {
         if (MathF.Abs(KeyboardHeight - clampedHeight) <= 0.001f)
@@ -286,6 +312,7 @@ public sealed class AndroidImeBridge(IAndroidImePlatformAdapter? platformAdapter
         }
 
         _disposed = true;
+        _platformAdapter = null;
         ComposingText = string.Empty;
         IsComposing = false;
         IsTextInputActive = false;

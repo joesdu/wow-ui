@@ -226,22 +226,34 @@ public sealed class WowUiLanguageService
         if (kind == DocumentKind.CSharp)
         {
             _otherDocuments[uri] = new OpenOtherDocumentState(uri, kind, buffer);
-            _workspace.IndexCSharpDocument(uri, buffer.Text, isOpenBuffer: true);
-            InvalidateOpenWowProjections();
+            if (!_workspace.IsTransientDocument(uri))
+            {
+                _workspace.IndexCSharpDocument(uri, buffer.Text, isOpenBuffer: true);
+                InvalidateOpenWowProjections();
+            }
             return [];
         }
 
         if (kind == DocumentKind.Style)
         {
             _otherDocuments[uri] = new OpenOtherDocumentState(uri, kind, buffer);
-            _workspace.IndexStyleDocument(uri, buffer.Text, isOpenBuffer: true);
-            InvalidateOpenWowProjections();
+            if (!_workspace.IsTransientDocument(uri))
+            {
+                _workspace.IndexStyleDocument(uri, buffer.Text, isOpenBuffer: true);
+                InvalidateOpenWowProjections();
+            }
             return ComputeExternalStyleDiagnostics(uri, buffer.Text);
         }
 
         if (kind == DocumentKind.Svg)
         {
             _otherDocuments[uri] = new OpenOtherDocumentState(uri, kind, buffer);
+            if (_workspace.IsTransientDocument(uri))
+            {
+                var svgPath = WorkspaceSymbolIndex.TryToLocalPath(uri) ?? uri;
+                var transientSvg = SvgAssetParser.Parse(svgPath, buffer.Text);
+                return ConvertSvgDiagnostics(transientSvg, buffer);
+            }
             var indexedSvg = _workspace.IndexSvgDocument(uri, buffer.Text, isOpenBuffer: true);
             InvalidateOpenWowProjections();
             return ConvertSvgDiagnostics(indexedSvg.Document, buffer);
@@ -1851,22 +1863,34 @@ public sealed class WowUiLanguageService
 
     private List<LspDiagnostic> ReindexOtherOpenDocument(OpenOtherDocumentState other)
     {
+        var isTransient = _workspace.IsTransientDocument(other.Uri);
         if (other.Kind == DocumentKind.CSharp)
         {
-            _workspace.IndexCSharpDocument(other.Uri, other.Buffer.Text, isOpenBuffer: true);
-            InvalidateOpenWowProjections();
+            if (!isTransient)
+            {
+                _workspace.IndexCSharpDocument(other.Uri, other.Buffer.Text, isOpenBuffer: true);
+                InvalidateOpenWowProjections();
+            }
             return [];
         }
 
         if (other.Kind == DocumentKind.Svg)
         {
+            if (isTransient)
+            {
+                var svgPath = WorkspaceSymbolIndex.TryToLocalPath(other.Uri) ?? other.Uri;
+                return ConvertSvgDiagnostics(SvgAssetParser.Parse(svgPath, other.Buffer.Text), other.Buffer);
+            }
             var indexedSvg = _workspace.IndexSvgDocument(other.Uri, other.Buffer.Text, isOpenBuffer: true);
             InvalidateOpenWowProjections();
             return ConvertSvgDiagnostics(indexedSvg.Document, other.Buffer);
         }
 
-        _workspace.IndexStyleDocument(other.Uri, other.Buffer.Text, isOpenBuffer: true);
-        InvalidateOpenWowProjections();
+        if (!isTransient)
+        {
+            _workspace.IndexStyleDocument(other.Uri, other.Buffer.Text, isOpenBuffer: true);
+            InvalidateOpenWowProjections();
+        }
         return ComputeExternalStyleDiagnostics(other.Uri, other.Buffer.Text);
     }
 
@@ -1891,8 +1915,9 @@ public sealed class WowUiLanguageService
         var ast = state.Ast;
         var buffer = state.Buffer;
 
-        // 1. WOW026: Duplicate component export in same namespace
-        if (_workspace.HasDuplicateComponentExport(indexed, out var conflictingUri))
+        // 1. WOW026: Duplicate component export in same namespace (skip for transient VCS diff snapshots)
+        if (!_workspace.IsTransientDocument(state.Uri)
+            && _workspace.HasDuplicateComponentExport(indexed, out var conflictingUri))
         {
             var span = !ast.ComponentNameSpan.IsEmpty ? ast.ComponentNameSpan : ast.NamespaceSpan;
             var range = !span.IsEmpty

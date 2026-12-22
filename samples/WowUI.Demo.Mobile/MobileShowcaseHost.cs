@@ -87,10 +87,13 @@ public sealed class MobileShowcaseHost : IDisposable
         App = (MobileShowcaseApp)_session.RootComponent!;
         App.OnToggleTheme = ToggleTheme;
         App.OnRequestRender = () => OnRenderRequested?.Invoke();
+        App.OnBackStateChanged = _ => OnBackStateChanged?.Invoke(CanHandleBack);
         App.PermissionService = permissionService ?? new HeadlessMobilePermissionService();
         App.AttachDeviceService(_deviceService);
         App.RefreshPermissions();
         App.RefreshDeviceState();
+        _session.OnBackRequested = App.HandleBackNavigation;
+        _session.CanHandleAppBack = () => App.CanHandleBack;
         _session.SafeAreaUpdated += OnSafeAreaUpdated;
         SyncSafeAreaReadout(initialSafeArea);
         SyncChartCanvasWidth(platformHost.CurrentMetrics);
@@ -102,6 +105,21 @@ public sealed class MobileShowcaseHost : IDisposable
 
     /// <summary>Optional platform hook invoked when asynchronous device events (background ticks, camera capture, audio) request a frame.</summary>
     public Action? OnRenderRequested { get; set; }
+
+    /// <summary>Optional platform hook invoked whenever system back handling availability changes (drives Android Predictive Back).</summary>
+    public Action<bool>? OnBackStateChanged { get; set; }
+
+    /// <summary>True when an overlay, toast, or tab history can consume a system back gesture instead of exiting.</summary>
+    public bool CanHandleBack => _session.CanHandleBack;
+
+    /// <summary>Routes an OS back button / swipe-back gesture into the mobile session and showcase app.</summary>
+    public bool HandleBackNavigation()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var handled = _session.HandleBackNavigation();
+        OnBackStateChanged?.Invoke(CanHandleBack);
+        return handled;
+    }
 
     /// <summary>Underlying unified <see cref="WowUIMobileSession"/> powering this showcase.</summary>
     public WowUIMobileSession Session => _session;
@@ -216,7 +234,7 @@ public sealed class MobileShowcaseHost : IDisposable
         var logicalW = metrics.LogicalWidth > 0f ? metrics.LogicalWidth : 412f;
         var sa = metrics.SafeArea;
         var usable = logicalW - MathF.Max(0f, sa.Left) - MathF.Max(0f, sa.Right) - 52f;
-        var clamped = MathF.Round(Math.Clamp(usable, 240f, 520f));
+        var clamped = MathF.Round(Math.Clamp(usable, 240f, 680f));
         if (MathF.Abs(App.ChartCanvasWidth.Peek() - clamped) > 1f)
         {
             App.ChartCanvasWidth.Value = clamped;

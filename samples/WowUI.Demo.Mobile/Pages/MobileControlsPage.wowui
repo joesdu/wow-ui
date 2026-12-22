@@ -65,6 +65,21 @@
         </div>
       </AdmCard>
 
+      <AdmCard Title="Android Soft Keyboard (IME)">
+        <div class="card-stack">
+          <div class="ime-input-box">
+            <AdmInput
+              Value={Host.ImeInputText.Value}
+              Placeholder="Tap to type (English / 中文拼音)..."
+              Clearable={true}
+              OnChange={HandleImeInputChange}
+              OnEnterPress={HandleImeInputSubmit}
+            />
+          </div>
+          <text class="telemetry-text">{Host.ImeStatusText.Value}</text>
+        </div>
+      </AdmCard>
+
       <AdmCard Title="Feature Checklist & Feedback">
         <div class="card-stack">
           <AdmCheckbox
@@ -161,5 +176,16 @@
 .telemetry-text {
   font-size: {token.FontSizeSM};
   color: {token.ColorTextSecondary};
+}
+
+.ime-input-box {
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  padding: 2px 10px;
+  border-radius: {token.RadiusM};
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+  background: {token.ColorBox};
 }
 </style>

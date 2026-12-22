@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -36,6 +37,9 @@ public partial class AdmInput
 
     /// <summary>Reactive two-way text value mirrored to the underlying <c>input</c> element.</summary>
     public Signal<string> BoundValue { get; } = new(string.Empty);
+
+    /// <summary>Live IME composing (preedit) string displayed inline while the OS input method is composing.</summary>
+    public Signal<string> ComposingPreview { get; } = new(string.Empty);
 
     /// <summary>Underlying <c>&lt;input&gt;</c> node handle.</summary>
     public NodeId InputNode => _inputNode;
@@ -102,7 +106,9 @@ public partial class AdmInput
         {
             if (inputNode.IsNone || !arena.IsAlive(inputNode)) return;
             var raw = BoundValue.Peek() ?? string.Empty;
-            var display = Type == AdmInputType.Password ? new string('\u2022', raw.Length) : raw;
+            var preedit = ComposingPreview.Peek() ?? string.Empty;
+            var combined = preedit.Length > 0 ? raw + preedit : raw;
+            var display = Type == AdmInputType.Password ? new string('\u2022', combined.Length) : combined;
             arena.SetText(inputNode, display);
         }
 
@@ -187,8 +193,38 @@ public partial class AdmInput
 
             arena.AddEventListener(inputNode, EventKind.TextInput, OnTextInput);
             arena.AddEventListener(inputNode, EventKind.KeyDown, OnKeyDown);
+
+            IImeBridge? imeBridge = InputServicesAmbient.TryGetImeBridge(arena);
+            Action<ImeCompositionUpdate>? onImeUpdate = null;
+            Action? onImeEnd = null;
+            if (imeBridge is not null)
+            {
+                onImeUpdate = update =>
+                {
+                    if (Disabled || ReadOnly || inputNode.IsNone || !arena.IsAlive(inputNode)) return;
+                    if ((arena.GetState(inputNode) & ElementStateFlags.Focus) == 0) return;
+                    ComposingPreview.Value = update.Text ?? string.Empty;
+                    SyncInputVisualText();
+                    TextInputStateTable.For(arena).NotifyCaretActivity(arena, inputNode);
+                };
+                onImeEnd = () =>
+                {
+                    if (ComposingPreview.Peek().Length == 0) return;
+                    ComposingPreview.Value = string.Empty;
+                    SyncInputVisualText();
+                };
+                imeBridge.CompositionUpdated += onImeUpdate;
+                imeBridge.CompositionEnded += onImeEnd;
+            }
+
             disposables.Add(new ActionDisposable(() =>
             {
+                if (imeBridge is not null)
+                {
+                    if (onImeUpdate is not null) imeBridge.CompositionUpdated -= onImeUpdate;
+                    if (onImeEnd is not null) imeBridge.CompositionEnded -= onImeEnd;
+                }
+                ComposingPreview.Value = string.Empty;
                 if (arena.IsAlive(inputNode))
                 {
                     arena.RemoveEventListener(inputNode, EventKind.TextInput, OnTextInput);
