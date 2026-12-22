@@ -106,6 +106,7 @@ public static class AntInputStyles
         // Inner input field
         css.Rule(ClassInput)
             .FlexGrow(1f)
+            .WhiteSpaceNoWrap()
             .Background(transparent)
             .Color(t.TextColor)
             .FontSize(t.InputFontSize)
@@ -466,6 +467,9 @@ public sealed partial class AntInput : IAntFormStatusTarget
             _prefixNode = ctx.CreateElement(PrefixSlot is not null ? ElementTag.Div : ElementTag.Text, "ant-input-prefix");
             StyleResolver.SetNodeScope(arena, _prefixNode, AntInputStyles.StyleKey.ScopeId);
             arena.ToggleClass(_prefixNode, AntInputStyles.ClassPrefix, true);
+            ref var prefixLayout = ref LayoutStyleTable.Edit(arena, _prefixNode);
+            prefixLayout.HasFlexShrink = true;
+            prefixLayout.FlexShrink = 0f;
             arena.AppendChild(wrapper, _prefixNode);
             if (PrefixSlot is not null)
             {
@@ -486,12 +490,21 @@ public sealed partial class AntInput : IAntFormStatusTarget
         _inputNode = ctx.CreateElement(ElementTag.Input, "ant-input");
         StyleResolver.SetNodeScope(arena, _inputNode, AntInputStyles.StyleKey.ScopeId);
         arena.ToggleClass(_inputNode, AntInputStyles.ClassInput, true);
+        ref var inputLayout = ref LayoutStyleTable.Edit(arena, _inputNode);
+        inputLayout.MinWidth = LayoutLength.Px(0f);
+        inputLayout.HasFlexShrink = true;
+        inputLayout.FlexShrink = 1f;
+        inputLayout.OverflowX = OverflowMode.Hidden;
+        inputLayout.OverflowY = OverflowMode.Hidden;
         arena.AppendChild(wrapper, _inputNode);
 
         // Clear button (retained node toggled via visibility so AllowClear can toggle dynamically with 0 structural churn)
         _clearBtnNode = ctx.CreateElement(ElementTag.Button, "ant-input-clear-btn");
         StyleResolver.SetNodeScope(arena, _clearBtnNode, AntInputStyles.StyleKey.ScopeId);
         arena.ToggleClass(_clearBtnNode, AntInputStyles.ClassClearBtn, true);
+        ref var clearLayout = ref LayoutStyleTable.Edit(arena, _clearBtnNode);
+        clearLayout.HasFlexShrink = true;
+        clearLayout.FlexShrink = 0f;
         arena.SetTabIndex(_clearBtnNode, -1);
         arena.SetText(_clearBtnNode, "×");
         arena.AppendChild(wrapper, _clearBtnNode);
@@ -502,6 +515,9 @@ public sealed partial class AntInput : IAntFormStatusTarget
             _suffixNode = ctx.CreateElement(SuffixSlot is not null ? ElementTag.Div : ElementTag.Text, "ant-input-suffix");
             StyleResolver.SetNodeScope(arena, _suffixNode, AntInputStyles.StyleKey.ScopeId);
             arena.ToggleClass(_suffixNode, AntInputStyles.ClassSuffix, true);
+            ref var suffixLayout = ref LayoutStyleTable.Edit(arena, _suffixNode);
+            suffixLayout.HasFlexShrink = true;
+            suffixLayout.FlexShrink = 0f;
             arena.AppendChild(wrapper, _suffixNode);
             if (SuffixSlot is not null)
             {

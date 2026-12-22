@@ -53,6 +53,7 @@
   flex-direction: row;
   align-items: center;
   flex-grow: 1;
+  min-width: 0px;
   height: {token.ControlHeight};
   padding: 0px {token.PaddingInline};
   gap: 4px;
@@ -71,7 +72,11 @@
   flex-direction: row;
   align-items: center;
   flex-grow: 1;
+  flex-shrink: 1;
+  min-width: 0px;
   height: 100%;
+  overflow: hidden;
+  white-space: nowrap;
   border-width: 0px;
   background: transparent;
   color: {token.Alias.ColorText};

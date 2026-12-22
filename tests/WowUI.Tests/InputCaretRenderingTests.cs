@@ -420,4 +420,89 @@ public sealed class InputCaretRenderingTests
         router.OnPointerUp(taRect.X + 40f, taRect.Bottom - 6f);
         Assert.Equal(gallery.TextArea.InputNode, focus.FocusedNode);
     }
+
+    [Fact]
+    public void SingleLineInput_OverlongText_StaysSingleLineClipsToContentBox_ScrollsHorizontallyWithCaret_AndPreservesMultilineTextArea()
+    {
+        var (arena, _, _, backend, pipeline, focus, config, root) = CreateHost();
+        using var backendScope = backend;
+
+        using var input = new AntInput
+        {
+            Placeholder = "Paste long string",
+            AllowClear = true,
+            TextMeasurer = pipeline.TextMeasurer
+        };
+        input.Mount(arena, root);
+        input.ApplyTheme(arena, config);
+        LayoutStyleTable.Edit(arena, input.RootNode).Width = LayoutLength.Px(240f);
+
+        Assert.True(focus.Focus(input.InputNode, FocusOrigin.PointerInput));
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f, 0.0);
+
+        var clearWidthBefore = arena.GetBoxModel(input.ClearButtonNode).BorderBox.Width;
+        var initialHeight = arena.GetBoxModel(input.InputNode).ContentBox.Height;
+
+        const string longText = "Mobile (Android) | NImpeller (Vulkan Live GPU, DualThread) | 480x1067 @3.0x | Clicks=0 | Route=/device";
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, input.InputNode) { Text = longText });
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f, 16.0);
+
+        var contentBox = arena.GetBoxModel(input.InputNode).ContentBox;
+        var clearBox = arena.GetBoxModel(input.ClearButtonNode).BorderBox;
+        Assert.Equal(initialHeight, contentBox.Height, precision: 1);
+        Assert.True(contentBox.Width > 80f && contentBox.Width < 240f, $"Expected bounded single-line input width, got {contentBox.Width:F1}.");
+        Assert.True(clearBox.Width >= clearWidthBefore - 0.5f, $"Clear button must not shrink when input overflows (before={clearWidthBefore:F1}, after={clearBox.Width:F1}).");
+
+        // Horizontal scroll follows the caret at the end of the 102-char string
+        var scrollAtEnd = pipeline.GetSingleLineInputScrollX(input.InputNode);
+        Assert.True(scrollAtEnd > 100f, $"Expected positive horizontal scroll for overflowing single-line input, got {scrollAtEnd:F1}.");
+
+        var drawTextCmd = Assert.Single(backend.LastCommands, c => c.Kind == DisplayListCommandKind.DrawText && c.Text == longText);
+        Assert.True(drawTextCmd.Rect.X < contentBox.X - 50f, $"Expected DrawText shifted left by scrollX, got X={drawTextCmd.Rect.X:F1} vs contentBox.X={contentBox.X:F1}.");
+        Assert.True(drawTextCmd.Rect.Width > contentBox.Width + 100f, $"Expected unwrapped single-line DrawText width > contentBox.Width, got {drawTextCmd.Rect.Width:F1}.");
+        Assert.Contains(backend.LastCommands, c => c.Kind == DisplayListCommandKind.PushClipRect);
+
+        var caretAtEnd = Assert.Single(FindCaretCommands(backend));
+        Assert.InRange(caretAtEnd.Rect.X, contentBox.X, contentBox.Right - 1f);
+        Assert.True(caretAtEnd.Rect.X > contentBox.X + contentBox.Width - 10f, $"Expected caret pinned near right edge, got X={caretAtEnd.Rect.X:F1}, right={contentBox.Right:F1}.");
+
+        // HitTestTextCaret accounts for horizontal scrollX: clicking near right edge hits near end of text, NOT near index 20!
+        var hitNearRight = pipeline.HitTestTextCaret(input.InputNode, contentBox.Right - 4f, contentBox.Y + contentBox.Height * 0.5f);
+        Assert.True(hitNearRight >= longText.Length - 3, $"Expected HitTestTextCaret near right edge to resolve near end ({longText.Length}), got {hitNearRight}.");
+
+        // Moving caret slightly left inside the visible window keeps scroll stable (no jitter)
+        _ = focus.HandleKeyDown(root, VirtualKey.Left);
+        _ = focus.HandleKeyDown(root, VirtualKey.Left);
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f, 16.0);
+        Assert.Equal(scrollAtEnd, pipeline.GetSingleLineInputScrollX(input.InputNode), precision: 1);
+        var caretAfterLeft = Assert.Single(FindCaretCommands(backend));
+        Assert.True(caretAfterLeft.Rect.X < caretAtEnd.Rect.X - 2f);
+
+        // Home moves caret to index 0 and scrolls viewport back to 0
+        _ = focus.HandleKeyDown(root, VirtualKey.Home);
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f, 16.0);
+        Assert.Equal(0f, pipeline.GetSingleLineInputScrollX(input.InputNode), precision: 2);
+        var caretAtHome = Assert.Single(FindCaretCommands(backend));
+        Assert.InRange(caretAtHome.Rect.X, contentBox.X - 0.1f, contentBox.X + 0.1f);
+
+        // End scrolls back to the tail
+        _ = focus.HandleKeyDown(root, VirtualKey.End);
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f, 16.0);
+        Assert.Equal(scrollAtEnd, pipeline.GetSingleLineInputScrollX(input.InputNode), precision: 1);
+
+        // Ctrl+A selection highlight clips cleanly inside contentBox
+        _ = focus.HandleKeyDown(root, VirtualKey.A, KeyModifiers.Control);
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f, 16.0);
+        var selection = Assert.Single(FindSelectionCommands(backend));
+        Assert.True(selection.Rect.X >= contentBox.X - 0.1f && selection.Rect.Right <= contentBox.Right + 0.1f,
+            $"Selection rect [{selection.Rect.X:F1}, {selection.Rect.Right:F1}] must clip inside contentBox [{contentBox.X:F1}, {contentBox.Right:F1}].");
+
+        // Blur resets horizontal scroll back to 0 while keeping DrawText single-line unwrapped (clipped to contentBox)
+        Assert.True(focus.ClearFocus());
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f, 16.0);
+        Assert.Equal(0f, pipeline.GetSingleLineInputScrollX(input.InputNode), precision: 2);
+        var blurredDrawText = Assert.Single(backend.LastCommands, c => c.Kind == DisplayListCommandKind.DrawText && c.Text == longText);
+        Assert.InRange(blurredDrawText.Rect.X, contentBox.X - 0.1f, contentBox.X + 0.1f);
+        Assert.True(blurredDrawText.Rect.Width > contentBox.Width + 100f);
+    }
 }

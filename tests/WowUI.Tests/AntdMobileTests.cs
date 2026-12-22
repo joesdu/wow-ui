@@ -2739,4 +2739,120 @@ public sealed class AntdMobileTests
 
         throw new DirectoryNotFoundException("Could not locate WowUI.slnx above test output or working directory.");
     }
+
+    [Fact]
+    public void AdmInput_OverlongPastedTextOnMobileViewport_ClipsSingleLineScrollsToCaret_AndPreservesClearButtonWidth()
+    {
+        using var androidHost = new MobileShowcaseHost(
+            TargetPlatformKind.Android,
+            new SafeAreaInsets(Top: 32f, Right: 0f, Bottom: 0f, Left: 0f));
+
+        androidHost.PlatformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        androidHost.PlatformHost.OnSurfaceCreated(0xA881, physicalWidth: 1440, physicalHeight: 3200, scaleFactor: 3f);
+        _ = androidHost.RenderFrame(forceRender: true);
+
+        // Navigate to Controls tab where AdmInput lives
+        var controlsTab = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Controls");
+        Assert.False(controlsTab.IsNone);
+        var controlsBox = androidHost.Arena.GetBoxModel(controlsTab).BorderBox;
+        TapPoint(androidHost, pointerId: 10, controlsBox.X + controlsBox.Width * 0.5f, controlsBox.Y + controlsBox.Height * 0.5f, startMs: 100);
+        _ = androidHost.RenderFrame(forceRender: true);
+
+        var placeholder = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Tap to type (English / 中文拼音)...");
+        Assert.False(placeholder.IsNone);
+        var placeholderBox = androidHost.Arena.GetBoxModel(placeholder).BorderBox;
+        TapPoint(androidHost, pointerId: 11, placeholderBox.X + 12f, placeholderBox.Y + placeholderBox.Height * 0.5f, startMs: 200);
+        _ = androidHost.RenderFrame(forceRender: true);
+
+        var focusedInput = androidHost.Session.Context.Focus.FocusedNode;
+        Assert.Equal(ElementTag.Input, androidHost.Arena.GetTag(focusedInput));
+
+        const string pasted = "Mobile (Android) | NImpeller (Vulkan Live GPU, DualThread) | 480x1067 @3.0x | Clicks=0 | Route=/device";
+        var androidIme = Assert.IsType<AndroidImeBridge>(androidHost.PlatformHost.ImeBridge);
+        androidIme.CommitText(pasted, newCursorPosition: 1);
+
+        DisplayListCommand? capturedText = null;
+        LayoutRect? capturedCaret = null;
+        var sawInputClip = false;
+        var inputBox = default(LayoutRect);
+
+        // First render to compute layout after Clear button mounts
+        _ = androidHost.RenderFrame(forceRender: true);
+        inputBox = androidHost.Arena.GetBoxModel(focusedInput).ContentBox;
+        var clearBtn = FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("adm-input-clear"));
+        Assert.False(clearBtn.IsNone, "Expected AdmInput clear button to appear for non-empty text.");
+        var clearBox = androidHost.Arena.GetBoxModel(clearBtn).BorderBox;
+
+        // Verify AdmInput element stays strictly single-line 28dp tall, overflow-hidden, and clear button never shrinks below 24dp.
+        Assert.Equal(28f, inputBox.Height, precision: 1);
+        Assert.Equal(24f, clearBox.Width, precision: 1);
+        Assert.Equal(24f, clearBox.Height, precision: 1);
+        Assert.True(inputBox.Right <= clearBox.X, $"Input contentBox (Right={inputBox.Right:F1}) must stay left of clear button (X={clearBox.X:F1}).");
+        var inputExt = LayoutStyleTable.GetStyle(androidHost.Arena, focusedInput);
+        Assert.Equal(OverflowMode.Hidden, inputExt.OverflowX);
+        Assert.Equal(OverflowMode.Hidden, inputExt.OverflowY);
+
+        void CaptureFrame(DisplayList dl)
+        {
+            var cmds = dl.Commands;
+            for (var i = 0; i < cmds.Count; i++)
+            {
+                var cmd = cmds[i];
+                if ((cmd.Kind == DisplayListCommandKind.PushClipRect || cmd.Kind == DisplayListCommandKind.PushClipRRect)
+                    && MathF.Abs(cmd.Rect.X - inputBox.X) <= 1f
+                    && MathF.Abs(cmd.Rect.Y - inputBox.Y) <= 1f
+                    && MathF.Abs(cmd.Rect.Width - inputBox.Width) <= 1f
+                    && MathF.Abs(cmd.Rect.Height - inputBox.Height) <= 1f)
+                {
+                    sawInputClip = true;
+                }
+                else if (cmd.Kind == DisplayListCommandKind.DrawText && string.Equals(cmd.Text, pasted, StringComparison.Ordinal))
+                {
+                    capturedText = cmd;
+                }
+                else if (cmd.Kind == DisplayListCommandKind.DrawRect
+                    && cmd.Rect.Width is >= 1f and <= 2.5f
+                    && cmd.Rect.Height >= 14f
+                    && cmd.Rect.X >= inputBox.X - 1f
+                    && cmd.Rect.X <= inputBox.Right + 1f
+                    && cmd.Rect.Y >= inputBox.Y - 1f
+                    && cmd.Rect.Bottom <= inputBox.Bottom + 1f)
+                {
+                    capturedCaret = cmd.Rect;
+                }
+            }
+        }
+
+        androidHost.Backend.RasterFrameExecuting += CaptureFrame;
+        try
+        {
+            _ = androidHost.RenderFrame(forceRender: true);
+            androidHost.Backend.Flush();
+        }
+        finally
+        {
+            androidHost.Backend.RasterFrameExecuting -= CaptureFrame;
+        }
+
+        var scrollX = androidHost.Pipeline.GetSingleLineInputScrollX(focusedInput);
+        Assert.True(sawInputClip, "Expected AdmInput <input> to push a clip rect matching its contentBox.");
+        Assert.True(scrollX > 100f, $"Expected horizontal caret-following scrollX > 100dp for 102-char string, got {scrollX:F1}.");
+        Assert.True(capturedText.HasValue, "Expected DrawText command for pasted 102-char text.");
+        Assert.True(capturedText!.Value.Rect.X < inputBox.X - 50f, "Expected DrawText shifted left by scrollX.");
+        Assert.True(capturedText.Value.Rect.Width > inputBox.Width + 100f, "Expected unwrapped single-line DrawText width.");
+        Assert.Equal(TextBaselineAlignment.Middle, capturedText.Value.TextStyle?.BaselineAlignment);
+        Assert.True(capturedCaret.HasValue, "Expected caret DrawRect strictly inside AdmInput contentBox.");
+        Assert.True(capturedCaret!.Value.X > inputBox.Right - 10f && capturedCaret.Value.Right <= inputBox.Right + 0.1f,
+            $"Expected caret pinned near right edge of inputBox [{inputBox.X:F1}, {inputBox.Right:F1}], got [{capturedCaret.Value.X:F1}, {capturedCaret.Value.Right:F1}].");
+        Assert.True(
+            MathF.Abs((capturedCaret.Value.Y + capturedCaret.Value.Height * 0.5f) - (inputBox.Y + inputBox.Height * 0.5f)) <= 0.5f,
+            "Expected caret vertically centered inside 28dp AdmInput.");
+
+        // Tapping clear resets value, scroll offset, and restores placeholder cleanly
+        TapPoint(androidHost, pointerId: 12, clearBox.X + clearBox.Width * 0.5f, clearBox.Y + clearBox.Height * 0.5f, startMs: 350);
+        _ = androidHost.RenderFrame(forceRender: true);
+        Assert.Equal(string.Empty, androidHost.App.ImeInputText.Value);
+        Assert.Equal(0f, androidHost.Pipeline.GetSingleLineInputScrollX(focusedInput), precision: 2);
+        Assert.False(FindNodeByText(androidHost.Arena, androidHost.RootNode, "Tap to type (English / 中文拼音)...").IsNone);
+    }
 }

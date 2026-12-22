@@ -177,10 +177,16 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private float _caretCacheFontSize;
     private float _caretCacheContentWidth;
     private bool _caretCacheNativeBacked;
+    private bool _caretCacheSingleLineScroll;
     private TextParagraphStyle? _caretCacheStyle;
     private TextCaretGeometry _caretCacheGeom;
+    private float _caretCacheFullLineWidth;
     private int _caretCacheSelCount;
     private readonly LayoutRect[] _cachedSelectionRects = new LayoutRect[16];
+
+    // Zero-allocation horizontal viewport scroll offset for the single active overflowing nowrap <input>
+    private NodeId _scrolledInputNode = NodeId.None;
+    private float _scrolledInputOffsetX;
 
     // Opt-in auto-fading overlay scrollbar state (zero heap allocation on frame hot path)
     private bool _enableAutoFadingScrollbars;
@@ -312,6 +318,13 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     public NodeId ActiveCaretNode => ResolveActiveCaretNode();
 
     /// <summary>
+    /// Returns the current horizontal scroll offset (in logical pixels) applied to an overflowing single-line
+    /// (<c>white-space: nowrap</c>) <see cref="ElementTag.Input"/> node to keep its active caret visible, or <c>0</c>.
+    /// </summary>
+    public float GetSingleLineInputScrollX(NodeId node)
+        => !node.IsNone && _scrolledInputNode == node ? _scrolledInputOffsetX : 0f;
+
+    /// <summary>
     /// Maps viewport coordinates <c>(viewportX, viewportY)</c> inside <paramref name="node"/> to the closest
     /// grapheme-aligned UTF-16 caret offset using the same live text measurer that renders the node.
     /// </summary>
@@ -363,7 +376,34 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         var fontSize = visual.FontSize > 0f ? visual.FontSize : 14f;
         _nodeTextStyles.TryGetValue(node.RawValue, out var nodeTextStyle);
         var effectiveStyle = nodeTextStyle ?? ResolveDirectTextAlignmentStyle(node, layoutExtTable);
+        if (visual.FontFamilyAtom != 0)
+        {
+            var nodeFontFamily = FontFamilyAtomRegistry.Resolve(visual.FontFamilyAtom);
+            if (!string.IsNullOrEmpty(nodeFontFamily))
+            {
+                effectiveStyle = ApplyNodeFontFamily(effectiveStyle, nodeFontFamily);
+            }
+        }
+
+        var hasCssTextStyle = StyleResolver.TryGetComputedTextStyle(_arena, node, out var cssTextAlign, out var cssWhiteSpace, out var cssTextOverflow);
+        if (hasCssTextStyle)
+        {
+            effectiveStyle = ApplyCssTextStyle(node, effectiveStyle, nodeTextStyle, cssTextAlign, cssWhiteSpace, cssTextOverflow);
+        }
+
+        var isSingleLineScroll = IsSingleLineScrollingInput(node, hasCssTextStyle, cssWhiteSpace, cssTextOverflow, nodeTextStyle);
+        var inputScrollX = 0f;
         var maxWidth = contentBox.Width > 0f ? contentBox.Width : float.PositiveInfinity;
+        if (isSingleLineScroll && contentBox.Width > 0f)
+        {
+            var fullLineWidth = MeasureUnwrappedSingleLineWidth(text, fontSize, effectiveStyle);
+            var visibleSpan = MathF.Max(0f, contentBox.Width - DefaultCaretWidthPx - 1f);
+            if (fullLineWidth > visibleSpan)
+            {
+                maxWidth = float.PositiveInfinity;
+                inputScrollX = _scrolledInputNode == node ? _scrolledInputOffsetX : 0f;
+            }
+        }
 
         var drawOriginY = viewportContentY;
         if (effectiveStyle is { BaselineAlignment: not TextBaselineAlignment.Top } ts)
@@ -381,7 +421,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 probeCaret.Height * 0.95f);
         }
 
-        var localX = viewportX - viewportContentX;
+        var localX = (viewportX - viewportContentX) + inputScrollX;
         var localY = viewportY - drawOriginY;
         return _backend.CaretMeasurer is { } caretMeasurer
             ? caretMeasurer.HitTestCaretIndex(text, localX, localY, fontSize, maxWidth, effectiveStyle)
@@ -2041,17 +2081,22 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 }
             }
 
-            if (StyleResolver.TryGetComputedTextStyle(_arena, node, out var cssTextAlign, out var cssWhiteSpace, out var cssTextOverflow))
+            var hasCssTextStyle = StyleResolver.TryGetComputedTextStyle(_arena, node, out var cssTextAlign, out var cssWhiteSpace, out var cssTextOverflow);
+            if (hasCssTextStyle)
             {
                 effectiveStyle = ApplyCssTextStyle(node, effectiveStyle, nodeTextStyle, cssTextAlign, cssWhiteSpace, cssTextOverflow);
             }
 
+            var isSingleLineScrollInput = IsSingleLineScrollingInput(node, hasCssTextStyle, cssWhiteSpace, cssTextOverflow, nodeTextStyle);
             var hasInputState = false;
             NodeTextInputState inputState = default;
             var showingPlaceholder = false;
             var hideCaret = false;
             var hasSelection = false;
             var drawOriginY = contentBox.Y;
+            var inputScrollX = 0f;
+            var fullLineWidth = 0f;
+            var fontSize = visual.FontSize > 0f ? visual.FontSize : 14f;
 
             if (isCaretNode)
             {
@@ -2074,8 +2119,15 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                     : caretIndex;
                 hasSelection = selEnd > selStart;
 
-                var fontSize = visual.FontSize > 0f ? visual.FontSize : 14f;
-                EnsureCaretMetricsCached(node, actualText, showingPlaceholder, caretIndex, selStart, selEnd, fontSize, contentBox.Width, effectiveStyle);
+                EnsureCaretMetricsCached(node, actualText, showingPlaceholder, caretIndex, selStart, selEnd, fontSize, contentBox.Width, isSingleLineScrollInput, effectiveStyle);
+
+                if (isSingleLineScrollInput)
+                {
+                    fullLineWidth = _caretCacheFullLineWidth;
+                    inputScrollX = !showingPlaceholder && fullLineWidth > 0f && contentBox.Width > 0f
+                        ? UpdateSingleLineInputScrollX(node, _caretCacheGeom.X, fullLineWidth, contentBox.Width)
+                        : ClearSingleLineInputScrollIfOwned(node);
+                }
 
                 if (effectiveStyle is { BaselineAlignment: not TextBaselineAlignment.Top } ts)
                 {
@@ -2088,55 +2140,107 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                         _caretCacheGeom.Height * 0.8f,
                         _caretCacheGeom.Height * 0.95f);
                 }
-
-                if (hasSelection && _caretCacheSelCount > 0)
+            }
+            else if (isSingleLineScrollInput)
+            {
+                ClearSingleLineInputScrollIfOwned(node);
+                if (!string.IsNullOrEmpty(text) && contentBox.Width > 0f)
                 {
-                    var selColor = hasInputState && inputState.SelectionColorRgba != 0u
-                        ? inputState.SelectionColorRgba
-                        : DefaultSelectionColorRgba;
-                    for (var s = 0; s < _caretCacheSelCount; s++)
+                    fullLineWidth = MeasureUnwrappedSingleLineWidth(text, fontSize, effectiveStyle);
+                }
+            }
+
+            var pushedInputContentClip = false;
+            if (isSingleLineScrollInput
+                && contentBox.Width > 0f
+                && contentBox.Height > 0f
+                && (!pushedOverflowClip || box.Padding.Horizontal > 0f || box.Padding.Vertical > 0f))
+            {
+                target.PushClipRect(contentBox, ClipOperation.Intersect);
+                pushedInputContentClip = true;
+            }
+
+            if (isCaretNode && hasSelection && _caretCacheSelCount > 0)
+            {
+                var selColor = hasInputState && inputState.SelectionColorRgba != 0u
+                    ? inputState.SelectionColorRgba
+                    : DefaultSelectionColorRgba;
+                for (var s = 0; s < _caretCacheSelCount; s++)
+                {
+                    var sr = _cachedSelectionRects[s];
+                    var rx = contentBox.X + sr.X - inputScrollX;
+                    var rw = sr.Width;
+                    if (contentBox.Width > 0f)
                     {
-                        var sr = _cachedSelectionRects[s];
-                        var rx = contentBox.X + sr.X;
-                        var rw = sr.Width;
-                        if (contentBox.Width > 0f)
+                        var right = contentBox.X + contentBox.Width;
+                        if (rx < contentBox.X)
                         {
-                            var right = contentBox.X + contentBox.Width;
-                            if (rx < contentBox.X)
-                            {
-                                rw -= contentBox.X - rx;
-                                rx = contentBox.X;
-                            }
-                            if (rx + rw > right)
-                            {
-                                rw = right - rx;
-                            }
+                            rw -= contentBox.X - rx;
+                            rx = contentBox.X;
                         }
-                        if (rw > 0.5f)
+                        if (rx + rw > right)
                         {
-                            target.DrawRect(new LayoutRect(rx, drawOriginY + sr.Y, rw, sr.Height), selColor);
+                            rw = right - rx;
                         }
+                    }
+                    if (rw > 0.5f)
+                    {
+                        target.DrawRect(new LayoutRect(rx, drawOriginY + sr.Y, rw, sr.Height), selColor);
                     }
                 }
             }
 
-            if (hasSpans && effectiveStyle is not null)
+            var textDrawRect = contentBox;
+            var textDrawStyle = effectiveStyle;
+            if (isSingleLineScrollInput && !string.IsNullOrEmpty(text) && contentBox.Width > 0f)
             {
-                var plain = !string.IsNullOrEmpty(text) ? text : TextParagraphStyle.ConcatenateSpans(effectiveStyle.Spans!);
-                target.DrawText(contentBox, plain, visual.FontSize, visual.TextColorRgba, effectiveStyle);
+                var visibleSpan = MathF.Max(0f, contentBox.Width - DefaultCaretWidthPx - 1f);
+                var singleLineOverflows = fullLineWidth > visibleSpan;
+                var isLeftAligned = effectiveStyle is null
+                    || effectiveStyle.Alignment == TextAlignment.Left
+                    || effectiveStyle.Alignment == TextAlignment.Start;
+
+                if (singleLineOverflows)
+                {
+                    // Lay out the entire single-line run without wrapping or MaxLines truncation,
+                    // then shift inside the clipped contentBox so the active caret remains visible.
+                    textDrawRect = new LayoutRect(
+                        contentBox.X - inputScrollX,
+                        contentBox.Y,
+                        MathF.Max(contentBox.Width, MathF.Ceiling(fullLineWidth) + 32f),
+                        contentBox.Height);
+                    if (!isLeftAligned && textDrawStyle is not null)
+                    {
+                        textDrawStyle = ApplyCssTextStyle(node, textDrawStyle, explicitNodeTextStyle: null, CssTextAlign.Left, CssWhiteSpace.NoWrap, CssTextOverflow.Clip);
+                    }
+                }
+                else if (isLeftAligned && fullLineWidth > contentBox.Width - 4f)
+                {
+                    // Provide subpixel shaping headroom near the right edge so native paragraph shaping never clips the final glyph.
+                    textDrawRect = new LayoutRect(
+                        contentBox.X,
+                        contentBox.Y,
+                        MathF.Max(contentBox.Width, MathF.Ceiling(fullLineWidth) + 32f),
+                        contentBox.Height);
+                }
             }
-            else if (effectiveStyle is not null && !string.IsNullOrEmpty(text))
+
+            if (hasSpans && textDrawStyle is not null)
             {
-                target.DrawText(contentBox, text, visual.FontSize, visual.TextColorRgba, effectiveStyle);
+                var plain = !string.IsNullOrEmpty(text) ? text : TextParagraphStyle.ConcatenateSpans(textDrawStyle.Spans!);
+                target.DrawText(textDrawRect, plain, visual.FontSize, visual.TextColorRgba, textDrawStyle);
+            }
+            else if (textDrawStyle is not null && !string.IsNullOrEmpty(text))
+            {
+                target.DrawText(textDrawRect, text, visual.FontSize, visual.TextColorRgba, textDrawStyle);
             }
             else if (!string.IsNullOrEmpty(text))
             {
-                target.DrawText(contentBox, text, visual.FontSize, visual.TextColorRgba);
+                target.DrawText(textDrawRect, text, visual.FontSize, visual.TextColorRgba);
             }
 
             if (isCaretNode && !hasSelection && !hideCaret && _caretBlinkVisible)
             {
-                var fontSize = visual.FontSize > 0f ? visual.FontSize : 14f;
                 var lineH = _caretCacheGeom.Height > 0f ? _caretCacheGeom.Height : fontSize * 1.4f;
                 var insetY = MathF.Min(1.5f, lineH * 0.08f);
                 var caretH = MathF.Max(fontSize, lineH - insetY * 2f);
@@ -2146,7 +2250,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                     insetY = 0f;
                 }
 
-                var rawX = contentBox.X + _caretCacheGeom.X;
+                var rawX = contentBox.X + _caretCacheGeom.X - inputScrollX;
                 if (hasInputState && inputState.CenterWhenEmpty && (showingPlaceholder || string.IsNullOrEmpty(text)) && contentBox.Width > DefaultCaretWidthPx)
                 {
                     rawX = contentBox.X + (contentBox.Width - DefaultCaretWidthPx) * 0.5f;
@@ -2163,6 +2267,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
                 var caretColor = ResolveCaretColor(in visual, hasInputState, in inputState, showingPlaceholder);
                 target.DrawRect(new LayoutRect(caretX, caretY, DefaultCaretWidthPx, caretH), caretColor);
+            }
+
+            if (pushedInputContentClip)
+            {
+                target.PopClip();
             }
         }
 
@@ -2747,6 +2856,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 _arena.MarkDirty(_lastCaretNode, DirtyFlags.Paint);
             }
             _lastCaretNode = NodeId.None;
+            _scrolledInputNode = NodeId.None;
+            _scrolledInputOffsetX = 0f;
             _lastCaretActivityVersion = 0;
             _lastCaretTextRef = null;
             _caretBlinkVisible = true;
@@ -2770,6 +2881,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             if (!prevNode.IsNone && prevNode != caretNode && _arena.IsAlive(prevNode))
             {
                 _arena.MarkDirty(prevNode, DirtyFlags.Paint);
+            }
+            if (prevNode != caretNode && _scrolledInputNode == prevNode)
+            {
+                _scrolledInputNode = NodeId.None;
+                _scrolledInputOffsetX = 0f;
             }
 
             var wasHidden = !_caretBlinkVisible;
@@ -2843,6 +2959,69 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         return false;
     }
 
+    private bool IsSingleLineScrollingInput(
+        NodeId node,
+        bool hasCssTextStyle,
+        CssWhiteSpace cssWhiteSpace,
+        CssTextOverflow cssTextOverflow,
+        TextParagraphStyle? explicitNodeTextStyle)
+        => hasCssTextStyle
+            && cssWhiteSpace == CssWhiteSpace.NoWrap
+            && cssTextOverflow != CssTextOverflow.Ellipsis
+            && string.IsNullOrEmpty(explicitNodeTextStyle?.Ellipsis)
+            && _arena.GetTag(node) == ElementTag.Input;
+
+    private float MeasureUnwrappedSingleLineWidth(string text, float fontSize, TextParagraphStyle? style)
+    {
+        if (string.IsNullOrEmpty(text)) return 0f;
+        var baseSize = fontSize > 0f ? fontSize : 14f;
+        var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
+        var baseLineHeight = style?.LineHeight ?? 0f;
+        var family = style?.FontFamily;
+        return EstimatedTextCaretMeasurer.MeasureUnwrappedWidth(_layout.TextMeasurer, text, baseSize, baseWeight, baseLineHeight, family);
+    }
+
+    private float ClearSingleLineInputScrollIfOwned(NodeId node)
+    {
+        if (_scrolledInputNode == node)
+        {
+            _scrolledInputNode = NodeId.None;
+            _scrolledInputOffsetX = 0f;
+        }
+        return 0f;
+    }
+
+    private float UpdateSingleLineInputScrollX(NodeId node, float caretX, float fullLineWidth, float viewportWidth)
+    {
+        var visibleSpan = MathF.Max(0f, viewportWidth - DefaultCaretWidthPx - 1f);
+        if (visibleSpan <= 0f || fullLineWidth <= visibleSpan)
+        {
+            return ClearSingleLineInputScrollIfOwned(node);
+        }
+
+        var maxScroll = MathF.Max(0f, fullLineWidth - visibleSpan);
+        var scrollX = _scrolledInputNode == node ? _scrolledInputOffsetX : 0f;
+        if (caretX - scrollX > visibleSpan)
+        {
+            scrollX = caretX - visibleSpan;
+        }
+        else if (caretX - scrollX < 0f)
+        {
+            scrollX = caretX;
+        }
+
+        scrollX = Math.Clamp(scrollX, 0f, maxScroll);
+        scrollX = SnapScrollOffsetToPhysicalPixel(scrollX, _currentScaleFactor);
+        if (scrollX <= 0.001f)
+        {
+            return ClearSingleLineInputScrollIfOwned(node);
+        }
+
+        _scrolledInputNode = node;
+        _scrolledInputOffsetX = scrollX;
+        return scrollX;
+    }
+
     private void EnsureCaretMetricsCached(
         NodeId node,
         string actualText,
@@ -2852,6 +3031,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         int selEnd,
         float fontSize,
         float contentWidth,
+        bool isSingleLineScroll,
         TextParagraphStyle? style)
     {
         var isNativeBacked = _layout.TextMeasurer.IsNativeBacked;
@@ -2864,12 +3044,21 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             && _caretCacheFontSize == fontSize
             && _caretCacheContentWidth == contentWidth
             && _caretCacheNativeBacked == isNativeBacked
+            && _caretCacheSingleLineScroll == isSingleLineScroll
             && ReferenceEquals(_caretCacheStyle, style))
         {
             return;
         }
 
-        var maxWidth = contentWidth > 0f ? contentWidth : float.PositiveInfinity;
+        var fullLineWidth = isSingleLineScroll && !string.IsNullOrEmpty(actualText)
+            ? MeasureUnwrappedSingleLineWidth(actualText, fontSize, style)
+            : 0f;
+        var visibleSpan = MathF.Max(0f, contentWidth - DefaultCaretWidthPx - 1f);
+        var singleLineOverflows = isSingleLineScroll && contentWidth > 0f && fullLineWidth > visibleSpan;
+        var maxWidth = singleLineOverflows
+            ? float.PositiveInfinity
+            : (contentWidth > 0f ? contentWidth : float.PositiveInfinity);
+
         var caretMeasurer = _backend.CaretMeasurer;
         _caretCacheGeom = caretMeasurer is not null
             ? caretMeasurer.MeasureCaret(actualText, caretIndex, fontSize, maxWidth, style)
@@ -2890,6 +3079,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         _caretCacheFontSize = fontSize;
         _caretCacheContentWidth = contentWidth;
         _caretCacheNativeBacked = isNativeBacked;
+        _caretCacheSingleLineScroll = isSingleLineScroll;
+        _caretCacheFullLineWidth = fullLineWidth;
         _caretCacheStyle = style;
     }
 

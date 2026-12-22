@@ -187,7 +187,10 @@
 
 .arc-input-control {
   flex-grow: 1;
+  flex-shrink: 1;
   min-width: 0px;
+  overflow: hidden;
+  white-space: nowrap;
   background: transparent;
   color: {token.Foreground};
   font-size: {token.FontSizeMD};

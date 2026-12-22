@@ -85,6 +85,7 @@ public static class AntInputNumberStyles
 
         css.Rule(ClassInput)
             .FlexGrow(1f)
+            .WhiteSpaceNoWrap()
             .Padding(t.PaddingBlock, t.PaddingInline)
             .Background(transparent)
             .Color(t.TextColor)
@@ -386,11 +387,20 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         _inputNode = ctx.CreateElement(ElementTag.Input, "ant-input-number-input");
         StyleResolver.SetNodeScope(arena, _inputNode, AntInputNumberStyles.StyleKey.ScopeId);
         arena.ToggleClass(_inputNode, AntInputNumberStyles.ClassInput, true);
+        ref var inputLayout = ref LayoutStyleTable.Edit(arena, _inputNode);
+        inputLayout.MinWidth = LayoutLength.Px(0f);
+        inputLayout.HasFlexShrink = true;
+        inputLayout.FlexShrink = 1f;
+        inputLayout.OverflowX = OverflowMode.Hidden;
+        inputLayout.OverflowY = OverflowMode.Hidden;
         arena.AppendChild(wrapper, _inputNode);
 
         _handlerWrapNode = ctx.CreateElement(ElementTag.Div, "ant-input-number-handler-wrap");
         StyleResolver.SetNodeScope(arena, _handlerWrapNode, AntInputNumberStyles.StyleKey.ScopeId);
         arena.ToggleClass(_handlerWrapNode, AntInputNumberStyles.ClassHandlerWrap, true);
+        ref var handlerLayout = ref LayoutStyleTable.Edit(arena, _handlerWrapNode);
+        handlerLayout.HasFlexShrink = true;
+        handlerLayout.FlexShrink = 0f;
         arena.AppendChild(wrapper, _handlerWrapNode);
 
         _upBtnNode = ctx.CreateElement(ElementTag.Button, "ant-input-number-handler-up");

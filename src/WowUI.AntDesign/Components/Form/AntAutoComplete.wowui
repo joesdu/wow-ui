@@ -80,6 +80,10 @@
 
 .ant-autocomplete-input {
   flex-grow: 1;
+  flex-shrink: 1;
+  min-width: 0px;
+  overflow: hidden;
+  white-space: nowrap;
   color: {token.Alias.ColorText};
   font-size: {token.Alias.FontSize};
 
@@ -91,6 +95,7 @@
 .ant-autocomplete-clear {
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   background: transparent;
   color: {token.Alias.ColorTextQuaternary};
 }
