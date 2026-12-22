@@ -53,7 +53,7 @@ public sealed class StyleUnitsAndColorsTests
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("16")]
-    [InlineData("10vw")]
+    [InlineData("10xyz")]
     [InlineData("calc()")]
     [InlineData("calc(100%-16px)")]
     [InlineData("calc(10px * 20px)")]

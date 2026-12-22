@@ -446,9 +446,15 @@ public static class ButtonStyles
 - **`PaintOnly`（`color`、`background`、`border-color`、`box-shadow`）**：**完全跳过布局（Zero Relayout）**，仅重录受影响 `RepaintBoundary` 的 `DisplayList` —— 这使得亮/暗主题与配色切换极快；
 - **`LayoutAffecting`（`width`、`padding`、`font-size`、`gap`，如切换 `CompactAlgorithm`）**：仅标记受影响子树 `DirtyLayout` 并止步于 `RelayoutBoundary`。
 
-### 5.5 CSS 能力边界与 AntD 专项支持
-- **核心支持**：Flexbox、CSS Grid、`position: relative | absolute | fixed`、`z-index`、`gap`、`margin`、`padding`、`aspect-ratio`、`overflow: visible | hidden | scroll`、`border`、`border-radius`、`box-shadow`、`background`（纯色/线性/径向渐变）、`opacity`、`transform`（2D/3D 矩阵）、`backdrop-filter: blur(...)`、`clip-path`、`transition`、`@keyframes`、`@media`、`@container`、选择器嵌套（`&` / 状态伪类 / `[data-*]` 属性变体）、以及 AntD 特色的 **Wave 水波纹动效与 `Motion = false` 全局动效降级**。
-- **刻意裁剪**：`float`、`clear`、CSS `table` 布局、低效全局通配后代选择器（编译期给出性能提示）。
+### 5.5 CSS / LESS 能力边界与 AntD 专项支持
+- **核心 CSS 支持（`CSS-01`~`CSS-05` 全面补齐）**：
+  - **布局与盒模型**：Flexbox（含 `flex`/`flex-flow` 简写、`align-items`/`align-self: baseline`）、CSS Grid（含 `grid-template-areas`/`grid-area`、`repeat(auto-fit|auto-fill, ...)`、`grid-auto-flow: dense`、`place-*` 简写）、`display: flex | inline-flex | grid | inline-grid | none`、`box-sizing: border-box | content-box`、`aspect-ratio`、`position: static | relative | absolute | fixed | sticky`、`z-index`、`gap`/`row-gap`/`column-gap`、单边与简写 `padding-*`/`margin-*`（含单边 `auto`）、`overflow`/`overflow-x`/`overflow-y`。
+  - **视觉、排版与颜色**：W3C 148 命名颜色 + Hex/RGB(A)/HSL(A) + `currentColor`、四边独立 `border-width`/`border-color`/`border-style`（`solid`/`dashed`/`dotted`/`double`/`none` 原生 GPU/Skia 真渲染）、四角独立 `border-*-radius`、`outline`/`outline-offset`、`box-shadow`（1~3 层）、线性/径向渐变、`visibility`/`pointer-events`/`cursor`、`font-style`/`text-decoration*`/`text-transform`/`letter-spacing`/`word-break`/`overflow-wrap`/`text-shadow`/`text-align`/`white-space`/`text-overflow`；所有静态属性均经 `CssPropertyCatalog` 严格校验，非法值报 `WOW011` 杜绝静默回退为零。
+  - **单位、数学、变量与响应式**：`px`/`%`/`em`/`rem`/`vw`/`vh`/`vmin`/`vmax`、任意嵌套 `calc()`/`min()`/`max()`/`clamp()`（经 `CssMathExpressionRegistry` 句柄化，保持 `CssLength` 纯 `unmanaged` 零 GC 扫描）、运行时继承 `--*` 自定义属性与 `var(--name, fallback)`、`@media` 响应式查询（含 Media Queries Level 4 范围语法、`prefers-color-scheme`/`prefers-reduced-motion` 及 `RenderFramePipeline` 自动视口同步）。
+  - **动画与变换**：`transform`（`translate`/`scale`/`rotate`/`skew`/`matrix` 多函数组合 + `LayoutStacking` 逆矩阵命中测试）、`transform-origin`、`transition` 及 4 项展开属性、`@keyframes`（样式表挂载自动注册）与 `animation` 及 8 项展开属性（含 `animation-play-state: paused` 原地暂停）以及 AntD **Wave 水波纹与 `Motion = false` 全局降级**。
+  - **选择器与层叠优先级**：`#id`（含模板 `id` 属性）、类/标签/通配/`[data-*]`、后代/子/兄弟（`+`/`~`）组合器、状态伪类（`:hover`/`:active`/`:focus`/`:focus-visible`/`:focus-within`/`:disabled`/`:enabled`/`:checked`/`:selected`/`:loading`/`:dragging`/`:drag-over`）、结构与函数伪类（`:first-child`/`:last-child`/`:only-child`/`:empty`/`:nth-child()`/`:nth-last-child()`/`:not()`/`:is()`/`:where()`）以及 `!important` 级联优先级。
+- **LESS 预处理器支持（`CSS-06` 全面升级）**：作用域变量与插值（`@var` / `@{var}` / `@@var`）、嵌套与 `&` 笛卡尔展开、`@media` 嵌套冒泡、跨文件 `@import`（含 `(reference)` / `(multiple)`、外部模块隔离与组件内联 `<style lang="less">` 共享作用域）、Mixin 重载/模式匹配/Guards（`when`/`and`/`not`/`default()`）/可变参数（`@arguments`/`@rest...`）/ `.mixin() !important`、Detached Rulesets、Namespaces（`#ns > .btn()`）、Maps（`#colors[primary]`/`@map[key]`）、属性合并（`+:`/`+_:`）、转义（`~""`/`e()`）及完整标准 LESS 颜色/混合模式/数学/逻辑/列表/字符串/类型函数库（`lighten`/`darken`/`fade`/`mix` 保持与运行时 `FastColor` 精确一致）。
+- **刻意裁剪**：`float`、`clear`、CSS `table` 布局、伪元素（`::before`/`::after`）及 `@container`/`@supports`（编译期给出明确诊断提示）。
 
 ### 5.6 原生布局引擎：为什么推荐「纯 C# SIMD + Arena 布局引擎」？
 

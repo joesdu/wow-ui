@@ -257,6 +257,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         Style = SKPaintStyle.Stroke,
         IsAntialias = true
     };
+    private readonly Dictionary<(CssBorderStyle Style, int StrokeQ), SKPathEffect> _dashPathEffectCache = new();
 
     // Active surface resources (CPU raster or WebGL2 GPU)
     private SkiaWasmSurfaceMode _surfaceMode = SkiaWasmSurfaceMode.CpuRaster;
@@ -804,6 +805,11 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
 
         _fillPaint.Dispose();
         _strokePaint.Dispose();
+        foreach (var effect in _dashPathEffectCache.Values)
+        {
+            effect.Dispose();
+        }
+        _dashPathEffectCache.Clear();
         _pathStrokePaint.Dispose();
         _textPaint.Dispose();
         _decoPaint.Dispose();
@@ -1010,7 +1016,12 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                     if (cmd.Rect.Width > 0f && cmd.Rect.Height > 0f && (cmd.ColorRgba >> 24) != 0)
                     {
                         _fillPaint.Color = ToSkColor(cmd.ColorRgba);
-                        if (cmd.Radius > 0f)
+                        if (cmd.CornerRadii.HasAnyOverride)
+                        {
+                            using var rr = ToSkCornerRoundRect(cmd.Rect, cmd.Radius, cmd.CornerRadii);
+                            canvas.DrawRoundRect(rr, _fillPaint);
+                        }
+                        else if (cmd.Radius > 0f)
                         {
                             using var rr = ToSkRoundRect(cmd.Rect, cmd.Radius);
                             canvas.DrawRoundRect(rr, _fillPaint);
@@ -1023,20 +1034,11 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                     break;
 
                 case DisplayListCommandKind.DrawBorderRRect:
-                    if (cmd.Rect.Width > 0f && cmd.Rect.Height > 0f && (cmd.ColorRgba >> 24) != 0)
-                    {
-                        _strokePaint.Color = ToSkColor(cmd.ColorRgba);
-                        _strokePaint.StrokeWidth = MathF.Max(1f, cmd.StrokeWidth);
-                        if (cmd.Radius > 0f)
-                        {
-                            using var rr = ToSkRoundRect(cmd.Rect, cmd.Radius);
-                            canvas.DrawRoundRect(rr, _strokePaint);
-                        }
-                        else
-                        {
-                            canvas.DrawRect(ToSkRect(cmd.Rect), _strokePaint);
-                        }
-                    }
+                    DrawBorderRRectCommand(canvas, in cmd);
+                    break;
+
+                case DisplayListCommandKind.DrawLine:
+                    DrawLineCommand(canvas, in cmd);
                     break;
 
                 case DisplayListCommandKind.DrawBoxShadow:
@@ -1149,6 +1151,163 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
                 removed.Picture.Dispose();
             }
         }
+    }
+
+    private SKPathEffect GetOrCreateDashEffect(CssBorderStyle style, float strokeWidth)
+    {
+        var strokeQ = Math.Max(1, (int)MathF.Round(strokeWidth * 4f));
+        var key = (style, strokeQ);
+        if (_dashPathEffectCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        if (_dashPathEffectCache.Count >= 128)
+        {
+            foreach (var existing in _dashPathEffectCache.Values) existing.Dispose();
+            _dashPathEffectCache.Clear();
+        }
+
+        var intervals = style == CssBorderStyle.Dotted
+            ? new[] { 0.01f, MathF.Max(2f, strokeWidth * 2f) }
+            : new[] { MathF.Max(3f, strokeWidth * 3f), MathF.Max(2f, strokeWidth * 2f) };
+        var effect = SKPathEffect.CreateDash(intervals, 0f);
+        _dashPathEffectCache[key] = effect;
+        return effect;
+    }
+
+    private void DrawBorderRRectCommand(SKCanvas canvas, in DisplayListCommand cmd)
+    {
+        if (cmd.BorderStyle == CssBorderStyle.None || cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f || (cmd.ColorRgba >> 24) == 0)
+        {
+            return;
+        }
+
+        var w = MathF.Max(1f, cmd.StrokeWidth);
+        _strokePaint.Color = ToSkColor(cmd.ColorRgba);
+
+        if (cmd.BorderStyle == CssBorderStyle.Double)
+        {
+            var lineW = MathF.Max(1f, w / 3f);
+            var outerInset = lineW * 0.5f;
+            var innerInset = MathF.Max(outerInset + lineW * 2f, w - lineW * 0.5f);
+            _strokePaint.StrokeWidth = lineW;
+            _strokePaint.StrokeCap = SKStrokeCap.Butt;
+            _strokePaint.PathEffect = null;
+            var outerW = cmd.Rect.Width - outerInset * 2f;
+            var outerH = cmd.Rect.Height - outerInset * 2f;
+            if (outerW > 0.5f && outerH > 0.5f)
+            {
+                DrawStrokeRectOrRRect(
+                    canvas,
+                    new LayoutRect(cmd.Rect.X + outerInset, cmd.Rect.Y + outerInset, outerW, outerH),
+                    MathF.Max(0f, cmd.Radius - outerInset));
+            }
+            var innerW = cmd.Rect.Width - innerInset * 2f;
+            var innerH = cmd.Rect.Height - innerInset * 2f;
+            if (innerW > 0.5f && innerH > 0.5f)
+            {
+                DrawStrokeRectOrRRect(
+                    canvas,
+                    new LayoutRect(cmd.Rect.X + innerInset, cmd.Rect.Y + innerInset, innerW, innerH),
+                    MathF.Max(0f, cmd.Radius - innerInset));
+            }
+            return;
+        }
+
+        _strokePaint.StrokeWidth = w;
+        if (cmd.BorderStyle is CssBorderStyle.Dashed or CssBorderStyle.Dotted)
+        {
+            _strokePaint.StrokeCap = cmd.BorderStyle == CssBorderStyle.Dotted ? SKStrokeCap.Round : SKStrokeCap.Butt;
+            _strokePaint.PathEffect = GetOrCreateDashEffect(cmd.BorderStyle, w);
+            DrawStrokeRectOrRRect(canvas, cmd.Rect, cmd.Radius);
+            _strokePaint.PathEffect = null;
+            _strokePaint.StrokeCap = SKStrokeCap.Butt;
+            return;
+        }
+
+        _strokePaint.StrokeCap = SKStrokeCap.Butt;
+        _strokePaint.PathEffect = null;
+        DrawStrokeRectOrRRect(canvas, cmd.Rect, cmd.Radius, cmd.CornerRadii);
+    }
+
+    private void DrawStrokeRectOrRRect(SKCanvas canvas, LayoutRect rect, float radius, CornerRadii corners = default)
+    {
+        if (corners.HasAnyOverride)
+        {
+            using var rr = ToSkCornerRoundRect(rect, radius, corners);
+            canvas.DrawRoundRect(rr, _strokePaint);
+        }
+        else if (radius > 0f)
+        {
+            using var rr = ToSkRoundRect(rect, radius);
+            canvas.DrawRoundRect(rr, _strokePaint);
+        }
+        else
+        {
+            canvas.DrawRect(ToSkRect(rect), _strokePaint);
+        }
+    }
+
+    private static SKRoundRect ToSkCornerRoundRect(LayoutRect rect, float fallbackRadius, CornerRadii corners)
+    {
+        var tl = MathF.Max(0f, corners.ResolveTopLeft(fallbackRadius));
+        var tr = MathF.Max(0f, corners.ResolveTopRight(fallbackRadius));
+        var br = MathF.Max(0f, corners.ResolveBottomRight(fallbackRadius));
+        var bl = MathF.Max(0f, corners.ResolveBottomLeft(fallbackRadius));
+        var rr = new SKRoundRect();
+        rr.SetRectRadii(ToSkRect(rect), [new SKPoint(tl, tl), new SKPoint(tr, tr), new SKPoint(br, br), new SKPoint(bl, bl)]);
+        return rr;
+    }
+
+    private void DrawLineCommand(SKCanvas canvas, in DisplayListCommand cmd)
+    {
+        if (cmd.BorderStyle == CssBorderStyle.None || (cmd.ColorRgba >> 24) == 0)
+        {
+            return;
+        }
+
+        var x1 = cmd.Rect.X;
+        var y1 = cmd.Rect.Y;
+        var x2 = x1 + cmd.Rect.Width;
+        var y2 = y1 + cmd.Rect.Height;
+        var w = MathF.Max(1f, cmd.StrokeWidth);
+        _strokePaint.Color = ToSkColor(cmd.ColorRgba);
+
+        if (cmd.BorderStyle == CssBorderStyle.Double)
+        {
+            var lineW = MathF.Max(1f, w / 3f);
+            var offset = MathF.Max(lineW, (w - lineW) * 0.5f);
+            _strokePaint.StrokeWidth = lineW;
+            _strokePaint.StrokeCap = SKStrokeCap.Butt;
+            _strokePaint.PathEffect = null;
+            var dx = x2 - x1;
+            var dy = y2 - y1;
+            var len = MathF.Sqrt(dx * dx + dy * dy);
+            if (len > 0.001f)
+            {
+                var nx = -dy / len * offset;
+                var ny = dx / len * offset;
+                canvas.DrawLine(x1 + nx, y1 + ny, x2 + nx, y2 + ny, _strokePaint);
+                canvas.DrawLine(x1 - nx, y1 - ny, x2 - nx, y2 - ny, _strokePaint);
+            }
+            return;
+        }
+
+        _strokePaint.StrokeWidth = w;
+        if (cmd.BorderStyle is CssBorderStyle.Dashed or CssBorderStyle.Dotted)
+        {
+            _strokePaint.StrokeCap = cmd.BorderStyle == CssBorderStyle.Dotted ? SKStrokeCap.Round : SKStrokeCap.Butt;
+            _strokePaint.PathEffect = GetOrCreateDashEffect(cmd.BorderStyle, w);
+            canvas.DrawLine(x1, y1, x2, y2, _strokePaint);
+            _strokePaint.PathEffect = null;
+            _strokePaint.StrokeCap = SKStrokeCap.Butt;
+            return;
+        }
+
+        _strokePaint.StrokeCap = SKStrokeCap.Butt;
+        _strokePaint.PathEffect = null;
+        canvas.DrawLine(x1, y1, x2, y2, _strokePaint);
     }
 
     private static void DrawBoxShadowCommand(SKCanvas canvas, in DisplayListCommand cmd)

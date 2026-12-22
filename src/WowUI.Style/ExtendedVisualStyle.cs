@@ -32,6 +32,187 @@ public enum CssTextOverflow : byte
     Ellipsis = 1
 }
 
+/// <summary>CSS <c>border-style</c> line styles supported by <see cref="StyleDeclaration"/>, <see cref="ComputedStyle"/>, and GPU/Skia renderers.</summary>
+public enum CssBorderStyle : byte
+{
+    Solid = 0,
+    Dashed = 1,
+    Dotted = 2,
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1720:Identifier contains type name", Justification = "Matches the standard W3C CSS border-style: double keyword.")]
+    Double = 3,
+    None = 4
+}
+
+/// <summary>
+/// Compact per-side border style overrides (top/right/bottom/left) stored on <see cref="ComputedStyle"/>.
+/// Sides whose bit in <see cref="OverrideMask"/> is clear fall back to the node's unified <c>BorderStyle</c>.
+/// </summary>
+public readonly record struct SideBorderStyles(
+    CssBorderStyle Top,
+    CssBorderStyle Right,
+    CssBorderStyle Bottom,
+    CssBorderStyle Left,
+    byte OverrideMask)
+{
+    private const byte TopBit = 1 << 0;
+    private const byte RightBit = 1 << 1;
+    private const byte BottomBit = 1 << 2;
+    private const byte LeftBit = 1 << 3;
+
+    /// <summary>True when at least one side has an explicit per-side border style override.</summary>
+    public bool HasAnyOverride => OverrideMask != 0;
+
+    /// <summary>Resolves the effective top border style, falling back to <paramref name="fallbackStyle"/>.</summary>
+    public CssBorderStyle ResolveTop(CssBorderStyle fallbackStyle) => (OverrideMask & TopBit) != 0 ? Top : fallbackStyle;
+
+    /// <summary>Resolves the effective right border style, falling back to <paramref name="fallbackStyle"/>.</summary>
+    public CssBorderStyle ResolveRight(CssBorderStyle fallbackStyle) => (OverrideMask & RightBit) != 0 ? Right : fallbackStyle;
+
+    /// <summary>Resolves the effective bottom border style, falling back to <paramref name="fallbackStyle"/>.</summary>
+    public CssBorderStyle ResolveBottom(CssBorderStyle fallbackStyle) => (OverrideMask & BottomBit) != 0 ? Bottom : fallbackStyle;
+
+    /// <summary>Resolves the effective left border style, falling back to <paramref name="fallbackStyle"/>.</summary>
+    public CssBorderStyle ResolveLeft(CssBorderStyle fallbackStyle) => (OverrideMask & LeftBit) != 0 ? Left : fallbackStyle;
+
+    public SideBorderStyles WithTop(CssBorderStyle style) => new(style, Right, Bottom, Left, (byte)(OverrideMask | TopBit));
+    public SideBorderStyles WithRight(CssBorderStyle style) => new(Top, style, Bottom, Left, (byte)(OverrideMask | RightBit));
+    public SideBorderStyles WithBottom(CssBorderStyle style) => new(Top, Right, style, Left, (byte)(OverrideMask | BottomBit));
+    public SideBorderStyles WithLeft(CssBorderStyle style) => new(Top, Right, Bottom, style, (byte)(OverrideMask | LeftBit));
+}
+
+/// <summary>CSS <c>font-style</c> slant mode (inherited).</summary>
+public enum CssFontStyle : byte
+{
+    Normal = 0,
+    Italic = 1
+}
+
+/// <summary>CSS <c>text-decoration-line</c> bitmask.</summary>
+[Flags]
+public enum CssTextDecorationLine : byte
+{
+    None = 0,
+    Underline = 1 << 0,
+    Overline = 1 << 1,
+    LineThrough = 1 << 2
+}
+
+/// <summary>CSS <c>text-transform</c> capitalization mode (inherited).</summary>
+public enum CssTextTransform : byte
+{
+    None = 0,
+    Uppercase = 1,
+    Lowercase = 2,
+    Capitalize = 3
+}
+
+/// <summary>CSS <c>word-break</c> line-breaking mode (inherited).</summary>
+public enum CssWordBreak : byte
+{
+    Normal = 0,
+    BreakAll = 1,
+    KeepAll = 2
+}
+
+/// <summary>CSS <c>overflow-wrap</c> / <c>word-wrap</c> mode (inherited).</summary>
+public enum CssOverflowWrap : byte
+{
+    Normal = 0,
+    BreakWord = 1,
+    Anywhere = 2
+}
+
+/// <summary>CSS <c>visibility</c> mode (inherited; <see cref="Hidden"/> preserves layout box while skipping paint/hit-test).</summary>
+public enum CssVisibility : byte
+{
+    Visible = 0,
+    Hidden = 1
+}
+
+/// <summary>CSS <c>pointer-events</c> hit-testing mode (inherited).</summary>
+public enum CssPointerEvents : byte
+{
+    Auto = 0,
+    None = 1
+}
+
+/// <summary>CSS <c>cursor</c> hint (inherited).</summary>
+public enum CssCursor : byte
+{
+    Auto = 0,
+    Default = 1,
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1720:Identifier contains type name", Justification = "Matches standard W3C CSS cursor: pointer keyword.")]
+    Pointer = 2,
+    Text = 3,
+    Move = 4,
+    NotAllowed = 5,
+    Grab = 6,
+    Grabbing = 7,
+    Crosshair = 8,
+    Help = 9,
+    Wait = 10,
+    Progress = 11,
+    EwResize = 12,
+    NsResize = 13,
+    NwseResize = 14,
+    NeswResize = 15,
+    ColResize = 16,
+    RowResize = 17,
+    ZoomIn = 18,
+    ZoomOut = 19,
+    None = 20
+}
+
+/// <summary>Single CSS <c>text-shadow</c> specification.</summary>
+public readonly record struct TextShadowToken(
+    float OffsetX,
+    float OffsetY,
+    float BlurRadius,
+    ColorRgba Color,
+    bool HasShadow = false)
+{
+    public static readonly TextShadowToken None = new(0f, 0f, 0f, default, false);
+}
+
+/// <summary>CSS <c>outline</c> specification rendered outside <c>BorderBox</c> without affecting layout.</summary>
+public readonly record struct OutlineStyleToken(
+    float Width,
+    CssBorderStyle Style,
+    uint ColorRgba,
+    float Offset = 0f)
+{
+    public bool IsVisible => Width > 0f && Style != CssBorderStyle.None && (ColorRgba >> 24) != 0;
+}
+
+/// <summary>Compact per-corner CSS <c>border-radius</c> overrides (top-left, top-right, bottom-right, bottom-left).</summary>
+public readonly record struct CornerRadii(
+    float TopLeft,
+    float TopRight,
+    float BottomRight,
+    float BottomLeft,
+    byte OverrideMask)
+{
+    private const byte TopLeftBit = 1 << 0;
+    private const byte TopRightBit = 1 << 1;
+    private const byte BottomRightBit = 1 << 2;
+    private const byte BottomLeftBit = 1 << 3;
+
+    public bool HasAnyOverride => OverrideMask != 0;
+
+    public float ResolveTopLeft(float fallback) => (OverrideMask & TopLeftBit) != 0 ? TopLeft : fallback;
+    public float ResolveTopRight(float fallback) => (OverrideMask & TopRightBit) != 0 ? TopRight : fallback;
+    public float ResolveBottomRight(float fallback) => (OverrideMask & BottomRightBit) != 0 ? BottomRight : fallback;
+    public float ResolveBottomLeft(float fallback) => (OverrideMask & BottomLeftBit) != 0 ? BottomLeft : fallback;
+
+    public CornerRadii WithTopLeft(float r) => new(r, TopRight, BottomRight, BottomLeft, (byte)(OverrideMask | TopLeftBit));
+    public CornerRadii WithTopRight(float r) => new(TopLeft, r, BottomRight, BottomLeft, (byte)(OverrideMask | TopRightBit));
+    public CornerRadii WithBottomRight(float r) => new(TopLeft, TopRight, r, BottomLeft, (byte)(OverrideMask | BottomRightBit));
+    public CornerRadii WithBottomLeft(float r) => new(TopLeft, TopRight, BottomRight, r, (byte)(OverrideMask | BottomLeftBit));
+
+    public static CornerRadii AllFour(float tl, float tr, float br, float bl)
+        => new(tl, tr, br, bl, TopLeftBit | TopRightBit | BottomRightBit | BottomLeftBit);
+}
+
 /// <summary>
 /// Compact per-side border color overrides (top/right/bottom/left) stored on <see cref="ComputedStyle"/>.
 /// Sides whose bit in <see cref="OverrideMask"/> is clear fall back to the node's unified <c>BorderColorRgba</c>.

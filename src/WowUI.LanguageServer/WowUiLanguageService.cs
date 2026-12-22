@@ -87,10 +87,23 @@ public sealed class WowUiLanguageService
         new("active", LspCompletionItemKind.Enum, "Pointer pressed/active state (:active)"),
         new("focus", LspCompletionItemKind.Enum, "Focused state (:focus)"),
         new("focus-visible", LspCompletionItemKind.Enum, "Keyboard focus ring state (:focus-visible)"),
+        new("focus-within", LspCompletionItemKind.Enum, "Element or any descendant has focus (:focus-within)"),
         new("disabled", LspCompletionItemKind.Enum, "Disabled control state (:disabled)"),
+        new("enabled", LspCompletionItemKind.Enum, "Enabled (non-disabled) control state (:enabled)"),
         new("checked", LspCompletionItemKind.Enum, "Checked state (:checked)"),
         new("loading", LspCompletionItemKind.Enum, "Async command loading state (:loading)"),
-        new("selected", LspCompletionItemKind.Enum, "Selected item state (:selected)")
+        new("selected", LspCompletionItemKind.Enum, "Selected item state (:selected)"),
+        new("dragging", LspCompletionItemKind.Enum, "Active drag source state (:dragging)"),
+        new("drag-over", LspCompletionItemKind.Enum, "Active drop target hover state (:drag-over)"),
+        new("first-child", LspCompletionItemKind.Enum, "First child of its parent (:first-child)"),
+        new("last-child", LspCompletionItemKind.Enum, "Last child of its parent (:last-child)"),
+        new("only-child", LspCompletionItemKind.Enum, "Sole child of its parent (:only-child)"),
+        new("empty", LspCompletionItemKind.Enum, "Element with no children or text (:empty)"),
+        new("nth-child", LspCompletionItemKind.Function, "Matches siblings by An+B position (:nth-child(2n+1))", "nth-child(2n)"),
+        new("nth-last-child", LspCompletionItemKind.Function, "Matches siblings counting from end (:nth-last-child(1))", "nth-last-child(1)"),
+        new("not", LspCompletionItemKind.Function, "Negation functional pseudo-class (:not(.disabled))", "not()"),
+        new("is", LspCompletionItemKind.Function, "Matches any selector in list with max specificity (:is(.a, .b))", "is()"),
+        new("where", LspCompletionItemKind.Function, "Matches any selector in list with zero specificity (:where(.a, .b))", "where()")
     ];
 
     private static readonly LspCompletionItem[] TemplateTagCompletions =
@@ -110,6 +123,7 @@ public sealed class WowUiLanguageService
 
     private static readonly LspCompletionItem[] TemplateAttributeCompletions =
     [
+        new("id", LspCompletionItemKind.Field, "Element identifier targeted by CSS #id selectors", "id=\"\""),
         new("class", LspCompletionItemKind.Field, "Static CSS class list", "class=\"\""),
         new("bind:value", LspCompletionItemKind.Field, "Two-way AOT compiled MVVM/Signal binding", "bind:value={}"),
         new("class:", LspCompletionItemKind.Field, "Fine-grained reactive class toggle"),
@@ -144,7 +158,34 @@ public sealed class WowUiLanguageService
         new("lighten", LspCompletionItemKind.Function, "LESS color function: lighten(color, pct) — compile-time folded or FastColor.Lighten", "lighten(, 10%)"),
         new("darken", LspCompletionItemKind.Function, "LESS color function: darken(color, pct) — compile-time folded or FastColor.Darken", "darken(, 10%)"),
         new("fade", LspCompletionItemKind.Function, "LESS color function: fade(color, pct) — compile-time folded or ColorRgba.WithAlpha", "fade(, 50%)"),
-        new("mix", LspCompletionItemKind.Function, "LESS color function: mix(a, b, weight) — compile-time folded or FastColor.Mix", "mix(, , 50%)")
+        new("fadein", LspCompletionItemKind.Function, "LESS color function: increase alpha opacity by pct", "fadein(, 10%)"),
+        new("fadeout", LspCompletionItemKind.Function, "LESS color function: decrease alpha opacity by pct", "fadeout(, 10%)"),
+        new("mix", LspCompletionItemKind.Function, "LESS color function: mix(a, b, weight) — compile-time folded or FastColor.Mix", "mix(, , 50%)"),
+        new("saturate", LspCompletionItemKind.Function, "LESS HSL color function: increase saturation by pct", "saturate(, 10%)"),
+        new("desaturate", LspCompletionItemKind.Function, "LESS HSL color function: decrease saturation by pct", "desaturate(, 10%)"),
+        new("spin", LspCompletionItemKind.Function, "LESS HSL color function: rotate hue angle in degrees", "spin(, 30)"),
+        new("tint", LspCompletionItemKind.Function, "LESS color function: mix color with white", "tint(, 20%)"),
+        new("shade", LspCompletionItemKind.Function, "LESS color function: mix color with black", "shade(, 20%)"),
+        new("greyscale", LspCompletionItemKind.Function, "LESS color function: desaturate color to greyscale", "greyscale()"),
+        new("contrast", LspCompletionItemKind.Function, "LESS color function: choose dark or light color by luma threshold", "contrast(, #000000, #FFFFFF)"),
+        new("multiply", LspCompletionItemKind.Function, "LESS color blend function: multiply(c1, c2)", "multiply(, )"),
+        new("screen", LspCompletionItemKind.Function, "LESS color blend function: screen(c1, c2)", "screen(, )"),
+        new("overlay", LspCompletionItemKind.Function, "LESS color blend function: overlay(c1, c2)", "overlay(, )"),
+        new("ceil", LspCompletionItemKind.Function, "LESS math function: round up to integer", "ceil()"),
+        new("floor", LspCompletionItemKind.Function, "LESS math function: round down to integer", "floor()"),
+        new("round", LspCompletionItemKind.Function, "LESS math function: round(value, places)", "round()"),
+        new("percentage", LspCompletionItemKind.Function, "LESS math function: convert decimal ratio to percentage", "percentage()"),
+        new("unit", LspCompletionItemKind.Function, "LESS math function: change or remove dimension unit", "unit(, px)"),
+        new("convert", LspCompletionItemKind.Function, "LESS math function: convert between compatible units", "convert(, px)"),
+        new("if", LspCompletionItemKind.Function, "LESS logical function: if(condition, trueVal, falseVal)", "if(, , )"),
+        new("extract", LspCompletionItemKind.Function, "LESS list function: extract(list, 1-based index)", "extract(, 1)"),
+        new("length", LspCompletionItemKind.Function, "LESS list function: count items in a LESS list", "length()"),
+        new("replace", LspCompletionItemKind.Function, "LESS string function: replace(str, pattern, replacement)", "replace(, , )"),
+        new("e", LspCompletionItemKind.Function, "LESS escaping function: emit unquoted string verbatim", "e(\"\")"),
+        new("var", LspCompletionItemKind.Function, "CSS custom property lookup: var(--name, fallback)", "var(--)"),
+        new("clamp", LspCompletionItemKind.Function, "CSS math function: clamp(min, preferred, max)", "clamp(, , )"),
+        new("min", LspCompletionItemKind.Function, "CSS/LESS math function: minimum of values", "min(, )"),
+        new("max", LspCompletionItemKind.Function, "CSS/LESS math function: maximum of values", "max(, )")
     ];
 
     private static readonly LspCompletionItem[] LessSelectorCompletions =
@@ -152,7 +193,11 @@ public sealed class WowUiLanguageService
         new("&:hover", LspCompletionItemKind.Keyword, "LESS nested hover pseudo-class selector", "&:hover {\n  \n}"),
         new("&:active", LspCompletionItemKind.Keyword, "LESS nested active pseudo-class selector", "&:active {\n  \n}"),
         new("&:focus-visible", LspCompletionItemKind.Keyword, "LESS nested focus-visible pseudo-class selector", "&:focus-visible {\n  \n}"),
+        new("&:focus-within", LspCompletionItemKind.Keyword, "LESS nested focus-within pseudo-class selector", "&:focus-within {\n  \n}"),
         new("&:disabled", LspCompletionItemKind.Keyword, "LESS nested disabled pseudo-class selector", "&:disabled {\n  \n}"),
+        new("@media", LspCompletionItemKind.Keyword, "CSS/LESS responsive media query rule", "@media (max-width: 768px) {\n  \n}"),
+        new("@keyframes", LspCompletionItemKind.Keyword, "CSS keyframe animation definition", "@keyframes fadeIn {\n  from { opacity: 0; }\n  to { opacity: 1; }\n}"),
+        new("@import (reference)", LspCompletionItemKind.Keyword, "LESS reference-only stylesheet import (imports variables/mixins without emitting rules)", "@import (reference) \"./tokens.less\";"),
         new("lang=\"less\"", LspCompletionItemKind.Property, "Enable compile-time LESS preprocessing in <style>", "lang=\"less\"")
     ];
 
@@ -2257,6 +2302,7 @@ public sealed class WowUiLanguageService
 
         var rawDiags = new List<WowDiagnostic>();
         var rules = LessCompiler.Compile(styleText, rawDiags);
+        WowUiParser.ValidateExternalCssSelectors(rules, rawDiags);
         CssPropertyCatalog.ValidateDeclarations(rules, rawDiags);
 
         var result = ConvertRawDiagnostics(rawDiags);

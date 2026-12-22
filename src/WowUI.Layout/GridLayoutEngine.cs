@@ -210,8 +210,15 @@ internal static class GridLayoutEngine
         var innerAvailW = FlexLayoutEngine.ComputeInnerAvailableSpace(knownWidth, availWidth, maxWidth, insetsH);
         var innerAvailH = FlexLayoutEngine.ComputeInnerAvailableSpace(knownHeight, availHeight, maxHeight, insetsV);
 
-        var explicitCols = ext.GridTemplateColumns;
-        var explicitRows = ext.GridTemplateRows;
+        var rawExplicitCols = ext.GridTemplateColumns;
+        var rawExplicitRows = ext.GridTemplateRows;
+        var colAutoFit = rawExplicitCols.AutoRepeatMode == GridAutoRepeatMode.AutoFit;
+        var rowAutoFit = rawExplicitRows.AutoRepeatMode == GridAutoRepeatMode.AutoFit;
+        var colBasisForAutoRepeat = float.IsFinite(containerContentW) ? containerContentW : (innerAvailW.IsDefinite ? innerAvailW.Value : 0f);
+        var rowBasisForAutoRepeat = float.IsFinite(containerContentH) ? containerContentH : (innerAvailH.IsDefinite ? innerAvailH.Value : 0f);
+        var explicitCols = rawExplicitCols.ResolveForContainer(colBasisForAutoRepeat, colGap, out var colAutoRepeatStart, out var colAutoRepeatEnd);
+        var explicitRows = rawExplicitRows.ResolveForContainer(rowBasisForAutoRepeat, rowGap, out var rowAutoRepeatStart, out var rowAutoRepeatEnd);
+        var gridAreas = ext.GridTemplateAreas;
         var autoColTrack = ext.GridAutoColumns;
         var autoRowTrack = ext.GridAutoRows;
 
@@ -282,17 +289,26 @@ internal static class GridLayoutEngine
                 item.MarginBottom = (ce.AutoMargins & AutoMarginEdges.Bottom) != 0 ? 0f : cs.Margin.Bottom;
                 item.MarginLeft = (ce.AutoMargins & AutoMarginEdges.Left) != 0 ? 0f : cs.Margin.Left;
 
+                var effectivePlacement = ce.GridPlacement;
+                if (gridAreas is not null && !string.IsNullOrEmpty(ce.GridAreaName) && gridAreas.TryGetArea(ce.GridAreaName, out var namedPlacement))
+                {
+                    effectivePlacement = namedPlacement;
+                }
+
+                var effectiveExplicitColCount = Math.Max(explicitCols.Count, gridAreas?.ColumnCount ?? 0);
+                var effectiveExplicitRowCount = Math.Max(explicitRows.Count, gridAreas?.RowCount ?? 0);
+
                 ResolveAxisPlacement(
-                    ce.GridPlacement.RowStart,
-                    ce.GridPlacement.RowEnd,
-                    explicitRows.Count,
+                    effectivePlacement.RowStart,
+                    effectivePlacement.RowEnd,
+                    effectiveExplicitRowCount,
                     out item.HasDefiniteRow,
                     out item.RowStart,
                     out item.RowSpan);
                 ResolveAxisPlacement(
-                    ce.GridPlacement.ColumnStart,
-                    ce.GridPlacement.ColumnEnd,
-                    explicitCols.Count,
+                    effectivePlacement.ColumnStart,
+                    effectivePlacement.ColumnEnd,
+                    effectiveExplicitColCount,
                     out item.HasDefiniteCol,
                     out item.ColStart,
                     out item.ColSpan);
@@ -307,30 +323,36 @@ internal static class GridLayoutEngine
             }
 
             // Step 2: Place all in-flow items onto the explicit/implicit grid (W3C CSS Grid L1 §8.5).
+            var effectiveMinCols = Math.Max(explicitCols.Count, gridAreas?.ColumnCount ?? 0);
+            var effectiveMinRows = Math.Max(explicitRows.Count, gridAreas?.RowCount ?? 0);
             int totalCols;
             int totalRows;
             if (collected == 0)
             {
-                totalCols = explicitCols.Count;
-                totalRows = explicitRows.Count;
+                totalCols = effectiveMinCols;
+                totalRows = effectiveMinRows;
             }
             else
             {
                 PlaceGridItems(
                     items!,
                     collected,
-                    explicitCols.Count,
-                    explicitRows.Count,
+                    effectiveMinCols,
+                    effectiveMinRows,
                     ext.GridAutoFlow,
                     out totalCols,
                     out totalRows);
             }
 
-            // Step 3a: Initialize & resolve column tracks.
+            // Step 3a: Initialize & resolve column tracks (collapsing empty auto-fit tracks to 0px per CSS Grid L1 §7.2.3.2).
             if (totalCols > 0)
             {
                 colTracks = ArrayPool<GridTrack>.Shared.Rent(totalCols);
                 InitializeTracks(colTracks, totalCols, explicitCols, autoColTrack, percentBasisW);
+                if (colAutoFit && colAutoRepeatEnd > colAutoRepeatStart)
+                {
+                    CollapseEmptyAutoFitTracks(colTracks, totalCols, colAutoRepeatStart, colAutoRepeatEnd, items, collected, isCol: true);
+                }
                 ResolveColumnTracks(
                     engine,
                     arena,
@@ -367,6 +389,10 @@ internal static class GridLayoutEngine
             {
                 rowTracks = ArrayPool<GridTrack>.Shared.Rent(totalRows);
                 InitializeTracks(rowTracks, totalRows, explicitRows, autoRowTrack, percentBasisH);
+                if (rowAutoFit && rowAutoRepeatEnd > rowAutoRepeatStart)
+                {
+                    CollapseEmptyAutoFitTracks(rowTracks, totalRows, rowAutoRepeatStart, rowAutoRepeatEnd, items, collected, isCol: false);
+                }
                 ResolveRowTracks(
                     engine,
                     arena,
@@ -490,8 +516,31 @@ internal static class GridLayoutEngine
                 var mB = item.MarginBottom;
 
                 var itemPct = engine.GetStylePercentDims(item.Node);
+                var isCb = ce.BoxSizing == LayoutBoxSizing.ContentBox;
                 var explicitW = FlexLayoutEngine.ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, areaW, in itemPct);
                 var explicitH = FlexLayoutEngine.ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, areaH, in itemPct);
+                if (isCb)
+                {
+                    if (float.IsFinite(explicitW)) explicitW += cs.Padding.Horizontal + cs.Border.Horizontal;
+                    if (float.IsFinite(explicitH)) explicitH += cs.Padding.Vertical + cs.Border.Vertical;
+                }
+                if (ce.AspectRatio > 0f && float.IsFinite(ce.AspectRatio))
+                {
+                    if (float.IsFinite(explicitW) && !float.IsFinite(explicitH))
+                    {
+                        var cw = FlexLayoutEngine.ClampMinMax(explicitW, itemMinW, itemMaxW);
+                        explicitH = isCb
+                            ? MathF.Max(0f, cw - (cs.Padding.Horizontal + cs.Border.Horizontal)) / ce.AspectRatio + (cs.Padding.Vertical + cs.Border.Vertical)
+                            : cw / ce.AspectRatio;
+                    }
+                    else if (float.IsFinite(explicitH) && !float.IsFinite(explicitW))
+                    {
+                        var ch = FlexLayoutEngine.ClampMinMax(explicitH, itemMinH, itemMaxH);
+                        explicitW = isCb
+                            ? MathF.Max(0f, ch - (cs.Padding.Vertical + cs.Border.Vertical)) * ce.AspectRatio + (cs.Padding.Horizontal + cs.Border.Horizontal)
+                            : ch * ce.AspectRatio;
+                    }
+                }
 
                 float childW;
                 bool childDefiniteW;
@@ -856,7 +905,10 @@ internal static class GridLayoutEngine
                 }
             }
 
-            if (autoFlow == GridAutoFlow.Row)
+            var isRowFlow = autoFlow is GridAutoFlow.Row or GridAutoFlow.RowDense;
+            var isDense = autoFlow is GridAutoFlow.RowDense or GridAutoFlow.ColumnDense;
+
+            if (isRowFlow)
             {
                 // Pass 2 (Row flow): Items locked to a definite row with auto column.
                 for (var i = 0; i < count; i++)
@@ -875,17 +927,18 @@ internal static class GridLayoutEngine
                     }
                 }
 
-                // Pass 3 (Row flow): Remaining auto-placed items with sparse row-major cursor.
+                // Pass 3 (Row flow): Remaining auto-placed items (dense resets cursor to (0,0) per item).
                 var cursorRow = 0;
                 var cursorCol = 0;
                 for (var i = 0; i < count; i++)
                 {
                     ref var item = ref items[i];
                     if (item.HasDefiniteRow) continue;
+                    if (isDense) { cursorRow = 0; cursorCol = 0; }
 
                     if (item.HasDefiniteCol)
                     {
-                        if (item.ColStart < cursorCol)
+                        if (!isDense && item.ColStart < cursorCol)
                         {
                             cursorRow++;
                         }
@@ -942,17 +995,18 @@ internal static class GridLayoutEngine
                     }
                 }
 
-                // Pass 3 (Column flow): Remaining auto-placed items with sparse column-major cursor.
+                // Pass 3 (Column flow): Remaining auto-placed items (dense resets cursor to (0,0) per item).
                 var cursorRow = 0;
                 var cursorCol = 0;
                 for (var i = 0; i < count; i++)
                 {
                     ref var item = ref items[i];
                     if (item.HasDefiniteCol) continue;
+                    if (isDense) { cursorRow = 0; cursorCol = 0; }
 
                     if (item.HasDefiniteRow)
                     {
-                        if (item.RowStart < cursorRow)
+                        if (!isDense && item.RowStart < cursorRow)
                         {
                             cursorCol++;
                         }
@@ -994,6 +1048,40 @@ internal static class GridLayoutEngine
         finally
         {
             occupancy.Dispose();
+        }
+    }
+
+    private static void CollapseEmptyAutoFitTracks(
+        GridTrack[] tracks,
+        int totalTracks,
+        int repeatStart,
+        int repeatEnd,
+        GridItem[]? items,
+        int itemCount,
+        bool isCol)
+    {
+        var end = Math.Min(repeatEnd, totalTracks);
+        for (var t = Math.Max(0, repeatStart); t < end; t++)
+        {
+            var occupied = false;
+            if (items is not null)
+            {
+                for (var i = 0; i < itemCount; i++)
+                {
+                    var start = isCol ? items[i].ColStart : items[i].RowStart;
+                    var span = isCol ? items[i].ColSpan : items[i].RowSpan;
+                    if (t >= start && t < start + span)
+                    {
+                        occupied = true;
+                        break;
+                    }
+                }
+            }
+            if (!occupied)
+            {
+                tracks[t] = default;
+                tracks[t].Frozen = true;
+            }
         }
     }
 

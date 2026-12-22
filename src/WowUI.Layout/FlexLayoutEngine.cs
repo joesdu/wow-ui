@@ -520,7 +520,10 @@ public sealed class FlexLayoutEngine
             ext.GridPlacement,
             ext.AlignSelf,
             ext.JustifySelf,
-            ext.Order);
+            ext.Order,
+            ext.Display,
+            ext.BoxSizing,
+            ext.AspectRatio);
 
         arena.ClearDirty(node, DirtyFlags.Layout | DirtyFlags.SubtreeDirty);
     }
@@ -664,7 +667,10 @@ public sealed class FlexLayoutEngine
         ref var spec = ref arena.GetLayoutSpec(node);
         var ext = extTable is not null ? extTable.GetUnchecked(node) : default;
 
-        if (ext.Position != final.Position
+        if (ext.Display != final.Display
+            || ext.BoxSizing != final.BoxSizing
+            || MathF.Abs(ext.AspectRatio - final.AspectRatio) > FloatEpsilon
+            || ext.Position != final.Position
             || ext.AutoMargins != final.AutoMargins
             || ext.GridPlacement != final.GridPlacement
             || ext.AlignSelf != final.AlignSelf
@@ -895,11 +901,24 @@ public sealed class FlexLayoutEngine
 
         var insetsH = spec.Padding.Horizontal + spec.Border.Horizontal;
         var insetsV = spec.Padding.Vertical + spec.Border.Vertical;
+        var isContentBox = ext.BoxSizing == LayoutBoxSizing.ContentBox;
 
-        var resolvedMinW = MathF.Max(insetsH, ResolveMin(ext.MinWidth, spec.MinWidth, parentContentWidth));
-        var resolvedMaxW = ResolveMax(ext.MaxWidth, parentContentWidth);
-        var resolvedMinH = MathF.Max(insetsV, ResolveMin(ext.MinHeight, spec.MinHeight, parentContentHeight));
-        var resolvedMaxH = ResolveMax(ext.MaxHeight, parentContentHeight);
+        var rawMinW = ResolveMin(ext.MinWidth, spec.MinWidth, parentContentWidth);
+        var rawMaxW = ResolveMax(ext.MaxWidth, parentContentWidth);
+        var rawMinH = ResolveMin(ext.MinHeight, spec.MinHeight, parentContentHeight);
+        var rawMaxH = ResolveMax(ext.MaxHeight, parentContentHeight);
+        if (isContentBox)
+        {
+            if (rawMinW > 0f) rawMinW += insetsH;
+            if (float.IsFinite(rawMaxW)) rawMaxW += insetsH;
+            if (rawMinH > 0f) rawMinH += insetsV;
+            if (float.IsFinite(rawMaxH)) rawMaxH += insetsV;
+        }
+
+        var resolvedMinW = MathF.Max(insetsH, rawMinW);
+        var resolvedMaxW = rawMaxW;
+        var resolvedMinH = MathF.Max(insetsV, rawMinH);
+        var resolvedMaxH = rawMaxH;
 
         var minW = clampWidth ? resolvedMinW : insetsH;
         var maxW = clampWidth ? resolvedMaxW : float.PositiveInfinity;
@@ -913,6 +932,7 @@ public sealed class FlexLayoutEngine
             var explicitW = ResolveWidthDimension(ext.Width, spec.HasExplicitWidth, spec.Width, parentContentWidth, in pctDims);
             if (float.IsFinite(explicitW))
             {
+                if (isContentBox) explicitW += insetsH;
                 knownWidth = ClampMinMax(explicitW, minW, maxW);
             }
         }
@@ -922,7 +942,27 @@ public sealed class FlexLayoutEngine
             var explicitH = ResolveHeightDimension(ext.Height, spec.HasExplicitHeight, spec.Height, parentContentHeight, in pctDims);
             if (float.IsFinite(explicitH))
             {
+                if (isContentBox) explicitH += insetsV;
                 knownHeight = ClampMinMax(explicitH, minH, maxH);
+            }
+        }
+
+        // CSS aspect-ratio: derive missing definite dimension from the other definite dimension
+        if (ext.AspectRatio > 0f && float.IsFinite(ext.AspectRatio))
+        {
+            if (float.IsFinite(knownWidth) && !float.IsFinite(knownHeight))
+            {
+                var derivedH = isContentBox
+                    ? MathF.Max(0f, knownWidth - insetsH) / ext.AspectRatio + insetsV
+                    : knownWidth / ext.AspectRatio;
+                knownHeight = ClampMinMax(derivedH, minH, maxH);
+            }
+            else if (float.IsFinite(knownHeight) && !float.IsFinite(knownWidth))
+            {
+                var derivedW = isContentBox
+                    ? MathF.Max(0f, knownHeight - insetsV) * ext.AspectRatio + insetsH
+                    : knownHeight * ext.AspectRatio;
+                knownWidth = ClampMinMax(derivedW, minW, maxW);
             }
         }
 
@@ -1299,13 +1339,25 @@ public sealed class FlexLayoutEngine
                     item.MarginCrossAfter = item.MarginRight;
                 }
 
-                // Step 3 (inline): Resolve item min/max, flex-basis, and hypothetical main size.
+                // Step 3 (inline): Resolve item min/max, box-sizing, aspect-ratio, flex-basis, and hypothetical main size.
                 var itemInsetsH = cs.Padding.Horizontal + cs.Border.Horizontal;
                 var itemInsetsV = cs.Padding.Vertical + cs.Border.Vertical;
-                var itemMinW = MathF.Max(itemInsetsH, ResolveMin(ce.MinWidth, cs.MinWidth, percentBasisW));
-                var itemMaxW = ResolveMax(ce.MaxWidth, percentBasisW);
-                var itemMinH = MathF.Max(itemInsetsV, ResolveMin(ce.MinHeight, cs.MinHeight, percentBasisH));
-                var itemMaxH = ResolveMax(ce.MaxHeight, percentBasisH);
+                var itemContentBox = ce.BoxSizing == LayoutBoxSizing.ContentBox;
+                var rawItemMinW = ResolveMin(ce.MinWidth, cs.MinWidth, percentBasisW);
+                var rawItemMaxW = ResolveMax(ce.MaxWidth, percentBasisW);
+                var rawItemMinH = ResolveMin(ce.MinHeight, cs.MinHeight, percentBasisH);
+                var rawItemMaxH = ResolveMax(ce.MaxHeight, percentBasisH);
+                if (itemContentBox)
+                {
+                    if (rawItemMinW > 0f) rawItemMinW += itemInsetsH;
+                    if (float.IsFinite(rawItemMaxW)) rawItemMaxW += itemInsetsH;
+                    if (rawItemMinH > 0f) rawItemMinH += itemInsetsV;
+                    if (float.IsFinite(rawItemMaxH)) rawItemMaxH += itemInsetsV;
+                }
+                var itemMinW = MathF.Max(itemInsetsH, rawItemMinW);
+                var itemMaxW = rawItemMaxW;
+                var itemMinH = MathF.Max(itemInsetsV, rawItemMinH);
+                var itemMaxH = rawItemMaxH;
 
                 item.MinMain = isRow ? itemMinW : itemMinH;
                 item.MaxMain = isRow ? itemMaxW : itemMaxH;
@@ -1315,6 +1367,28 @@ public sealed class FlexLayoutEngine
                 var itemPct = GetStylePercentDims(item.Node);
                 var itemExplicitW = ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, percentBasisW, in itemPct);
                 var itemExplicitH = ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, percentBasisH, in itemPct);
+                if (itemContentBox)
+                {
+                    if (float.IsFinite(itemExplicitW)) itemExplicitW += itemInsetsH;
+                    if (float.IsFinite(itemExplicitH)) itemExplicitH += itemInsetsV;
+                }
+                if (ce.AspectRatio > 0f && float.IsFinite(ce.AspectRatio))
+                {
+                    if (float.IsFinite(itemExplicitW) && !float.IsFinite(itemExplicitH))
+                    {
+                        var clampedW = ClampMinMax(itemExplicitW, itemMinW, itemMaxW);
+                        itemExplicitH = itemContentBox
+                            ? MathF.Max(0f, clampedW - itemInsetsH) / ce.AspectRatio + itemInsetsV
+                            : clampedW / ce.AspectRatio;
+                    }
+                    else if (float.IsFinite(itemExplicitH) && !float.IsFinite(itemExplicitW))
+                    {
+                        var clampedH = ClampMinMax(itemExplicitH, itemMinH, itemMaxH);
+                        itemExplicitW = itemContentBox
+                            ? MathF.Max(0f, clampedH - itemInsetsV) * ce.AspectRatio + itemInsetsH
+                            : clampedH * ce.AspectRatio;
+                    }
+                }
                 var itemExplicitMain = isRow ? itemExplicitW : itemExplicitH;
                 var itemExplicitCross = isRow ? itemExplicitH : itemExplicitW;
                 item.HasDefiniteCross = float.IsFinite(itemExplicitCross);
@@ -1505,9 +1579,30 @@ public sealed class FlexLayoutEngine
                         ref var cs = ref arena.GetLayoutSpec(item.Node);
                         var ce = extTable is not null ? extTable.GetUnchecked(item.Node) : default;
                         var itemPct = GetStylePercentDims(item.Node);
-                        var rawCross = isRow
-                            ? ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, percentBasisH, in itemPct)
-                            : ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, percentBasisW, in itemPct);
+                        var isCb = ce.BoxSizing == LayoutBoxSizing.ContentBox;
+                        var rawW = ResolveWidthDimension(ce.Width, cs.HasExplicitWidth, cs.Width, percentBasisW, in itemPct);
+                        var rawH = ResolveHeightDimension(ce.Height, cs.HasExplicitHeight, cs.Height, percentBasisH, in itemPct);
+                        if (isCb)
+                        {
+                            if (float.IsFinite(rawW)) rawW += cs.Padding.Horizontal + cs.Border.Horizontal;
+                            if (float.IsFinite(rawH)) rawH += cs.Padding.Vertical + cs.Border.Vertical;
+                        }
+                        if (ce.AspectRatio > 0f && float.IsFinite(ce.AspectRatio))
+                        {
+                            if (isRow && !float.IsFinite(rawH))
+                            {
+                                rawH = isCb
+                                    ? MathF.Max(0f, item.TargetMainSize - (cs.Padding.Horizontal + cs.Border.Horizontal)) / ce.AspectRatio + (cs.Padding.Vertical + cs.Border.Vertical)
+                                    : item.TargetMainSize / ce.AspectRatio;
+                            }
+                            else if (!isRow && !float.IsFinite(rawW))
+                            {
+                                rawW = isCb
+                                    ? MathF.Max(0f, item.TargetMainSize - (cs.Padding.Vertical + cs.Border.Vertical)) * ce.AspectRatio + (cs.Padding.Horizontal + cs.Border.Horizontal)
+                                    : item.TargetMainSize * ce.AspectRatio;
+                            }
+                        }
+                        var rawCross = isRow ? rawH : rawW;
                         item.HypotheticalCrossSize = ClampMinMax(rawCross, item.MinCross, item.MaxCross);
                     }
                     else if (singleLineDefiniteCross
@@ -2401,6 +2496,12 @@ public sealed class FlexLayoutEngine
         if (!arena.IsAlive(node)) return;
 
         var ext = extTable.GetUnchecked(node);
+
+        // display: none nodes (and their subtrees) do not participate in overflow or scroll bounds.
+        if (ext.Display == LayoutDisplayMode.None)
+        {
+            return;
+        }
 
         // position: fixed escapes scroll containers (anchored to viewport) and never inflates scroll bounds.
         if (ext.Position == PositionType.Fixed)

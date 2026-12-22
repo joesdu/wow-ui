@@ -10,7 +10,9 @@ public enum ParsedSelectorCombinator
 {
     None = 0,
     Descendant = 1,
-    Child = 2
+    Child = 2,
+    AdjacentSibling = 3,
+    GeneralSibling = 4
 }
 
 /// <summary>
@@ -45,11 +47,12 @@ public sealed class ParsedAttributeSelector
 }
 
 /// <summary>
-/// Parsed compound selector segment (optional tag, 0+ classes, 0+ attributes, 0+ pseudo-classes).
+/// Parsed compound selector segment (optional tag, 0+ IDs, 0+ classes, 0+ attributes, 0+ pseudo-classes).
 /// </summary>
 public sealed class ParsedCompoundSelector
 {
     public string? TagName { get; }
+    public IReadOnlyList<string> Ids { get; }
     public IReadOnlyList<string> Classes { get; }
     public IReadOnlyList<string> PseudoClasses { get; }
     public IReadOnlyList<ParsedAttributeSelector> Attributes { get; }
@@ -60,9 +63,11 @@ public sealed class ParsedCompoundSelector
         IReadOnlyList<string> classes,
         IReadOnlyList<string> pseudoClasses,
         IReadOnlyList<ParsedAttributeSelector> attributes,
-        ParsedSelectorCombinator combinatorFromLeft)
+        ParsedSelectorCombinator combinatorFromLeft,
+        IReadOnlyList<string>? ids = null)
     {
         TagName = tagName;
+        Ids = ids ?? Array.Empty<string>();
         Classes = classes;
         PseudoClasses = pseudoClasses;
         Attributes = attributes;
@@ -153,16 +158,20 @@ public static class CssSelectorParser
                 var sawWhitespace = SkipWhitespace(text, ref pos);
                 if (pos >= len) break;
 
-                if (text[pos] == '>')
+                if (text[pos] == '>' || text[pos] == '+' || text[pos] == '~')
                 {
-                    pos++;
+                    var combChar = text[pos++];
                     SkipWhitespace(text, ref pos);
                     if (pos >= len)
                     {
-                        errorMessage = $"Selector '{text}' cannot end with child combinator '>'.";
+                        errorMessage = $"Selector '{text}' cannot end with combinator '{combChar}'.";
                         return false;
                     }
-                    nextCombinator = ParsedSelectorCombinator.Child;
+                    nextCombinator = combChar == '>'
+                        ? ParsedSelectorCombinator.Child
+                        : combChar == '+'
+                            ? ParsedSelectorCombinator.AdjacentSibling
+                            : ParsedSelectorCombinator.GeneralSibling;
                 }
                 else if (sawWhitespace)
                 {
@@ -174,9 +183,9 @@ public static class CssSelectorParser
                     return false;
                 }
             }
-            else if (text[pos] == '>')
+            else if (text[pos] == '>' || text[pos] == '+' || text[pos] == '~')
             {
-                errorMessage = $"Selector '{text}' cannot start with child combinator '>'.";
+                errorMessage = $"Selector '{text}' cannot start with combinator '{text[pos]}'.";
                 return false;
             }
 
@@ -244,6 +253,7 @@ public static class CssSelectorParser
 
         string? tagName = null;
         var isUniversal = false;
+        var ids = new List<string>();
         var classes = new List<string>();
         var pseudos = new List<string>();
         var attributes = new List<ParsedAttributeSelector>();
@@ -265,7 +275,18 @@ public static class CssSelectorParser
         while (pos < len)
         {
             var c = text[pos];
-            if (c == '.')
+            if (c == '#')
+            {
+                pos++;
+                var id = ReadIdent(text, ref pos);
+                if (id.Length == 0)
+                {
+                    errorMessage = $"Expected identifier after '#' in selector '{text}' at offset {pos}.";
+                    return false;
+                }
+                ids.Add(id);
+            }
+            else if (c == '.')
             {
                 pos++;
                 var cls = ReadIdent(text, ref pos);
@@ -290,6 +311,16 @@ public static class CssSelectorParser
                     errorMessage = $"Expected pseudo-class name after ':' in selector '{text}' at offset {pos}.";
                     return false;
                 }
+                if (pos < len && text[pos] == '(')
+                {
+                    var argStart = pos;
+                    if (!TryConsumeBalancedParens(text, ref pos))
+                    {
+                        errorMessage = $"Unclosed '(' in functional pseudo-class ':{pseudo}' in selector '{text}'.";
+                        return false;
+                    }
+                    pseudo += text.Substring(argStart, pos - argStart);
+                }
                 pseudos.Add(pseudo);
             }
             else if (c == '[')
@@ -300,7 +331,7 @@ public static class CssSelectorParser
                 }
                 attributes.Add(attr!);
             }
-            else if (char.IsWhiteSpace(c) || c == '>')
+            else if (char.IsWhiteSpace(c) || c == '>' || c == '+' || c == '~')
             {
                 break;
             }
@@ -317,7 +348,7 @@ public static class CssSelectorParser
             return false;
         }
 
-        compound = new ParsedCompoundSelector(tagName, classes, pseudos, attributes, combinator);
+        compound = new ParsedCompoundSelector(tagName, classes, pseudos, attributes, combinator, ids.Count > 0 ? ids : null);
         return true;
     }
 
@@ -443,6 +474,85 @@ public static class CssSelectorParser
 
         pos++; // consume ']'
         attr = new ParsedAttributeSelector(name, matchKind, value);
+        return true;
+    }
+
+    private static bool TryConsumeBalancedParens(string text, ref int pos)
+    {
+        if (pos >= text.Length || text[pos] != '(') return false;
+        var depth = 0;
+        var quote = '\0';
+        while (pos < text.Length)
+        {
+            var c = text[pos++];
+            if (quote != '\0')
+            {
+                if (c == '\\' && pos < text.Length) { pos++; continue; }
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '(') depth++;
+            else if (c == ')')
+            {
+                depth--;
+                if (depth == 0) return true;
+            }
+        }
+        return false;
+    }
+
+    public static bool TryParseNthExpression(string raw, out int step, out int offset)
+    {
+        step = 0;
+        offset = 0;
+        var s = raw.Trim().ToLowerInvariant();
+        if (s.Length == 0) return false;
+        if (s == "odd") { step = 2; offset = 1; return true; }
+        if (s == "even") { step = 2; offset = 0; return true; }
+
+        // Remove internal whitespace around '+' and '-'
+        var compact = new System.Text.StringBuilder(s.Length);
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (!char.IsWhiteSpace(s[i])) compact.Append(s[i]);
+        }
+        var expr = compact.ToString();
+        if (expr.Length == 0) return false;
+
+        var nIdx = expr.IndexOf('n');
+        if (nIdx < 0)
+        {
+            if (int.TryParse(expr, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var bOnly))
+            {
+                step = 0;
+                offset = bOnly;
+                return true;
+            }
+            return false;
+        }
+
+        var aPart = expr.Substring(0, nIdx);
+        if (aPart.Length == 0 || aPart == "+") step = 1;
+        else if (aPart == "-") step = -1;
+        else if (!int.TryParse(aPart, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out step))
+        {
+            return false;
+        }
+
+        var bPart = expr.Substring(nIdx + 1);
+        if (bPart.Length == 0)
+        {
+            offset = 0;
+            return true;
+        }
+
+        if ((bPart[0] != '+' && bPart[0] != '-') ||
+            !int.TryParse(bPart, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out offset))
+        {
+            return false;
+        }
+
         return true;
     }
 

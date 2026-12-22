@@ -295,6 +295,15 @@ public static class HotReloadStyleEvaluator
             && !string.Equals(doc.StyleTokenType.Trim(), "MapToken", StringComparison.Ordinal)
             && !string.Equals(doc.StyleTokenType.Trim(), "SeedToken", StringComparison.Ordinal);
 
+        for (var k = 0; k < doc.Keyframes.Count; k++)
+        {
+            var kf = EvaluateKeyframesRule(doc.Keyframes[k], in token, customTokenResolver);
+            if (kf is not null)
+            {
+                builder.Keyframe(kf);
+            }
+        }
+
         for (var i = 0; i < doc.CssRules.Count; i++)
         {
             var rule = doc.CssRules[i];
@@ -320,12 +329,40 @@ public static class HotReloadStyleEvaluator
                 continue;
             }
 
+            List<WowCssDeclaration>? normalDecls = null;
+            List<WowCssDeclaration>? importantDecls = null;
+            for (var d = 0; d < rule.Declarations.Count; d++)
+            {
+                var decl = rule.Declarations[d];
+                if (decl.IsImportant) (importantDecls ??= new List<WowCssDeclaration>()).Add(decl);
+                else (normalDecls ??= new List<WowCssDeclaration>()).Add(decl);
+            }
+
             for (var s = 0; s < selectors.Length; s++)
             {
-                var rb = builder.Rule(selectors[s]).FromSource(ruleSourceFile, rule.Line);
-                if (!ApplyDeclarations(rb, rule.Declarations, in token, isCustomComponentToken, customTokenResolver, ruleSourceFile, diagnostics))
+                if (normalDecls is { Count: > 0 })
                 {
-                    hasFatalError = true;
+                    var rb = builder.Rule(selectors[s]).FromSource(ruleSourceFile, rule.Line);
+                    if (!string.IsNullOrEmpty(rule.MediaQuery))
+                    {
+                        rb = rb.Media(rule.MediaQuery!);
+                    }
+                    if (!ApplyDeclarations(rb, normalDecls, in token, isCustomComponentToken, customTokenResolver, ruleSourceFile, diagnostics))
+                    {
+                        hasFatalError = true;
+                    }
+                }
+                if (importantDecls is { Count: > 0 })
+                {
+                    var rb = builder.Rule(selectors[s]).FromSource(ruleSourceFile, rule.Line).Important();
+                    if (!string.IsNullOrEmpty(rule.MediaQuery))
+                    {
+                        rb = rb.Media(rule.MediaQuery!);
+                    }
+                    if (!ApplyDeclarations(rb, importantDecls, in token, isCustomComponentToken, customTokenResolver, ruleSourceFile, diagnostics))
+                    {
+                        hasFatalError = true;
+                    }
                 }
             }
         }
@@ -602,14 +639,6 @@ public static class HotReloadStyleEvaluator
         string? sourceFilePath,
         List<HotReloadStyleDiagnostic> diagnostics)
     {
-        var hasExplicitBorderColor = false;
-        ColorRgba explicitBorderColor = default;
-        var hasBorderWidth = false;
-        CssLength borderWidth = default;
-        var hasPadding = false;
-        var paddingInsets = CssEdgeInsets.Zero;
-        var hasMargin = false;
-        var marginInsets = CssEdgeInsets.Zero;
         var noFatalTokenError = true;
         var suppressFatal = customTokenResolver?.SuppressFatalCustomTokenError == true;
 
@@ -644,8 +673,20 @@ public static class HotReloadStyleEvaluator
         for (var i = 0; i < declarations.Count; i++)
         {
             var d = declarations[i];
-            var prop = d.Property.Trim().ToLowerInvariant();
+            var rawProp = d.Property.Trim();
+            var prop = rawProp.ToLowerInvariant();
             var raw = d.RawValue.Trim();
+
+            if (CssPropertyCatalog.IsCustomPropertyName(rawProp))
+            {
+                rb.CustomProperty(rawProp, raw);
+                continue;
+            }
+            if (CssPropertyCatalog.ContainsCssVarFunction(raw))
+            {
+                rb.VarProperty(prop, raw);
+                continue;
+            }
 
             switch (prop)
             {
@@ -668,6 +709,28 @@ public static class HotReloadStyleEvaluator
                             sourceFilePath,
                             col));
                     }
+                    break;
+
+                case "flex-flow":
+                    if (CssPropertyCatalog.TryParseFlexFlowTokens(raw, out var flowDirTok, out _))
+                    {
+                        if (string.Equals(flowDirTok, "row", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(flowDirTok, "row-reverse", StringComparison.OrdinalIgnoreCase))
+                            rb.FlexRow();
+                        else if (string.Equals(flowDirTok, "column", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(flowDirTok, "column-reverse", StringComparison.OrdinalIgnoreCase))
+                            rb.FlexColumn();
+                    }
+                    else RecordValueDiag("flex-flow", raw, d);
+                    break;
+
+                case "flex":
+                    if (CssPropertyCatalog.TryParseFlexShorthandTokens(raw, out var flexGrowRaw, out _, out _) &&
+                        TryEvaluateFloat(flexGrowRaw, in token, customTokenResolver, out var flexGrowNum))
+                    {
+                        rb.FlexGrow(flexGrowNum);
+                    }
+                    else RecordValueDiag("flex", raw, d);
                     break;
 
                 case "width":
@@ -696,98 +759,174 @@ public static class HotReloadStyleEvaluator
                     break;
 
                 case "padding":
-                    if (TryEvaluateEdgeInsets(raw, in token, customTokenResolver, allowAutoAsZero: false, out var pad))
-                    {
-                        paddingInsets = pad;
-                        hasPadding = true;
-                    }
+                    if (TryEvaluateEdgeInsets(raw, in token, customTokenResolver, allowAutoAsZero: false, out var pad)) rb.Padding(pad);
                     else RecordValueDiag("padding", raw, d);
                     break;
 
                 case "padding-top":
-                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pt))
-                    {
-                        paddingInsets = new CssEdgeInsets(pt, paddingInsets.Right, paddingInsets.Bottom, paddingInsets.Left);
-                        hasPadding = true;
-                    }
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pt)) rb.PaddingTop(pt);
                     else RecordValueDiag("padding-top", raw, d);
                     break;
 
                 case "padding-right":
-                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pr))
-                    {
-                        paddingInsets = new CssEdgeInsets(paddingInsets.Top, pr, paddingInsets.Bottom, paddingInsets.Left);
-                        hasPadding = true;
-                    }
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pr)) rb.PaddingRight(pr);
                     else RecordValueDiag("padding-right", raw, d);
                     break;
 
                 case "padding-bottom":
-                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pb))
-                    {
-                        paddingInsets = new CssEdgeInsets(paddingInsets.Top, paddingInsets.Right, pb, paddingInsets.Left);
-                        hasPadding = true;
-                    }
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pb)) rb.PaddingBottom(pb);
                     else RecordValueDiag("padding-bottom", raw, d);
                     break;
 
                 case "padding-left":
-                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pl))
-                    {
-                        paddingInsets = new CssEdgeInsets(paddingInsets.Top, paddingInsets.Right, paddingInsets.Bottom, pl);
-                        hasPadding = true;
-                    }
+                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var pl)) rb.PaddingLeft(pl);
                     else RecordValueDiag("padding-left", raw, d);
                     break;
 
                 case "margin":
-                    if (TryEvaluateEdgeInsets(raw, in token, customTokenResolver, allowAutoAsZero: true, out var margin))
-                    {
-                        marginInsets = margin;
-                        hasMargin = true;
-                    }
+                    if (TryEvaluateEdgeInsets(raw, in token, customTokenResolver, allowAutoAsZero: true, out var margin)) rb.Margin(margin);
                     else RecordValueDiag("margin", raw, d);
                     break;
 
                 case "margin-top":
-                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var mt))
-                    {
-                        marginInsets = new CssEdgeInsets(mt, marginInsets.Right, marginInsets.Bottom, marginInsets.Left);
-                        hasMargin = true;
-                    }
+                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var mt)) rb.MarginTop(mt);
                     else RecordValueDiag("margin-top", raw, d);
                     break;
 
                 case "margin-right":
-                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var mr))
-                    {
-                        marginInsets = new CssEdgeInsets(marginInsets.Top, mr, marginInsets.Bottom, marginInsets.Left);
-                        hasMargin = true;
-                    }
+                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var mr)) rb.MarginRight(mr);
                     else RecordValueDiag("margin-right", raw, d);
                     break;
 
                 case "margin-bottom":
-                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var mb))
-                    {
-                        marginInsets = new CssEdgeInsets(marginInsets.Top, marginInsets.Right, mb, marginInsets.Left);
-                        hasMargin = true;
-                    }
+                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var mb)) rb.MarginBottom(mb);
                     else RecordValueDiag("margin-bottom", raw, d);
                     break;
 
                 case "margin-left":
-                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var ml))
-                    {
-                        marginInsets = new CssEdgeInsets(marginInsets.Top, marginInsets.Right, marginInsets.Bottom, ml);
-                        hasMargin = true;
-                    }
+                    if (TryEvaluateMarginSingleEdge(raw, in token, customTokenResolver, out var ml)) rb.MarginLeft(ml);
                     else RecordValueDiag("margin-left", raw, d);
                     break;
 
                 case "border-radius":
-                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var radius)) rb.BorderRadius(radius);
+                {
+                    var rParts = CssPropertyCatalog.SplitTopLevelWhitespace(raw);
+                    if (rParts.Count >= 2 && rParts.Count <= 4 &&
+                        TryEvaluateFloat(rParts[0], in token, customTokenResolver, out var rtl) &&
+                        TryEvaluateFloat(rParts[1], in token, customTokenResolver, out var rtr))
+                    {
+                        var rbr = rParts.Count >= 3 && TryEvaluateFloat(rParts[2], in token, customTokenResolver, out var r2) ? r2 : rtl;
+                        var rbl = rParts.Count == 4 && TryEvaluateFloat(rParts[3], in token, customTokenResolver, out var r3) ? r3 : rtr;
+                        rb.BorderRadius(rtl, rtr, rbr, rbl);
+                    }
+                    else if (TryEvaluateLength(raw, in token, customTokenResolver, out var radius)) rb.BorderRadius(radius);
                     else RecordValueDiag("border-radius", raw, d);
+                    break;
+                }
+                case "border-top-left-radius":
+                    if (TryEvaluateFloat(raw, in token, customTokenResolver, out var btlr)) rb.BorderTopLeftRadius(btlr);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "border-top-right-radius":
+                    if (TryEvaluateFloat(raw, in token, customTokenResolver, out var btrr)) rb.BorderTopRightRadius(btrr);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "border-bottom-right-radius":
+                    if (TryEvaluateFloat(raw, in token, customTokenResolver, out var bbrr)) rb.BorderBottomRightRadius(bbrr);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "border-bottom-left-radius":
+                    if (TryEvaluateFloat(raw, in token, customTokenResolver, out var bblr)) rb.BorderBottomLeftRadius(bblr);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "font-style":
+                    if (string.Equals(raw, "italic", StringComparison.OrdinalIgnoreCase) || string.Equals(raw, "oblique", StringComparison.OrdinalIgnoreCase)) rb.FontStyle(CssFontStyle.Italic);
+                    else if (string.Equals(raw, "normal", StringComparison.OrdinalIgnoreCase)) rb.FontStyle(CssFontStyle.Normal);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "text-decoration":
+                case "text-decoration-line":
+                {
+                    var parts = CssPropertyCatalog.SplitTopLevelWhitespace(raw);
+                    var mask = CssTextDecorationLine.None;
+                    for (var pi = 0; pi < parts.Count; pi++)
+                    {
+                        var t = parts[pi].ToLowerInvariant();
+                        if (t == "underline") mask |= CssTextDecorationLine.Underline;
+                        else if (t == "overline") mask |= CssTextDecorationLine.Overline;
+                        else if (t == "line-through") mask |= CssTextDecorationLine.LineThrough;
+                        else if (TryEvaluateColor(parts[pi], in token, customTokenResolver, out var tdCol)) rb.TextDecorationColor(tdCol);
+                    }
+                    rb.TextDecoration(mask);
+                    break;
+                }
+                case "text-decoration-color":
+                    if (TryEvaluateColor(raw, in token, customTokenResolver, out var decCol)) rb.TextDecorationColor(decCol);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "text-transform":
+                    if (raw.Equals("uppercase", StringComparison.OrdinalIgnoreCase)) rb.TextTransform(CssTextTransform.Uppercase);
+                    else if (raw.Equals("lowercase", StringComparison.OrdinalIgnoreCase)) rb.TextTransform(CssTextTransform.Lowercase);
+                    else if (raw.Equals("capitalize", StringComparison.OrdinalIgnoreCase)) rb.TextTransform(CssTextTransform.Capitalize);
+                    else if (raw.Equals("none", StringComparison.OrdinalIgnoreCase)) rb.TextTransform(CssTextTransform.None);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "letter-spacing":
+                    if (raw.Equals("normal", StringComparison.OrdinalIgnoreCase)) rb.LetterSpacing(0f);
+                    else if (TryEvaluateFloat(raw, in token, customTokenResolver, out var ls)) rb.LetterSpacing(ls);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "word-break":
+                    if (raw.Equals("break-all", StringComparison.OrdinalIgnoreCase)) rb.WordBreak(CssWordBreak.BreakAll);
+                    else if (raw.Equals("keep-all", StringComparison.OrdinalIgnoreCase)) rb.WordBreak(CssWordBreak.KeepAll);
+                    else if (raw.Equals("normal", StringComparison.OrdinalIgnoreCase)) rb.WordBreak(CssWordBreak.Normal);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "overflow-wrap":
+                case "word-wrap":
+                    if (raw.Equals("break-word", StringComparison.OrdinalIgnoreCase)) rb.OverflowWrap(CssOverflowWrap.BreakWord);
+                    else if (raw.Equals("anywhere", StringComparison.OrdinalIgnoreCase)) rb.OverflowWrap(CssOverflowWrap.Anywhere);
+                    else if (raw.Equals("normal", StringComparison.OrdinalIgnoreCase)) rb.OverflowWrap(CssOverflowWrap.Normal);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "visibility":
+                    if (raw.Equals("hidden", StringComparison.OrdinalIgnoreCase) || raw.Equals("collapse", StringComparison.OrdinalIgnoreCase)) rb.Visibility(CssVisibility.Hidden);
+                    else if (raw.Equals("visible", StringComparison.OrdinalIgnoreCase)) rb.Visibility(CssVisibility.Visible);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "pointer-events":
+                    if (raw.Equals("none", StringComparison.OrdinalIgnoreCase)) rb.PointerEvents(CssPointerEvents.None);
+                    else if (raw.Equals("auto", StringComparison.OrdinalIgnoreCase)) rb.PointerEvents(CssPointerEvents.Auto);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "cursor":
+                    if (Enum.TryParse<CssCursor>(raw.Replace("-", string.Empty), ignoreCase: true, out var curVal)) rb.Cursor(curVal);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "outline":
+                    if (CssPropertyCatalog.TryParseBorderShorthandTokens(raw, out var owTok, out var ocTok, out var osName, out _))
+                    {
+                        if (owTok != null && TryEvaluateFloat(owTok, in token, customTokenResolver, out var owPx)) rb.OutlineWidth(owPx);
+                        if (osName != null && TryMapBorderStyle(osName, out var osVal)) rb.OutlineStyle(osVal);
+                        if (ocTok != null && TryEvaluateColor(ocTok, in token, customTokenResolver, out var ocVal)) rb.OutlineColor(ocVal);
+                    }
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "outline-width":
+                    if (TryEvaluateFloat(raw, in token, customTokenResolver, out var olw)) rb.OutlineWidth(olw);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "outline-style":
+                    if (TryMapBorderStyle(raw, out var ols)) rb.OutlineStyle(ols);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "outline-color":
+                    if (TryEvaluateColor(raw, in token, customTokenResolver, out var olc)) rb.OutlineColor(olc);
+                    else RecordValueDiag(prop, raw, d);
+                    break;
+                case "outline-offset":
+                    if (TryEvaluateFloat(raw, in token, customTokenResolver, out var olo)) rb.OutlineOffset(olo);
+                    else RecordValueDiag(prop, raw, d);
                     break;
 
                 case "font-size":
@@ -801,13 +940,28 @@ public static class HotReloadStyleEvaluator
                     break;
 
                 case "line-height":
-                    if (TryEvaluateFloat(raw, in token, customTokenResolver, out var lineHeight)) rb.LineHeight(lineHeight);
+                    if (TryEvaluateLineHeight(raw, in token, customTokenResolver, out var lineHeight)) rb.LineHeight(lineHeight);
                     else RecordValueDiag("line-height", raw, d);
                     break;
 
                 case "font-family":
                     if (TryEvaluateFontFamily(raw, out var fontFamily)) rb.FontFamily(fontFamily);
                     else RecordValueDiag("font-family", raw, d);
+                    break;
+
+                case "text-align":
+                    if (TryMapTextAlign(raw, out var ta)) rb.TextAlign(ta);
+                    else RecordValueDiag("text-align", raw, d);
+                    break;
+
+                case "white-space":
+                    if (TryMapWhiteSpace(raw, out var ws)) rb.WhiteSpace(ws);
+                    else RecordValueDiag("white-space", raw, d);
+                    break;
+
+                case "text-overflow":
+                    if (TryMapTextOverflow(raw, out var tov)) rb.TextOverflow(tov);
+                    else RecordValueDiag("text-overflow", raw, d);
                     break;
 
                 case "direction":
@@ -822,51 +976,155 @@ public static class HotReloadStyleEvaluator
                     break;
 
                 case "background":
-                case "background-color":
-                    if (TryEvaluateColor(raw, in token, customTokenResolver, out var bg)) rb.Background(bg);
+                    if (string.Equals(raw, "none", StringComparison.OrdinalIgnoreCase))
+                        rb.Background(new ColorRgba(0, 0, 0, 0));
+                    else if (CssValueParser.IsCurrentColor(raw))
+                        rb.BackgroundCurrentColor();
+                    else if (CssPropertyCatalog.IsGradientFunction(raw))
+                    {
+                        if (TryEvaluateGradient(raw, in token, customTokenResolver, out var gradCss)) rb.BackgroundGradient(gradCss);
+                        else RecordValueDiag("background gradient", raw, d);
+                    }
+                    else if (TryEvaluateColor(raw, in token, customTokenResolver, out var bg)) rb.Background(bg);
                     else RecordValueDiag("background color", raw, d);
                     break;
 
+                case "background-color":
+                    if (CssValueParser.IsCurrentColor(raw)) rb.BackgroundCurrentColor();
+                    else if (TryEvaluateColor(raw, in token, customTokenResolver, out var bgc)) rb.Background(bgc);
+                    else RecordValueDiag("background color", raw, d);
+                    break;
+
+                case "background-image":
+                    if (string.Equals(raw, "none", StringComparison.OrdinalIgnoreCase)) rb.BackgroundGradient(null);
+                    else if (TryEvaluateGradient(raw, in token, customTokenResolver, out var bgImgGrad)) rb.BackgroundGradient(bgImgGrad);
+                    else RecordValueDiag("background-image", raw, d);
+                    break;
+
                 case "border-color":
-                    if (TryEvaluateColor(raw, in token, customTokenResolver, out var bc))
-                    {
-                        hasExplicitBorderColor = true;
-                        explicitBorderColor = bc;
-                        rb.BorderColor(bc);
-                    }
-                    else
-                    {
-                        RecordValueDiag("border-color", raw, d);
-                    }
+                    if (CssValueParser.IsCurrentColor(raw)) rb.BorderColorCurrentColor();
+                    else if (TryEvaluateColor(raw, in token, customTokenResolver, out var bc)) rb.BorderColor(bc);
+                    else RecordValueDiag("border-color", raw, d);
+                    break;
+
+                case "border-top-color":
+                    if (CssValueParser.IsCurrentColor(raw)) rb.BorderTopColorCurrentColor();
+                    else if (TryEvaluateColor(raw, in token, customTokenResolver, out var btc)) rb.BorderTopColor(btc);
+                    else RecordValueDiag("border-top-color", raw, d);
+                    break;
+
+                case "border-right-color":
+                    if (CssValueParser.IsCurrentColor(raw)) rb.BorderRightColorCurrentColor();
+                    else if (TryEvaluateColor(raw, in token, customTokenResolver, out var brc)) rb.BorderRightColor(brc);
+                    else RecordValueDiag("border-right-color", raw, d);
+                    break;
+
+                case "border-bottom-color":
+                    if (CssValueParser.IsCurrentColor(raw)) rb.BorderBottomColorCurrentColor();
+                    else if (TryEvaluateColor(raw, in token, customTokenResolver, out var bbc)) rb.BorderBottomColor(bbc);
+                    else RecordValueDiag("border-bottom-color", raw, d);
+                    break;
+
+                case "border-left-color":
+                    if (CssValueParser.IsCurrentColor(raw)) rb.BorderLeftColorCurrentColor();
+                    else if (TryEvaluateColor(raw, in token, customTokenResolver, out var blc)) rb.BorderLeftColor(blc);
+                    else RecordValueDiag("border-left-color", raw, d);
                     break;
 
                 case "border-width":
-                    if (TryEvaluateLength(raw, in token, customTokenResolver, out var bw))
+                    if (TryEvaluateEdgeInsets(raw, in token, customTokenResolver, allowAutoAsZero: false, out var bwInsets)) rb.BorderWidth(bwInsets);
+                    else RecordValueDiag("border-width", raw, d);
+                    break;
+
+                case "border-top-width":
+                    if (TryEvaluateBorderWidthToken(raw, in token, customTokenResolver, out var btw)) rb.BorderTopWidth(btw);
+                    else RecordValueDiag("border-top-width", raw, d);
+                    break;
+
+                case "border-right-width":
+                    if (TryEvaluateBorderWidthToken(raw, in token, customTokenResolver, out var brw)) rb.BorderRightWidth(brw);
+                    else RecordValueDiag("border-right-width", raw, d);
+                    break;
+
+                case "border-bottom-width":
+                    if (TryEvaluateBorderWidthToken(raw, in token, customTokenResolver, out var bbw)) rb.BorderBottomWidth(bbw);
+                    else RecordValueDiag("border-bottom-width", raw, d);
+                    break;
+
+                case "border-left-width":
+                    if (TryEvaluateBorderWidthToken(raw, in token, customTokenResolver, out var blw)) rb.BorderLeftWidth(blw);
+                    else RecordValueDiag("border-left-width", raw, d);
+                    break;
+
+                case "border-style":
                     {
-                        hasBorderWidth = true;
-                        borderWidth = bw;
-                    }
-                    else
-                    {
-                        RecordValueDiag("border-width", raw, d);
+                        var bsParts = CssPropertyCatalog.SplitTopLevelWhitespace(raw);
+                        if (bsParts.Count == 1 && TryMapBorderStyle(bsParts[0], out var bsAll))
+                        {
+                            rb.BorderStyle(bsAll);
+                        }
+                        else if (bsParts.Count >= 2 && bsParts.Count <= 4)
+                        {
+                            CssBorderStyle s0 = CssBorderStyle.Solid, s1 = CssBorderStyle.Solid, s2 = CssBorderStyle.Solid, s3 = CssBorderStyle.Solid;
+                            var ok = TryMapBorderStyle(bsParts[0], out s0)
+                                && TryMapBorderStyle(bsParts[1], out s1)
+                                && (bsParts.Count < 3 || TryMapBorderStyle(bsParts[2], out s2))
+                                && (bsParts.Count < 4 || TryMapBorderStyle(bsParts[3], out s3));
+                            if (ok)
+                            {
+                                var sb = bsParts.Count >= 3 ? s2 : s0;
+                                var sl = bsParts.Count == 4 ? s3 : s1;
+                                rb.BorderTopStyle(s0).BorderRightStyle(s1).BorderBottomStyle(sb).BorderLeftStyle(sl);
+                            }
+                            else RecordValueDiag("border-style", raw, d);
+                        }
+                        else RecordValueDiag("border-style", raw, d);
                     }
                     break;
 
+                case "border-top-style":
+                    if (TryMapBorderStyle(raw, out var bts)) rb.BorderTopStyle(bts);
+                    else RecordValueDiag("border-top-style", raw, d);
+                    break;
+
+                case "border-right-style":
+                    if (TryMapBorderStyle(raw, out var brs)) rb.BorderRightStyle(brs);
+                    else RecordValueDiag("border-right-style", raw, d);
+                    break;
+
+                case "border-bottom-style":
+                    if (TryMapBorderStyle(raw, out var bbs)) rb.BorderBottomStyle(bbs);
+                    else RecordValueDiag("border-bottom-style", raw, d);
+                    break;
+
+                case "border-left-style":
+                    if (TryMapBorderStyle(raw, out var bls)) rb.BorderLeftStyle(bls);
+                    else RecordValueDiag("border-left-style", raw, d);
+                    break;
+
                 case "border":
-                    if (TryParseBorderShorthand(raw, in token, customTokenResolver, out var shorthandWidth, out var shorthandColor, out var shorthandHasColor))
-                    {
-                        hasBorderWidth = true;
-                        borderWidth = shorthandWidth;
-                        if (shorthandHasColor)
-                        {
-                            hasExplicitBorderColor = true;
-                            explicitBorderColor = shorthandColor;
-                        }
-                    }
-                    else
-                    {
+                    if (!ApplyBorderShorthand(rb, side: 0, raw, in token, customTokenResolver))
                         RecordValueDiag("border shorthand", raw, d);
-                    }
+                    break;
+
+                case "border-top":
+                    if (!ApplyBorderShorthand(rb, side: 1, raw, in token, customTokenResolver))
+                        RecordValueDiag("border-top", raw, d);
+                    break;
+
+                case "border-right":
+                    if (!ApplyBorderShorthand(rb, side: 2, raw, in token, customTokenResolver))
+                        RecordValueDiag("border-right", raw, d);
+                    break;
+
+                case "border-bottom":
+                    if (!ApplyBorderShorthand(rb, side: 3, raw, in token, customTokenResolver))
+                        RecordValueDiag("border-bottom", raw, d);
+                    break;
+
+                case "border-left":
+                    if (!ApplyBorderShorthand(rb, side: 4, raw, in token, customTokenResolver))
+                        RecordValueDiag("border-left", raw, d);
                     break;
 
                 case "color":
@@ -877,6 +1135,92 @@ public static class HotReloadStyleEvaluator
                 case "box-shadow":
                     if (TryEvaluateBoxShadow(raw, in token, customTokenResolver, out var shadow)) rb.BoxShadow(shadow);
                     else RecordValueDiag("box-shadow", raw, d);
+                    break;
+
+                case "transform":
+                    if (CssTransformParser.TryParse(raw, out var tr))
+                    {
+                        rb.Translate(tr.TranslateX, tr.TranslateY).Scale(tr.ScaleX, tr.ScaleY).Rotate(tr.RotationDeg).Skew(tr.SkewXDeg, tr.SkewYDeg);
+                    }
+                    else RecordValueDiag("transform", raw, d);
+                    break;
+
+                case "transform-origin":
+                    if (CssTransformParser.TryParseOrigin(raw, out var ox, out var oy)) rb.TransformOrigin(ox, oy);
+                    else RecordValueDiag("transform-origin", raw, d);
+                    break;
+
+                case "transition":
+                    if (CssTransitionParser.TryParseList(raw, out var transSpecs)) rb.Transition(transSpecs);
+                    else RecordValueDiag("transition", raw, d);
+                    break;
+
+                case "transition-property":
+                    if (TryEvaluateAnimatablePropertyList(raw, out var tp)) rb.TransitionProperty(tp);
+                    else RecordValueDiag("transition-property", raw, d);
+                    break;
+
+                case "transition-duration":
+                    if (CssTransitionParser.TryParseTimeMs(raw, out var tdMs) && tdMs >= 0f) rb.TransitionDuration(tdMs);
+                    else RecordValueDiag("transition-duration", raw, d);
+                    break;
+
+                case "transition-timing-function":
+                    if (CssEasing.TryParse(raw, out var te)) rb.TransitionTimingFunction(te);
+                    else RecordValueDiag("transition-timing-function", raw, d);
+                    break;
+
+                case "transition-delay":
+                    if (CssTransitionParser.TryParseTimeMs(raw, out var tdelMs)) rb.TransitionDelay(tdelMs);
+                    else RecordValueDiag("transition-delay", raw, d);
+                    break;
+
+                case "animation":
+                    if (CssAnimationParser.TryParse(raw, out var animSpec))
+                    {
+                        if (animSpec.HasValue) rb.Animation(animSpec.Value);
+                        else rb.AnimationName(null);
+                    }
+                    else RecordValueDiag("animation", raw, d);
+                    break;
+
+                case "animation-name":
+                    rb.AnimationName(string.Equals(raw, "none", StringComparison.OrdinalIgnoreCase) ? null : raw);
+                    break;
+
+                case "animation-duration":
+                    if (CssTransitionParser.TryParseTimeMs(raw, out var adMs) && adMs >= 0f) rb.AnimationDuration(adMs);
+                    else RecordValueDiag("animation-duration", raw, d);
+                    break;
+
+                case "animation-timing-function":
+                    if (CssEasing.TryParse(raw, out var ae)) rb.AnimationTimingFunction(ae);
+                    else RecordValueDiag("animation-timing-function", raw, d);
+                    break;
+
+                case "animation-delay":
+                    if (CssTransitionParser.TryParseTimeMs(raw, out var adelMs)) rb.AnimationDelay(adelMs);
+                    else RecordValueDiag("animation-delay", raw, d);
+                    break;
+
+                case "animation-iteration-count":
+                    if (CssAnimationParser.TryParseIterationCount(raw, out var aic)) rb.AnimationIterationCount(aic);
+                    else RecordValueDiag("animation-iteration-count", raw, d);
+                    break;
+
+                case "animation-direction":
+                    if (CssAnimationParser.TryParseDirection(raw, out var adir)) rb.AnimationDirection(adir);
+                    else RecordValueDiag("animation-direction", raw, d);
+                    break;
+
+                case "animation-fill-mode":
+                    if (CssAnimationParser.TryParseFillMode(raw, out var afm)) rb.AnimationFillMode(afm);
+                    else RecordValueDiag("animation-fill-mode", raw, d);
+                    break;
+
+                case "animation-play-state":
+                    if (CssAnimationParser.TryParsePlayState(raw, out var aps)) rb.AnimationPlayState(aps);
+                    else RecordValueDiag("animation-play-state", raw, d);
                     break;
 
                 case "justify-content":
@@ -901,29 +1245,309 @@ public static class HotReloadStyleEvaluator
             }
         }
 
-        if (hasPadding)
-        {
-            rb.Padding(paddingInsets);
-        }
+        return noFatalTokenError;
+    }
 
-        if (hasMargin)
+    private static bool TryEvaluateAnimatablePropertyList(string raw, out AnimatableProperty combined)
+    {
+        combined = AnimatableProperty.None;
+        var parts = CssPropertyCatalog.SplitTopLevelCommas(raw);
+        if (parts.Count == 0) return false;
+        for (var i = 0; i < parts.Count; i++)
         {
-            rb.Margin(marginInsets);
+            if (!AnimatableProperties.TryParse(parts[i], out var p)) return false;
+            combined |= p;
         }
+        return true;
+    }
 
-        if (hasBorderWidth)
+    private static KeyframeAnimation? EvaluateKeyframesRule(
+        WowCssKeyframesRule rule,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver)
+    {
+        if (string.IsNullOrWhiteSpace(rule.Name) || rule.Stops.Count == 0) return null;
+        var stops = new KeyframeStop[rule.Stops.Count];
+        for (var i = 0; i < rule.Stops.Count; i++)
         {
-            if (hasExplicitBorderColor)
+            var src = rule.Stops[i];
+            var stop = new KeyframeStop(src.Offset);
+            for (var d = 0; d < src.Declarations.Count; d++)
             {
-                rb.Border(borderWidth, explicitBorderColor);
+                var decl = src.Declarations[d];
+                var p = decl.Property.Trim().ToLowerInvariant();
+                var v = decl.RawValue.Trim();
+                switch (p)
+                {
+                    case "opacity": if (TryEvaluateFloat(v, in token, customTokenResolver, out var op)) stop = stop with { Opacity = op }; break;
+                    case "background":
+                    case "background-color": if (TryEvaluateColor(v, in token, customTokenResolver, out var bg)) stop = stop with { Background = bg }; break;
+                    case "color": if (TryEvaluateColor(v, in token, customTokenResolver, out var fg)) stop = stop with { Color = fg }; break;
+                    case "border-color": if (TryEvaluateColor(v, in token, customTokenResolver, out var bc)) stop = stop with { BorderColor = bc }; break;
+                    case "border-radius": if (TryEvaluateFloat(v, in token, customTokenResolver, out var br)) stop = stop with { BorderRadius = br }; break;
+                    case "width": if (TryEvaluateFloat(v, in token, customTokenResolver, out var w)) stop = stop with { Width = w }; break;
+                    case "height": if (TryEvaluateFloat(v, in token, customTokenResolver, out var h)) stop = stop with { Height = h }; break;
+                    case "font-size": if (TryEvaluateFloat(v, in token, customTokenResolver, out var fs)) stop = stop with { FontSize = fs }; break;
+                    case "animation-timing-function": if (CssEasing.TryParse(v, out var ke)) stop = stop with { Easing = ke }; break;
+                    case "transform":
+                        if (CssTransformParser.TryParse(v, out var tr))
+                        {
+                            var isNone = string.Equals(v, "none", StringComparison.OrdinalIgnoreCase);
+                            if (tr.TranslateX != 0f || isNone) stop = stop with { TranslateX = tr.TranslateX };
+                            if (tr.TranslateY != 0f || isNone) stop = stop with { TranslateY = tr.TranslateY };
+                            if (tr.ScaleX != 1f || isNone) stop = stop with { ScaleX = tr.ScaleX };
+                            if (tr.ScaleY != 1f || isNone) stop = stop with { ScaleY = tr.ScaleY };
+                            if (tr.RotationDeg != 0f || isNone) stop = stop with { RotationDeg = tr.RotationDeg };
+                        }
+                        break;
+                }
+            }
+            stops[i] = stop;
+        }
+        return new KeyframeAnimation(rule.Name, stops);
+    }
+
+    private static bool TryEvaluateLineHeight(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out float lineHeight)
+    {
+        if (CssValueParser.TryParseLineHeight(raw, out lineHeight, out _))
+        {
+            return true;
+        }
+        return TryEvaluateFloat(raw, in token, customTokenResolver, out lineHeight);
+    }
+
+    private static bool TryEvaluateBorderWidthToken(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out CssLength width)
+    {
+        var t = raw.Trim();
+        if (string.Equals(t, "thin", StringComparison.OrdinalIgnoreCase)) { width = CssLength.Px(1f); return true; }
+        if (string.Equals(t, "medium", StringComparison.OrdinalIgnoreCase)) { width = CssLength.Px(2f); return true; }
+        if (string.Equals(t, "thick", StringComparison.OrdinalIgnoreCase)) { width = CssLength.Px(4f); return true; }
+        return TryEvaluateLength(t, in token, customTokenResolver, out width);
+    }
+
+    private static bool TryMapTextAlign(string raw, out CssTextAlign align)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "left": align = CssTextAlign.Left; return true;
+            case "center": align = CssTextAlign.Center; return true;
+            case "right": align = CssTextAlign.Right; return true;
+            case "start": align = CssTextAlign.Start; return true;
+            case "end": align = CssTextAlign.End; return true;
+            case "justify": align = CssTextAlign.Justify; return true;
+            default: align = CssTextAlign.Unset; return false;
+        }
+    }
+
+    private static bool TryMapWhiteSpace(string raw, out CssWhiteSpace mode)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "normal": mode = CssWhiteSpace.Normal; return true;
+            case "nowrap": mode = CssWhiteSpace.NoWrap; return true;
+            case "pre": mode = CssWhiteSpace.Pre; return true;
+            case "pre-wrap": mode = CssWhiteSpace.PreWrap; return true;
+            case "pre-line": mode = CssWhiteSpace.PreLine; return true;
+            default: mode = CssWhiteSpace.Normal; return false;
+        }
+    }
+
+    private static bool TryMapTextOverflow(string raw, out CssTextOverflow mode)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "clip": mode = CssTextOverflow.Clip; return true;
+            case "ellipsis": mode = CssTextOverflow.Ellipsis; return true;
+            default: mode = CssTextOverflow.Clip; return false;
+        }
+    }
+
+    private static bool TryMapBorderStyle(string raw, out CssBorderStyle style)
+    {
+        if (CssPropertyCatalog.TryMapBorderStyleName(raw, out var name))
+        {
+            style = name switch
+            {
+                "Dashed" => CssBorderStyle.Dashed,
+                "Dotted" => CssBorderStyle.Dotted,
+                "Double" => CssBorderStyle.Double,
+                "None" => CssBorderStyle.None,
+                _ => CssBorderStyle.Solid
+            };
+            return true;
+        }
+        style = CssBorderStyle.Solid;
+        return false;
+    }
+
+    private static bool TryEvaluateGradient(
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver,
+        out string resolvedCss)
+    {
+        resolvedCss = string.Empty;
+        var trimmed = raw.Trim();
+        if (!CssPropertyCatalog.IsGradientFunction(trimmed))
+        {
+            return false;
+        }
+
+        // Interpolate any {token.*} expressions embedded inside linear-gradient(...) / radial-gradient(...)
+        if (!trimmed.Contains('{', StringComparison.Ordinal))
+        {
+            resolvedCss = trimmed;
+            return true;
+        }
+
+        var sb = new System.Text.StringBuilder(trimmed.Length);
+        var i = 0;
+        while (i < trimmed.Length)
+        {
+            if (trimmed[i] == '{')
+            {
+                var start = i;
+                var end = i;
+                var depth = 0;
+                var quote = '\0';
+                while (end < trimmed.Length)
+                {
+                    var ch = trimmed[end];
+                    if (quote != '\0')
+                    {
+                        if (ch == '\\' && end + 1 < trimmed.Length) { end += 2; continue; }
+                        if (ch == quote) quote = '\0';
+                    }
+                    else if (ch is '"' or '\'') quote = ch;
+                    else if (ch == '{') depth++;
+                    else if (ch == '}')
+                    {
+                        depth--;
+                        if (depth == 0) { end++; break; }
+                    }
+                    end++;
+                }
+                if (depth != 0)
+                {
+                    return false;
+                }
+                var braceExpr = trimmed.Substring(start, end - start);
+                if (TryEvaluateColor(braceExpr, in token, customTokenResolver, out var col))
+                {
+                    sb.Append(CssValueFormatter.FormatColor(col));
+                }
+                else if (TryEvaluateFloat(braceExpr, in token, customTokenResolver, out var num))
+                {
+                    sb.Append(num.ToString(CultureInfo.InvariantCulture));
+                }
+                else
+                {
+                    return false;
+                }
+                i = end;
+                continue;
+            }
+            sb.Append(trimmed[i]);
+            i++;
+        }
+
+        resolvedCss = sb.ToString();
+        return true;
+    }
+
+    private static bool ApplyBorderShorthand(
+        StyleSheetBuilder.RuleBuilder rb,
+        int side,
+        string raw,
+        in AliasToken token,
+        IHotReloadTokenResolver? customTokenResolver)
+    {
+        if (!CssPropertyCatalog.TryParseBorderShorthandTokens(raw, out var widthTok, out var colorTok, out var styleName, out var isNoneOrHidden))
+        {
+            return false;
+        }
+
+        var hasWidth = false;
+        CssLength widthVal = CssLength.Zero;
+        if (widthTok != null)
+        {
+            if (!TryEvaluateBorderWidthToken(widthTok, in token, customTokenResolver, out widthVal))
+            {
+                return false;
+            }
+            hasWidth = true;
+        }
+
+        var hasColor = false;
+        var colorIsCurrent = false;
+        ColorRgba colorVal = default;
+        if (colorTok != null)
+        {
+            if (CssValueParser.IsCurrentColor(colorTok))
+            {
+                colorIsCurrent = true;
+            }
+            else if (TryEvaluateColor(colorTok, in token, customTokenResolver, out colorVal))
+            {
+                hasColor = true;
             }
             else
             {
-                rb.BorderWidth(borderWidth);
+                return false;
             }
         }
+        else if (isNoneOrHidden && side == 0 && string.Equals(raw.Trim(), "none", StringComparison.OrdinalIgnoreCase))
+        {
+            colorVal = new ColorRgba(0, 0, 0, 0);
+            hasColor = true;
+        }
 
-        return noFatalTokenError;
+        var styleVal = CssBorderStyle.Solid;
+        var hasStyle = styleName != null && TryMapBorderStyle(styleName, out styleVal);
+
+        switch (side)
+        {
+            case 0:
+                if (hasWidth) rb.BorderWidth(widthVal);
+                if (colorIsCurrent) rb.BorderColorCurrentColor();
+                else if (hasColor) rb.BorderColor(colorVal);
+                if (hasStyle) rb.BorderStyle(styleVal);
+                return true;
+            case 1:
+                if (hasWidth) rb.BorderTopWidth(widthVal);
+                if (colorIsCurrent) rb.BorderTopColorCurrentColor();
+                else if (hasColor) rb.BorderTopColor(colorVal);
+                if (hasStyle) rb.BorderTopStyle(styleVal);
+                return true;
+            case 2:
+                if (hasWidth) rb.BorderRightWidth(widthVal);
+                if (colorIsCurrent) rb.BorderRightColorCurrentColor();
+                else if (hasColor) rb.BorderRightColor(colorVal);
+                if (hasStyle) rb.BorderRightStyle(styleVal);
+                return true;
+            case 3:
+                if (hasWidth) rb.BorderBottomWidth(widthVal);
+                if (colorIsCurrent) rb.BorderBottomColorCurrentColor();
+                else if (hasColor) rb.BorderBottomColor(colorVal);
+                if (hasStyle) rb.BorderBottomStyle(styleVal);
+                return true;
+            case 4:
+                if (hasWidth) rb.BorderLeftWidth(widthVal);
+                if (colorIsCurrent) rb.BorderLeftColorCurrentColor();
+                else if (hasColor) rb.BorderLeftColor(colorVal);
+                if (hasStyle) rb.BorderLeftStyle(styleVal);
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static bool TryEvaluateMarginSingleEdge(
@@ -1010,60 +1634,6 @@ public static class HotReloadStyleEvaluator
         insets = default;
         return false;
     }
-
-    private static bool TryParseBorderShorthand(
-        string raw,
-        in AliasToken token,
-        IHotReloadTokenResolver? customTokenResolver,
-        out CssLength width,
-        out ColorRgba color,
-        out bool hasColor)
-    {
-        width = CssLength.Zero;
-        color = token.ColorBorder;
-        hasColor = false;
-
-        var trimmed = raw.Trim();
-        if (string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(trimmed, "0", StringComparison.Ordinal) ||
-            string.Equals(trimmed, "0px", StringComparison.OrdinalIgnoreCase))
-        {
-            width = CssLength.Zero;
-            color = new ColorRgba(0, 0, 0, 0);
-            hasColor = true;
-            return true;
-        }
-
-        var parts = SplitTopLevelWhitespace(trimmed);
-        if (parts.Count == 0) return false;
-        if (parts.Count == 1)
-        {
-            return TryEvaluateLength(parts[0], in token, customTokenResolver, out width);
-        }
-
-        if (!TryEvaluateLength(parts[0], in token, customTokenResolver, out width)) return false;
-
-        var colorPart = parts[^1];
-        if (TryEvaluateColor(colorPart, in token, customTokenResolver, out color))
-        {
-            hasColor = true;
-            return true;
-        }
-
-        if (parts.Count == 2 && IsBorderStyleKeyword(parts[1]))
-        {
-            hasColor = false;
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsBorderStyleKeyword(string token) => token.Trim().ToLowerInvariant() switch
-    {
-        "none" or "hidden" or "dotted" or "dashed" or "solid" or "double" or "groove" or "ridge" or "inset" or "outset" => true,
-        _ => false
-    };
 
     /// <summary>Evaluates a CSS <c>box-shadow</c> declaration (<c>none</c>, 1-3 shadow layers, or <c>{token.BoxShadow*}</c>).</summary>
     public static bool TryEvaluateBoxShadow(
@@ -1206,19 +1776,12 @@ public static class HotReloadStyleEvaluator
         IHotReloadTokenResolver? customTokenResolver,
         out int weight)
     {
-        var trimmed = raw.Trim();
-        if (string.Equals(trimmed, "normal", StringComparison.OrdinalIgnoreCase))
+        if (CssValueParser.TryParseFontWeight(raw, out weight))
         {
-            weight = 400;
-            return true;
-        }
-        if (string.Equals(trimmed, "bold", StringComparison.OrdinalIgnoreCase))
-        {
-            weight = 700;
             return true;
         }
 
-        if (TryEvaluateFloat(trimmed, in token, customTokenResolver, out var numeric) && numeric > 0f)
+        if (TryEvaluateFloat(raw.Trim(), in token, customTokenResolver, out var numeric) && numeric > 0f)
         {
             weight = (int)MathF.Round(numeric);
             return true;

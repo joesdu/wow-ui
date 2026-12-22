@@ -600,7 +600,7 @@ public static class AnimatableProperties
 }
 
 /// <summary>
-/// Zero-boxing per-node 2D compositor transform channels (<c>ScaleX</c>, <c>ScaleY</c>, <c>RotationDeg</c>)
+/// Zero-boxing per-node 2D compositor transform channels (<c>ScaleX</c>, <c>ScaleY</c>, <c>RotationDeg</c>, <c>SkewXDeg</c>, <c>SkewYDeg</c>)
 /// synchronized onto <c>RenderFramePipeline.SetNodeTransform</c> without re-recording cached <c>RepaintBoundary</c> layers.
 /// </summary>
 public readonly record struct NodeCompositorTransform(
@@ -608,28 +608,396 @@ public readonly record struct NodeCompositorTransform(
     float ScaleY,
     float RotationDeg,
     float OriginXRatio = 0.5f,
-    float OriginYRatio = 0.5f)
+    float OriginYRatio = 0.5f,
+    float SkewXDeg = 0f,
+    float SkewYDeg = 0f)
 {
-    /// <summary>Identity scale/rotation transform (<c>Scale=(1,1), Rotation=0deg</c>).</summary>
-    public static readonly NodeCompositorTransform Identity = new(1f, 1f, 0f, 0.5f, 0.5f);
+    /// <summary>Identity scale/rotation/skew transform (<c>Scale=(1,1), Rotation=0deg, Skew=(0,0)</c>).</summary>
+    public static readonly NodeCompositorTransform Identity = new(1f, 1f, 0f, 0.5f, 0.5f, 0f, 0f);
 
-    /// <summary>True when scale is <c>(1, 1)</c> and rotation is <c>0</c> degrees.</summary>
-    public bool IsIdentity => ScaleX == 1f && ScaleY == 1f && RotationDeg == 0f;
+    /// <summary>True when scale is <c>(1, 1)</c>, rotation is <c>0</c>, and skew is <c>(0, 0)</c>.</summary>
+    public bool IsIdentity => ScaleX == 1f && ScaleY == 1f && RotationDeg == 0f && SkewXDeg == 0f && SkewYDeg == 0f;
 
-    /// <summary>Builds the row-vector <see cref="Matrix3x2"/> representing <c>Scale * Rotation</c>.</summary>
+    /// <summary>Builds the row-vector <see cref="Matrix3x2"/> representing <c>Scale * Skew * Rotation</c>.</summary>
     public Matrix3x2 ToMatrix3x2()
     {
         if (IsIdentity) return Matrix3x2.Identity;
         var hasScale = ScaleX != 1f || ScaleY != 1f;
+        var hasSkew = SkewXDeg != 0f || SkewYDeg != 0f;
         var hasRot = RotationDeg != 0f;
-        var radians = RotationDeg * (MathF.PI / 180f);
-        if (hasScale && hasRot)
+        var m = hasScale ? Matrix3x2.CreateScale(ScaleX, ScaleY) : Matrix3x2.Identity;
+        if (hasSkew)
         {
-            return Matrix3x2.CreateScale(ScaleX, ScaleY) * Matrix3x2.CreateRotation(radians);
+            var sx = SkewXDeg * (MathF.PI / 180f);
+            var sy = SkewYDeg * (MathF.PI / 180f);
+            m *= Matrix3x2.CreateSkew(sx, sy);
         }
-        return hasScale
-            ? Matrix3x2.CreateScale(ScaleX, ScaleY)
-            : Matrix3x2.CreateRotation(radians);
+        if (hasRot)
+        {
+            m *= Matrix3x2.CreateRotation(RotationDeg * (MathF.PI / 180f));
+        }
+        return m;
+    }
+}
+
+/// <summary>Parsed 2D CSS <c>transform</c> decomposition applied onto compositor channels.</summary>
+public readonly record struct CssTransformValue(
+    float TranslateX,
+    float TranslateY,
+    float ScaleX,
+    float ScaleY,
+    float RotationDeg,
+    float SkewXDeg,
+    float SkewYDeg)
+{
+    public static readonly CssTransformValue Identity = new(0f, 0f, 1f, 1f, 0f, 0f, 0f);
+}
+
+/// <summary>
+/// Zero-reflection parser for CSS <c>transform</c> lists (<c>none</c>, <c>translate*</c>, <c>scale*</c>,
+/// <c>rotate</c>, <c>skew*</c>, <c>matrix</c>) and <c>transform-origin</c>.
+/// </summary>
+public static class CssTransformParser
+{
+    /// <summary>Parses a CSS <c>transform</c> declaration into decomposed 2D compositor channels.</summary>
+    public static bool TryParse(ReadOnlySpan<char> input, out CssTransformValue result)
+    {
+        result = CssTransformValue.Identity;
+        var span = input.Trim();
+        if (span.IsEmpty) return false;
+        if (span.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var tx = 0f;
+        var ty = 0f;
+        var sx = 1f;
+        var sy = 1f;
+        var rot = 0f;
+        var skx = 0f;
+        var sky = 0f;
+        var any = false;
+        var pos = 0;
+        Span<float> matrixBuf = stackalloc float[6];
+
+        while (pos < span.Length)
+        {
+            while (pos < span.Length && char.IsWhiteSpace(span[pos])) pos++;
+            if (pos >= span.Length) break;
+
+            var nameStart = pos;
+            while (pos < span.Length && span[pos] != '(' && !char.IsWhiteSpace(span[pos])) pos++;
+            var fnName = span.Slice(nameStart, pos - nameStart);
+            while (pos < span.Length && char.IsWhiteSpace(span[pos])) pos++;
+            if (pos >= span.Length || span[pos] != '(') return false;
+            pos++; // '('
+
+            var argsStart = pos;
+            var depth = 1;
+            while (pos < span.Length && depth > 0)
+            {
+                if (span[pos] == '(') depth++;
+                else if (span[pos] == ')') depth--;
+                if (depth > 0) pos++;
+            }
+            if (depth != 0) return false;
+            var args = span.Slice(argsStart, pos - argsStart).Trim();
+            pos++; // ')'
+
+            if (fnName.Equals("translateX", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryParsePxOrZero(args, out var v)) return false;
+                tx += v;
+            }
+            else if (fnName.Equals("translateY", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryParsePxOrZero(args, out var v)) return false;
+                ty += v;
+            }
+            else if (fnName.Equals("translate", StringComparison.OrdinalIgnoreCase) ||
+                     fnName.Equals("translate3d", StringComparison.OrdinalIgnoreCase))
+            {
+                var comma = args.IndexOf(',');
+                if (comma < 0)
+                {
+                    if (!TryParsePxOrZero(args, out var vx)) return false;
+                    tx += vx;
+                }
+                else
+                {
+                    if (!TryParsePxOrZero(args[..comma], out var vx)) return false;
+                    var rest = args[(comma + 1)..];
+                    var comma2 = rest.IndexOf(',');
+                    var yPart = comma2 >= 0 ? rest[..comma2] : rest;
+                    if (!TryParsePxOrZero(yPart, out var vy)) return false;
+                    if (comma2 >= 0 && !TryParsePxOrZero(rest[(comma2 + 1)..], out _)) return false;
+                    tx += vx;
+                    ty += vy;
+                }
+            }
+            else if (fnName.Equals("scaleX", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryParseScaleFactor(args, out var v)) return false;
+                sx *= v;
+            }
+            else if (fnName.Equals("scaleY", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryParseScaleFactor(args, out var v)) return false;
+                sy *= v;
+            }
+            else if (fnName.Equals("scale", StringComparison.OrdinalIgnoreCase))
+            {
+                var comma = args.IndexOf(',');
+                if (comma < 0)
+                {
+                    if (!TryParseScaleFactor(args, out var v)) return false;
+                    sx *= v;
+                    sy *= v;
+                }
+                else
+                {
+                    if (!TryParseScaleFactor(args[..comma], out var vx) || !TryParseScaleFactor(args[(comma + 1)..], out var vy)) return false;
+                    sx *= vx;
+                    sy *= vy;
+                }
+            }
+            else if (fnName.Equals("rotate", StringComparison.OrdinalIgnoreCase) ||
+                     fnName.Equals("rotateZ", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryParseAngleDeg(args, out var deg)) return false;
+                rot += deg;
+            }
+            else if (fnName.Equals("skewX", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryParseAngleDeg(args, out var deg)) return false;
+                skx += deg;
+            }
+            else if (fnName.Equals("skewY", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryParseAngleDeg(args, out var deg)) return false;
+                sky += deg;
+            }
+            else if (fnName.Equals("skew", StringComparison.OrdinalIgnoreCase))
+            {
+                var comma = args.IndexOf(',');
+                if (comma < 0)
+                {
+                    if (!TryParseAngleDeg(args, out var degX)) return false;
+                    skx += degX;
+                }
+                else
+                {
+                    if (!TryParseAngleDeg(args[..comma], out var degX) || !TryParseAngleDeg(args[(comma + 1)..], out var degY)) return false;
+                    skx += degX;
+                    sky += degY;
+                }
+            }
+            else if (fnName.Equals("matrix", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryParseFloatList(args, matrixBuf)) return false;
+                // CSS matrix(a, b, c, d, tx, ty): decompose translation, scale, rotation
+                tx += matrixBuf[4];
+                ty += matrixBuf[5];
+                var scaleXVal = MathF.Sqrt(matrixBuf[0] * matrixBuf[0] + matrixBuf[1] * matrixBuf[1]);
+                var scaleYVal = MathF.Sqrt(matrixBuf[2] * matrixBuf[2] + matrixBuf[3] * matrixBuf[3]);
+                if (matrixBuf[0] * matrixBuf[3] - matrixBuf[1] * matrixBuf[2] < 0f) scaleYVal = -scaleYVal;
+                if (scaleXVal > 1e-5f)
+                {
+                    sx *= scaleXVal;
+                    rot += MathF.Atan2(matrixBuf[1], matrixBuf[0]) * (180f / MathF.PI);
+                }
+                if (MathF.Abs(scaleYVal) > 1e-5f)
+                {
+                    sy *= scaleYVal;
+                }
+            }
+            else
+            {
+                return false;
+            }
+
+            any = true;
+        }
+
+        if (!any) return false;
+        result = new CssTransformValue(tx, ty, sx, sy, rot, skx, sky);
+        return true;
+    }
+
+    /// <summary>Parses CSS <c>transform-origin</c> (1 or 2 keywords/percentages) into normalized <c>[0, 1]</c> box ratios.</summary>
+    public static bool TryParseOrigin(ReadOnlySpan<char> input, out float originXRatio, out float originYRatio)
+    {
+        originXRatio = 0.5f;
+        originYRatio = 0.5f;
+        var span = input.Trim();
+        if (span.IsEmpty) return false;
+
+        var firstEnd = 0;
+        while (firstEnd < span.Length && !char.IsWhiteSpace(span[firstEnd])) firstEnd++;
+        var tok1 = span[..firstEnd];
+        var rest = span[firstEnd..].Trim();
+
+        if (rest.IsEmpty)
+        {
+            if (tok1.Equals("center", StringComparison.OrdinalIgnoreCase)) { originXRatio = 0.5f; originYRatio = 0.5f; return true; }
+            if (tok1.Equals("left", StringComparison.OrdinalIgnoreCase)) { originXRatio = 0f; originYRatio = 0.5f; return true; }
+            if (tok1.Equals("right", StringComparison.OrdinalIgnoreCase)) { originXRatio = 1f; originYRatio = 0.5f; return true; }
+            if (tok1.Equals("top", StringComparison.OrdinalIgnoreCase)) { originXRatio = 0.5f; originYRatio = 0f; return true; }
+            if (tok1.Equals("bottom", StringComparison.OrdinalIgnoreCase)) { originXRatio = 0.5f; originYRatio = 1f; return true; }
+            if (TryParseOriginRatio(tok1, out var rx)) { originXRatio = rx; originYRatio = 0.5f; return true; }
+            return false;
+        }
+
+        // Ignore optional 3rd Z-offset token if 0/0px
+        var secondEnd = 0;
+        while (secondEnd < rest.Length && !char.IsWhiteSpace(rest[secondEnd])) secondEnd++;
+        var tok2 = rest[..secondEnd];
+        var tail = rest[secondEnd..].Trim();
+        if (!tail.IsEmpty && !TryParsePxOrZero(tail, out _)) return false;
+
+        // Swap if written as "top left" or "bottom right"
+        var tok1IsY = tok1.Equals("top", StringComparison.OrdinalIgnoreCase) || tok1.Equals("bottom", StringComparison.OrdinalIgnoreCase);
+        var tok2IsX = tok2.Equals("left", StringComparison.OrdinalIgnoreCase) || tok2.Equals("right", StringComparison.OrdinalIgnoreCase);
+        if (tok1IsY || tok2IsX)
+        {
+            var tmp = tok1; tok1 = tok2; tok2 = tmp;
+        }
+
+        if (!TryParseOriginAxis(tok1, isY: false, out originXRatio) ||
+            !TryParseOriginAxis(tok2, isY: true, out originYRatio))
+        {
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryParseOriginAxis(ReadOnlySpan<char> tok, bool isY, out float ratio)
+    {
+        if (tok.Equals("center", StringComparison.OrdinalIgnoreCase)) { ratio = 0.5f; return true; }
+        if (!isY && tok.Equals("left", StringComparison.OrdinalIgnoreCase)) { ratio = 0f; return true; }
+        if (!isY && tok.Equals("right", StringComparison.OrdinalIgnoreCase)) { ratio = 1f; return true; }
+        if (isY && tok.Equals("top", StringComparison.OrdinalIgnoreCase)) { ratio = 0f; return true; }
+        if (isY && tok.Equals("bottom", StringComparison.OrdinalIgnoreCase)) { ratio = 1f; return true; }
+        return TryParseOriginRatio(tok, out ratio);
+    }
+
+    private static bool TryParseOriginRatio(ReadOnlySpan<char> tok, out float ratio)
+    {
+        ratio = 0.5f;
+        if (tok.EndsWith("%", StringComparison.Ordinal))
+        {
+            if (float.TryParse(tok[..^1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var pct) && float.IsFinite(pct))
+            {
+                ratio = pct * 0.01f;
+                return true;
+            }
+            return false;
+        }
+        if (tok.Equals("0", StringComparison.Ordinal) || tok.Equals("0px", StringComparison.OrdinalIgnoreCase))
+        {
+            ratio = 0f;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryParsePxOrZero(ReadOnlySpan<char> tok, out float px)
+    {
+        px = 0f;
+        tok = tok.Trim();
+        if (tok.IsEmpty) return false;
+        if (tok.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+        {
+            return float.TryParse(tok[..^2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out px) && float.IsFinite(px);
+        }
+        if (float.TryParse(tok, NumberStyles.Float, CultureInfo.InvariantCulture, out var num) && num == 0f)
+        {
+            px = 0f;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseScaleFactor(ReadOnlySpan<char> tok, out float scale)
+    {
+        scale = 1f;
+        tok = tok.Trim();
+        if (tok.IsEmpty) return false;
+        if (tok.EndsWith("%", StringComparison.Ordinal))
+        {
+            if (float.TryParse(tok[..^1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var pct) && float.IsFinite(pct))
+            {
+                scale = pct * 0.01f;
+                return true;
+            }
+            return false;
+        }
+        return float.TryParse(tok, NumberStyles.Float, CultureInfo.InvariantCulture, out scale) && float.IsFinite(scale);
+    }
+
+    /// <summary>Parses a CSS angle (<c>deg</c>, <c>rad</c>, <c>grad</c>, <c>turn</c>, or unitless <c>0</c>) into degrees.</summary>
+    public static bool TryParseAngleDeg(ReadOnlySpan<char> tok, out float deg)
+    {
+        deg = 0f;
+        tok = tok.Trim();
+        if (tok.IsEmpty) return false;
+        if (tok.EndsWith("deg", StringComparison.OrdinalIgnoreCase))
+        {
+            return float.TryParse(tok[..^3].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out deg) && float.IsFinite(deg);
+        }
+        if (tok.EndsWith("rad", StringComparison.OrdinalIgnoreCase))
+        {
+            if (float.TryParse(tok[..^3].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var rad) && float.IsFinite(rad))
+            {
+                deg = rad * (180f / MathF.PI);
+                return true;
+            }
+            return false;
+        }
+        if (tok.EndsWith("grad", StringComparison.OrdinalIgnoreCase))
+        {
+            if (float.TryParse(tok[..^4].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var grad) && float.IsFinite(grad))
+            {
+                deg = grad * 0.9f;
+                return true;
+            }
+            return false;
+        }
+        if (tok.EndsWith("turn", StringComparison.OrdinalIgnoreCase))
+        {
+            if (float.TryParse(tok[..^4].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var turn) && float.IsFinite(turn))
+            {
+                deg = turn * 360f;
+                return true;
+            }
+            return false;
+        }
+        if (float.TryParse(tok, NumberStyles.Float, CultureInfo.InvariantCulture, out var zero) && zero == 0f)
+        {
+            deg = 0f;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseFloatList(ReadOnlySpan<char> args, Span<float> dst)
+    {
+        var idx = 0;
+        var pos = 0;
+        while (pos < args.Length && idx < dst.Length)
+        {
+            var comma = args[pos..].IndexOf(',');
+            var slice = comma < 0 ? args[pos..] : args.Slice(pos, comma);
+            if (!float.TryParse(slice.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out dst[idx]) || !float.IsFinite(dst[idx]))
+            {
+                return false;
+            }
+            idx++;
+            if (comma < 0) break;
+            pos += comma + 1;
+        }
+        return idx == dst.Length;
     }
 }
 
@@ -911,6 +1279,13 @@ public enum AnimationFillMode : byte
     Both = 3
 }
 
+/// <summary>Playback state for CSS <c>animation-play-state</c>.</summary>
+public enum AnimationPlayState : byte
+{
+    Running = 0,
+    Paused = 1
+}
+
 /// <summary>
 /// Typed, zero-boxing stop in a CSS <c>@keyframes</c> sequence at normalized <see cref="Offset"/> in <c>[0, 1]</c>.
 /// </summary>
@@ -1133,7 +1508,8 @@ public readonly record struct AnimationSpec
         CssEasing? easing = null,
         float iterationCount = 1f,
         AnimationDirection direction = AnimationDirection.Normal,
-        AnimationFillMode fillMode = AnimationFillMode.None)
+        AnimationFillMode fillMode = AnimationFillMode.None,
+        AnimationPlayState playState = AnimationPlayState.Running)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (!float.IsFinite(durationMs) || durationMs < 0f)
@@ -1156,6 +1532,7 @@ public readonly record struct AnimationSpec
         IterationCount = iterationCount;
         Direction = direction;
         FillMode = fillMode;
+        PlayState = playState;
     }
 
     /// <summary>Name of the <see cref="KeyframeAnimation"/> registered in <see cref="AnimationRegistry"/>.</summary>
@@ -1178,6 +1555,203 @@ public readonly record struct AnimationSpec
 
     /// <summary>Fill behavior before delay and after completion.</summary>
     public AnimationFillMode FillMode { get; init; }
+
+    /// <summary>Whether playback is running or paused (<c>animation-play-state</c>).</summary>
+    public AnimationPlayState PlayState { get; init; }
+}
+
+/// <summary>
+/// Zero-reflection parser for CSS <c>animation</c> shorthand strings
+/// (e.g. <c>"spin 1s linear infinite"</c>, <c>"fadeIn 250ms ease-out 50ms 1 normal forwards"</c>, or <c>"none"</c>).
+/// </summary>
+public static class CssAnimationParser
+{
+    public static bool TryParse(ReadOnlySpan<char> input, out Optional<AnimationSpec> spec)
+    {
+        spec = Optional<AnimationSpec>.None;
+        var span = input.Trim();
+        if (span.IsEmpty) return false;
+        if (span.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Take first comma-separated animation layer when multiple are supplied
+        var comma = IndexOfTopLevelComma(span);
+        if (comma >= 0) span = span[..comma].Trim();
+        if (span.IsEmpty) return false;
+
+        var hasDuration = false;
+        var hasDelay = false;
+        var durationMs = 0f;
+        var delayMs = 0f;
+        var hasEasing = false;
+        var easing = CssEasing.Ease;
+        var hasIteration = false;
+        var iterationCount = 1f;
+        var hasDirection = false;
+        var direction = AnimationDirection.Normal;
+        var hasFillMode = false;
+        var fillMode = AnimationFillMode.None;
+        var hasPlayState = false;
+        var playState = AnimationPlayState.Running;
+        string? name = null;
+
+        var pos = 0;
+        while (pos < span.Length)
+        {
+            while (pos < span.Length && char.IsWhiteSpace(span[pos])) pos++;
+            if (pos >= span.Length) break;
+
+            var start = pos;
+            var paren = 0;
+            while (pos < span.Length)
+            {
+                var ch = span[pos];
+                if (ch == '(') paren++;
+                else if (ch == ')' && paren > 0) paren--;
+                else if (char.IsWhiteSpace(ch) && paren == 0) break;
+                pos++;
+            }
+            var tok = span.Slice(start, pos - start);
+
+            if (CssTransitionParser.TryParseTimeMs(tok, out var ms))
+            {
+                if (!hasDuration)
+                {
+                    if (ms < 0f) return false;
+                    durationMs = ms;
+                    hasDuration = true;
+                }
+                else if (!hasDelay)
+                {
+                    delayMs = ms;
+                    hasDelay = true;
+                }
+                else
+                {
+                    return false;
+                }
+                continue;
+            }
+
+            if (!hasEasing && CssEasing.TryParse(tok, out var parsedEasing))
+            {
+                easing = parsedEasing;
+                hasEasing = true;
+                continue;
+            }
+
+            if (!hasIteration && TryParseIterationCount(tok, out var iter))
+            {
+                iterationCount = iter;
+                hasIteration = true;
+                continue;
+            }
+
+            if (!hasDirection && TryParseDirection(tok, out var dir))
+            {
+                direction = dir;
+                hasDirection = true;
+                continue;
+            }
+
+            if (!hasFillMode && TryParseFillMode(tok, out var fm))
+            {
+                fillMode = fm;
+                hasFillMode = true;
+                continue;
+            }
+
+            if (!hasPlayState && TryParsePlayState(tok, out var ps))
+            {
+                playState = ps;
+                hasPlayState = true;
+                continue;
+            }
+
+            if (name is null)
+            {
+                if (tok.Equals("none", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+                name = tok.ToString();
+                continue;
+            }
+
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        spec = new AnimationSpec(name, durationMs, delayMs, easing, iterationCount, direction, fillMode, playState);
+        return true;
+    }
+
+    public static bool TryParseIterationCount(ReadOnlySpan<char> tok, out float count)
+    {
+        count = 1f;
+        tok = tok.Trim();
+        if (tok.Equals("infinite", StringComparison.OrdinalIgnoreCase))
+        {
+            count = float.PositiveInfinity;
+            return true;
+        }
+        if (float.TryParse(tok, NumberStyles.Float, CultureInfo.InvariantCulture, out var val) && float.IsFinite(val) && val >= 0f)
+        {
+            count = val;
+            return true;
+        }
+        return false;
+    }
+
+    public static bool TryParseDirection(ReadOnlySpan<char> tok, out AnimationDirection direction)
+    {
+        tok = tok.Trim();
+        if (tok.Equals("normal", StringComparison.OrdinalIgnoreCase)) { direction = AnimationDirection.Normal; return true; }
+        if (tok.Equals("reverse", StringComparison.OrdinalIgnoreCase)) { direction = AnimationDirection.Reverse; return true; }
+        if (tok.Equals("alternate", StringComparison.OrdinalIgnoreCase)) { direction = AnimationDirection.Alternate; return true; }
+        if (tok.Equals("alternate-reverse", StringComparison.OrdinalIgnoreCase)) { direction = AnimationDirection.AlternateReverse; return true; }
+        direction = AnimationDirection.Normal;
+        return false;
+    }
+
+    public static bool TryParseFillMode(ReadOnlySpan<char> tok, out AnimationFillMode fillMode)
+    {
+        tok = tok.Trim();
+        if (tok.Equals("none", StringComparison.OrdinalIgnoreCase)) { fillMode = AnimationFillMode.None; return true; }
+        if (tok.Equals("forwards", StringComparison.OrdinalIgnoreCase)) { fillMode = AnimationFillMode.Forwards; return true; }
+        if (tok.Equals("backwards", StringComparison.OrdinalIgnoreCase)) { fillMode = AnimationFillMode.Backwards; return true; }
+        if (tok.Equals("both", StringComparison.OrdinalIgnoreCase)) { fillMode = AnimationFillMode.Both; return true; }
+        fillMode = AnimationFillMode.None;
+        return false;
+    }
+
+    public static bool TryParsePlayState(ReadOnlySpan<char> tok, out AnimationPlayState playState)
+    {
+        tok = tok.Trim();
+        if (tok.Equals("running", StringComparison.OrdinalIgnoreCase)) { playState = AnimationPlayState.Running; return true; }
+        if (tok.Equals("paused", StringComparison.OrdinalIgnoreCase)) { playState = AnimationPlayState.Paused; return true; }
+        playState = AnimationPlayState.Running;
+        return false;
+    }
+
+    private static int IndexOfTopLevelComma(ReadOnlySpan<char> span)
+    {
+        var depth = 0;
+        for (var i = 0; i < span.Length; i++)
+        {
+            var c = span[i];
+            if (c == '(') depth++;
+            else if (c == ')' && depth > 0) depth--;
+            else if (c == ',' && depth == 0) return i;
+        }
+        return -1;
+    }
 }
 
 /// <summary>
@@ -1960,6 +2534,12 @@ public sealed class AnimationController
                 continue;
             }
 
+            if (kf.Spec.PlayState == AnimationPlayState.Paused)
+            {
+                k++;
+                continue;
+            }
+
             kf.ElapsedMs += deltaMs;
             var activeTime = kf.ElapsedMs - kf.Spec.DelayMs;
 
@@ -2175,6 +2755,17 @@ public sealed class AnimationController
         {
             return;
         }
+        // In-place play-state toggle (Running <-> Paused) preserves ElapsedMs without cancelling/restarting.
+        if (nextAnimation.HasValue &&
+            (previousAnimation.Value with { PlayState = nextAnimation.Value.PlayState }) == nextAnimation.Value)
+        {
+            if (CssAtomRegistry.TryGetId(nextAnimation.Value.Name, out var nameAtom) &&
+                _keyframeIndex.TryGetValue(MakeKey(node, nameAtom), out var idx))
+            {
+                _keyframes[idx].Spec = nextAnimation.Value;
+                return;
+            }
+        }
         CancelAnimation(node, previousAnimation.Value.Name);
     }
 
@@ -2185,6 +2776,12 @@ public sealed class AnimationController
         in Optional<AnimationSpec> nextAnimation)
     {
         if (!nextAnimation.HasValue || previousAnimation == nextAnimation)
+        {
+            return;
+        }
+        if (previousAnimation.HasValue &&
+            (previousAnimation.Value with { PlayState = nextAnimation.Value.PlayState }) == nextAnimation.Value &&
+            HasActiveKeyframeAnimation(node, nextAnimation.Value.Name))
         {
             return;
         }

@@ -562,19 +562,55 @@ public sealed class WowCssDeclaration
     public int Line { get; }
     public WowSourceSpan ValueSpan { get; }
     public WowSourceSpan PropertySpan { get; }
+    public bool IsImportant { get; }
 
     public WowCssDeclaration(
         string property,
         string rawValue,
         int line,
         WowSourceSpan valueSpan = default,
-        WowSourceSpan propertySpan = default)
+        WowSourceSpan propertySpan = default,
+        bool isImportant = false)
     {
         Property = property;
         RawValue = rawValue;
         Line = line;
         ValueSpan = valueSpan;
         PropertySpan = propertySpan;
+        IsImportant = isImportant;
+    }
+}
+
+/// <summary>Single keyframe stop inside a CSS <c>@keyframes</c> rule (e.g. <c>from</c>, <c>50%</c>, <c>to</c>).</summary>
+public sealed class WowCssKeyframeStop
+{
+    /// <summary>Normalized stop offset in <c>[0, 1]</c>.</summary>
+    public float Offset { get; }
+    public List<WowCssDeclaration> Declarations { get; } = new List<WowCssDeclaration>();
+    public WowSourceSpan Span { get; }
+
+    public WowCssKeyframeStop(float offset, WowSourceSpan span = default)
+    {
+        Offset = offset;
+        Span = span;
+    }
+}
+
+/// <summary>Compiled CSS <c>@keyframes &lt;name&gt; { ... }</c> definition.</summary>
+public sealed class WowCssKeyframesRule
+{
+    public string Name { get; }
+    public List<WowCssKeyframeStop> Stops { get; } = new List<WowCssKeyframeStop>();
+    public int Line { get; }
+    public WowSourceSpan Span { get; }
+    public string? SourceFilePath { get; set; }
+
+    public WowCssKeyframesRule(string name, int line, WowSourceSpan span = default, string? sourceFilePath = null)
+    {
+        Name = name;
+        Line = line;
+        Span = span;
+        SourceFilePath = sourceFilePath;
     }
 }
 
@@ -592,18 +628,23 @@ public sealed class WowCssRule
     /// <summary>Zero-based cascade order of the owning <see cref="WowStyleSource"/> within the component.</summary>
     public int StyleSourceOrder { get; set; }
 
+    /// <summary>Optional CSS <c>@media</c> query condition gating this rule (null when unconditional).</summary>
+    public string? MediaQuery { get; set; }
+
     public WowCssRule(
         string selector,
         int line,
         WowSourceSpan selectorSpan = default,
         string? sourceFilePath = null,
-        int styleSourceOrder = 0)
+        int styleSourceOrder = 0,
+        string? mediaQuery = null)
     {
         Selector = selector;
         Line = line;
         SelectorSpan = selectorSpan;
         SourceFilePath = sourceFilePath;
         StyleSourceOrder = styleSourceOrder;
+        MediaQuery = mediaQuery;
     }
 }
 
@@ -639,6 +680,9 @@ public sealed class WowStyleSource
 
     /// <summary>Compiled CSS rules produced from this source.</summary>
     public List<WowCssRule> Rules { get; } = new List<WowCssRule>();
+
+    /// <summary>Compiled CSS <c>@keyframes</c> definitions produced from this source.</summary>
+    public List<WowCssKeyframesRule> Keyframes { get; } = new List<WowCssKeyframesRule>();
 
     /// <summary>Zero-based cascade order of this stylesheet source (external imports 0..k-1, inline block last).</summary>
     public int Order { get; }
@@ -737,6 +781,7 @@ public sealed class WowUiDocument
     public List<WowStyleSource> StyleSources { get; } = new List<WowStyleSource>();
 
     public List<WowCssRule> CssRules { get; } = new List<WowCssRule>();
+    public List<WowCssKeyframesRule> Keyframes { get; } = new List<WowCssKeyframesRule>();
     public List<WowDiagnostic> Diagnostics { get; } = new List<WowDiagnostic>();
 
     public WowUiDocument(string filePath, string componentName)

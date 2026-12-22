@@ -14,7 +14,12 @@ public enum ParsedCssLengthKind : byte
     Em = 2,
     Rem = 3,
     Auto = 4,
-    Calc = 5
+    Calc = 5,
+    Vw = 6,
+    Vh = 7,
+    Vmin = 8,
+    Vmax = 9,
+    MathFunc = 10
 }
 
 /// <summary>
@@ -27,22 +32,29 @@ public readonly struct ParsedCssLength
     public float Percent { get; }
     public float Em { get; }
     public float Rem { get; }
+    public string? RawMathExpr { get; }
 
-    public ParsedCssLength(ParsedCssLengthKind kind, float px, float percent, float em, float rem)
+    public ParsedCssLength(ParsedCssLengthKind kind, float px, float percent, float em, float rem, string? rawMathExpr = null)
     {
         Kind = kind;
         Px = px;
         Percent = percent;
         Em = em;
         Rem = rem;
+        RawMathExpr = rawMathExpr;
     }
 
     public static ParsedCssLength FromPx(float v) => new(ParsedCssLengthKind.Px, v, 0f, 0f, 0f);
     public static ParsedCssLength FromPercent(float v) => new(ParsedCssLengthKind.Percent, 0f, v, 0f, 0f);
     public static ParsedCssLength FromEm(float v) => new(ParsedCssLengthKind.Em, 0f, 0f, v, 0f);
     public static ParsedCssLength FromRem(float v) => new(ParsedCssLengthKind.Rem, 0f, 0f, 0f, v);
+    public static ParsedCssLength FromVw(float v) => new(ParsedCssLengthKind.Vw, v, 0f, 0f, 0f);
+    public static ParsedCssLength FromVh(float v) => new(ParsedCssLengthKind.Vh, v, 0f, 0f, 0f);
+    public static ParsedCssLength FromVmin(float v) => new(ParsedCssLengthKind.Vmin, v, 0f, 0f, 0f);
+    public static ParsedCssLength FromVmax(float v) => new(ParsedCssLengthKind.Vmax, v, 0f, 0f, 0f);
     public static ParsedCssLength Auto => new(ParsedCssLengthKind.Auto, 0f, 0f, 0f, 0f);
     public static ParsedCssLength FromCalc(float px, float percent, float em, float rem) => new(ParsedCssLengthKind.Calc, px, percent, em, rem);
+    public static ParsedCssLength FromMathFunc(string rawExpr) => new(ParsedCssLengthKind.MathFunc, 0f, 0f, 0f, 0f, rawExpr);
 }
 
 /// <summary>
@@ -65,33 +77,47 @@ public static class CssValueParser
             return true;
         }
 
-        if (s.Length >= 6 &&
-            s.StartsWith("calc(", StringComparison.OrdinalIgnoreCase) &&
-            s[s.Length - 1] == ')')
+        if (s.Length >= 5 && s[s.Length - 1] == ')' &&
+            (s.StartsWith("calc(", StringComparison.OrdinalIgnoreCase) ||
+             s.StartsWith("min(", StringComparison.OrdinalIgnoreCase) ||
+             s.StartsWith("max(", StringComparison.OrdinalIgnoreCase) ||
+             s.StartsWith("clamp(", StringComparison.OrdinalIgnoreCase)))
         {
-            var inner = s.Substring(5, s.Length - 6);
-            var pos = 0;
-            if (!TryParseCalcExpr(inner, ref pos, out var calcVal))
+            if (s.StartsWith("calc(", StringComparison.OrdinalIgnoreCase))
             {
-                return false;
+                var inner = s.Substring(5, s.Length - 6);
+                var pos = 0;
+                if (TryParseCalcExpr(inner, ref pos, out var calcVal))
+                {
+                    SkipWs(inner, ref pos);
+                    if (pos == inner.Length)
+                    {
+                        if (calcVal.IsScalar)
+                        {
+                            if (calcVal.Scalar != 0f) return false;
+                            length = ParsedCssLength.FromCalc(0f, 0f, 0f, 0f);
+                            return true;
+                        }
+                        if (IsFinite(calcVal.Px) && IsFinite(calcVal.Percent) && IsFinite(calcVal.Em) && IsFinite(calcVal.Rem))
+                        {
+                            length = ParsedCssLength.FromCalc(calcVal.Px, calcVal.Percent, calcVal.Em, calcVal.Rem);
+                            return true;
+                        }
+                    }
+                }
             }
-            SkipWs(inner, ref pos);
-            if (pos != inner.Length) return false;
 
-            if (calcVal.IsScalar)
+            var mPos = 0;
+            if (ValidateMathExpr(s, ref mPos, out var isScalar, depth: 0) && !isScalar)
             {
-                if (calcVal.Scalar != 0f) return false;
-                length = ParsedCssLength.FromCalc(0f, 0f, 0f, 0f);
-                return true;
+                SkipWs(s, ref mPos);
+                if (mPos == s.Length)
+                {
+                    length = ParsedCssLength.FromMathFunc(s);
+                    return true;
+                }
             }
-
-            if (!IsFinite(calcVal.Px) || !IsFinite(calcVal.Percent) || !IsFinite(calcVal.Em) || !IsFinite(calcVal.Rem))
-            {
-                return false;
-            }
-
-            length = ParsedCssLength.FromCalc(calcVal.Px, calcVal.Percent, calcVal.Em, calcVal.Rem);
-            return true;
+            return false;
         }
 
         var idx = 0;
@@ -111,29 +137,164 @@ public static class CssValueParser
             return false;
         }
 
-        if (string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase))
-        {
-            length = ParsedCssLength.FromPx(num);
-            return true;
-        }
-        if (string.Equals(unit, "%", StringComparison.Ordinal))
-        {
-            length = ParsedCssLength.FromPercent(num);
-            return true;
-        }
-        if (string.Equals(unit, "em", StringComparison.OrdinalIgnoreCase))
-        {
-            length = ParsedCssLength.FromEm(num);
-            return true;
-        }
-        if (string.Equals(unit, "rem", StringComparison.OrdinalIgnoreCase))
-        {
-            length = ParsedCssLength.FromRem(num);
-            return true;
-        }
+        if (string.Equals(unit, "px", StringComparison.OrdinalIgnoreCase)) { length = ParsedCssLength.FromPx(num); return true; }
+        if (string.Equals(unit, "%", StringComparison.Ordinal)) { length = ParsedCssLength.FromPercent(num); return true; }
+        if (string.Equals(unit, "em", StringComparison.OrdinalIgnoreCase)) { length = ParsedCssLength.FromEm(num); return true; }
+        if (string.Equals(unit, "rem", StringComparison.OrdinalIgnoreCase)) { length = ParsedCssLength.FromRem(num); return true; }
+        if (string.Equals(unit, "vw", StringComparison.OrdinalIgnoreCase)) { length = ParsedCssLength.FromVw(num); return true; }
+        if (string.Equals(unit, "vh", StringComparison.OrdinalIgnoreCase)) { length = ParsedCssLength.FromVh(num); return true; }
+        if (string.Equals(unit, "vmin", StringComparison.OrdinalIgnoreCase)) { length = ParsedCssLength.FromVmin(num); return true; }
+        if (string.Equals(unit, "vmax", StringComparison.OrdinalIgnoreCase)) { length = ParsedCssLength.FromVmax(num); return true; }
 
         return false;
     }
+
+    private static bool ValidateMathExpr(string s, ref int pos, out bool isScalar, int depth)
+    {
+        isScalar = false;
+        if (depth > 32) return false;
+        if (!ValidateMathTerm(s, ref pos, out isScalar, depth)) return false;
+
+        while (true)
+        {
+            var beforeWs = pos;
+            var hadWs = SkipWs(s, ref pos);
+            if (pos >= s.Length) break;
+            var op = s[pos];
+            if (op != '+' && op != '-') { pos = beforeWs; break; }
+            if (!hadWs || pos + 1 >= s.Length || !char.IsWhiteSpace(s[pos + 1])) return false;
+            pos++;
+            SkipWs(s, ref pos);
+            if (!ValidateMathTerm(s, ref pos, out var rhsScalar, depth)) return false;
+            if (isScalar != rhsScalar) return false;
+        }
+        return true;
+    }
+
+    private static bool ValidateMathTerm(string s, ref int pos, out bool isScalar, int depth)
+    {
+        isScalar = false;
+        if (!ValidateMathFactor(s, ref pos, out isScalar, depth)) return false;
+
+        while (true)
+        {
+            var saved = pos;
+            SkipWs(s, ref pos);
+            if (pos >= s.Length) { pos = saved; break; }
+            var op = s[pos];
+            if (op != '*' && op != '/') { pos = saved; break; }
+            pos++;
+            SkipWs(s, ref pos);
+            var rhsStart = pos;
+            if (!ValidateMathFactor(s, ref pos, out var rhsScalar, depth)) return false;
+            if (op == '*')
+            {
+                if (!isScalar && !rhsScalar) return false;
+                isScalar = isScalar && rhsScalar;
+            }
+            else
+            {
+                if (!rhsScalar) return false;
+                var rhsText = s.Substring(rhsStart, pos - rhsStart).Trim();
+                if (TryParseNumber(rhsText, out var denom) && denom == 0f) return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool ValidateMathFactor(string s, ref int pos, out bool isScalar, int depth)
+    {
+        isScalar = false;
+        if (depth > 32) return false;
+        SkipWs(s, ref pos);
+        if (pos >= s.Length) return false;
+
+        if ((s[pos] == '+' || s[pos] == '-') && pos + 1 < s.Length && (s[pos + 1] == '(' || char.IsLetter(s[pos + 1])))
+        {
+            pos++;
+        }
+
+        if (pos < s.Length && s[pos] == '(')
+        {
+            pos++;
+            if (!ValidateMathExpr(s, ref pos, out isScalar, depth + 1)) return false;
+            SkipWs(s, ref pos);
+            if (pos >= s.Length || s[pos] != ')') return false;
+            pos++;
+            return true;
+        }
+
+        if (StartsWithOrdinalIgnoreCase(s, pos, "calc("))
+        {
+            pos += 5;
+            if (!ValidateMathExpr(s, ref pos, out isScalar, depth + 1)) return false;
+            SkipWs(s, ref pos);
+            if (pos >= s.Length || s[pos] != ')') return false;
+            pos++;
+            return true;
+        }
+
+        if (StartsWithOrdinalIgnoreCase(s, pos, "min(") || StartsWithOrdinalIgnoreCase(s, pos, "max("))
+        {
+            pos += 4;
+            return ValidateMathArgList(s, ref pos, minArgs: 1, maxArgs: 64, depth + 1);
+        }
+
+        if (StartsWithOrdinalIgnoreCase(s, pos, "clamp("))
+        {
+            pos += 6;
+            return ValidateMathArgList(s, ref pos, minArgs: 3, maxArgs: 3, depth + 1);
+        }
+
+        if (!TryReadNumber(s, ref pos, out var num)) return false;
+        var unitStart = pos;
+        if (pos < s.Length && s[pos] == '%') pos++;
+        else while (pos < s.Length && char.IsLetter(s[pos])) pos++;
+        var u = s.Substring(unitStart, pos - unitStart);
+        if (u.Length == 0)
+        {
+            isScalar = true;
+            return true;
+        }
+        if (string.Equals(u, "px", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(u, "%", StringComparison.Ordinal) ||
+            string.Equals(u, "em", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(u, "rem", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(u, "vw", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(u, "vh", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(u, "vmin", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(u, "vmax", StringComparison.OrdinalIgnoreCase))
+        {
+            isScalar = false;
+            return IsFinite(num);
+        }
+        return false;
+    }
+
+    private static bool ValidateMathArgList(string s, ref int pos, int minArgs, int maxArgs, int depth)
+    {
+        var count = 0;
+        while (true)
+        {
+            SkipWs(s, ref pos);
+            var argStart = pos;
+            if (!ValidateMathExpr(s, ref pos, out var argScalar, depth)) return false;
+            if (argScalar)
+            {
+                var rawArg = s.Substring(argStart, pos - argStart).Trim();
+                if (!TryParseNumber(rawArg, out var z) || z != 0f) return false;
+            }
+            count++;
+            SkipWs(s, ref pos);
+            if (pos >= s.Length) return false;
+            if (s[pos] == ')') { pos++; return count >= minArgs && count <= maxArgs; }
+            if (s[pos] == ',') { pos++; continue; }
+            return false;
+        }
+    }
+
+    private static bool StartsWithOrdinalIgnoreCase(string s, int pos, string literal)
+        => pos + literal.Length <= s.Length && string.Compare(s, pos, literal, 0, literal.Length, StringComparison.OrdinalIgnoreCase) == 0;
 
     /// <summary>Splits a CSS box shorthand (1..4 whitespace-separated values, keeping <c>calc(...)</c> intact).</summary>
     public static bool TrySplitLengthTokens(string? input, out List<ParsedCssLength> tokens)
@@ -718,33 +879,269 @@ public static class CssValueParser
         return hadWs;
     }
 
+    /// <summary>Returns true when <paramref name="input"/> is the CSS <c>currentColor</c> keyword.</summary>
+    public static bool IsCurrentColor(string? input)
+        => !string.IsNullOrWhiteSpace(input)
+        && string.Equals(input!.Trim(), "currentColor", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Parses a finite CSS unitless number (e.g. for <c>flex-grow</c>, <c>opacity</c>, <c>line-height</c>).</summary>
+    public static bool TryParseNumber(string? input, out float value)
+    {
+        value = 0f;
+        if (string.IsNullOrWhiteSpace(input)) return false;
+        var s = input!.Trim();
+        var pos = 0;
+        if (!TryReadNumber(s, ref pos, out value)) return false;
+        SkipWs(s, ref pos);
+        return pos == s.Length;
+    }
+
+    /// <summary>Parses a CSS <c>font-weight</c> value (<c>normal</c>, <c>bold</c>, <c>bolder</c>, <c>lighter</c>, or 1..1000).</summary>
+    public static bool TryParseFontWeight(string? input, out int weight)
+    {
+        weight = 400;
+        if (string.IsNullOrWhiteSpace(input)) return false;
+        var s = input!.Trim();
+        if (string.Equals(s, "normal", StringComparison.OrdinalIgnoreCase)) { weight = 400; return true; }
+        if (string.Equals(s, "bold", StringComparison.OrdinalIgnoreCase)) { weight = 700; return true; }
+        if (string.Equals(s, "bolder", StringComparison.OrdinalIgnoreCase)) { weight = 700; return true; }
+        if (string.Equals(s, "lighter", StringComparison.OrdinalIgnoreCase)) { weight = 300; return true; }
+        if (TryParseNumber(s, out var numeric) && numeric >= 1f && numeric <= 1000f)
+        {
+            weight = (int)Math.Round(numeric, MidpointRounding.AwayFromZero);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Parses a CSS <c>line-height</c> value (<c>normal</c>, non-negative unitless multiplier, <c>%</c>, <c>em</c>, <c>rem</c>, or <c>px</c>).
+    /// For <c>normal</c>, sets <paramref name="isNormal"/> = true and <paramref name="multiplierOrPx"/> = 0f.
+    /// </summary>
+    public static bool TryParseLineHeight(string? input, out float multiplierOrPx, out bool isNormal)
+    {
+        multiplierOrPx = 0f;
+        isNormal = false;
+        if (string.IsNullOrWhiteSpace(input)) return false;
+        var s = input!.Trim();
+        if (string.Equals(s, "normal", StringComparison.OrdinalIgnoreCase))
+        {
+            isNormal = true;
+            multiplierOrPx = 0f;
+            return true;
+        }
+
+        if (s.Length > 1 && s[s.Length - 1] == '%' &&
+            float.TryParse(s.Substring(0, s.Length - 1).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var pct) &&
+            IsFinite(pct) && pct >= 0f)
+        {
+            multiplierOrPx = pct / 100f;
+            return true;
+        }
+
+        if (s.EndsWith("rem", StringComparison.OrdinalIgnoreCase) &&
+            float.TryParse(s.Substring(0, s.Length - 3).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var rem) &&
+            IsFinite(rem) && rem >= 0f)
+        {
+            multiplierOrPx = rem;
+            return true;
+        }
+
+        if (s.EndsWith("em", StringComparison.OrdinalIgnoreCase) &&
+            float.TryParse(s.Substring(0, s.Length - 2).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var em) &&
+            IsFinite(em) && em >= 0f)
+        {
+            multiplierOrPx = em;
+            return true;
+        }
+
+        if (s.EndsWith("px", StringComparison.OrdinalIgnoreCase) &&
+            float.TryParse(s.Substring(0, s.Length - 2).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var px) &&
+            IsFinite(px) && px >= 0f)
+        {
+            multiplierOrPx = px;
+            return true;
+        }
+
+        if (TryParseNumber(s, out var unitless) && unitless >= 0f)
+        {
+            multiplierOrPx = unitless;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static readonly Dictionary<string, uint> s_namedColors = BuildNamedColors();
+
+    private static Dictionary<string, uint> BuildNamedColors()
+    {
+        return new Dictionary<string, uint>(160, StringComparer.OrdinalIgnoreCase)
+        {
+            ["transparent"] = 0x00000000u,
+            ["aliceblue"] = 0xFFF0F8FFu,
+            ["antiquewhite"] = 0xFFFAEBD7u,
+            ["aqua"] = 0xFF00FFFFu,
+            ["aquamarine"] = 0xFF7FFFD4u,
+            ["azure"] = 0xFFF0FFFFu,
+            ["beige"] = 0xFFF5F5DCu,
+            ["bisque"] = 0xFFFFE4C4u,
+            ["black"] = 0xFF000000u,
+            ["blanchedalmond"] = 0xFFFFEBCDu,
+            ["blue"] = 0xFF0000FFu,
+            ["blueviolet"] = 0xFF8A2BE2u,
+            ["brown"] = 0xFFA52A2Au,
+            ["burlywood"] = 0xFFDEB887u,
+            ["cadetblue"] = 0xFF5F9EA0u,
+            ["chartreuse"] = 0xFF7FFF00u,
+            ["chocolate"] = 0xFFD2691Eu,
+            ["coral"] = 0xFFFF7F50u,
+            ["cornflowerblue"] = 0xFF6495EDu,
+            ["cornsilk"] = 0xFFFFF8DCu,
+            ["crimson"] = 0xFFDC143Cu,
+            ["cyan"] = 0xFF00FFFFu,
+            ["darkblue"] = 0xFF00008Bu,
+            ["darkcyan"] = 0xFF008B8Bu,
+            ["darkgoldenrod"] = 0xFFB8860Bu,
+            ["darkgray"] = 0xFFA9A9A9u,
+            ["darkgreen"] = 0xFF006400u,
+            ["darkgrey"] = 0xFFA9A9A9u,
+            ["darkkhaki"] = 0xFFBDB76Bu,
+            ["darkmagenta"] = 0xFF8B008Bu,
+            ["darkolivegreen"] = 0xFF556B2Fu,
+            ["darkorange"] = 0xFFFF8C00u,
+            ["darkorchid"] = 0xFF9932CCu,
+            ["darkred"] = 0xFF8B0000u,
+            ["darksalmon"] = 0xFFE9967Au,
+            ["darkseagreen"] = 0xFF8FBC8Fu,
+            ["darkslateblue"] = 0xFF483D8Bu,
+            ["darkslategray"] = 0xFF2F4F4Fu,
+            ["darkslategrey"] = 0xFF2F4F4Fu,
+            ["darkturquoise"] = 0xFF00CED1u,
+            ["darkviolet"] = 0xFF9400D3u,
+            ["deeppink"] = 0xFFFF1493u,
+            ["deepskyblue"] = 0xFF00BFFFu,
+            ["dimgray"] = 0xFF696969u,
+            ["dimgrey"] = 0xFF696969u,
+            ["dodgerblue"] = 0xFF1E90FFu,
+            ["firebrick"] = 0xFFB22222u,
+            ["floralwhite"] = 0xFFFFFAF0u,
+            ["forestgreen"] = 0xFF228B22u,
+            ["fuchsia"] = 0xFFFF00FFu,
+            ["gainsboro"] = 0xFFDCDCDCu,
+            ["ghostwhite"] = 0xFFF8F8FFu,
+            ["gold"] = 0xFFFFD700u,
+            ["goldenrod"] = 0xFFDAA520u,
+            ["gray"] = 0xFF808080u,
+            ["green"] = 0xFF008000u,
+            ["greenyellow"] = 0xFFADFF2Fu,
+            ["grey"] = 0xFF808080u,
+            ["honeydew"] = 0xFFF0FFF0u,
+            ["hotpink"] = 0xFFFF69B4u,
+            ["indianred"] = 0xFFCD5C5Cu,
+            ["indigo"] = 0xFF4B0082u,
+            ["ivory"] = 0xFFFFFFF0u,
+            ["khaki"] = 0xFFF0E68Cu,
+            ["lavender"] = 0xFFE6E6FAu,
+            ["lavenderblush"] = 0xFFFFF0F5u,
+            ["lawngreen"] = 0xFF7CFC00u,
+            ["lemonchiffon"] = 0xFFFFFACDu,
+            ["lightblue"] = 0xFFADD8E6u,
+            ["lightcoral"] = 0xFFF08080u,
+            ["lightcyan"] = 0xFFE0FFFFu,
+            ["lightgoldenrodyellow"] = 0xFFFAFAD2u,
+            ["lightgray"] = 0xFFD3D3D3u,
+            ["lightgreen"] = 0xFF90EE90u,
+            ["lightgrey"] = 0xFFD3D3D3u,
+            ["lightpink"] = 0xFFFFB6C1u,
+            ["lightsalmon"] = 0xFFFFA07Au,
+            ["lightseagreen"] = 0xFF20B2AAu,
+            ["lightskyblue"] = 0xFF87CEFAu,
+            ["lightslategray"] = 0xFF778899u,
+            ["lightslategrey"] = 0xFF778899u,
+            ["lightsteelblue"] = 0xFFB0C4DEu,
+            ["lightyellow"] = 0xFFFFFFE0u,
+            ["lime"] = 0xFF00FF00u,
+            ["limegreen"] = 0xFF32CD32u,
+            ["linen"] = 0xFFFAF0E6u,
+            ["magenta"] = 0xFFFF00FFu,
+            ["maroon"] = 0xFF800000u,
+            ["mediumaquamarine"] = 0xFF66CDAAu,
+            ["mediumblue"] = 0xFF0000CDu,
+            ["mediumorchid"] = 0xFFBA55D3u,
+            ["mediumpurple"] = 0xFF9370DBu,
+            ["mediumseagreen"] = 0xFF3CB371u,
+            ["mediumslateblue"] = 0xFF7B68EEu,
+            ["mediumspringgreen"] = 0xFF00FA9Au,
+            ["mediumturquoise"] = 0xFF48D1CCu,
+            ["mediumvioletred"] = 0xFFC71585u,
+            ["midnightblue"] = 0xFF191970u,
+            ["mintcream"] = 0xFFF5FFFAu,
+            ["mistyrose"] = 0xFFFFE4E1u,
+            ["moccasin"] = 0xFFFFE4B5u,
+            ["navajowhite"] = 0xFFFFDEADu,
+            ["navy"] = 0xFF000080u,
+            ["oldlace"] = 0xFFFDF5E6u,
+            ["olive"] = 0xFF808000u,
+            ["olivedrab"] = 0xFF6B8E23u,
+            ["orange"] = 0xFFFFA500u,
+            ["orangered"] = 0xFFFF4500u,
+            ["orchid"] = 0xFFDA70D6u,
+            ["palegoldenrod"] = 0xFFEEE8AAu,
+            ["palegreen"] = 0xFF98FB98u,
+            ["paleturquoise"] = 0xFFAFEEEEu,
+            ["palevioletred"] = 0xFFDB7093u,
+            ["papayawhip"] = 0xFFFFEFD5u,
+            ["peachpuff"] = 0xFFFFDAB9u,
+            ["peru"] = 0xFFCD853Fu,
+            ["pink"] = 0xFFFFC0CBu,
+            ["plum"] = 0xFFDDA0DDu,
+            ["powderblue"] = 0xFFB0E0E6u,
+            ["purple"] = 0xFF800080u,
+            ["rebeccapurple"] = 0xFF663399u,
+            ["red"] = 0xFFFF0000u,
+            ["rosybrown"] = 0xFFBC8F8Fu,
+            ["royalblue"] = 0xFF4169E1u,
+            ["saddlebrown"] = 0xFF8B4513u,
+            ["salmon"] = 0xFFFA8072u,
+            ["sandybrown"] = 0xFFF4A460u,
+            ["seagreen"] = 0xFF2E8B57u,
+            ["seashell"] = 0xFFFFF5EEu,
+            ["sienna"] = 0xFFA0522Du,
+            ["silver"] = 0xFFC0C0C0u,
+            ["skyblue"] = 0xFF87CEEBu,
+            ["slateblue"] = 0xFF6A5ACDu,
+            ["slategray"] = 0xFF708090u,
+            ["slategrey"] = 0xFF708090u,
+            ["snow"] = 0xFFFFFAFAu,
+            ["springgreen"] = 0xFF00FF7Fu,
+            ["steelblue"] = 0xFF4682B4u,
+            ["tan"] = 0xFFD2B48Cu,
+            ["teal"] = 0xFF008080u,
+            ["thistle"] = 0xFFD8BFD8u,
+            ["tomato"] = 0xFFFF6347u,
+            ["turquoise"] = 0xFF40E0D0u,
+            ["violet"] = 0xFFEE82EEu,
+            ["wheat"] = 0xFFF5DEB3u,
+            ["white"] = 0xFFFFFFFFu,
+            ["whitesmoke"] = 0xFFF5F5F5u,
+            ["yellow"] = 0xFFFFFF00u,
+            ["yellowgreen"] = 0xFF9ACD32u
+        };
+    }
+
     private static bool TryParseNamed(string name, out byte r, out byte g, out byte b, out byte a)
     {
-        switch (name.ToLowerInvariant())
+        if (s_namedColors.TryGetValue(name, out var argb))
         {
-            case "transparent": r = 0; g = 0; b = 0; a = 0; return true;
-            case "black": r = 0; g = 0; b = 0; a = 255; return true;
-            case "white": r = 255; g = 255; b = 255; a = 255; return true;
-            case "red": r = 255; g = 0; b = 0; a = 255; return true;
-            case "green": r = 0; g = 128; b = 0; a = 255; return true;
-            case "lime": r = 0; g = 255; b = 0; a = 255; return true;
-            case "blue": r = 0; g = 0; b = 255; a = 255; return true;
-            case "yellow": r = 255; g = 255; b = 0; a = 255; return true;
-            case "cyan":
-            case "aqua": r = 0; g = 255; b = 255; a = 255; return true;
-            case "magenta":
-            case "fuchsia": r = 255; g = 0; b = 255; a = 255; return true;
-            case "gray":
-            case "grey": r = 128; g = 128; b = 128; a = 255; return true;
-            case "silver": r = 192; g = 192; b = 192; a = 255; return true;
-            case "maroon": r = 128; g = 0; b = 0; a = 255; return true;
-            case "olive": r = 128; g = 128; b = 0; a = 255; return true;
-            case "teal": r = 0; g = 128; b = 128; a = 255; return true;
-            case "navy": r = 0; g = 0; b = 128; a = 255; return true;
-            case "purple": r = 128; g = 0; b = 128; a = 255; return true;
-            case "orange": r = 255; g = 165; b = 0; a = 255; return true;
-            default: r = g = b = a = 0; return false;
+            a = (byte)((argb >> 24) & 0xFF);
+            r = (byte)((argb >> 16) & 0xFF);
+            g = (byte)((argb >> 8) & 0xFF);
+            b = (byte)(argb & 0xFF);
+            return true;
         }
+        r = g = b = a = 0;
+        return false;
     }
 
     private static bool TryReadNumber(string s, ref int pos, out float value)

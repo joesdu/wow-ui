@@ -114,6 +114,7 @@ internal struct FinalLayoutEntry
     public LayoutRect AbsContainingBlock;
     public LayoutRect ViewportRect;
     public EdgeInsets ResolvedMargin;
+    public LayoutDisplayMode Display;
     public PositionType Position;
     public AutoMarginEdges AutoMargins;
     public byte InsetPresenceMask;
@@ -126,6 +127,8 @@ internal struct FinalLayoutEntry
     public AlignSelf AlignSelf;
     public AlignSelf JustifySelf;
     public int Order;
+    public LayoutBoxSizing BoxSizing;
+    public float AspectRatio;
     public byte Flags;
 
     public readonly bool IsValid => (Flags & FlagValid) != 0;
@@ -308,7 +311,10 @@ internal sealed class ArenaLayoutCache
         GridPlacement gridPlacement,
         AlignSelf alignSelf,
         AlignSelf justifySelf,
-        int order)
+        int order,
+        LayoutDisplayMode display = LayoutDisplayMode.Flex,
+        LayoutBoxSizing boxSizing = LayoutBoxSizing.BorderBox,
+        float aspectRatio = 0f)
     {
         var idx = node.Index;
         if (idx >= _headers.Length)
@@ -337,6 +343,7 @@ internal sealed class ArenaLayoutCache
             AbsContainingBlock = absContainingBlock,
             ViewportRect = viewportRect,
             ResolvedMargin = resolvedMargin,
+            Display = display,
             Position = position,
             AutoMargins = autoMargins,
             InsetPresenceMask = insetPresenceMask,
@@ -349,6 +356,8 @@ internal sealed class ArenaLayoutCache
             AlignSelf = alignSelf,
             JustifySelf = justifySelf,
             Order = order,
+            BoxSizing = boxSizing,
+            AspectRatio = aspectRatio,
             Flags = (byte)(FinalLayoutEntry.FlagValid
                 | (definiteW ? FinalLayoutEntry.FlagDefiniteW : 0)
                 | (definiteH ? FinalLayoutEntry.FlagDefiniteH : 0)

@@ -1012,6 +1012,13 @@ internal static class StaticAstPreviewRenderer
                     }
                 }
             }
+            else if (string.Equals(attr.Name, "id", StringComparison.OrdinalIgnoreCase))
+            {
+                var idVal = attr.IsExpression
+                    ? PreviewExpressionEvaluator.FormatForDisplay(attr.Value, evalScope)
+                    : attr.Value;
+                StyleResolver.SetElementId(ctx.Arena, node, idVal);
+            }
             else if (attr.Name.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
             {
                 var dataVal = attr.IsExpression

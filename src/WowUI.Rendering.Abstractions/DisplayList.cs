@@ -24,7 +24,8 @@ public enum DisplayListCommandKind : byte
     DrawLinearGradientRRect = 15,
     DrawRadialGradientRRect = 16,
     DrawImage = 17,
-    DrawPath = 18
+    DrawPath = 18,
+    DrawLine = 19
 }
 
 /// <summary>Boolean clipping combination mode shared by NImpeller and WebGPU/WebGL2 backends.</summary>
@@ -58,7 +59,9 @@ public readonly record struct DisplayListCommand(
     ImageFit ImageFit = ImageFit.Contain,
     ImageSampling ImageSampling = ImageSampling.Linear,
     DecodedImage? Image = null,
-    VectorPathLayer VectorPath = default);
+    VectorPathLayer VectorPath = default,
+    CssBorderStyle BorderStyle = CssBorderStyle.Solid,
+    CornerRadii CornerRadii = default);
 
 public sealed class DisplayList
 {
@@ -207,7 +210,11 @@ public sealed class DisplayList
 
     public void DrawRect(LayoutRect rect, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawRect, rect, colorRgba));
     public void DrawRRect(LayoutRect rect, float radius, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawRRect, rect, colorRgba, radius));
-    public void DrawBorderRRect(LayoutRect rect, float radius, float strokeWidth, uint colorRgba) => _commands.Add(new(DisplayListCommandKind.DrawBorderRRect, rect, colorRgba, radius, strokeWidth));
+    public void DrawRRect(LayoutRect rect, float radius, uint colorRgba, CornerRadii cornerRadii) => _commands.Add(new(DisplayListCommandKind.DrawRRect, rect, colorRgba, radius, CornerRadii: cornerRadii));
+    public void DrawBorderRRect(LayoutRect rect, float radius, float strokeWidth, uint colorRgba, CssBorderStyle borderStyle = CssBorderStyle.Solid, CornerRadii cornerRadii = default)
+        => _commands.Add(new(DisplayListCommandKind.DrawBorderRRect, rect, colorRgba, radius, strokeWidth, BorderStyle: borderStyle, CornerRadii: cornerRadii));
+    public void DrawLine(float x1, float y1, float x2, float y2, float strokeWidth, uint colorRgba, CssBorderStyle borderStyle = CssBorderStyle.Solid)
+        => _commands.Add(new(DisplayListCommandKind.DrawLine, new LayoutRect(x1, y1, x2 - x1, y2 - y1), colorRgba, 0f, strokeWidth, BorderStyle: borderStyle));
     public void DrawText(LayoutRect rect, string text, float fontSize, uint colorRgba)
         => _commands.Add(new(DisplayListCommandKind.DrawText, rect, colorRgba, 0f, 0f, fontSize, text));
     public void DrawText(LayoutRect rect, string text, float fontSize, uint colorRgba, TextParagraphStyle? style)

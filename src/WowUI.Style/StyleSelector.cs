@@ -94,8 +94,47 @@ public enum SelectorCombinator : byte
     /// <summary>Descendant combinator (<c>.a .b</c>): matches any ancestor.</summary>
     Descendant = 1,
     /// <summary>Child combinator (<c>.a &gt; .b</c>): matches the direct parent only.</summary>
-    Child = 2
+    Child = 2,
+    /// <summary>Adjacent sibling combinator (<c>.a + .b</c>): matches the immediately preceding sibling.</summary>
+    AdjacentSibling = 3,
+    /// <summary>General sibling combinator (<c>.a ~ .b</c>): matches any preceding sibling.</summary>
+    GeneralSibling = 4
 }
+
+/// <summary>Structural and tree-aware pseudo-classes on a compound selector.</summary>
+[Flags]
+public enum StructuralPseudoMask : ushort
+{
+    None = 0,
+    FirstChild = 1 << 0,
+    LastChild = 1 << 1,
+    OnlyChild = 1 << 2,
+    Empty = 1 << 3,
+    Enabled = 1 << 4,
+    FocusWithin = 1 << 5
+}
+
+/// <summary>Compiled <c>:nth-child(An+B)</c> or <c>:nth-last-child(An+B)</c> predicate.</summary>
+public readonly record struct NthChildPredicate(int Step, int Offset, bool FromEnd)
+{
+    internal bool Matches(int oneBasedIndex)
+    {
+        if (Step == 0) return oneBasedIndex == Offset;
+        var diff = oneBasedIndex - Offset;
+        return (diff % Step) == 0 && (diff / Step) >= 0;
+    }
+}
+
+/// <summary>Kind of selector-list functional pseudo-class (<c>:not()</c>, <c>:is()</c>, <c>:where()</c>).</summary>
+public enum FunctionalPseudoKind : byte
+{
+    Not = 0,
+    Is = 1,
+    Where = 2
+}
+
+/// <summary>Compiled functional selector-list predicate (<c>:not(...)</c>, <c>:is(...)</c>, <c>:where(...)</c>).</summary>
+public readonly record struct FunctionalPseudoPredicate(FunctionalPseudoKind Kind, StyleSelector[] Selectors);
 
 /// <summary>
 /// Single compiled compound selector segment (optional tag, classes, pseudo-classes, <c>[data-*]</c> attributes)
@@ -103,21 +142,32 @@ public enum SelectorCombinator : byte
 /// </summary>
 public sealed class CompoundSelector
 {
+    private readonly ushort[] _idAtoms;
     private readonly ushort[] _classAtoms;
     private readonly AttributeSelector[] _attributes;
+    private readonly NthChildPredicate[] _nthPredicates;
+    private readonly FunctionalPseudoPredicate[] _functionalPredicates;
 
     public CompoundSelector(
         ElementTag? tag,
         ushort[]? classAtoms,
         ElementStateFlags requiredState,
         AttributeSelector[]? attributes,
-        SelectorCombinator combinatorFromLeft = SelectorCombinator.None)
+        SelectorCombinator combinatorFromLeft = SelectorCombinator.None,
+        ushort[]? idAtoms = null,
+        StructuralPseudoMask structuralPseudos = StructuralPseudoMask.None,
+        NthChildPredicate[]? nthPredicates = null,
+        FunctionalPseudoPredicate[]? functionalPredicates = null)
     {
         Tag = tag;
+        _idAtoms = idAtoms is { Length: > 0 } ? idAtoms : Array.Empty<ushort>();
         _classAtoms = classAtoms is { Length: > 0 } ? classAtoms : Array.Empty<ushort>();
         RequiredState = requiredState;
         _attributes = attributes is { Length: > 0 } ? attributes : Array.Empty<AttributeSelector>();
         CombinatorFromLeft = combinatorFromLeft;
+        StructuralPseudos = structuralPseudos;
+        _nthPredicates = nthPredicates is { Length: > 0 } ? nthPredicates : Array.Empty<NthChildPredicate>();
+        _functionalPredicates = functionalPredicates is { Length: > 0 } ? functionalPredicates : Array.Empty<FunctionalPseudoPredicate>();
 
         ulong classMask = 0UL;
         for (var i = 0; i < _classAtoms.Length; i++)
@@ -139,26 +189,72 @@ public sealed class CompoundSelector
         }
         RequiredAttributeMask = attrMask;
 
+        var nonZeroIds = 0;
+        for (var i = 0; i < _idAtoms.Length; i++)
+        {
+            if (_idAtoms[i] != 0) nonZeroIds++;
+        }
+
         var nonZeroClasses = 0;
         for (var i = 0; i < _classAtoms.Length; i++)
         {
             if (_classAtoms[i] != 0) nonZeroClasses++;
         }
 
+        var idCount = nonZeroIds;
+        var classLikeCount = nonZeroClasses
+            + _attributes.Length
+            + BitOperations.PopCount((uint)requiredState)
+            + BitOperations.PopCount((uint)structuralPseudos)
+            + _nthPredicates.Length;
+        var typeCount = tag.HasValue ? 1 : 0;
+
+        for (var i = 0; i < _functionalPredicates.Length; i++)
+        {
+            var fp = _functionalPredicates[i];
+            if (fp.Kind == FunctionalPseudoKind.Where || fp.Selectors is not { Length: > 0 })
+            {
+                continue;
+            }
+            var maxSpec = fp.Selectors[0].Specificity;
+            for (var s = 1; s < fp.Selectors.Length; s++)
+            {
+                if (fp.Selectors[s].Specificity.CompareTo(maxSpec) > 0)
+                {
+                    maxSpec = fp.Selectors[s].Specificity;
+                }
+            }
+            idCount += maxSpec.IdCount;
+            classLikeCount += maxSpec.ClassLikeCount;
+            typeCount += maxSpec.TypeCount;
+        }
+
         Specificity = SelectorSpecificity.FromCounts(
-            idCount: 0,
-            classLikeCount: nonZeroClasses + _attributes.Length + BitOperations.PopCount((uint)requiredState),
-            typeCount: tag.HasValue ? 1 : 0);
+            idCount: idCount,
+            classLikeCount: classLikeCount,
+            typeCount: typeCount);
     }
 
     /// <summary>Optional element tag constraint (null matches any tag).</summary>
     public ElementTag? Tag { get; }
+
+    /// <summary>Interned CSS <c>#id</c> atoms required by this compound selector.</summary>
+    public IReadOnlyList<ushort> IdAtoms => _idAtoms;
 
     /// <summary>Interned CSS class atoms required by this compound selector.</summary>
     public IReadOnlyList<ushort> ClassAtoms => _classAtoms;
 
     /// <summary>Bitmask of pseudo-class states required on this element.</summary>
     public ElementStateFlags RequiredState { get; }
+
+    /// <summary>Bitmask of structural/tree-aware pseudo-classes required on this element.</summary>
+    public StructuralPseudoMask StructuralPseudos { get; }
+
+    /// <summary>Compiled <c>:nth-child</c>/<c>:nth-last-child</c> predicates required on this element.</summary>
+    public IReadOnlyList<NthChildPredicate> NthPredicates => _nthPredicates;
+
+    /// <summary>Compiled <c>:not()</c>/<c>:is()</c>/<c>:where()</c> predicates required on this element.</summary>
+    public IReadOnlyList<FunctionalPseudoPredicate> FunctionalPredicates => _functionalPredicates;
 
     /// <summary>Compiled <c>[data-*]</c> attribute predicates required on this element.</summary>
     public IReadOnlyList<AttributeSelector> Attributes => _attributes;
@@ -177,10 +273,11 @@ public sealed class CompoundSelector
 
     internal ushort PrimaryClassAtom => _classAtoms.Length > 0 ? _classAtoms[0] : (ushort)0;
     internal ushort ExtraClassAtom => _classAtoms.Length > 1 ? _classAtoms[1] : (ushort)0;
+    internal bool HasDynamicOrStructuralPseudos => StructuralPseudos != StructuralPseudoMask.None || _nthPredicates.Length > 0 || _functionalPredicates.Length > 0;
 
     /// <summary>Returns a copy of this compound selector with additional pseudo-class state flags OR'd in.</summary>
     public CompoundSelector WithAddedState(ElementStateFlags addedState)
-        => new(Tag, _classAtoms, RequiredState | addedState, _attributes, CombinatorFromLeft);
+        => new(Tag, _classAtoms, RequiredState | addedState, _attributes, CombinatorFromLeft, _idAtoms, StructuralPseudos, _nthPredicates, _functionalPredicates);
 
     internal bool MatchesNode(
         NodeArena arena,
@@ -190,13 +287,28 @@ public sealed class CompoundSelector
         ulong nodeAttrMask,
         ElementStateFlags nodeState,
         bool classesExact = false,
-        ulong packedClasses = 0UL)
+        ulong packedClasses = 0UL,
+        ushort requiredScopeId = 0)
     {
         // Fast-path bitmask rejection (3 bitwise ops eliminate the vast majority of non-matching rules)
         if ((nodeState & RequiredState) != RequiredState) return false;
         if ((nodeClassMask & RequiredClassMask) != RequiredClassMask) return false;
         if ((nodeAttrMask & RequiredAttributeMask) != RequiredAttributeMask) return false;
         if (Tag.HasValue && arena.GetTag(node) != Tag.Value) return false;
+
+        if (_idAtoms.Length > 0)
+        {
+            if (arenaState is null) return false;
+            var nodeIdAtom = arenaState.GetElementIdAtom(node);
+            if (nodeIdAtom == 0) return false;
+            for (var i = 0; i < _idAtoms.Length; i++)
+            {
+                if (_idAtoms[i] != 0 && _idAtoms[i] != nodeIdAtom)
+                {
+                    return false;
+                }
+            }
+        }
 
         // Exact class verification (guards against mod-64 Bloom collisions; uses 4-slot packed ulong when <=4 classes)
         if (classesExact)
@@ -238,7 +350,127 @@ public sealed class CompoundSelector
             }
         }
 
+        if (StructuralPseudos != StructuralPseudoMask.None)
+        {
+            var topo = arena.GetTopology(node);
+            if ((StructuralPseudos & StructuralPseudoMask.FirstChild) != 0 && !topo.PrevSibling.IsNone) return false;
+            if ((StructuralPseudos & StructuralPseudoMask.LastChild) != 0 && !topo.NextSibling.IsNone) return false;
+            if ((StructuralPseudos & StructuralPseudoMask.OnlyChild) != 0 && (!topo.PrevSibling.IsNone || !topo.NextSibling.IsNone)) return false;
+            if ((StructuralPseudos & StructuralPseudoMask.Empty) != 0 && (!topo.FirstChild.IsNone || !string.IsNullOrEmpty(arena.GetText(node)))) return false;
+            if ((StructuralPseudos & StructuralPseudoMask.Enabled) != 0 && (nodeState & ElementStateFlags.Disabled) != 0) return false;
+            if ((StructuralPseudos & StructuralPseudoMask.FocusWithin) != 0)
+            {
+                if ((nodeState & (ElementStateFlags.Focus | ElementStateFlags.FocusVisible)) == 0 && !HasFocusedDescendant(arena, node))
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (_nthPredicates.Length > 0)
+        {
+            var fromStart = 0;
+            var fromEnd = 0;
+            for (var i = 0; i < _nthPredicates.Length; i++)
+            {
+                var pred = _nthPredicates[i];
+                if (pred.FromEnd)
+                {
+                    if (fromEnd == 0)
+                    {
+                        var idx = 1;
+                        var next = arena.GetTopology(node).NextSibling;
+                        while (!next.IsNone && arena.IsAlive(next))
+                        {
+                            idx++;
+                            next = arena.GetTopology(next).NextSibling;
+                        }
+                        fromEnd = idx;
+                    }
+                    if (!pred.Matches(fromEnd)) return false;
+                }
+                else
+                {
+                    if (fromStart == 0)
+                    {
+                        var idx = 1;
+                        var prev = arena.GetTopology(node).PrevSibling;
+                        while (!prev.IsNone && arena.IsAlive(prev))
+                        {
+                            idx++;
+                            prev = arena.GetTopology(prev).PrevSibling;
+                        }
+                        fromStart = idx;
+                    }
+                    if (!pred.Matches(fromStart)) return false;
+                }
+            }
+        }
+
+        if (_functionalPredicates.Length > 0)
+        {
+            for (var i = 0; i < _functionalPredicates.Length; i++)
+            {
+                var fp = _functionalPredicates[i];
+                var anyMatched = false;
+                for (var s = 0; s < fp.Selectors.Length; s++)
+                {
+                    if (fp.Selectors[s].Matches(
+                            arena, arenaState, node, nodeClassMask, nodeAttrMask, nodeState,
+                            requiredScopeId: requiredScopeId,
+                            hasAncestorBloom: false, ancestorClassMask: 0UL, ancestorAttrMask: 0UL, ancestorStateMask: ElementStateFlags.None,
+                            classesExact: classesExact, packedClasses: packedClasses))
+                    {
+                        anyMatched = true;
+                        break;
+                    }
+                }
+                if (fp.Kind == FunctionalPseudoKind.Not)
+                {
+                    if (anyMatched) return false;
+                }
+                else
+                {
+                    if (!anyMatched) return false;
+                }
+            }
+        }
+
         return true;
+    }
+
+    private static bool HasFocusedDescendant(NodeArena arena, NodeId root)
+    {
+        var cur = arena.GetTopology(root).FirstChild;
+        while (!cur.IsNone)
+        {
+            if (arena.IsAlive(cur))
+            {
+                if ((arena.GetState(cur) & (ElementStateFlags.Focus | ElementStateFlags.FocusVisible)) != 0)
+                {
+                    return true;
+                }
+                var firstChild = arena.GetTopology(cur).FirstChild;
+                if (!firstChild.IsNone)
+                {
+                    cur = firstChild;
+                    continue;
+                }
+            }
+
+            while (!cur.IsNone && cur != root)
+            {
+                var next = arena.GetTopology(cur).NextSibling;
+                if (!next.IsNone)
+                {
+                    cur = next;
+                    break;
+                }
+                cur = arena.GetTopology(cur).Parent;
+                if (cur == root) return false;
+            }
+        }
+        return false;
     }
 }
 
@@ -270,6 +502,8 @@ public sealed class StyleSelector
         ulong ancestorClassMask = 0UL;
         ulong ancestorAttrMask = 0UL;
         var ancestorStateMask = ElementStateFlags.None;
+        var hasSibling = false;
+        var hasStructuralOrDynamic = false;
 
         for (var i = 0; i < segments.Length; i++)
         {
@@ -278,7 +512,21 @@ public sealed class StyleSelector
             classLikeCount += seg.Specificity.ClassLikeCount;
             typeCount += seg.Specificity.TypeCount;
 
-            if (i < segments.Length - 1)
+            if (seg.CombinatorFromLeft == SelectorCombinator.AdjacentSibling ||
+                seg.CombinatorFromLeft == SelectorCombinator.GeneralSibling)
+            {
+                hasSibling = true;
+            }
+            if (seg.HasDynamicOrStructuralPseudos)
+            {
+                hasStructuralOrDynamic = true;
+            }
+
+            // Segment i is a guaranteed ancestor of the subject iff the combinator immediately to its right
+            // moves vertically upward (Child or Descendant), never horizontally to a sibling (+ / ~).
+            if (i < segments.Length - 1 &&
+                (segments[i + 1].CombinatorFromLeft == SelectorCombinator.Child ||
+                 segments[i + 1].CombinatorFromLeft == SelectorCombinator.Descendant))
             {
                 ancestorClassMask |= seg.RequiredClassMask;
                 ancestorAttrMask |= seg.RequiredAttributeMask;
@@ -290,6 +538,8 @@ public sealed class StyleSelector
         RequiredAncestorClassMask = ancestorClassMask;
         RequiredAncestorAttributeMask = ancestorAttrMask;
         RequiredAncestorStateMask = ancestorStateMask;
+        HasSiblingCombinator = hasSibling;
+        HasStructuralOrDynamicPseudos = hasStructuralOrDynamic;
     }
 
     /// <summary>Ordered compound segments from leftmost ancestor to rightmost subject.</summary>
@@ -298,8 +548,14 @@ public sealed class StyleSelector
     /// <summary>Rightmost compound segment matched directly against the target node.</summary>
     public CompoundSelector Subject => _segments[_segments.Length - 1];
 
-    /// <summary>Whether this selector requires ancestor/parent traversal (descendant or child combinator).</summary>
+    /// <summary>Whether this selector requires ancestor/parent/sibling traversal.</summary>
     public bool HasAncestors => _segments.Length > 1;
+
+    /// <summary>Whether this selector uses adjacent (<c>+</c>) or general (<c>~</c>) sibling combinators.</summary>
+    public bool HasSiblingCombinator { get; }
+
+    /// <summary>Whether any segment uses structural/functional pseudo-classes (<c>:first-child</c>, <c>:nth-child</c>, <c>:focus-within</c>, <c>:not()</c>, etc.).</summary>
+    public bool HasStructuralOrDynamicPseudos { get; }
 
     /// <summary>Precomputed total CSS specificity across all compound segments.</summary>
     public SelectorSpecificity Specificity { get; }
@@ -391,7 +647,7 @@ public sealed class StyleSelector
         ulong packedClasses = 0UL)
     {
         var subject = _segments[_segments.Length - 1];
-        if (!subject.MatchesNode(arena, arenaState, node, nodeClassMask, nodeAttrMask, nodeState, classesExact, packedClasses))
+        if (!subject.MatchesNode(arena, arenaState, node, nodeClassMask, nodeAttrMask, nodeState, classesExact, packedClasses, requiredScopeId))
         {
             return false;
         }
@@ -422,6 +678,31 @@ public sealed class StyleSelector
         var combinator = _segments[rightSegIndex].CombinatorFromLeft;
         var leftSegIndex = rightSegIndex - 1;
         var leftSeg = _segments[leftSegIndex];
+
+        if (combinator == SelectorCombinator.AdjacentSibling)
+        {
+            var prevSib = arena.GetTopology(rightNode).PrevSibling;
+            if (prevSib.IsNone || !arena.IsAlive(prevSib)) return false;
+            if (!MatchAncestorNode(arena, arenaState, leftSeg, prevSib, requiredScopeId)) return false;
+            return leftSegIndex == 0 || MatchLeft(arena, arenaState, leftSegIndex, prevSib, requiredScopeId);
+        }
+
+        if (combinator == SelectorCombinator.GeneralSibling)
+        {
+            var prevSib = arena.GetTopology(rightNode).PrevSibling;
+            while (!prevSib.IsNone && arena.IsAlive(prevSib))
+            {
+                if (MatchAncestorNode(arena, arenaState, leftSeg, prevSib, requiredScopeId))
+                {
+                    if (leftSegIndex == 0 || MatchLeft(arena, arenaState, leftSegIndex, prevSib, requiredScopeId))
+                    {
+                        return true;
+                    }
+                }
+                prevSib = arena.GetTopology(prevSib).PrevSibling;
+            }
+            return false;
+        }
 
         var parent = arena.GetTopology(rightNode).Parent;
         if (combinator == SelectorCombinator.Child)
@@ -467,7 +748,7 @@ public sealed class StyleSelector
         if ((attrMask & segment.RequiredAttributeMask) != segment.RequiredAttributeMask) return false;
 
         var classMask = arena.GetPackedClassInfo(candidate, out var packedClasses, out var classesExact, out _);
-        return segment.MatchesNode(arena, arenaState, candidate, classMask, attrMask, state, classesExact, packedClasses);
+        return segment.MatchesNode(arena, arenaState, candidate, classMask, attrMask, state, classesExact, packedClasses, requiredScopeId);
     }
 
     /// <summary>Parses a single CSS complex selector into a compiled <see cref="StyleSelector"/>.</summary>
@@ -543,16 +824,20 @@ public sealed class StyleSelector
                 var sawWhitespace = SkipWhitespace(text, ref pos);
                 if (pos >= len) break;
 
-                if (text[pos] == '>')
+                if (text[pos] == '>' || text[pos] == '+' || text[pos] == '~')
                 {
-                    pos++;
+                    var combChar = text[pos++];
                     SkipWhitespace(text, ref pos);
                     if (pos >= len)
                     {
-                        error = $"Selector '{text}' cannot end with '>'.";
+                        error = $"Selector '{text}' cannot end with '{combChar}'.";
                         return false;
                     }
-                    nextCombinator = SelectorCombinator.Child;
+                    nextCombinator = combChar == '>'
+                        ? SelectorCombinator.Child
+                        : combChar == '+'
+                            ? SelectorCombinator.AdjacentSibling
+                            : SelectorCombinator.GeneralSibling;
                 }
                 else if (sawWhitespace)
                 {
@@ -564,9 +849,9 @@ public sealed class StyleSelector
                     return false;
                 }
             }
-            else if (text[pos] == '>')
+            else if (text[pos] == '>' || text[pos] == '+' || text[pos] == '~')
             {
-                error = $"Selector '{text}' cannot start with '>'.";
+                error = $"Selector '{text}' cannot start with '{text[pos]}'.";
                 return false;
             }
 
@@ -730,8 +1015,12 @@ public sealed class StyleSelector
 
         ElementTag? tag = null;
         var isUniversal = false;
+        List<ushort>? ids = null;
         List<ushort>? classes = null;
         var state = ElementStateFlags.None;
+        var structural = StructuralPseudoMask.None;
+        List<NthChildPredicate>? nthPreds = null;
+        List<FunctionalPseudoPredicate>? funcPreds = null;
         List<AttributeSelector>? attrs = null;
 
         var len = text.Length;
@@ -756,7 +1045,19 @@ public sealed class StyleSelector
         while (pos < len)
         {
             var c = text[pos];
-            if (c == '.')
+            if (c == '#')
+            {
+                pos++;
+                var id = ReadIdent(text, ref pos);
+                if (id.Length == 0)
+                {
+                    error = $"Expected identifier after '#' in selector '{text}'.";
+                    return false;
+                }
+                ids ??= new List<ushort>(1);
+                ids.Add(CssAtomRegistry.Intern(id));
+            }
+            else if (c == '.')
             {
                 pos++;
                 var cls = ReadIdent(text, ref pos);
@@ -777,12 +1078,60 @@ public sealed class StyleSelector
                     return false;
                 }
                 var pseudo = ReadIdent(text, ref pos).ToLowerInvariant();
-                if (!TryMapPseudoClass(pseudo, out var flag))
+                if (pos < len && text[pos] == '(')
+                {
+                    var argStart = pos + 1;
+                    if (!TryConsumeBalancedParens(text, ref pos))
+                    {
+                        error = $"Unclosed '(' in ':{pseudo}' in selector '{text}'.";
+                        return false;
+                    }
+                    var inner = text.Substring(argStart, pos - 1 - argStart).Trim();
+                    if (pseudo is "nth-child" or "nth-last-child")
+                    {
+                        if (!TryParseNthExpression(inner, out var step, out var offset))
+                        {
+                            error = $"Invalid An+B expression '{inner}' in ':{pseudo}(...)' in selector '{text}'.";
+                            return false;
+                        }
+                        nthPreds ??= new List<NthChildPredicate>(1);
+                        nthPreds.Add(new NthChildPredicate(step, offset, FromEnd: pseudo == "nth-last-child"));
+                    }
+                    else if (pseudo is "not" or "is" or "where")
+                    {
+                        if (!TryParseList(inner, out var innerSels, out var innerErr) || innerSels is null || innerSels.Length == 0)
+                        {
+                            error = $"Invalid selector list inside ':{pseudo}({inner})': {innerErr}";
+                            return false;
+                        }
+                        var kind = pseudo switch
+                        {
+                            "not" => FunctionalPseudoKind.Not,
+                            "is" => FunctionalPseudoKind.Is,
+                            _ => FunctionalPseudoKind.Where
+                        };
+                        funcPreds ??= new List<FunctionalPseudoPredicate>(1);
+                        funcPreds.Add(new FunctionalPseudoPredicate(kind, innerSels));
+                    }
+                    else
+                    {
+                        error = $"Unsupported functional pseudo-class ':{pseudo}(...)' in selector '{text}'.";
+                        return false;
+                    }
+                }
+                else if (TryMapPseudoClass(pseudo, out var flag))
+                {
+                    state |= flag;
+                }
+                else if (TryMapStructuralPseudoClass(pseudo, out var structFlag))
+                {
+                    structural |= structFlag;
+                }
+                else
                 {
                     error = $"Unsupported pseudo-class ':{pseudo}' in selector '{text}'.";
                     return false;
                 }
-                state |= flag;
             }
             else if (c == '[')
             {
@@ -793,7 +1142,7 @@ public sealed class StyleSelector
                 attrs ??= new List<AttributeSelector>(1);
                 attrs.Add(attr);
             }
-            else if (char.IsWhiteSpace(c) || c == '>')
+            else if (char.IsWhiteSpace(c) || c == '>' || c == '+' || c == '~')
             {
                 break;
             }
@@ -815,7 +1164,11 @@ public sealed class StyleSelector
             classes?.ToArray() ?? Array.Empty<ushort>(),
             state,
             attrs?.ToArray() ?? Array.Empty<AttributeSelector>(),
-            combinator);
+            combinator,
+            ids?.ToArray(),
+            structural,
+            nthPreds?.ToArray(),
+            funcPreds?.ToArray());
         return true;
     }
 
@@ -1030,10 +1383,98 @@ public sealed class StyleSelector
         }
     }
 
+    internal static bool TryMapStructuralPseudoClass(string pseudo, out StructuralPseudoMask flag)
+    {
+        switch (pseudo)
+        {
+            case "first-child": flag = StructuralPseudoMask.FirstChild; return true;
+            case "last-child": flag = StructuralPseudoMask.LastChild; return true;
+            case "only-child": flag = StructuralPseudoMask.OnlyChild; return true;
+            case "empty": flag = StructuralPseudoMask.Empty; return true;
+            case "enabled": flag = StructuralPseudoMask.Enabled; return true;
+            case "focus-within": flag = StructuralPseudoMask.FocusWithin; return true;
+            default: flag = StructuralPseudoMask.None; return false;
+        }
+    }
+
+    private static bool TryConsumeBalancedParens(string text, ref int pos)
+    {
+        if (pos >= text.Length || text[pos] != '(') return false;
+        var depth = 0;
+        var quote = '\0';
+        while (pos < text.Length)
+        {
+            var c = text[pos++];
+            if (quote != '\0')
+            {
+                if (c == '\\' && pos < text.Length) { pos++; continue; }
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '(') depth++;
+            else if (c == ')')
+            {
+                depth--;
+                if (depth == 0) return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool TryParseNthExpression(string raw, out int step, out int offset)
+    {
+        step = 0;
+        offset = 0;
+        var s = raw.Trim().ToLowerInvariant();
+        if (s.Length == 0) return false;
+        if (s == "odd") { step = 2; offset = 1; return true; }
+        if (s == "even") { step = 2; offset = 0; return true; }
+
+        var compact = new StringBuilder(s.Length);
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (!char.IsWhiteSpace(s[i])) compact.Append(s[i]);
+        }
+        var expr = compact.ToString();
+        if (expr.Length == 0) return false;
+
+        var nIdx = expr.IndexOf('n');
+        if (nIdx < 0)
+        {
+            if (int.TryParse(expr, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var bOnly))
+            {
+                step = 0;
+                offset = bOnly;
+                return true;
+            }
+            return false;
+        }
+
+        var aPart = expr.Substring(0, nIdx);
+        if (aPart.Length == 0 || aPart == "+") step = 1;
+        else if (aPart == "-") step = -1;
+        else if (!int.TryParse(aPart, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out step))
+        {
+            return false;
+        }
+
+        var bPart = expr.Substring(nIdx + 1);
+        if (bPart.Length == 0)
+        {
+            offset = 0;
+            return true;
+        }
+
+        return (bPart[0] == '+' || bPart[0] == '-')
+            && int.TryParse(bPart, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out offset);
+    }
+
     private static List<string> SplitTopLevelComma(string text)
     {
         var result = new List<string>(2);
         var bracketDepth = 0;
+        var parenDepth = 0;
         var quote = '\0';
         var start = 0;
 
@@ -1049,7 +1490,9 @@ public sealed class StyleSelector
             if (c == '"' || c == '\'') quote = c;
             else if (c == '[') bracketDepth++;
             else if (c == ']' && bracketDepth > 0) bracketDepth--;
-            else if (c == ',' && bracketDepth == 0)
+            else if (c == '(') parenDepth++;
+            else if (c == ')' && parenDepth > 0) parenDepth--;
+            else if (c == ',' && bracketDepth == 0 && parenDepth == 0)
             {
                 result.Add(text.Substring(start, i - start));
                 start = i + 1;

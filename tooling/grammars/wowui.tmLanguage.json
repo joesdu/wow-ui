@@ -770,7 +770,7 @@
           }
         },
         {
-          "match": "(:)(hover|active|focus|focus-visible|focus-within|disabled|enabled|checked|indeterminate|loading|selected|empty|root|first-child|last-child|nth-child|not|is|where|has|visited|link)\\b",
+          "match": "(:)(hover|active|focus|focus-visible|focus-within|disabled|enabled|checked|indeterminate|loading|selected|dragging|drag-over|empty|root|first-child|last-child|only-child|nth-child|nth-last-child|not|is|where|has|visited|link)\\b",
           "captures": {
             "1": { "name": "punctuation.definition.entity.css" },
             "2": { "name": "entity.other.attribute-name.pseudo-class.css" }
@@ -822,11 +822,11 @@
       }
     },
     "less-variables": {
-      "match": "@[A-Za-z_][A-Za-z0-9_\\-]*",
+      "match": "@@[A-Za-z_][A-Za-z0-9_\\-]*|@[A-Za-z_][A-Za-z0-9_\\-]*",
       "name": "variable.other.less"
     },
     "css-functions": {
-      "match": "\\b(lighten|darken|fade|mix|saturate|desaturate|spin|calc|min|max|clamp|var|env|rgb|rgba|hsl|hsla|linear-gradient|radial-gradient|conic-gradient|repeating-linear-gradient|minmax|repeat|fit-content|url|cubic-bezier|steps|translate|translateX|translateY|scale|scaleX|scaleY|rotate|skew|matrix|blur|drop-shadow)\\b(?=\\s*\\()",
+      "match": "\\b(lighten|darken|fade|fadein|fadeout|mix|saturate|desaturate|spin|tint|shade|greyscale|grayscale|contrast|red|green|blue|alpha|hue|saturation|lightness|luma|luminance|hsv|hsva|color|multiply|screen|overlay|softlight|hardlight|difference|exclusion|average|negation|ceil|floor|round|abs|sqrt|pow|mod|percentage|unit|convert|pi|sin|cos|tan|asin|acos|atan|if|boolean|length|extract|range|e|escape|replace|iscolor|isnumber|isstring|iskeyword|isurl|ispixel|isem|ispercentage|isunit|isdefined|default|calc|min|max|clamp|var|env|rgb|rgba|hsl|hsla|linear-gradient|radial-gradient|conic-gradient|repeating-linear-gradient|minmax|repeat|fit-content|url|cubic-bezier|steps|translate|translateX|translateY|scale|scaleX|scaleY|rotate|skew|skewX|skewY|matrix|blur|drop-shadow)\\b(?=\\s*\\()",
       "name": "support.function.misc.css"
     },
     "css-colors": {
@@ -853,7 +853,7 @@
           "name": "keyword.other.important.css"
         },
         {
-          "match": "\\b(flex|inline-flex|grid|inline-grid|block|inline|inline-block|none|auto|row|row-reverse|column|column-reverse|wrap|nowrap|wrap-reverse|center|start|end|flex-start|flex-end|space-between|space-around|space-evenly|stretch|baseline|relative|absolute|fixed|sticky|static|hidden|visible|scroll|clip|solid|dashed|dotted|double|transparent|currentColor|inherit|initial|unset|bold|bolder|lighter|normal|italic|oblique|uppercase|lowercase|capitalize|ellipsis|break-word|pointer|default|text|move|not-allowed|grab|grabbing|wait|progress|crosshair|ease|ease-in|ease-out|ease-in-out|linear|infinite|alternate|forwards|backwards|both|paused|running|inset|cover|contain|fill|scale-down|left|right|top|bottom|middle|all|transform|opacity|color|background|background-color|border-color|box-shadow)\\b",
+          "match": "\\b(flex|inline-flex|grid|inline-grid|block|inline|inline-block|none|auto|row|row-reverse|column|column-reverse|dense|wrap|nowrap|wrap-reverse|center|start|end|flex-start|flex-end|space-between|space-around|space-evenly|stretch|baseline|relative|absolute|fixed|sticky|static|hidden|visible|collapse|scroll|clip|solid|dashed|dotted|double|transparent|currentColor|inherit|initial|unset|bold|bolder|lighter|normal|italic|oblique|underline|overline|line-through|uppercase|lowercase|capitalize|ellipsis|break-word|break-all|keep-all|anywhere|border-box|content-box|pointer|default|text|move|not-allowed|grab|grabbing|wait|progress|crosshair|ease|ease-in|ease-out|ease-in-out|linear|infinite|alternate|alternate-reverse|reverse|forwards|backwards|both|paused|running|inset|cover|contain|fill|scale-down|left|right|top|bottom|middle|all|when|and|not|reference|once|multiple|auto-fit|auto-fill|transform|opacity|color|background|background-color|border-color|box-shadow)\\b",
           "name": "support.constant.property-value.css"
         }
       ]

@@ -1125,6 +1125,15 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             _arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
         }
 
+        if (viewportChanged)
+        {
+            StyleResolver.SetViewportSize(_arena, viewportWidth, viewportHeight);
+            if (StyleRecalcHook is null && StyleResolver.HasViewportOrMediaDependencies(_arena))
+            {
+                StyleResolver.ResolveDirtyTree(_arena, root);
+            }
+        }
+
         // 3. Incremental Style Recalc
         StyleRecalcHook?.Invoke();
         var tStyle = Stopwatch.GetTimestamp();
@@ -1801,27 +1810,44 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             box.BorderBox.Width,
             box.BorderBox.Height);
 
-        var pushedTransform = false;
-        if (includeSelfCompositorState)
+        var stickyDx = 0f;
+        var stickyDy = 0f;
+        if (layoutExtTable is not null)
         {
+            var selfExt = LayoutStyleTable.GetStyle(_arena, node);
+            if (selfExt.Position == PositionType.Sticky)
+            {
+                ComputeStickyOffset(node, in box.BorderBox, in selfExt, out stickyDx, out stickyDy);
+            }
+        }
+
+        var pushedTransform = false;
+        if (includeSelfCompositorState || stickyDx != 0f || stickyDy != 0f)
+        {
+            var effTx = (includeSelfCompositorState ? visual.TranslateX : 0f) + stickyDx;
+            var effTy = (includeSelfCompositorState ? visual.TranslateY : 0f) + stickyDy;
             NodeTransformSpec matrixSpec = default;
-            var hasMatrix = _nodeTransforms.Count > 0 && _nodeTransforms.TryGetValue(node.RawValue, out matrixSpec);
-            if (!hasMatrix && StyleResolver.TryGetCompositorTransform(_arena, node, out var styleTransform))
+            var hasMatrix = includeSelfCompositorState && _nodeTransforms.Count > 0 && _nodeTransforms.TryGetValue(node.RawValue, out matrixSpec);
+            if (includeSelfCompositorState && !hasMatrix && StyleResolver.TryGetCompositorTransform(_arena, node, out var styleTransform))
             {
                 matrixSpec = new NodeTransformSpec(styleTransform.ToMatrix3x2(), styleTransform.OriginXRatio, styleTransform.OriginYRatio);
                 hasMatrix = true;
             }
             if (hasMatrix)
             {
-                target.PushTransform(ComposeNodeTransformMatrix(in borderBox, visual.TranslateX, visual.TranslateY, in matrixSpec));
+                target.PushTransform(ComposeNodeTransformMatrix(in borderBox, effTx, effTy, in matrixSpec));
                 pushedTransform = true;
             }
-            else if (visual.TranslateX != 0f || visual.TranslateY != 0f)
+            else if (effTx != 0f || effTy != 0f)
             {
-                target.PushTransform(visual.TranslateX, visual.TranslateY);
+                target.PushTransform(effTx, effTy);
                 pushedTransform = true;
             }
         }
+
+        var isSelfHidden = StyleResolver.IsVisibilityHidden(_arena, node);
+        CornerRadii cornerRadii = default;
+        var hasCornerRadii = !isSelfHidden && StyleResolver.TryGetComputedCornerRadii(_arena, node, out cornerRadii);
 
         BoxShadowEffect[]? explicitShadows = null;
         var hasExplicitShadows = _nodeBoxShadows.Count > 0
@@ -1847,7 +1873,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
 
         // 1. Outer box-shadows (painted behind element background in CSS back-to-front order)
-        if (hasExplicitShadows)
+        if (!isSelfHidden && hasExplicitShadows)
         {
             for (var i = explicitShadows!.Length - 1; i >= 0; i--)
             {
@@ -1857,7 +1883,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 }
             }
         }
-        else if (hasStyledShadows)
+        else if (!isSelfHidden && hasStyledShadows)
         {
             Span<BoxShadowEffect> styledLayers = stackalloc BoxShadowEffect[3];
             var layerCount = BoxShadowEffect.CopyFromToken(in styledShadowToken, styledLayers);
@@ -1871,9 +1897,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
 
         // 2. Solid background color (paints underneath gradient if gradient has translucent stops)
-        if ((visual.BackgroundRgba >> 24) != 0)
+        if (!isSelfHidden && (visual.BackgroundRgba >> 24) != 0)
         {
-            if (visual.BorderRadius > 0f)
+            if (hasCornerRadii)
+                target.DrawRRect(borderBox, visual.BorderRadius, visual.BackgroundRgba, cornerRadii);
+            else if (visual.BorderRadius > 0f)
                 target.DrawRRect(borderBox, visual.BorderRadius, visual.BackgroundRgba);
             else
                 target.DrawRect(borderBox, visual.BackgroundRgba);
@@ -1881,11 +1909,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
         // 3. Linear or radial gradient background (explicit API override or CSS linear-gradient/radial-gradient)
         GradientBrush? nodeGradient = null;
-        if (_nodeGradients.Count > 0 && _nodeGradients.TryGetValue(node.RawValue, out var explicitGrad))
+        if (!isSelfHidden && _nodeGradients.Count > 0 && _nodeGradients.TryGetValue(node.RawValue, out var explicitGrad))
         {
             nodeGradient = explicitGrad;
         }
-        else if (StyleResolver.TryGetComputedBackgroundGradient(_arena, node, out var cssGrad) && !string.IsNullOrEmpty(cssGrad))
+        else if (!isSelfHidden && StyleResolver.TryGetComputedBackgroundGradient(_arena, node, out var cssGrad) && !string.IsNullOrEmpty(cssGrad))
         {
             nodeGradient = ResolveCachedCssGradient(cssGrad);
         }
@@ -1975,9 +2003,21 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             }
         }
 
-        if (box.Border.Top > 0f || box.Border.Right > 0f || box.Border.Bottom > 0f || box.Border.Left > 0f)
+        if (!isSelfHidden && (box.Border.Top > 0f || box.Border.Right > 0f || box.Border.Bottom > 0f || box.Border.Left > 0f))
         {
-            RecordNodeBorder(node, target, in borderBox, in box.Border, visual.BorderRadius, visual.BorderColorRgba);
+            RecordNodeBorder(node, target, in borderBox, in box.Border, visual.BorderRadius, visual.BorderColorRgba, cornerRadii);
+        }
+
+        if (!isSelfHidden && StyleResolver.TryGetComputedOutline(_arena, node, out var outline))
+        {
+            var expand = outline.Offset + outline.Width * 0.5f;
+            var outlineRect = new LayoutRect(
+                borderBox.X - expand,
+                borderBox.Y - expand,
+                MathF.Max(0f, borderBox.Width + expand * 2f),
+                MathF.Max(0f, borderBox.Height + expand * 2f));
+            var outlineRadius = visual.BorderRadius > 0f ? MathF.Max(0f, visual.BorderRadius + expand) : 0f;
+            target.DrawBorderRRect(outlineRect, outlineRadius, outline.Width, outline.ColorRgba, outline.Style);
         }
 
         var pushedClip = false;
@@ -2038,14 +2078,14 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             }
         }
 
-        var text = _arena.GetText(node);
+        var text = isSelfHidden ? null : _arena.GetText(node);
         TextParagraphStyle? nodeTextStyle = null;
-        if (_nodeTextStyles.Count > 0)
+        if (!isSelfHidden && _nodeTextStyles.Count > 0)
         {
             _nodeTextStyles.TryGetValue(node.RawValue, out nodeTextStyle);
         }
-        var hasSpans = nodeTextStyle?.Spans is { Count: > 0 };
-        var isCaretNode = !_activeCaretNodeThisFrame.IsNone && node == _activeCaretNodeThisFrame;
+        var hasSpans = !isSelfHidden && nodeTextStyle?.Spans is { Count: > 0 };
+        var isCaretNode = !isSelfHidden && !_activeCaretNodeThisFrame.IsNone && node == _activeCaretNodeThisFrame;
         if (hasSpans || !string.IsNullOrEmpty(text) || isCaretNode)
         {
             var content = box.ContentBox;
@@ -2085,6 +2125,53 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             if (hasCssTextStyle)
             {
                 effectiveStyle = ApplyCssTextStyle(node, effectiveStyle, nodeTextStyle, cssTextAlign, cssWhiteSpace, cssTextOverflow);
+            }
+
+            if (StyleResolver.TryGetComputedTypographyExtras(
+                    _arena, node,
+                    out var cssFontStyle, out var cssDecoLine, out var cssDecoColor,
+                    out var cssTextTransform, out var cssLetterSpacing,
+                    out _, out _, out var cssTextShadow))
+            {
+                if (!string.IsNullOrEmpty(text) && cssTextTransform != CssTextTransform.None)
+                {
+                    text = ApplyTextTransform(text, cssTextTransform);
+                }
+
+                var targetFontStyle = cssFontStyle == CssFontStyle.Italic ? TextFontStyle.Italic : (effectiveStyle?.FontStyle ?? TextFontStyle.Normal);
+                var targetDecos = effectiveStyle?.Decorations ?? TextDecorations.None;
+                if ((cssDecoLine & CssTextDecorationLine.Underline) != 0) targetDecos |= TextDecorations.Underline;
+                if ((cssDecoLine & CssTextDecorationLine.Overline) != 0) targetDecos |= TextDecorations.Overline;
+                if ((cssDecoLine & CssTextDecorationLine.LineThrough) != 0) targetDecos |= TextDecorations.LineThrough;
+                var targetDecoColor = cssDecoColor != 0u ? cssDecoColor : (effectiveStyle?.DecorationColorRgba ?? 0u);
+                var targetLetterSpacing = cssLetterSpacing != 0f ? cssLetterSpacing : (effectiveStyle?.LetterSpacing ?? 0f);
+                var targetTextShadow = cssTextShadow.HasShadow ? cssTextShadow : (effectiveStyle?.TextShadow ?? TextShadowToken.None);
+
+                if (targetFontStyle != (effectiveStyle?.FontStyle ?? TextFontStyle.Normal)
+                    || targetDecos != (effectiveStyle?.Decorations ?? TextDecorations.None)
+                    || targetDecoColor != (effectiveStyle?.DecorationColorRgba ?? 0u)
+                    || targetLetterSpacing != (effectiveStyle?.LetterSpacing ?? 0f)
+                    || targetTextShadow != (effectiveStyle?.TextShadow ?? TextShadowToken.None))
+                {
+                    effectiveStyle = new TextParagraphStyle
+                    {
+                        FontWeight = effectiveStyle?.FontWeight ?? 400,
+                        FontStyle = targetFontStyle,
+                        LineHeight = effectiveStyle?.LineHeight ?? 0f,
+                        MaxLines = effectiveStyle?.MaxLines ?? 0,
+                        Ellipsis = effectiveStyle?.Ellipsis,
+                        FontFamily = effectiveStyle?.FontFamily,
+                        FontFallbackChain = effectiveStyle?.FontFallbackChain,
+                        Alignment = effectiveStyle?.Alignment ?? TextAlignment.Left,
+                        BaselineAlignment = effectiveStyle?.BaselineAlignment ?? TextBaselineAlignment.Top,
+                        TargetBaselineOffset = effectiveStyle?.TargetBaselineOffset ?? float.NaN,
+                        Decorations = targetDecos,
+                        DecorationColorRgba = targetDecoColor,
+                        LetterSpacing = targetLetterSpacing,
+                        TextShadow = targetTextShadow,
+                        Spans = effectiveStyle?.Spans
+                    }.CreateImmutableSnapshot();
+                }
             }
 
             var isSingleLineScrollInput = IsSingleLineScrollingInput(node, hasCssTextStyle, cssWhiteSpace, cssTextOverflow, nodeTextStyle);
@@ -2654,12 +2741,15 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         var child = _arena.GetTopology(rowNode).FirstChild;
         while (!child.IsNone)
         {
-            if (TryMeasureNodeAlphabeticBaseline(child, out var childBaseline))
+            if (layoutExtTable is null || !layoutExtTable.IsDisplayNone(child))
             {
-                var childTopInset = _arena.GetBoxModel(child).ContentBox.Y - rowContentY;
-                var total = childTopInset + childBaseline;
-                if (total > sharedBaseline) sharedBaseline = total;
-                hasTextChild = true;
+                if (TryMeasureNodeAlphabeticBaseline(child, out var childBaseline))
+                {
+                    var childTopInset = _arena.GetBoxModel(child).ContentBox.Y - rowContentY;
+                    var total = childTopInset + childBaseline;
+                    if (total > sharedBaseline) sharedBaseline = total;
+                    hasTextChild = true;
+                }
             }
             child = _arena.GetTopology(child).NextSibling;
         }
@@ -2667,6 +2757,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         child = _arena.GetTopology(rowNode).FirstChild;
         while (!child.IsNone)
         {
+            if (layoutExtTable is not null && layoutExtTable.IsDisplayNone(child))
+            {
+                child = _arena.GetTopology(child).NextSibling;
+                continue;
+            }
             if (hasTextChild && TryMeasureNodeAlphabeticBaseline(child, out var itemBaseline))
             {
                 var childTopInset = _arena.GetBoxModel(child).ContentBox.Y - rowContentY;
@@ -3195,13 +3290,85 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         return parsed;
     }
 
+    private void ComputeStickyOffset(
+        NodeId node,
+        in LayoutRect nodeBorderBox,
+        in ExtendedLayoutStyle ext,
+        out float dx,
+        out float dy)
+    {
+        dx = 0f;
+        dy = 0f;
+        var parent = _arena.GetTopology(node).Parent;
+        if (parent.IsNone || !_arena.IsAlive(parent)) return;
+
+        // Locate nearest scrolling ancestor
+        var scrollAnc = parent;
+        while (!scrollAnc.IsNone && _arena.IsAlive(scrollAnc))
+        {
+            var ancExt = LayoutStyleTable.GetStyle(_arena, scrollAnc);
+            if (ancExt.IsScrollContainer)
+            {
+                var scroll = LayoutStyleTable.GetScrollState(_arena, scrollAnc);
+                var ancContent = _arena.GetBoxModel(scrollAnc).ContentBox;
+                var containing = _arena.GetBoxModel(parent).ContentBox;
+
+                if (!ext.InsetTop.IsAuto && ext.InsetTop.TryResolve(ancContent.Height, out var topPx))
+                {
+                    var minY = ancContent.Y + scroll.ScrollOffsetY + topPx;
+                    var maxY = containing.Bottom - nodeBorderBox.Height;
+                    var clampedY = MathF.Min(MathF.Max(nodeBorderBox.Y, minY), MathF.Max(nodeBorderBox.Y, maxY));
+                    dy = clampedY - nodeBorderBox.Y;
+                }
+                if (!ext.InsetLeft.IsAuto && ext.InsetLeft.TryResolve(ancContent.Width, out var leftPx))
+                {
+                    var minX = ancContent.X + scroll.ScrollOffsetX + leftPx;
+                    var maxX = containing.Right - nodeBorderBox.Width;
+                    var clampedX = MathF.Min(MathF.Max(nodeBorderBox.X, minX), MathF.Max(nodeBorderBox.X, maxX));
+                    dx = clampedX - nodeBorderBox.X;
+                }
+                return;
+            }
+            scrollAnc = _arena.GetTopology(scrollAnc).Parent;
+        }
+    }
+
+    private static string ApplyTextTransform(string text, CssTextTransform transform) => transform switch
+    {
+        CssTextTransform.Uppercase => text.ToUpperInvariant(),
+        CssTextTransform.Lowercase => text.ToLowerInvariant(),
+        CssTextTransform.Capitalize => CapitalizeWords(text),
+        _ => text
+    };
+
+    private static string CapitalizeWords(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        var chars = text.ToCharArray();
+        var atWordStart = true;
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (char.IsWhiteSpace(chars[i]))
+            {
+                atWordStart = true;
+            }
+            else if (atWordStart)
+            {
+                chars[i] = char.ToUpperInvariant(chars[i]);
+                atWordStart = false;
+            }
+        }
+        return new string(chars);
+    }
+
     private void RecordNodeBorder(
         NodeId node,
         DisplayList target,
         in LayoutRect borderBox,
         in EdgeInsets border,
         float borderRadius,
-        uint fallbackBorderColorRgba)
+        uint fallbackBorderColorRgba,
+        CornerRadii cornerRadii = default)
     {
         uint topColor;
         uint rightColor;
@@ -3222,26 +3389,48 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             leftColor = fallbackBorderColorRgba;
         }
 
-        // Fast path: uniform 4-sided border with identical visible color uses single rounded-rect stroke command.
+        CssBorderStyle topStyle;
+        CssBorderStyle rightStyle;
+        CssBorderStyle bottomStyle;
+        CssBorderStyle leftStyle;
+        if (StyleResolver.TryGetComputedBorderStyle(_arena, node, out var uniformStyle, out var sideStyles))
+        {
+            topStyle = sideStyles.ResolveTop(uniformStyle);
+            rightStyle = sideStyles.ResolveRight(uniformStyle);
+            bottomStyle = sideStyles.ResolveBottom(uniformStyle);
+            leftStyle = sideStyles.ResolveLeft(uniformStyle);
+        }
+        else
+        {
+            topStyle = CssBorderStyle.Solid;
+            rightStyle = CssBorderStyle.Solid;
+            bottomStyle = CssBorderStyle.Solid;
+            leftStyle = CssBorderStyle.Solid;
+        }
+
+        // Fast path: uniform 4-sided border with identical visible color & style uses single rounded-rect stroke command.
         if (border.Top > 0f
             && border.Top == border.Right
             && border.Top == border.Bottom
             && border.Top == border.Left
             && topColor == rightColor
             && topColor == bottomColor
-            && topColor == leftColor)
+            && topColor == leftColor
+            && topStyle == rightStyle
+            && topStyle == bottomStyle
+            && topStyle == leftStyle)
         {
-            if ((topColor >> 24) != 0)
+            if ((topColor >> 24) != 0 && topStyle != CssBorderStyle.None)
             {
-                target.DrawBorderRRect(borderBox, borderRadius, border.Top, topColor);
+                target.DrawBorderRRect(borderBox, borderRadius, border.Top, topColor, topStyle, cornerRadii);
             }
             return;
         }
 
-        var drawTop = border.Top > 0f && (topColor >> 24) != 0;
-        var drawRight = border.Right > 0f && (rightColor >> 24) != 0;
-        var drawBottom = border.Bottom > 0f && (bottomColor >> 24) != 0;
-        var drawLeft = border.Left > 0f && (leftColor >> 24) != 0;
+        var drawTop = border.Top > 0f && (topColor >> 24) != 0 && topStyle != CssBorderStyle.None;
+        var drawRight = border.Right > 0f && (rightColor >> 24) != 0 && rightStyle != CssBorderStyle.None;
+        var drawBottom = border.Bottom > 0f && (bottomColor >> 24) != 0 && bottomStyle != CssBorderStyle.None;
+        var drawLeft = border.Left > 0f && (leftColor >> 24) != 0 && leftStyle != CssBorderStyle.None;
         if (!drawTop && !drawRight && !drawBottom && !drawLeft)
         {
             return;
@@ -3255,13 +3444,29 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
 
         if (drawTop)
         {
-            target.DrawRect(new LayoutRect(borderBox.X, borderBox.Y, borderBox.Width, border.Top), topColor);
+            if (topStyle == CssBorderStyle.Solid)
+            {
+                target.DrawRect(new LayoutRect(borderBox.X, borderBox.Y, borderBox.Width, border.Top), topColor);
+            }
+            else
+            {
+                var y = borderBox.Y + border.Top * 0.5f;
+                target.DrawLine(borderBox.X, y, borderBox.Right, y, border.Top, topColor, topStyle);
+            }
         }
         if (drawBottom)
         {
-            target.DrawRect(
-                new LayoutRect(borderBox.X, borderBox.Bottom - border.Bottom, borderBox.Width, border.Bottom),
-                bottomColor);
+            if (bottomStyle == CssBorderStyle.Solid)
+            {
+                target.DrawRect(
+                    new LayoutRect(borderBox.X, borderBox.Bottom - border.Bottom, borderBox.Width, border.Bottom),
+                    bottomColor);
+            }
+            else
+            {
+                var y = borderBox.Bottom - border.Bottom * 0.5f;
+                target.DrawLine(borderBox.X, y, borderBox.Right, y, border.Bottom, bottomColor, bottomStyle);
+            }
         }
 
         var sideTop = borderBox.Y + border.Top;
@@ -3270,11 +3475,27 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         {
             if (drawLeft)
             {
-                target.DrawRect(new LayoutRect(borderBox.X, sideTop, border.Left, sideHeight), leftColor);
+                if (leftStyle == CssBorderStyle.Solid)
+                {
+                    target.DrawRect(new LayoutRect(borderBox.X, sideTop, border.Left, sideHeight), leftColor);
+                }
+                else
+                {
+                    var x = borderBox.X + border.Left * 0.5f;
+                    target.DrawLine(x, sideTop, x, sideTop + sideHeight, border.Left, leftColor, leftStyle);
+                }
             }
             if (drawRight)
             {
-                target.DrawRect(new LayoutRect(borderBox.Right - border.Right, sideTop, border.Right, sideHeight), rightColor);
+                if (rightStyle == CssBorderStyle.Solid)
+                {
+                    target.DrawRect(new LayoutRect(borderBox.Right - border.Right, sideTop, border.Right, sideHeight), rightColor);
+                }
+                else
+                {
+                    var x = borderBox.Right - border.Right * 0.5f;
+                    target.DrawLine(x, sideTop, x, sideTop + sideHeight, border.Right, rightColor, rightStyle);
+                }
             }
         }
 

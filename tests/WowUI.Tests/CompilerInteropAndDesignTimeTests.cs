@@ -756,8 +756,8 @@ public sealed class CompilerInteropAndDesignTimeTests
             .box { height: 24px; }
             """;
 
-        const string lessWithRecursiveImport = """
-            @import "./mixins.less";
+        const string lessWithUnsupportedImport = """
+            @import "./not-a-style.cs";
             .box { width: 100px; }
             """;
 
@@ -779,7 +779,7 @@ public sealed class CompilerInteropAndDesignTimeTests
             [
                 new InMemoryAdditionalText("C:/proj/pages/owner/index.wowui", ownerWowui),
                 new InMemoryAdditionalText("C:/proj/pages/owner/a.css", cssWithRecursiveImport),
-                new InMemoryAdditionalText("C:/proj/pages/owner/b.less", lessWithRecursiveImport)
+                new InMemoryAdditionalText("C:/proj/pages/owner/b.less", lessWithUnsupportedImport)
             ],
             projectDir: "C:/proj");
 

@@ -67,7 +67,10 @@ public enum AlignItems : byte
     Center = 2,
 
     /// <summary>Items align to the cross-end edge of their flex line.</summary>
-    End = 3
+    End = 3,
+
+    /// <summary>Items align along their first alphabetic text baseline.</summary>
+    Baseline = 4
 }
 
 /// <summary>CSS <c>align-self</c> values overriding the parent container's <see cref="AlignItems"/>.</summary>
@@ -86,7 +89,10 @@ public enum AlignSelf : byte
     Center = 3,
 
     /// <summary>Overrides cross alignment to <see cref="AlignItems.End"/>.</summary>
-    End = 4
+    End = 4,
+
+    /// <summary>Overrides cross alignment to <see cref="AlignItems.Baseline"/>.</summary>
+    Baseline = 5
 }
 
 /// <summary>CSS <c>align-content</c> values controlling multi-line flex line distribution along the cross axis.</summary>
@@ -225,7 +231,10 @@ public enum PositionType : byte
     Absolute = 2,
 
     /// <summary>Removed from flex flow and positioned directly against the viewport.</summary>
-    Fixed = 3
+    Fixed = 3,
+
+    /// <summary>In-flow layout clamped visually inside its nearest scroll container using <c>top/right/bottom/left</c> offsets.</summary>
+    Sticky = 4
 }
 
 /// <summary>CSS <c>overflow</c> behavior controlling clipping and scrollability along an axis.</summary>
@@ -293,8 +302,14 @@ public readonly record struct ScrollBounds(
     public bool CanScrollY => MaxScrollY > 0f;
 }
 
-/// <summary>
-/// Extended CSS Flexbox &amp; positioning properties stored per node in <see cref="LayoutStyleTable"/>.
+/// <summary>CSS <c>box-sizing</c> model (WowUI defaults to <see cref="BorderBox"/>).</summary>
+public enum LayoutBoxSizing : byte
+{
+    BorderBox = 0,
+    ContentBox = 1
+}
+
+/// <summary>Extended CSS Flexbox &amp; positioning properties stored per node in <see cref="LayoutStyleTable"/>.
 /// All fields default to zero-initialized CSS defaults so <c>default(ExtendedLayoutStyle)</c> is valid
 /// and preserves 100% backward compatibility with <see cref="NodeArena.GetLayoutSpec"/>.
 /// </summary>
@@ -428,6 +443,22 @@ public struct ExtendedLayoutStyle
 
     /// <summary>CSS Grid item placement (<c>grid-row</c> / <c>grid-column</c>).</summary>
     public GridPlacement GridPlacement;
+
+    /// <summary>Optional named CSS <c>grid-template-areas</c> matrix defined on a grid container.</summary>
+    public GridTemplateAreas? GridTemplateAreas;
+
+    /// <summary>Optional named CSS <c>grid-area</c> identifier referencing a parent container's <see cref="GridTemplateAreas"/>.</summary>
+    public string? GridAreaName;
+
+    /// <summary>CSS <c>box-sizing</c> model (default <see cref="LayoutBoxSizing.BorderBox"/>).</summary>
+    public LayoutBoxSizing BoxSizing;
+
+    /// <summary>Preferred CSS <c>aspect-ratio</c> (<c>width / height</c>); values <c>&lt;= 0</c> mean <c>auto</c>.</summary>
+    public float AspectRatio;
+
+    /// <summary>Parses and assigns CSS <c>grid-template-areas</c> (e.g. <c>"header header" "nav main"</c>).</summary>
+    public void SetGridTemplateAreas(string cssAreas)
+        => GridTemplateAreas = Layout.GridTemplateAreas.TryParse(cssAreas, out var parsed) ? parsed : null;
 
     /// <summary>Sets all four CSS <c>inset</c> edges to <paramref name="all"/>.</summary>
     public void SetInset(LayoutLength all)

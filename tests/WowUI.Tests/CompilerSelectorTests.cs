@@ -106,7 +106,7 @@ public sealed class CompilerSelectorTests
             @namespace Test
             <template><div /></template>
             <style scoped>
-            .card:first-child { color: #111111; }
+            .card:fullscreen { color: #111111; }
             .card[role="button"] { color: #222222; }
             </style>
             """;

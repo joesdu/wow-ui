@@ -934,12 +934,12 @@ public sealed class LanguageServerInteropTests
         const string brokenLess = """
             .card-box {
                 background: {token.NotACardTokenMember};
-                cursor: pointer;
+                float: left;
             }
             """;
         var lessDiags = lsp.UpdateDocument(indexLessUri, brokenLess);
         Assert.Contains(lessDiags, d => d.Code == "WOW010" && d.Message.Contains("CardToken", StringComparison.Ordinal));
-        Assert.Contains(lessDiags, d => d.Code == "WOW011" && d.Message.Contains("cursor", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(lessDiags, d => d.Code == "WOW011" && d.Message.Contains("float", StringComparison.OrdinalIgnoreCase));
 
         var affected = lsp.RefreshAffectedOpenDocuments(indexLessUri);
         var refreshedHost = Assert.Single(affected, u => SameUri(u.Uri, cardHostUri));

@@ -13,20 +13,73 @@ namespace WowUI.Compiler.Core;
 /// parameterless/parameterized mixins with default arguments &amp; cycle protection, and LESS color functions
 /// (<c>lighten</c>, <c>darken</c>, <c>fade</c>, <c>mix</c>) with both compile-time folding and dynamic <c>{token.*}</c> lowering.
 /// </summary>
-public static class LessCompiler
+public static partial class LessCompiler
 {
     private const int MaxMixinDepth = 32;
     private const int MaxVariableDepth = 32;
+    private const int MaxImportDepth = 16;
+
+    /// <summary>
+    /// Shared component-level LESS compilation scope allowing sequential external <c>@import "*.less"</c>
+    /// stylesheets and inline <c>&lt;style lang="less"&gt;</c> blocks to share variables, mixins,
+    /// detached rulesets, and namespaces.
+    /// </summary>
+    internal sealed class LessCompilationScope
+    {
+        internal object ScopeHandle { get; } = new LessScope(parent: null);
+        internal HashSet<string> ImportedOncePaths { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        internal void MergeFrom(LessCompilationScope other)
+        {
+            var dst = (LessScope)ScopeHandle;
+            var src = (LessScope)other.ScopeHandle;
+            foreach (var kv in src.Variables)
+            {
+                dst.Variables[kv.Key] = kv.Value;
+            }
+            foreach (var kv in src.Mixins)
+            {
+                if (!dst.Mixins.TryGetValue(kv.Key, out var list))
+                {
+                    list = new List<LessMixinEntry>(kv.Value.Count);
+                    dst.Mixins[kv.Key] = list;
+                }
+                for (var i = 0; i < kv.Value.Count; i++) list.Add(kv.Value[i]);
+            }
+            foreach (var kv in src.Namespaces)
+            {
+                dst.Namespaces[kv.Key] = kv.Value;
+            }
+            foreach (var p in other.ImportedOncePaths)
+            {
+                ImportedOncePaths.Add(p);
+            }
+        }
+    }
+
+    internal static LessCompilationScope CreateSharedScope() => new LessCompilationScope();
 
     /// <summary>
     /// Compiles a standalone LESS stylesheet string into flat <see cref="WowCssRule"/> instances and positioned diagnostics.
     /// </summary>
     public static List<WowCssRule> Compile(string lessSource, List<WowDiagnostic> diagnostics)
     {
+        return Compile(lessSource, diagnostics, keyframesOut: null);
+    }
+
+    /// <summary>
+    /// Compiles a standalone LESS stylesheet string into flat <see cref="WowCssRule"/> and optional
+    /// <see cref="WowCssKeyframesRule"/> definitions with positioned diagnostics.
+    /// </summary>
+    public static List<WowCssRule> Compile(
+        string lessSource,
+        List<WowDiagnostic> diagnostics,
+        List<WowCssKeyframesRule>? keyframesOut)
+    {
         lessSource ??= string.Empty;
         var lineMap = new SourceLineMap(lessSource);
         var rules = new List<WowCssRule>();
-        Compile(lessSource, lessSource, 0, isLess: true, lineMap, rules, diagnostics);
+        Compile(lessSource, lessSource, 0, isLess: true, lineMap, rules, diagnostics, keyframesOut: keyframesOut);
         return rules;
     }
 
@@ -39,7 +92,10 @@ public static class LessCompiler
         List<WowCssRule> outputRules,
         List<WowDiagnostic> diagnostics,
         string? sourceFilePath = null,
-        int styleSourceOrder = 0)
+        int styleSourceOrder = 0,
+        List<WowCssKeyframesRule>? keyframesOut = null,
+        IWowUiExternalFileResolver? externalFileResolver = null,
+        LessCompilationScope? sharedScope = null)
     {
         var pos = 0;
         var rootBlock = ParseBlock(
@@ -52,8 +108,18 @@ public static class LessCompiler
             lineMap,
             diagnostics);
 
-        var rootScope = new LessScope(parent: null);
-        var ctx = new EvalContext(fullSource, lineMap, diagnostics, isLess, sourceFilePath, styleSourceOrder);
+        var rootScope = sharedScope != null ? (LessScope)sharedScope.ScopeHandle : new LessScope(parent: null);
+        var importedOnce = sharedScope != null
+            ? sharedScope.ImportedOncePaths
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ctx = new EvalContext(
+            fullSource, lineMap, diagnostics, isLess, sourceFilePath, styleSourceOrder, keyframesOut,
+            externalFileResolver, importedOnce);
+        if (!string.IsNullOrEmpty(sourceFilePath))
+        {
+            ctx.ActiveImportPaths.Add(WowUiPathResolver.NormalizePath(sourceFilePath!));
+        }
+
         EvaluateBlock(
             rootBlock,
             rootScope,
@@ -61,7 +127,8 @@ public static class LessCompiler
             parentSelectorSpan: WowSourceSpan.Empty,
             targetRule: null,
             outputRules,
-            ctx);
+            ctx,
+            reuseScope: sharedScope != null);
     }
 
     // =========================================================================
@@ -94,17 +161,104 @@ public static class LessCompiler
         }
     }
 
+    private enum LessPropertyMergeMode
+    {
+        None = 0,
+        Comma = 1,
+        Space = 2
+    }
+
+    private sealed class LessImportNode : LessStatement
+    {
+        public string RawPath { get; }
+        public bool IsReference { get; }
+        public bool IsMultiple { get; }
+        public bool ForceLess { get; }
+        public bool ForceCss { get; }
+
+        public LessImportNode(string rawPath, bool isReference, bool isMultiple, bool forceLess, bool forceCss, WowSourceSpan span)
+            : base(span)
+        {
+            RawPath = rawPath;
+            IsReference = isReference;
+            IsMultiple = isMultiple;
+            ForceLess = forceLess;
+            ForceCss = forceCss;
+        }
+    }
+
+    private sealed class LessDetachedRulesetDecl : LessStatement
+    {
+        public string Name { get; }
+        public LessBlock Body { get; }
+
+        public LessDetachedRulesetDecl(string name, LessBlock body, WowSourceSpan span)
+            : base(span)
+        {
+            Name = name;
+            Body = body;
+        }
+    }
+
+    private sealed class LessDetachedRulesetCall : LessStatement
+    {
+        public string Name { get; }
+        public bool IsImportant { get; }
+
+        public LessDetachedRulesetCall(string name, bool isImportant, WowSourceSpan span)
+            : base(span)
+        {
+            Name = name;
+            IsImportant = isImportant;
+        }
+    }
+
+    private sealed class LessNamespaceDef : LessStatement
+    {
+        public string Name { get; }
+        public LessBlock Body { get; }
+
+        public LessNamespaceDef(string name, LessBlock body, WowSourceSpan span)
+            : base(span)
+        {
+            Name = name;
+            Body = body;
+        }
+    }
+
+    private sealed class LessNamespaceCall : LessStatement
+    {
+        public List<string> NamespacePath { get; }
+        public LessMixinCall LeafCall { get; }
+
+        public LessNamespaceCall(List<string> namespacePath, LessMixinCall leafCall, WowSourceSpan span)
+            : base(span)
+        {
+            NamespacePath = namespacePath;
+            LeafCall = leafCall;
+        }
+    }
+
     private sealed class LessMixinParam
     {
         public string Name { get; }
         public string? DefaultRawValue { get; }
         public WowSourceSpan DefaultValueSpan { get; }
+        public string? PatternLiteral { get; }
+        public bool IsRest { get; }
 
-        public LessMixinParam(string name, string? defaultRawValue, WowSourceSpan defaultValueSpan)
+        public LessMixinParam(
+            string name,
+            string? defaultRawValue,
+            WowSourceSpan defaultValueSpan,
+            string? patternLiteral = null,
+            bool isRest = false)
         {
             Name = name;
             DefaultRawValue = defaultRawValue;
             DefaultValueSpan = defaultValueSpan;
+            PatternLiteral = patternLiteral;
+            IsRest = isRest;
         }
     }
 
@@ -114,14 +268,30 @@ public static class LessCompiler
         public List<LessMixinParam> Parameters { get; }
         public LessBlock Body { get; }
         public bool IsParametric { get; }
+        public string? GuardExpr { get; }
+        public bool UsesDefaultGuard { get; }
+        public bool HasRestParam { get; }
+        public string? RestParamName { get; }
 
-        public LessMixinDef(string name, List<LessMixinParam> parameters, LessBlock body, bool isParametric, WowSourceSpan span)
+        public LessMixinDef(
+            string name,
+            List<LessMixinParam> parameters,
+            LessBlock body,
+            bool isParametric,
+            WowSourceSpan span,
+            string? guardExpr = null,
+            bool hasRestParam = false,
+            string? restParamName = null)
             : base(span)
         {
             Name = name;
             Parameters = parameters;
             Body = body;
             IsParametric = isParametric;
+            GuardExpr = guardExpr;
+            UsesDefaultGuard = !string.IsNullOrEmpty(guardExpr) && guardExpr!.Contains("default()", StringComparison.OrdinalIgnoreCase);
+            HasRestParam = hasRestParam;
+            RestParamName = restParamName;
         }
     }
 
@@ -144,13 +314,41 @@ public static class LessCompiler
         public string Name { get; }
         public List<LessMixinArg> Arguments { get; }
         public bool HasParens { get; }
+        public bool IsImportant { get; }
 
-        public LessMixinCall(string name, List<LessMixinArg> arguments, bool hasParens, WowSourceSpan span)
+        public LessMixinCall(string name, List<LessMixinArg> arguments, bool hasParens, WowSourceSpan span, bool isImportant = false)
             : base(span)
         {
             Name = name;
             Arguments = arguments;
             HasParens = hasParens;
+            IsImportant = isImportant;
+        }
+    }
+
+    private sealed class LessMediaNode : LessStatement
+    {
+        public string RawQuery { get; }
+        public LessBlock Body { get; }
+
+        public LessMediaNode(string rawQuery, LessBlock body, WowSourceSpan span)
+            : base(span)
+        {
+            RawQuery = rawQuery;
+            Body = body;
+        }
+    }
+
+    private sealed class LessKeyframesNode : LessStatement
+    {
+        public string RawName { get; }
+        public LessBlock Body { get; }
+
+        public LessKeyframesNode(string rawName, LessBlock body, WowSourceSpan span)
+            : base(span)
+        {
+            RawName = rawName;
+            Body = body;
         }
     }
 
@@ -176,6 +374,7 @@ public static class LessCompiler
         public WowSourceSpan PropertySpan { get; }
         public WowSourceSpan ValueSpan { get; }
         public WowSourceSpan UnwrappedTokenSpan { get; }
+        public LessPropertyMergeMode MergeMode { get; }
 
         public LessDeclNode(
             string rawProperty,
@@ -183,7 +382,8 @@ public static class LessCompiler
             WowSourceSpan propertySpan,
             WowSourceSpan valueSpan,
             WowSourceSpan unwrappedTokenSpan,
-            WowSourceSpan fullSpan)
+            WowSourceSpan fullSpan,
+            LessPropertyMergeMode mergeMode = LessPropertyMergeMode.None)
             : base(fullSpan)
         {
             RawProperty = rawProperty;
@@ -191,6 +391,7 @@ public static class LessCompiler
             PropertySpan = propertySpan;
             ValueSpan = valueSpan;
             UnwrappedTokenSpan = unwrappedTokenSpan;
+            MergeMode = mergeMode;
         }
     }
 
@@ -311,6 +512,19 @@ public static class LessCompiler
                     var prefixRaw = css.Substring(start, pos - start);
                     var prefix = StripCommentsForScan(prefixRaw, isLess).Trim();
 
+                    // Check for LESS detached ruleset: @name: { ... };
+                    if (isLess && TryExtractDetachedRulesetName(prefix, out var drName) && LooksLikeDetachedRulesetBody(css, pos, isLess))
+                    {
+                        var headerSpanDr = lineMap.GetTrimmedSpan(fullSource, styleStartOffset + start, pos - start);
+                        pos++; // consume '{'
+                        var drBody = ParseBlock(fullSource, css, styleStartOffset, ref pos, isLess, isRoot: false, lineMap, diagnostics);
+                        SkipWhitespaceAndComments(css, styleStartOffset, ref pos, isLess, lineMap, diagnostics);
+                        if (pos < len && css[pos] == ';') pos++;
+                        block.Statements.Add(new LessDetachedRulesetDecl(drName, drBody, headerSpanDr));
+                        closedStatement = true;
+                        break;
+                    }
+
                     // Check if this '{' starts a C# {token.*} expression inside a declaration or @var
                     if (IsTokenExpressionBrace(prefix, isLess, isRoot))
                     {
@@ -319,14 +533,26 @@ public static class LessCompiler
                         continue;
                     }
 
-                    // Otherwise it's a nested rule or mixin definition!
+                    // Otherwise it's a nested rule, namespace, or mixin definition!
                     var headerSpan = lineMap.GetTrimmedSpan(fullSource, styleStartOffset + start, pos - start);
                     pos++; // consume '{'
                     var childBody = ParseBlock(fullSource, css, styleStartOffset, ref pos, isLess, isRoot: false, lineMap, diagnostics);
 
-                    if (isLess && TryParseMixinDefinitionHeader(prefix, headerSpan, fullSource, styleStartOffset + start, lineMap, diagnostics, out var mixinName, out var mixinParams))
+                    if (TryParseMediaHeader(prefix, out var mediaQuery))
                     {
-                        block.Statements.Add(new LessMixinDef(mixinName, mixinParams, childBody, isParametric: true, headerSpan));
+                        block.Statements.Add(new LessMediaNode(mediaQuery, childBody, headerSpan));
+                    }
+                    else if (TryParseKeyframesHeader(prefix, out var kfName))
+                    {
+                        block.Statements.Add(new LessKeyframesNode(kfName, childBody, headerSpan));
+                    }
+                    else if (isLess && TryParseParametricNamespaceHeader(prefix, out var nsName))
+                    {
+                        block.Statements.Add(new LessNamespaceDef(nsName, childBody, headerSpan));
+                    }
+                    else if (isLess && TryParseMixinDefinitionHeader(prefix, headerSpan, fullSource, styleStartOffset + start, lineMap, diagnostics, out var mixinName, out var mixinParams, out var guardExpr, out var hasRestParam, out var restParamName))
+                    {
+                        block.Statements.Add(new LessMixinDef(mixinName, mixinParams, childBody, isParametric: true, headerSpan, guardExpr, hasRestParam, restParamName));
                     }
                     else
                     {
@@ -427,9 +653,14 @@ public static class LessCompiler
         SourceLineMap lineMap,
         List<WowDiagnostic> diagnostics)
     {
-        // 0. Reject recursive CSS/LESS @import inside stylesheets (WOW025)
+        // 0. CSS/LESS @import inside stylesheets
         if (IsCssImportAtRule(stmtText))
         {
+            if (isLess && TryParseLessImportStatement(stmtText, stmtSpan, out var importNode))
+            {
+                block.Statements.Add(importNode!);
+                return;
+            }
             diagnostics.Add(new WowDiagnostic(
                 "WOW025",
                 "Recursive '@import' inside CSS/LESS stylesheets is not supported. Import external stylesheets at the top level of the '.wowui' component instead.",
@@ -438,7 +669,14 @@ public static class LessCompiler
             return;
         }
 
-        // 1. LESS variable declaration: @name: value;
+        // 1. LESS detached ruleset call: @rules(); or @rules() !important;
+        if (isLess && stmtText[0] == '@' && TryParseDetachedRulesetCall(stmtText, stmtSpan, out var drCall))
+        {
+            block.Statements.Add(drCall!);
+            return;
+        }
+
+        // 1b. LESS variable declaration: @name: value;
         if (isLess && stmtText[0] == '@' && !stmtText.StartsWith("@{", StringComparison.Ordinal))
         {
             var colon = FindTopLevelColon(stmtText);
@@ -473,24 +711,42 @@ public static class LessCompiler
             return;
         }
 
-        // 2. LESS mixin call: .mixin(args); or .mixin(); or .mixin;
+        // 2. LESS namespace mixin call: #ns > .mixin(args); or #ns.mixin(args);
+        if (isLess && stmtText[0] == '#' && TryParseNamespaceCall(stmtText, stmtSpan, lineMap, diagnostics, out var nsCall))
+        {
+            block.Statements.Add(nsCall!);
+            return;
+        }
+
+        // 2b. LESS mixin call: .mixin(args) [!important]; or .mixin() [!important]; or .mixin [!important];
         if (isLess && stmtText[0] == '.' && TryParseMixinCall(stmtText, stmtSpan, lineMap, diagnostics, out var call))
         {
             block.Statements.Add(call!);
             return;
         }
 
-        // 3. Property declaration: property: value;
+        // 3. Property declaration: property[+|+_]: value;
         var declColon = FindTopLevelColon(stmtText);
         if (declColon > 0 && !isRoot)
         {
-            var prop = stmtText.Substring(0, declColon).Trim();
+            var rawProp = stmtText.Substring(0, declColon).Trim();
+            var mergeMode = LessPropertyMergeMode.None;
+            if (isLess && rawProp.Length > 2 && rawProp.EndsWith("+_", StringComparison.Ordinal))
+            {
+                mergeMode = LessPropertyMergeMode.Space;
+                rawProp = rawProp.Substring(0, rawProp.Length - 2).Trim();
+            }
+            else if (isLess && rawProp.Length > 1 && rawProp[rawProp.Length - 1] == '+')
+            {
+                mergeMode = LessPropertyMergeMode.Comma;
+                rawProp = rawProp.Substring(0, rawProp.Length - 1).Trim();
+            }
             var val = stmtText.Substring(declColon + 1).Trim();
-            var propSpan = lineMap.GetSpan(stmtSpan.StartOffset, Math.Min(prop.Length, stmtSpan.Length));
+            var propSpan = lineMap.GetSpan(stmtSpan.StartOffset, Math.Min(rawProp.Length, stmtSpan.Length));
             var valSpan = ComputeValueSpanAfterColon(fullSource, stmtAbsStart, stmtRawLen, stmtSpan, lineMap, unwrapBraces: false);
             var unwrappedSpan = ComputeValueSpanAfterColon(fullSource, stmtAbsStart, stmtRawLen, stmtSpan, lineMap, unwrapBraces: true);
 
-            block.Statements.Add(new LessDeclNode(prop, val, propSpan, valSpan, unwrappedSpan, stmtSpan));
+            block.Statements.Add(new LessDeclNode(rawProp, val, propSpan, valSpan, unwrappedSpan, stmtSpan, mergeMode));
             return;
         }
 
@@ -549,6 +805,202 @@ public static class LessCompiler
         return unwrapBraces
             ? lineMap.GetUnwrappedBraceExpressionSpan(fullSource, valAbsStart, valRawLen)
             : lineMap.GetTrimmedSpan(fullSource, valAbsStart, valRawLen);
+    }
+
+    private static bool TryExtractDetachedRulesetName(string prefix, out string varName)
+    {
+        varName = string.Empty;
+        if (prefix.Length < 3 || prefix[0] != '@' || prefix.StartsWith("@{", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var colon = FindTopLevelColon(prefix);
+        if (colon <= 1) return false;
+        var afterColon = prefix.Substring(colon + 1).Trim();
+        if (afterColon.Length > 0) return false;
+        var name = prefix.Substring(1, colon - 1).Trim();
+        if (!IsValidLessIdent(name)) return false;
+        varName = name;
+        return true;
+    }
+
+    private static bool LooksLikeDetachedRulesetBody(string css, int openBracePos, bool isLess)
+    {
+        var len = css.Length;
+        var i = openBracePos + 1;
+        var depth = 1;
+        var quote = '\0';
+        var hasColon = false;
+        var hasQuestion = false;
+        var hasNonWs = false;
+
+        while (i < len && depth > 0)
+        {
+            var c = css[i];
+            if (quote != '\0')
+            {
+                if (c == '\\' && i + 1 < len) { i += 2; continue; }
+                if (c == quote) quote = '\0';
+                i++;
+                continue;
+            }
+            if (c == '/' && i + 1 < len && css[i + 1] == '*')
+            {
+                var end = css.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                if (end < 0) break;
+                i = end + 2;
+                continue;
+            }
+            if (isLess && c == '/' && i + 1 < len && css[i + 1] == '/')
+            {
+                while (i < len && css[i] != '\r' && css[i] != '\n') i++;
+                continue;
+            }
+            if (c == '"' || c == '\'') { quote = c; hasNonWs = true; i++; continue; }
+            if (c == '{')
+            {
+                // Nested '{' inside body: if preceded by '@{' it's interpolation, otherwise nested block or {token.*} inside detached ruleset
+                if (depth == 1) return true;
+                depth++;
+                i++;
+                continue;
+            }
+            if (c == '}')
+            {
+                depth--;
+                if (depth == 0) break;
+                i++;
+                continue;
+            }
+            if (!char.IsWhiteSpace(c)) hasNonWs = true;
+            if (depth == 1)
+            {
+                if (c == ';') return true;
+                if (c == '?') hasQuestion = true;
+                if (c == ':') hasColon = true;
+            }
+            i++;
+        }
+
+        if (!hasNonWs) return true;
+        return hasColon && !hasQuestion;
+    }
+
+    private static bool TryParseParametricNamespaceHeader(string prefix, out string name)
+    {
+        name = string.Empty;
+        var t = prefix.Trim();
+        if (t.Length < 4 || t[0] != '#' || !t.EndsWith("()", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var candidate = t.Substring(1, t.Length - 3).Trim();
+        if (!IsValidLessIdent(candidate)) return false;
+        name = candidate;
+        return true;
+    }
+
+    private static bool TryParseLessImportStatement(string stmtText, WowSourceSpan stmtSpan, out LessImportNode? node)
+    {
+        node = null;
+        var rest = stmtText.Substring(7).Trim(); // after "@import"
+        var isReference = false;
+        var isMultiple = false;
+        var forceLess = false;
+        var forceCss = false;
+
+        if (rest.Length > 0 && rest[0] == '(')
+        {
+            var closeParen = rest.IndexOf(')');
+            if (closeParen < 0) return false;
+            var opts = rest.Substring(1, closeParen - 1).Split(',');
+            for (var i = 0; i < opts.Length; i++)
+            {
+                var opt = opts[i].Trim().ToLowerInvariant();
+                if (opt == "reference") isReference = true;
+                else if (opt == "multiple") isMultiple = true;
+                else if (opt == "less") forceLess = true;
+                else if (opt == "css") forceCss = true;
+            }
+            rest = rest.Substring(closeParen + 1).Trim();
+        }
+
+        if (rest.StartsWith("url(", StringComparison.OrdinalIgnoreCase) && rest.Length > 4 && rest[rest.Length - 1] == ')')
+        {
+            rest = rest.Substring(4, rest.Length - 5).Trim();
+        }
+
+        string path;
+        if (rest.Length >= 2 && ((rest[0] == '"' && rest[rest.Length - 1] == '"') || (rest[0] == '\'' && rest[rest.Length - 1] == '\'')))
+        {
+            path = rest.Substring(1, rest.Length - 2).Trim();
+        }
+        else
+        {
+            return false;
+        }
+
+        if (path.Length == 0) return false;
+        node = new LessImportNode(path, isReference, isMultiple, forceLess, forceCss, stmtSpan);
+        return true;
+    }
+
+    private static bool TryParseDetachedRulesetCall(string stmtText, WowSourceSpan stmtSpan, out LessDetachedRulesetCall? call)
+    {
+        call = null;
+        var core = StripImportantFlag(stmtText, out var isImportant).Trim();
+        if (core.Length < 4 || core[0] != '@' || !core.EndsWith("()", StringComparison.Ordinal)) return false;
+        var name = core.Substring(1, core.Length - 3).Trim();
+        if (!IsValidLessIdent(name)) return false;
+        call = new LessDetachedRulesetCall(name, isImportant, stmtSpan);
+        return true;
+    }
+
+    private static bool TryParseNamespaceCall(
+        string stmtText,
+        WowSourceSpan stmtSpan,
+        SourceLineMap lineMap,
+        List<WowDiagnostic> diagnostics,
+        out LessNamespaceCall? nsCall)
+    {
+        nsCall = null;
+        var core = StripImportantFlag(stmtText, out var isImportant).Trim();
+        if (core.Length < 3 || core[0] != '#') return false;
+        if (FindTopLevelColon(core) >= 0 && core.IndexOf('(') < 0) return false;
+
+        // Parse chain of #ns1 [> | space | .] (#ns2 ...)* .mixin(args)
+        var nsPath = new List<string>();
+        var pos = 0;
+        var len = core.Length;
+        while (pos < len && core[pos] == '#')
+        {
+            pos++;
+            var idStart = pos;
+            while (pos < len && IsLessIdentChar(core[pos])) pos++;
+            var nsName = core.Substring(idStart, pos - idStart);
+            if (nsName.Length == 0) return false;
+            nsPath.Add(nsName);
+
+            // Optional empty parens after namespace name: #bundle() > .btn()
+            if (pos + 1 < len && core[pos] == '(' && core[pos + 1] == ')') pos += 2;
+            while (pos < len && char.IsWhiteSpace(core[pos])) pos++;
+            if (pos < len && core[pos] == '>')
+            {
+                pos++;
+                while (pos < len && char.IsWhiteSpace(core[pos])) pos++;
+            }
+        }
+
+        if (nsPath.Count == 0 || pos >= len || core[pos] != '.') return false;
+        var leafText = core.Substring(pos).Trim();
+        if (isImportant) leafText += " !important";
+        if (!TryParseMixinCall(leafText, stmtSpan, lineMap, diagnostics, out var leaf) || leaf is null)
+        {
+            return false;
+        }
+
+        nsCall = new LessNamespaceCall(nsPath, leaf, stmtSpan);
+        return true;
     }
 
     private static bool IsTokenExpressionBrace(string prefix, bool isLess, bool isRoot)
@@ -636,22 +1088,29 @@ public static class LessCompiler
         SourceLineMap lineMap,
         List<WowDiagnostic> diagnostics,
         out string mixinName,
-        out List<LessMixinParam> parameters)
+        out List<LessMixinParam> parameters,
+        out string? guardExpr,
+        out bool hasRestParam,
+        out string? restParamName)
     {
         mixinName = string.Empty;
         parameters = new List<LessMixinParam>();
+        guardExpr = null;
+        hasRestParam = false;
+        restParamName = null;
 
         if (header.Length < 4 || header[0] != '.') return false;
 
         var openParen = header.IndexOf('(');
-        if (openParen <= 1 || header[header.Length - 1] != ')') return false;
+        if (openParen <= 1) return false;
 
         var name = header.Substring(1, openParen - 1).Trim();
         if (!IsValidLessIdent(name)) return false;
 
-        // Ensure openParen matches the final ')' at the end of header (no trailing selector after ')')
+        // Locate matching closing ')' for parameter list
         var depth = 0;
         var quote = '\0';
+        var closeParen = -1;
         for (var i = openParen; i < header.Length; i++)
         {
             var c = header[i];
@@ -666,13 +1125,34 @@ public static class LessCompiler
             else if (c == ')')
             {
                 depth--;
-                if (depth == 0 && i != header.Length - 1) return false;
+                if (depth == 0)
+                {
+                    closeParen = i;
+                    break;
+                }
             }
         }
-        if (depth != 0) return false;
+        if (closeParen < 0 || depth != 0) return false;
+
+        // Check optional 'when <guard>' after ')'
+        var trailing = header.Substring(closeParen + 1).Trim();
+        if (trailing.Length > 0)
+        {
+            if (trailing.StartsWith("when", StringComparison.OrdinalIgnoreCase) &&
+                trailing.Length > 4 &&
+                (char.IsWhiteSpace(trailing[4]) || trailing[4] == '('))
+            {
+                guardExpr = trailing.Substring(4).Trim();
+                if (guardExpr.Length == 0) return false;
+            }
+            else
+            {
+                return false;
+            }
+        }
 
         mixinName = name;
-        var inner = header.Substring(openParen + 1, header.Length - openParen - 2).Trim();
+        var inner = header.Substring(openParen + 1, closeParen - openParen - 1).Trim();
         if (inner.Length == 0) return true;
 
         var parts = SplitMixinList(inner);
@@ -681,13 +1161,27 @@ public static class LessCompiler
             var part = parts[i].Trim();
             if (part.Length == 0) continue;
 
+            if (part == "...")
+            {
+                hasRestParam = true;
+                continue;
+            }
+
+            if (part[0] == '@' && part.EndsWith("...", StringComparison.Ordinal))
+            {
+                var rName = part.Substring(1, part.Length - 4).Trim();
+                if (IsValidLessIdent(rName))
+                {
+                    hasRestParam = true;
+                    restParamName = rName;
+                    continue;
+                }
+            }
+
             if (part[0] != '@')
             {
-                diagnostics.Add(new WowDiagnostic(
-                    "WOW013",
-                    $"Invalid parameter '{part}' in LESS mixin '.{name}(...)'. Expected '@param' or '@param: default'.",
-                    WowDiagnosticSeverity.Error,
-                    headerSpan));
+                // Pattern-matching literal parameter (e.g. .btn(primary, @c) or .box(10px, @h))
+                parameters.Add(new LessMixinParam($"__pat{i}", null, headerSpan, patternLiteral: part));
                 continue;
             }
 
@@ -737,31 +1231,32 @@ public static class LessCompiler
         out LessMixinCall? call)
     {
         call = null;
-        if (stmt.Length < 2 || stmt[0] != '.') return false;
+        var core = StripImportantFlag(stmt, out var isImportant).Trim();
+        if (core.Length < 2 || core[0] != '.') return false;
 
-        var openParen = stmt.IndexOf('(');
+        var openParen = core.IndexOf('(');
         if (openParen < 0)
         {
-            // Parameterless mixin call without parens: .flex-center;
-            var bareName = stmt.Substring(1).Trim();
+            // Parameterless mixin call without parens: .flex-center; or .flex-center !important;
+            var bareName = core.Substring(1).Trim();
             if (!IsValidLessIdent(bareName)) return false;
-            call = new LessMixinCall(bareName, new List<LessMixinArg>(), hasParens: false, stmtSpan);
+            call = new LessMixinCall(bareName, new List<LessMixinArg>(), hasParens: false, stmtSpan, isImportant);
             return true;
         }
 
-        if (stmt[stmt.Length - 1] != ')') return false;
-        var name = stmt.Substring(1, openParen - 1).Trim();
+        if (core[core.Length - 1] != ')') return false;
+        var name = core.Substring(1, openParen - 1).Trim();
         if (!IsValidLessIdent(name)) return false;
 
         // Verify balanced parens closing at the end
         var depth = 0;
         var quote = '\0';
-        for (var i = openParen; i < stmt.Length; i++)
+        for (var i = openParen; i < core.Length; i++)
         {
-            var c = stmt[i];
+            var c = core[i];
             if (quote != '\0')
             {
-                if (c == '\\' && i + 1 < stmt.Length) { i++; continue; }
+                if (c == '\\' && i + 1 < core.Length) { i++; continue; }
                 if (c == quote) quote = '\0';
                 continue;
             }
@@ -770,7 +1265,7 @@ public static class LessCompiler
             else if (c == ')')
             {
                 depth--;
-                if (depth == 0 && i != stmt.Length - 1) return false;
+                if (depth == 0 && i != core.Length - 1) return false;
             }
         }
         if (depth != 0)
@@ -784,7 +1279,7 @@ public static class LessCompiler
         }
 
         var args = new List<LessMixinArg>();
-        var inner = stmt.Substring(openParen + 1, stmt.Length - openParen - 2).Trim();
+        var inner = core.Substring(openParen + 1, core.Length - openParen - 2).Trim();
         if (inner.Length > 0)
         {
             var parts = SplitMixinList(inner);
@@ -814,7 +1309,7 @@ public static class LessCompiler
         }
 
         _ = lineMap;
-        call = new LessMixinCall(name, args, hasParens: true, stmtSpan);
+        call = new LessMixinCall(name, args, hasParens: true, stmtSpan, isImportant);
         return true;
     }
 
@@ -1019,9 +1514,16 @@ public static class LessCompiler
         public bool IsLess { get; }
         public string? SourceFilePath { get; }
         public int StyleSourceOrder { get; }
+        public List<WowCssKeyframesRule>? KeyframesOut { get; }
+        public IWowUiExternalFileResolver? ExternalFileResolver { get; }
+        public HashSet<string> ActiveImportPaths { get; }
+        public HashSet<string> ImportedOncePaths { get; }
         public HashSet<LessMixinDef> ActiveMixins { get; } = new HashSet<LessMixinDef>();
         public int MixinDepth { get; set; }
         public int VariableDepth { get; set; }
+        public int ImportDepth { get; set; }
+        public string? ActiveMediaQuery { get; set; }
+        public bool ForceImportant { get; set; }
 
         public EvalContext(
             string fullSource,
@@ -1029,7 +1531,11 @@ public static class LessCompiler
             List<WowDiagnostic> diagnostics,
             bool isLess,
             string? sourceFilePath = null,
-            int styleSourceOrder = 0)
+            int styleSourceOrder = 0,
+            List<WowCssKeyframesRule>? keyframesOut = null,
+            IWowUiExternalFileResolver? externalFileResolver = null,
+            HashSet<string>? importedOncePaths = null,
+            HashSet<string>? activeImportPaths = null)
         {
             FullSource = fullSource;
             LineMap = lineMap;
@@ -1037,6 +1543,10 @@ public static class LessCompiler
             IsLess = isLess;
             SourceFilePath = sourceFilePath;
             StyleSourceOrder = styleSourceOrder;
+            KeyframesOut = keyframesOut;
+            ExternalFileResolver = externalFileResolver;
+            ImportedOncePaths = importedOncePaths ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ActiveImportPaths = activeImportPaths ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
     }
 
@@ -1071,12 +1581,27 @@ public static class LessCompiler
         }
     }
 
+    private sealed class LessNamespaceEntry
+    {
+        public LessBlock Body { get; }
+        public LessScope DefiningScope { get; }
+        public LessScope? MaterializedScope { get; set; }
+
+        public LessNamespaceEntry(LessBlock body, LessScope definingScope)
+        {
+            Body = body;
+            DefiningScope = definingScope;
+        }
+    }
+
     private sealed class LessScope
     {
         public LessScope? Parent { get; }
         public LessScope? FallbackParent { get; }
         public Dictionary<string, LessVarEntry> Variables { get; } = new Dictionary<string, LessVarEntry>(StringComparer.Ordinal);
         public Dictionary<string, List<LessMixinEntry>> Mixins { get; } = new Dictionary<string, List<LessMixinEntry>>(StringComparer.Ordinal);
+        public Dictionary<string, LessNamespaceEntry> Namespaces { get; } = new Dictionary<string, LessNamespaceEntry>(StringComparer.Ordinal);
+        public Dictionary<string, string> MapEntries { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         public LessScope(LessScope? parent, LessScope? fallbackParent = null)
         {
@@ -1096,6 +1621,37 @@ public static class LessCompiler
                 IsEvaluated = true,
                 EvaluatedValue = value
             };
+        }
+
+        public void DefineNamespace(string name, LessBlock body)
+        {
+            Namespaces[name] = new LessNamespaceEntry(body, this);
+        }
+
+        public bool TryResolveNamespace(string name, out LessNamespaceEntry? entry)
+        {
+            return TryResolveNamespace(name, out entry, visited: null);
+        }
+
+        private bool TryResolveNamespace(string name, out LessNamespaceEntry? entry, HashSet<LessScope>? visited)
+        {
+            for (var s = this; s != null; s = s.Parent)
+            {
+                if (s.Namespaces.TryGetValue(name, out entry)) return true;
+            }
+            for (var s = this; s != null; s = s.Parent)
+            {
+                if (s.FallbackParent != null)
+                {
+                    visited ??= new HashSet<LessScope>();
+                    if (visited.Add(s.FallbackParent) && s.FallbackParent.TryResolveNamespace(name, out entry, visited))
+                    {
+                        return true;
+                    }
+                }
+            }
+            entry = null;
+            return false;
         }
 
         public bool TryResolveVariable(string name, out LessVarEntry? entry)
@@ -1142,20 +1698,20 @@ public static class LessCompiler
             list.Add(new LessMixinEntry(def, this));
         }
 
-        public bool TryResolveMatchingMixin(
+        public bool TryCollectCandidateMixins(
             string name,
-            List<LessMixinArg> args,
-            out LessMixinEntry? matched,
+            List<(string? NamedParam, LessEvalValue Value, WowSourceSpan Span)> evaluatedArgs,
+            List<LessMixinEntry> candidates,
             out bool anyNameDefined)
         {
             anyNameDefined = false;
-            return TryResolveMatchingMixin(name, args, out matched, ref anyNameDefined, visited: null);
+            return TryCollectCandidateMixins(name, evaluatedArgs, candidates, ref anyNameDefined, visited: null);
         }
 
-        private bool TryResolveMatchingMixin(
+        private bool TryCollectCandidateMixins(
             string name,
-            List<LessMixinArg> args,
-            out LessMixinEntry? matched,
+            List<(string? NamedParam, LessEvalValue Value, WowSourceSpan Span)> evaluatedArgs,
+            List<LessMixinEntry> candidates,
             ref bool anyNameDefined,
             HashSet<LessScope>? visited)
         {
@@ -1164,14 +1720,16 @@ public static class LessCompiler
                 if (s.Mixins.TryGetValue(name, out var entries) && entries.Count > 0)
                 {
                     anyNameDefined = true;
-                    for (var i = entries.Count - 1; i >= 0; i--)
+                    var addedInScope = false;
+                    for (var i = 0; i < entries.Count; i++)
                     {
-                        if (CanBindArguments(entries[i].Definition, args))
+                        if (CanBindArguments(entries[i].Definition, evaluatedArgs))
                         {
-                            matched = entries[i];
-                            return true;
+                            candidates.Add(entries[i]);
+                            addedInScope = true;
                         }
                     }
+                    if (addedInScope) return true;
                 }
             }
 
@@ -1181,16 +1739,58 @@ public static class LessCompiler
                 {
                     visited ??= new HashSet<LessScope>();
                     if (visited.Add(s.FallbackParent) &&
-                        s.FallbackParent.TryResolveMatchingMixin(name, args, out matched, ref anyNameDefined, visited))
+                        s.FallbackParent.TryCollectCandidateMixins(name, evaluatedArgs, candidates, ref anyNameDefined, visited))
                     {
                         return true;
                     }
                 }
             }
 
-            matched = null;
-            return false;
+            return candidates.Count > 0;
         }
+    }
+
+    private static LessScope MaterializeNamespaceScope(LessNamespaceEntry nsEntry)
+    {
+        if (nsEntry.MaterializedScope != null) return nsEntry.MaterializedScope;
+        var nsScope = new LessScope(nsEntry.DefiningScope);
+        for (var i = 0; i < nsEntry.Body.Statements.Count; i++)
+        {
+            var stmt = nsEntry.Body.Statements[i];
+            if (stmt is LessVarDecl vd)
+            {
+                nsScope.DefineVariable(vd.Name, vd.RawValue, vd.ValueSpan);
+            }
+            else if (stmt is LessDetachedRulesetDecl dr)
+            {
+                nsScope.DefinePreEvaluatedVariable(dr.Name, LessEvalValue.FromDetachedRuleset(dr.Body, nsScope), dr.Span);
+            }
+            else if (stmt is LessMixinDef md)
+            {
+                nsScope.DefineMixin(md);
+            }
+            else if (stmt is LessNamespaceDef subNs)
+            {
+                nsScope.DefineNamespace(subNs.Name, subNs.Body);
+            }
+            else if (stmt is LessDeclNode decl)
+            {
+                nsScope.MapEntries[decl.RawProperty.Trim()] = decl.RawValue.Trim();
+            }
+            else if (stmt is LessRuleNode rn)
+            {
+                if (rn.RawSelector.Length > 1 && rn.RawSelector[0] == '.' && IsValidLessIdent(rn.RawSelector.Substring(1)))
+                {
+                    nsScope.DefineMixin(new LessMixinDef(rn.RawSelector.Substring(1), new List<LessMixinParam>(), rn.Body, isParametric: false, rn.SelectorSpan));
+                }
+                else if (rn.RawSelector.Length > 1 && rn.RawSelector[0] == '#' && IsValidLessIdent(rn.RawSelector.Substring(1)))
+                {
+                    nsScope.DefineNamespace(rn.RawSelector.Substring(1), rn.Body);
+                }
+            }
+        }
+        nsEntry.MaterializedScope = nsScope;
+        return nsScope;
     }
 
     private static void EvaluateBlock(
@@ -1200,11 +1800,12 @@ public static class LessCompiler
         WowSourceSpan parentSelectorSpan,
         WowCssRule? targetRule,
         List<WowCssRule> outputRules,
-        EvalContext ctx)
+        EvalContext ctx,
+        bool reuseScope = false)
     {
-        var scope = new LessScope(parentScope);
+        var scope = reuseScope ? parentScope : new LessScope(parentScope);
 
-        // Pass 1: register hoisted variables & mixin definitions in this lexical scope
+        // Pass 1: register hoisted variables, detached rulesets, namespaces & mixin definitions in this lexical scope
         if (ctx.IsLess)
         {
             for (var i = 0; i < block.Statements.Count; i++)
@@ -1214,33 +1815,68 @@ public static class LessCompiler
                 {
                     scope.DefineVariable(vd.Name, vd.RawValue, vd.ValueSpan);
                 }
+                else if (stmt is LessDetachedRulesetDecl dr)
+                {
+                    scope.DefinePreEvaluatedVariable(dr.Name, LessEvalValue.FromDetachedRuleset(dr.Body, scope), dr.Span);
+                }
+                else if (stmt is LessNamespaceDef nsDef)
+                {
+                    scope.DefineNamespace(nsDef.Name, nsDef.Body);
+                }
                 else if (stmt is LessMixinDef md)
                 {
                     scope.DefineMixin(md);
                 }
-                else if (stmt is LessRuleNode rn &&
-                         rn.RawSelector.Length > 1 &&
-                         rn.RawSelector[0] == '.' &&
-                         IsValidLessIdent(rn.RawSelector.Substring(1)))
+                else if (stmt is LessRuleNode rn)
                 {
-                    // Plain single-class CSS rules can also be invoked as parameterless LESS mixins
-                    var implicitMixin = new LessMixinDef(
-                        rn.RawSelector.Substring(1),
-                        new List<LessMixinParam>(),
-                        rn.Body,
-                        isParametric: false,
-                        rn.SelectorSpan);
-                    scope.DefineMixin(implicitMixin);
+                    if (rn.RawSelector.Length > 1 &&
+                        rn.RawSelector[0] == '.' &&
+                        IsValidLessIdent(rn.RawSelector.Substring(1)))
+                    {
+                        // Plain single-class CSS rules can also be invoked as parameterless LESS mixins
+                        var implicitMixin = new LessMixinDef(
+                            rn.RawSelector.Substring(1),
+                            new List<LessMixinParam>(),
+                            rn.Body,
+                            isParametric: false,
+                            rn.SelectorSpan);
+                        scope.DefineMixin(implicitMixin);
+                    }
+                    else if (rn.RawSelector.Length > 1 &&
+                             rn.RawSelector[0] == '#' &&
+                             IsValidLessIdent(rn.RawSelector.Substring(1)))
+                    {
+                        // Plain #id rules can also serve as LESS namespaces / maps (e.g. #colors[primary] or #bundle > .btn())
+                        scope.DefineNamespace(rn.RawSelector.Substring(1), rn.Body);
+                    }
                 }
             }
         }
 
-        // Pass 2: expand declarations, mixin calls, and nested rules in source order
+        // Pass 2: expand imports, declarations, mixin/namespace/detached calls, and nested rules in source order
         for (var i = 0; i < block.Statements.Count; i++)
         {
             var stmt = block.Statements[i];
-            if (stmt is LessVarDecl || stmt is LessMixinDef)
+            if (stmt is LessVarDecl || stmt is LessMixinDef || stmt is LessDetachedRulesetDecl || stmt is LessNamespaceDef)
             {
+                continue;
+            }
+
+            if (stmt is LessImportNode importNode)
+            {
+                EvaluateLessImport(importNode, scope, parentSelector, parentSelectorSpan, targetRule, outputRules, ctx);
+                continue;
+            }
+
+            if (stmt is LessDetachedRulesetCall drCall)
+            {
+                InvokeDetachedRuleset(drCall, scope, parentSelector, parentSelectorSpan, targetRule, outputRules, ctx);
+                continue;
+            }
+
+            if (stmt is LessNamespaceCall nsCall)
+            {
+                InvokeNamespaceMixin(nsCall, scope, parentSelector, parentSelectorSpan, targetRule, outputRules, ctx);
                 continue;
             }
 
@@ -1260,23 +1896,51 @@ public static class LessCompiler
                     ? ExpandInterpolations(decl.RawProperty, scope, decl.PropertySpan, ctx)
                     : decl.RawProperty;
 
+                var strippedRawValue = StripImportantFlag(decl.RawValue, out var isImportant);
                 string finalValue;
                 WowSourceSpan finalSpan;
 
                 if (ctx.IsLess)
                 {
-                    var evalVal = EvaluateValueExpression(decl.RawValue, prop, scope, decl.ValueSpan, ctx);
+                    var evalVal = EvaluateValueExpression(strippedRawValue, prop, scope, decl.ValueSpan, ctx);
                     finalValue = evalVal.ToCssString();
+                    finalValue = StripImportantFlag(finalValue, out var evalImportant);
+                    isImportant |= evalImportant;
                     // Preserve exact unwrapped span when raw value was already a direct {token.*} expression
-                    finalSpan = IsDirectSingleBraceExpression(decl.RawValue) &&
+                    finalSpan = !isImportant &&
+                                IsDirectSingleBraceExpression(decl.RawValue) &&
                                 string.Equals(finalValue, decl.RawValue.Trim(), StringComparison.Ordinal)
                         ? decl.UnwrappedTokenSpan
                         : decl.ValueSpan;
                 }
                 else
                 {
-                    finalValue = decl.RawValue;
-                    finalSpan = decl.UnwrappedTokenSpan;
+                    finalValue = strippedRawValue;
+                    finalSpan = isImportant ? decl.ValueSpan : decl.UnwrappedTokenSpan;
+                }
+
+                var effectiveImportant = isImportant || ctx.ForceImportant;
+                if (decl.MergeMode != LessPropertyMergeMode.None)
+                {
+                    var sep = decl.MergeMode == LessPropertyMergeMode.Comma ? ", " : " ";
+                    var merged = false;
+                    for (var prevIdx = targetRule.Declarations.Count - 1; prevIdx >= 0; prevIdx--)
+                    {
+                        var existing = targetRule.Declarations[prevIdx];
+                        if (string.Equals(existing.Property, prop, StringComparison.OrdinalIgnoreCase))
+                        {
+                            targetRule.Declarations[prevIdx] = new WowCssDeclaration(
+                                existing.Property,
+                                existing.RawValue + sep + finalValue,
+                                existing.Line,
+                                finalSpan,
+                                existing.PropertySpan,
+                                isImportant: existing.IsImportant || effectiveImportant);
+                            merged = true;
+                            break;
+                        }
+                    }
+                    if (merged) continue;
                 }
 
                 targetRule.Declarations.Add(new WowCssDeclaration(
@@ -1284,7 +1948,16 @@ public static class LessCompiler
                     finalValue,
                     decl.Span.StartLine,
                     finalSpan,
-                    decl.PropertySpan));
+                    decl.PropertySpan,
+                    isImportant: effectiveImportant));
+            }
+            else if (stmt is LessMediaNode mediaNode)
+            {
+                EvaluateMedia(mediaNode, scope, parentSelector, parentSelectorSpan, outputRules, ctx);
+            }
+            else if (stmt is LessKeyframesNode kfNode)
+            {
+                EvaluateKeyframes(kfNode, scope, ctx);
             }
             else if (stmt is LessMixinCall call)
             {
@@ -1302,12 +1975,466 @@ public static class LessCompiler
                     rule.SelectorSpan.StartLine,
                     rule.SelectorSpan,
                     ctx.SourceFilePath,
-                    ctx.StyleSourceOrder);
+                    ctx.StyleSourceOrder,
+                    ctx.ActiveMediaQuery);
                 outputRules.Add(childRule);
 
                 EvaluateBlock(rule.Body, scope, resolvedSelector, rule.SelectorSpan, childRule, outputRules, ctx);
             }
         }
+    }
+
+    internal static string StripImportantFlag(string rawValue, out bool isImportant)
+    {
+        isImportant = false;
+        if (string.IsNullOrWhiteSpace(rawValue)) return rawValue;
+
+        var s = rawValue.TrimEnd();
+        const string kw = "important";
+        if (s.Length < kw.Length + 1 || !s.EndsWith(kw, StringComparison.OrdinalIgnoreCase))
+        {
+            return rawValue;
+        }
+
+        var idx = s.Length - kw.Length - 1;
+        while (idx >= 0 && char.IsWhiteSpace(s[idx])) idx--;
+        if (idx < 0 || s[idx] != '!')
+        {
+            return rawValue;
+        }
+
+        // Verify '!' is not inside quotes
+        var quote = '\0';
+        for (var i = 0; i < idx; i++)
+        {
+            var c = s[i];
+            if (quote != '\0')
+            {
+                if (c == '\\' && i + 1 < idx) { i++; continue; }
+                if (c == quote) quote = '\0';
+            }
+            else if (c == '"' || c == '\'')
+            {
+                quote = c;
+            }
+        }
+        if (quote != '\0') return rawValue;
+
+        isImportant = true;
+        return s.Substring(0, idx).Trim();
+    }
+
+    private static bool TryParseMediaHeader(string prefix, out string query)
+    {
+        query = string.Empty;
+        var t = prefix.Trim();
+        const string kw = "@media";
+        if (t.StartsWith(kw, StringComparison.OrdinalIgnoreCase) &&
+            t.Length > kw.Length &&
+            (char.IsWhiteSpace(t[kw.Length]) || t[kw.Length] == '('))
+        {
+            query = t.Substring(kw.Length).Trim();
+            return query.Length > 0;
+        }
+        return false;
+    }
+
+    private static void EvaluateMedia(
+        LessMediaNode mediaNode,
+        LessScope parentScope,
+        string parentSelector,
+        WowSourceSpan parentSelectorSpan,
+        List<WowCssRule> outputRules,
+        EvalContext ctx)
+    {
+        var expandedQuery = ctx.IsLess
+            ? ExpandMediaQueryVariables(mediaNode.RawQuery, parentScope, mediaNode.Span, ctx)
+            : mediaNode.RawQuery.Trim();
+        if (expandedQuery.Length == 0) return;
+
+        var prevMedia = ctx.ActiveMediaQuery;
+        var combinedMedia = string.IsNullOrEmpty(prevMedia)
+            ? expandedQuery
+            : CombineMediaQueries(prevMedia!, expandedQuery);
+
+        ctx.ActiveMediaQuery = combinedMedia;
+        try
+        {
+            if (!string.IsNullOrEmpty(parentSelector))
+            {
+                // LESS nested @media bubbling: .card { @media (max-width: 768px) { padding: 8px; } }
+                var bubbledRule = new WowCssRule(
+                    parentSelector,
+                    mediaNode.Span.StartLine,
+                    parentSelectorSpan.IsEmpty ? mediaNode.Span : parentSelectorSpan,
+                    ctx.SourceFilePath,
+                    ctx.StyleSourceOrder,
+                    combinedMedia);
+                outputRules.Add(bubbledRule);
+                EvaluateBlock(mediaNode.Body, parentScope, parentSelector, parentSelectorSpan, bubbledRule, outputRules, ctx);
+            }
+            else
+            {
+                EvaluateBlock(mediaNode.Body, parentScope, string.Empty, WowSourceSpan.Empty, null, outputRules, ctx);
+            }
+        }
+        finally
+        {
+            ctx.ActiveMediaQuery = prevMedia;
+        }
+    }
+
+    private static string CombineMediaQueries(string outer, string inner)
+    {
+        var outerParts = CssPropertyCatalog.SplitTopLevelCommas(outer);
+        var innerParts = CssPropertyCatalog.SplitTopLevelCommas(inner);
+        var combined = new List<string>(outerParts.Count * innerParts.Count);
+        for (var i = 0; i < outerParts.Count; i++)
+        {
+            for (var j = 0; j < innerParts.Count; j++)
+            {
+                combined.Add(outerParts[i].Trim() + " and " + innerParts[j].Trim());
+            }
+        }
+        return string.Join(", ", combined);
+    }
+
+    private static string ExpandMediaQueryVariables(string rawQuery, LessScope scope, WowSourceSpan span, EvalContext ctx)
+    {
+        // First expand @{var} interpolations
+        var s = ExpandInterpolations(rawQuery, scope, span, ctx);
+        // Also replace bare @var references inside parenthesized media features (e.g. (max-width: @mobile))
+        var sb = new StringBuilder(s.Length);
+        var i = 0;
+        while (i < s.Length)
+        {
+            if (s[i] == '@' && i + 1 < s.Length && (IsAsciiLetter(s[i + 1]) || s[i + 1] == '_' || s[i + 1] == '-'))
+            {
+                var start = i + 1;
+                var end = start;
+                while (end < s.Length && IsIdentChar(s[end])) end++;
+                var varName = s.Substring(start, end - start);
+                if (scope.TryResolveVariable(varName, out _))
+                {
+                    var val = EvaluateVariable(varName, scope, span, ctx);
+                    sb.Append(val.ToCssString());
+                    i = end;
+                    continue;
+                }
+            }
+            sb.Append(s[i]);
+            i++;
+        }
+        return sb.ToString().Trim();
+    }
+
+    private static bool TryParseKeyframesHeader(string prefix, out string name)
+    {
+        name = string.Empty;
+        var t = prefix.Trim();
+        const string kw1 = "@keyframes";
+        const string kw2 = "@-webkit-keyframes";
+        string rest;
+        if (t.StartsWith(kw1, StringComparison.OrdinalIgnoreCase) && t.Length > kw1.Length && char.IsWhiteSpace(t[kw1.Length]))
+        {
+            rest = t.Substring(kw1.Length).Trim();
+        }
+        else if (t.StartsWith(kw2, StringComparison.OrdinalIgnoreCase) && t.Length > kw2.Length && char.IsWhiteSpace(t[kw2.Length]))
+        {
+            rest = t.Substring(kw2.Length).Trim();
+        }
+        else
+        {
+            return false;
+        }
+
+        if (rest.Length >= 2 && ((rest[0] == '"' && rest[rest.Length - 1] == '"') || (rest[0] == '\'' && rest[rest.Length - 1] == '\'')))
+        {
+            rest = rest.Substring(1, rest.Length - 2).Trim();
+        }
+        if (rest.Length == 0) return false;
+        name = rest;
+        return true;
+    }
+
+    private static void EvaluateKeyframes(LessKeyframesNode kfNode, LessScope parentScope, EvalContext ctx)
+    {
+        var resolvedName = ctx.IsLess
+            ? ExpandInterpolations(kfNode.RawName, parentScope, kfNode.Span, ctx).Trim()
+            : kfNode.RawName.Trim();
+        if (resolvedName.Length == 0) return;
+
+        var kfRule = new WowCssKeyframesRule(resolvedName, kfNode.Span.StartLine, kfNode.Span, ctx.SourceFilePath);
+        var kfScope = new LessScope(parentScope);
+
+        // Hoist any LESS variables declared directly inside @keyframes
+        if (ctx.IsLess)
+        {
+            for (var i = 0; i < kfNode.Body.Statements.Count; i++)
+            {
+                if (kfNode.Body.Statements[i] is LessVarDecl vd)
+                {
+                    kfScope.DefineVariable(vd.Name, vd.RawValue, vd.ValueSpan);
+                }
+            }
+        }
+
+        for (var i = 0; i < kfNode.Body.Statements.Count; i++)
+        {
+            if (kfNode.Body.Statements[i] is not LessRuleNode stopRule) continue;
+            var stopHeader = ctx.IsLess
+                ? ExpandInterpolations(stopRule.RawSelector, kfScope, stopRule.SelectorSpan, ctx)
+                : stopRule.RawSelector;
+
+            var parts = CssPropertyCatalog.SplitTopLevelCommas(stopHeader);
+            var offsets = new List<float>(parts.Count);
+            for (var p = 0; p < parts.Count; p++)
+            {
+                var tok = parts[p].Trim();
+                if (string.Equals(tok, "from", StringComparison.OrdinalIgnoreCase))
+                {
+                    offsets.Add(0f);
+                }
+                else if (string.Equals(tok, "to", StringComparison.OrdinalIgnoreCase))
+                {
+                    offsets.Add(1f);
+                }
+                else if (tok.Length > 1 && tok[tok.Length - 1] == '%' &&
+                         float.TryParse(tok.Substring(0, tok.Length - 1).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var pct) &&
+                         !float.IsNaN(pct) && !float.IsInfinity(pct) && pct >= 0f && pct <= 100f)
+                {
+                    offsets.Add(pct * 0.01f);
+                }
+                else
+                {
+                    ctx.Diagnostics.Add(new WowDiagnostic(
+                        "WOW015",
+                        $"Invalid @keyframes stop selector '{tok}' in '@keyframes {resolvedName}'; expected 'from', 'to', or a percentage 0%..100%.",
+                        WowDiagnosticSeverity.Error,
+                        stopRule.SelectorSpan));
+                }
+            }
+
+            if (offsets.Count == 0) continue;
+
+            // Evaluate declarations in this stop block
+            var tempRule = new WowCssRule(stopHeader, stopRule.SelectorSpan.StartLine, stopRule.SelectorSpan, ctx.SourceFilePath, ctx.StyleSourceOrder);
+            var tempRules = new List<WowCssRule>(1);
+            EvaluateBlock(stopRule.Body, kfScope, stopHeader, stopRule.SelectorSpan, tempRule, tempRules, ctx);
+
+            for (var o = 0; o < offsets.Count; o++)
+            {
+                var stop = new WowCssKeyframeStop(offsets[o], stopRule.SelectorSpan);
+                for (var d = 0; d < tempRule.Declarations.Count; d++)
+                {
+                    stop.Declarations.Add(tempRule.Declarations[d]);
+                }
+                kfRule.Stops.Add(stop);
+            }
+        }
+
+        ctx.KeyframesOut?.Add(kfRule);
+    }
+
+    private static void EvaluateLessImport(
+        LessImportNode importNode,
+        LessScope scope,
+        string parentSelector,
+        WowSourceSpan parentSelectorSpan,
+        WowCssRule? targetRule,
+        List<WowCssRule> outputRules,
+        EvalContext ctx)
+    {
+        var rawPath = ExpandInterpolations(importNode.RawPath, scope, importNode.Span, ctx).Trim();
+        if (rawPath.Length == 0) return;
+
+        // Auto-append .less if no file extension is present
+        var lastSlash = Math.Max(rawPath.LastIndexOf('/'), rawPath.LastIndexOf('\\'));
+        var lastDot = rawPath.LastIndexOf('.');
+        var hasExtension = lastDot > lastSlash && lastDot < rawPath.Length - 1;
+        var resolvedTarget = hasExtension ? rawPath : rawPath + ".less";
+
+        var isStyleExt = resolvedTarget.EndsWith(".less", StringComparison.OrdinalIgnoreCase)
+            || resolvedTarget.EndsWith(".css", StringComparison.OrdinalIgnoreCase);
+        if (!isStyleExt && !importNode.ForceLess && !importNode.ForceCss)
+        {
+            ctx.Diagnostics.Add(new WowDiagnostic(
+                "WOW025",
+                $"Unsupported LESS @import file type '{rawPath}'. Only '.less' and '.css' files can be imported inside stylesheets.",
+                WowDiagnosticSeverity.Error,
+                importNode.Span));
+            return;
+        }
+
+        if (ctx.ExternalFileResolver is null || string.IsNullOrEmpty(ctx.SourceFilePath))
+        {
+            ctx.Diagnostics.Add(new WowDiagnostic(
+                "WOW025",
+                $"Cannot resolve LESS '@import \"{rawPath}\"' without an active project file resolver.",
+                WowDiagnosticSeverity.Error,
+                importNode.Span));
+            return;
+        }
+
+        var res = ctx.ExternalFileResolver.ResolvePath(ctx.SourceFilePath!, resolvedTarget);
+        if (!res.IsSuccess)
+        {
+            var code = res.Status switch
+            {
+                WowPathResolutionStatus.EscapesProjectRoot or WowPathResolutionStatus.RemoteOrAbsoluteUri or WowPathResolutionStatus.InvalidPath => "WOW022",
+                WowPathResolutionStatus.CaseMismatch => "WOW023",
+                _ => "WOW021"
+            };
+            ctx.Diagnostics.Add(new WowDiagnostic(
+                code,
+                res.ErrorMessage ?? $"Imported LESS file '{rawPath}' could not be resolved.",
+                WowDiagnosticSeverity.Error,
+                importNode.Span));
+            return;
+        }
+
+        var normPath = res.NormalizedPath;
+        if (!importNode.IsMultiple && ctx.ImportedOncePaths.Contains(normPath))
+        {
+            return;
+        }
+
+        if (ctx.ActiveImportPaths.Contains(normPath) || ctx.ImportDepth >= MaxImportDepth)
+        {
+            ctx.Diagnostics.Add(new WowDiagnostic(
+                "WOW014",
+                $"Circular LESS @import detected for '{rawPath}'.",
+                WowDiagnosticSeverity.Error,
+                importNode.Span));
+            return;
+        }
+
+        if (!ctx.ExternalFileResolver.TryGetFileText(normPath, out var importedText))
+        {
+            ctx.Diagnostics.Add(new WowDiagnostic(
+                "WOW021",
+                $"Imported LESS file '{rawPath}' could not be read from project inputs.",
+                WowDiagnosticSeverity.Error,
+                importNode.Span));
+            return;
+        }
+
+        if (!importNode.IsReference)
+        {
+            ctx.ImportedOncePaths.Add(normPath);
+        }
+
+        var impFilePath = string.IsNullOrEmpty(res.ActualPath) ? normPath : res.ActualPath!;
+        var impIsLess = importNode.ForceLess || (!importNode.ForceCss && !resolvedTarget.EndsWith(".css", StringComparison.OrdinalIgnoreCase));
+        var impLineMap = new SourceLineMap(importedText);
+        var impDiags = new List<WowDiagnostic>();
+        var pos = 0;
+        var impBlock = ParseBlock(importedText, importedText, 0, ref pos, impIsLess, isRoot: true, impLineMap, impDiags);
+        var impCtx = new EvalContext(
+            importedText,
+            impLineMap,
+            impDiags,
+            impIsLess,
+            impFilePath,
+            ctx.StyleSourceOrder,
+            importNode.IsReference ? null : ctx.KeyframesOut,
+            ctx.ExternalFileResolver,
+            ctx.ImportedOncePaths,
+            ctx.ActiveImportPaths)
+        {
+            ImportDepth = ctx.ImportDepth + 1,
+            ActiveMediaQuery = ctx.ActiveMediaQuery,
+            ForceImportant = ctx.ForceImportant
+        };
+
+        var sinkRules = importNode.IsReference ? new List<WowCssRule>() : outputRules;
+        var sinkRule = importNode.IsReference ? null : targetRule;
+        ctx.ActiveImportPaths.Add(normPath);
+        try
+        {
+            EvaluateBlock(impBlock, scope, parentSelector, parentSelectorSpan, sinkRule, sinkRules, impCtx, reuseScope: true);
+        }
+        finally
+        {
+            ctx.ActiveImportPaths.Remove(normPath);
+            for (var d = 0; d < impDiags.Count; d++)
+            {
+                ctx.Diagnostics.Add(impDiags[d].WithFilePath(impFilePath));
+            }
+        }
+    }
+
+    private static void InvokeDetachedRuleset(
+        LessDetachedRulesetCall call,
+        LessScope callerScope,
+        string parentSelector,
+        WowSourceSpan parentSelectorSpan,
+        WowCssRule? targetRule,
+        List<WowCssRule> outputRules,
+        EvalContext ctx)
+    {
+        var val = EvaluateVariable(call.Name, callerScope, call.Span, ctx);
+        if (val.Kind != LessEvalKind.DetachedRuleset || val.RulesetBody is null)
+        {
+            ctx.Diagnostics.Add(new WowDiagnostic(
+                "WOW013",
+                $"LESS variable '@{call.Name}' is not a detached ruleset.",
+                WowDiagnosticSeverity.Error,
+                call.Span));
+            return;
+        }
+
+        if (ctx.MixinDepth >= MaxMixinDepth)
+        {
+            ctx.Diagnostics.Add(new WowDiagnostic(
+                "WOW014",
+                $"Maximum nesting depth exceeded invoking detached ruleset '@{call.Name}()'.",
+                WowDiagnosticSeverity.Error,
+                call.Span));
+            return;
+        }
+
+        var evalScope = new LessScope(val.RulesetScope ?? callerScope, fallbackParent: callerScope);
+        var prevImportant = ctx.ForceImportant;
+        if (call.IsImportant) ctx.ForceImportant = true;
+        ctx.MixinDepth++;
+        try
+        {
+            EvaluateBlock(val.RulesetBody, evalScope, parentSelector, parentSelectorSpan, targetRule, outputRules, ctx);
+        }
+        finally
+        {
+            ctx.MixinDepth--;
+            ctx.ForceImportant = prevImportant;
+        }
+    }
+
+    private static void InvokeNamespaceMixin(
+        LessNamespaceCall nsCall,
+        LessScope callerScope,
+        string parentSelector,
+        WowSourceSpan parentSelectorSpan,
+        WowCssRule? targetRule,
+        List<WowCssRule> outputRules,
+        EvalContext ctx)
+    {
+        var curScope = callerScope;
+        for (var i = 0; i < nsCall.NamespacePath.Count; i++)
+        {
+            var nsName = nsCall.NamespacePath[i];
+            if (!curScope.TryResolveNamespace(nsName, out var nsEntry) || nsEntry is null)
+            {
+                ctx.Diagnostics.Add(new WowDiagnostic(
+                    "WOW013",
+                    $"Undefined LESS namespace '#{nsName}'.",
+                    WowDiagnosticSeverity.Error,
+                    nsCall.Span));
+                return;
+            }
+            curScope = MaterializeNamespaceScope(nsEntry);
+        }
+
+        InvokeMixinInScope(nsCall.LeafCall, curScope, callerScope, parentSelector, parentSelectorSpan, targetRule, outputRules, ctx);
     }
 
     private static void InvokeMixin(
@@ -1319,29 +2446,20 @@ public static class LessCompiler
         List<WowCssRule> outputRules,
         EvalContext ctx)
     {
-        if (!callerScope.TryResolveMatchingMixin(call.Name, call.Arguments, out var matched, out var anyNameDefined) || matched is null)
-        {
-            ctx.Diagnostics.Add(new WowDiagnostic(
-                "WOW013",
-                anyNameDefined
-                    ? $"No overload of LESS mixin '.{call.Name}' matches {call.Arguments.Count} argument(s)."
-                    : $"Undefined LESS mixin '.{call.Name}'.",
-                WowDiagnosticSeverity.Error,
-                call.Span));
-            return;
-        }
+        InvokeMixinInScope(call, callerScope, callerScope, parentSelector, parentSelectorSpan, targetRule, outputRules, ctx);
+    }
 
-        if (ctx.ActiveMixins.Contains(matched.Definition) || ctx.MixinDepth >= MaxMixinDepth)
-        {
-            ctx.Diagnostics.Add(new WowDiagnostic(
-                "WOW014",
-                $"Circular LESS mixin invocation detected for '.{call.Name}'.",
-                WowDiagnosticSeverity.Error,
-                call.Span));
-            return;
-        }
-
-        // Evaluate arguments in caller scope before entering mixin scope
+    private static void InvokeMixinInScope(
+        LessMixinCall call,
+        LessScope lookupScope,
+        LessScope callerScope,
+        string parentSelector,
+        WowSourceSpan parentSelectorSpan,
+        WowCssRule? targetRule,
+        List<WowCssRule> outputRules,
+        EvalContext ctx)
+    {
+        // Evaluate arguments once in caller scope
         var evaluatedArgs = new List<(string? NamedParam, LessEvalValue Value, WowSourceSpan Span)>(call.Arguments.Count);
         for (var i = 0; i < call.Arguments.Count; i++)
         {
@@ -1350,33 +2468,126 @@ public static class LessCompiler
             evaluatedArgs.Add((arg.NamedParam, val, arg.ValueSpan));
         }
 
-        // Create mixin invocation scope inheriting from defining scope (plus fallback variables from caller)
-        var mixinScope = new LessScope(matched.DefiningScope, fallbackParent: callerScope);
-        BindMixinParameters(matched.Definition, evaluatedArgs, mixinScope, call.Span, ctx);
+        var candidates = new List<LessMixinEntry>();
+        lookupScope.TryCollectCandidateMixins(call.Name, evaluatedArgs, candidates, out var anyNameDefined);
+        if (!anyNameDefined)
+        {
+            ctx.Diagnostics.Add(new WowDiagnostic(
+                "WOW013",
+                $"Undefined LESS mixin '.{call.Name}'.",
+                WowDiagnosticSeverity.Error,
+                call.Span));
+            return;
+        }
 
-        ctx.ActiveMixins.Add(matched.Definition);
-        ctx.MixinDepth++;
+        var arityMatched = new List<(LessMixinEntry Entry, LessScope Scope)>();
+        var hasGuardsOrPatterns = false;
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var entry = candidates[i];
+            var def = entry.Definition;
+            if (!string.IsNullOrEmpty(def.GuardExpr) || def.HasRestParam) hasGuardsOrPatterns = true;
+            for (var p = 0; p < def.Parameters.Count; p++)
+            {
+                if (def.Parameters[p].PatternLiteral != null) { hasGuardsOrPatterns = true; break; }
+            }
+
+            if (!CanBindArguments(def, evaluatedArgs)) continue;
+            var mixinScope = new LessScope(entry.DefiningScope, fallbackParent: callerScope);
+            if (!TryBindMixinParameters(def, evaluatedArgs, mixinScope, call.Span, ctx)) continue;
+            arityMatched.Add((entry, mixinScope));
+        }
+
+        if (arityMatched.Count == 0)
+        {
+            ctx.Diagnostics.Add(new WowDiagnostic(
+                "WOW013",
+                $"No overload of LESS mixin '.{call.Name}' matches {call.Arguments.Count} argument(s).",
+                WowDiagnosticSeverity.Error,
+                call.Span));
+            return;
+        }
+
+        // Evaluate non-default guards first, then default() guards if none matched
+        var toInvoke = new List<(LessMixinEntry Entry, LessScope Scope)>();
+        if (!hasGuardsOrPatterns && arityMatched.Count > 1)
+        {
+            // Preserve last-definition-wins when no guards/patterns are used
+            toInvoke.Add(arityMatched[arityMatched.Count - 1]);
+        }
+        else
+        {
+            for (var i = 0; i < arityMatched.Count; i++)
+            {
+                var (entry, mScope) = arityMatched[i];
+                if (entry.Definition.UsesDefaultGuard) continue;
+                if (string.IsNullOrEmpty(entry.Definition.GuardExpr) ||
+                    EvaluateGuardExpression(entry.Definition.GuardExpr!, mScope, call.Span, ctx, anyNonDefaultMatched: false))
+                {
+                    toInvoke.Add((entry, mScope));
+                }
+            }
+
+            var anyNonDefault = toInvoke.Count > 0;
+            for (var i = 0; i < arityMatched.Count; i++)
+            {
+                var (entry, mScope) = arityMatched[i];
+                if (!entry.Definition.UsesDefaultGuard) continue;
+                if (EvaluateGuardExpression(entry.Definition.GuardExpr!, mScope, call.Span, ctx, anyNonDefaultMatched: anyNonDefault))
+                {
+                    toInvoke.Add((entry, mScope));
+                }
+            }
+        }
+
+        var prevImportant = ctx.ForceImportant;
+        if (call.IsImportant) ctx.ForceImportant = true;
         try
         {
-            EvaluateBlock(
-                matched.Definition.Body,
-                mixinScope,
-                parentSelector,
-                parentSelectorSpan,
-                targetRule,
-                outputRules,
-                ctx);
+            for (var i = 0; i < toInvoke.Count; i++)
+            {
+                var (matched, mixinScope) = toInvoke[i];
+                if (ctx.ActiveMixins.Contains(matched.Definition) || ctx.MixinDepth >= MaxMixinDepth)
+                {
+                    ctx.Diagnostics.Add(new WowDiagnostic(
+                        "WOW014",
+                        $"Circular LESS mixin invocation detected for '.{call.Name}'.",
+                        WowDiagnosticSeverity.Error,
+                        call.Span));
+                    return;
+                }
+
+                ctx.ActiveMixins.Add(matched.Definition);
+                ctx.MixinDepth++;
+                try
+                {
+                    EvaluateBlock(
+                        matched.Definition.Body,
+                        mixinScope,
+                        parentSelector,
+                        parentSelectorSpan,
+                        targetRule,
+                        outputRules,
+                        ctx);
+                }
+                finally
+                {
+                    ctx.MixinDepth--;
+                    ctx.ActiveMixins.Remove(matched.Definition);
+                }
+            }
         }
         finally
         {
-            ctx.MixinDepth--;
-            ctx.ActiveMixins.Remove(matched.Definition);
+            ctx.ForceImportant = prevImportant;
         }
     }
 
-    private static bool CanBindArguments(LessMixinDef def, List<LessMixinArg> args)
+    private static bool CanBindArguments(
+        LessMixinDef def,
+        List<(string? NamedParam, LessEvalValue Value, WowSourceSpan Span)> args)
     {
-        if (args.Count > def.Parameters.Count) return false;
+        if (!def.HasRestParam && args.Count > def.Parameters.Count) return false;
 
         var bound = new bool[def.Parameters.Count];
         var nextPositional = 0;
@@ -1389,7 +2600,8 @@ public static class LessCompiler
                 var found = -1;
                 for (var p = 0; p < def.Parameters.Count; p++)
                 {
-                    if (string.Equals(def.Parameters[p].Name, arg.NamedParam, StringComparison.Ordinal))
+                    if (def.Parameters[p].PatternLiteral == null &&
+                        string.Equals(def.Parameters[p].Name, arg.NamedParam, StringComparison.Ordinal))
                     {
                         found = p;
                         break;
@@ -1401,7 +2613,11 @@ public static class LessCompiler
             else
             {
                 while (nextPositional < def.Parameters.Count && bound[nextPositional]) nextPositional++;
-                if (nextPositional >= def.Parameters.Count) return false;
+                if (nextPositional >= def.Parameters.Count)
+                {
+                    if (!def.HasRestParam) return false;
+                    continue;
+                }
                 bound[nextPositional] = true;
                 nextPositional++;
             }
@@ -1418,7 +2634,7 @@ public static class LessCompiler
         return true;
     }
 
-    private static void BindMixinParameters(
+    private static bool TryBindMixinParameters(
         LessMixinDef def,
         List<(string? NamedParam, LessEvalValue Value, WowSourceSpan Span)> args,
         LessScope mixinScope,
@@ -1426,6 +2642,8 @@ public static class LessCompiler
         EvalContext ctx)
     {
         var bound = new bool[def.Parameters.Count];
+        var boundValues = new string?[def.Parameters.Count];
+        var restValues = new List<string>();
         var nextPositional = 0;
 
         for (var i = 0; i < args.Count; i++)
@@ -1435,10 +2653,12 @@ public static class LessCompiler
             {
                 for (var p = 0; p < def.Parameters.Count; p++)
                 {
-                    if (string.Equals(def.Parameters[p].Name, arg.NamedParam, StringComparison.Ordinal))
+                    if (def.Parameters[p].PatternLiteral == null &&
+                        string.Equals(def.Parameters[p].Name, arg.NamedParam, StringComparison.Ordinal))
                     {
                         mixinScope.DefinePreEvaluatedVariable(def.Parameters[p].Name, arg.Value, arg.Span);
                         bound[p] = true;
+                        boundValues[p] = arg.Value.ToCssString();
                         break;
                     }
                 }
@@ -1448,9 +2668,27 @@ public static class LessCompiler
                 while (nextPositional < def.Parameters.Count && bound[nextPositional]) nextPositional++;
                 if (nextPositional < def.Parameters.Count)
                 {
-                    mixinScope.DefinePreEvaluatedVariable(def.Parameters[nextPositional].Name, arg.Value, arg.Span);
+                    var param = def.Parameters[nextPositional];
+                    if (param.PatternLiteral != null)
+                    {
+                        var expected = UnquoteForInterpolation(param.PatternLiteral).Trim();
+                        var actual = UnquoteForInterpolation(arg.Value.ToCssString()).Trim();
+                        if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        mixinScope.DefinePreEvaluatedVariable(param.Name, arg.Value, arg.Span);
+                    }
                     bound[nextPositional] = true;
+                    boundValues[nextPositional] = arg.Value.ToCssString();
                     nextPositional++;
+                }
+                else if (def.HasRestParam)
+                {
+                    restValues.Add(arg.Value.ToCssString());
                 }
             }
         }
@@ -1467,8 +2705,25 @@ public static class LessCompiler
                     def.Parameters[p].DefaultValueSpan.IsEmpty ? callSpan : def.Parameters[p].DefaultValueSpan,
                     ctx);
                 mixinScope.DefinePreEvaluatedVariable(def.Parameters[p].Name, defVal, def.Parameters[p].DefaultValueSpan);
+                boundValues[p] = defVal.ToCssString();
             }
         }
+
+        // Populate standard LESS @arguments and optional @rest... variables
+        var allArgs = new List<string>(def.Parameters.Count + restValues.Count);
+        for (var p = 0; p < boundValues.Length; p++)
+        {
+            if (boundValues[p] != null) allArgs.Add(boundValues[p]!);
+        }
+        for (var r = 0; r < restValues.Count; r++) allArgs.Add(restValues[r]);
+        mixinScope.DefinePreEvaluatedVariable("arguments", LessEvalValue.FromRaw(string.Join(" ", allArgs)), callSpan);
+
+        if (!string.IsNullOrEmpty(def.RestParamName))
+        {
+            mixinScope.DefinePreEvaluatedVariable(def.RestParamName!, LessEvalValue.FromRaw(string.Join(" ", restValues)), callSpan);
+        }
+
+        return true;
     }
 
     private static string ExpandInterpolations(string text, LessScope scope, WowSourceSpan span, EvalContext ctx)
@@ -1556,7 +2811,8 @@ public static class LessCompiler
         RawText = 0,
         Dimension = 1,
         Color = 2,
-        CSharpExpr = 3
+        CSharpExpr = 3,
+        DetachedRuleset = 4
     }
 
     private readonly struct LessEvalValue
@@ -1569,8 +2825,13 @@ public static class LessCompiler
         public byte B { get; }
         public byte A { get; }
         public string Text { get; }
+        public LessBlock? RulesetBody { get; }
+        public LessScope? RulesetScope { get; }
 
-        private LessEvalValue(LessEvalKind kind, double number, string unit, byte r, byte g, byte b, byte a, string text)
+        private LessEvalValue(
+            LessEvalKind kind, double number, string unit,
+            byte r, byte g, byte b, byte a, string text,
+            LessBlock? rulesetBody = null, LessScope? rulesetScope = null)
         {
             Kind = kind;
             Number = number;
@@ -1580,12 +2841,15 @@ public static class LessCompiler
             B = b;
             A = a;
             Text = text;
+            RulesetBody = rulesetBody;
+            RulesetScope = rulesetScope;
         }
 
         public static LessEvalValue FromRaw(string text) => new LessEvalValue(LessEvalKind.RawText, 0, string.Empty, 0, 0, 0, 0, text);
         public static LessEvalValue FromDimension(double num, string unit) => new LessEvalValue(LessEvalKind.Dimension, num, unit ?? string.Empty, 0, 0, 0, 0, string.Empty);
         public static LessEvalValue FromColor(byte r, byte g, byte b, byte a, string? original = null) => new LessEvalValue(LessEvalKind.Color, 0, string.Empty, r, g, b, a, original ?? FormatHexColor(r, g, b, a));
         public static LessEvalValue FromCSharp(string expr) => new LessEvalValue(LessEvalKind.CSharpExpr, 0, string.Empty, 0, 0, 0, 0, expr);
+        public static LessEvalValue FromDetachedRuleset(LessBlock body, LessScope scope) => new LessEvalValue(LessEvalKind.DetachedRuleset, 0, string.Empty, 0, 0, 0, 0, string.Empty, body, scope);
 
         public string ToCssString()
         {
@@ -1619,7 +2883,12 @@ public static class LessCompiler
         Star = 11,
         Slash = 12,
         Comma = 13,
-        Other = 14
+        Other = 14,
+        IndirectVariable = 15,
+        EscapedString = 16,
+        HashIdent = 17,
+        LBracket = 18,
+        RBracket = 19
     }
 
     private readonly struct ValTok
@@ -1828,10 +3097,42 @@ public static class LessCompiler
 
             case ValTokKind.Variable:
                 idx++;
-                return EvaluateVariable(tok.Text, scope, span, ctx);
+                {
+                    var varVal = EvaluateVariable(tok.Text, scope, span, ctx);
+                    if (idx < tokens.Count && tokens[idx].Kind == ValTokKind.LBracket && !tokens[idx].PrecededBySpace)
+                    {
+                        return ParseMapLookupFromValue(varVal, tokens, ref idx, scope, span, ctx);
+                    }
+                    return varVal;
+                }
+
+            case ValTokKind.IndirectVariable:
+                idx++;
+                {
+                    var ptr = EvaluateVariable(tok.Text, scope, span, ctx);
+                    var targetName = UnquoteForInterpolation(ptr.ToCssString()).Trim();
+                    if (targetName.Length > 0 && targetName[0] == '@') targetName = targetName.Substring(1);
+                    return EvaluateVariable(targetName, scope, span, ctx);
+                }
+
+            case ValTokKind.EscapedString:
+                idx++;
+                return LessEvalValue.FromRaw(ExpandInterpolations(tok.Text, scope, span, ctx));
+
+            case ValTokKind.HashIdent:
+                idx++;
+                if (idx < tokens.Count && tokens[idx].Kind == ValTokKind.LBracket && !tokens[idx].PrecededBySpace)
+                {
+                    return ParseMapLookupFromNamespace(tok.Text, tokens, ref idx, scope, span, ctx);
+                }
+                return LessEvalValue.FromRaw("#" + tok.Text);
 
             case ValTokKind.ColorHex:
                 idx++;
+                if (idx < tokens.Count && tokens[idx].Kind == ValTokKind.LBracket && !tokens[idx].PrecededBySpace)
+                {
+                    return ParseMapLookupFromNamespace(tok.Text.Substring(1), tokens, ref idx, scope, span, ctx);
+                }
                 if (CssValueParser.TryParseColor(tok.Text, out var hr, out var hg, out var hb, out var ha))
                 {
                     return LessEvalValue.FromColor(hr, hg, hb, ha, tok.Text);
@@ -2050,6 +3351,11 @@ public static class LessCompiler
             return EvaluateColorFunction(lowerFn, args, span, ctx);
         }
 
+        if (TryEvaluateExtendedLessFunction(lowerFn, args, scope, span, ctx, out var extVal))
+        {
+            return extVal;
+        }
+
         var reconstructed = $"{fnName}({rawArgBuilder})";
         if (isCssColorFn && CssValueParser.TryParseColor(reconstructed, out var cr, out var cg, out var cb, out var ca))
         {
@@ -2057,6 +3363,91 @@ public static class LessCompiler
         }
 
         return LessEvalValue.FromRaw(reconstructed);
+    }
+
+    private static LessEvalValue ParseMapLookupFromNamespace(
+        string nsName,
+        List<ValTok> tokens,
+        ref int idx,
+        LessScope scope,
+        WowSourceSpan span,
+        EvalContext ctx)
+    {
+        var key = ReadBracketKey(tokens, ref idx, scope, span, ctx);
+        if (scope.TryResolveNamespace(nsName, out var nsEntry) && nsEntry is not null)
+        {
+            var nsScope = MaterializeNamespaceScope(nsEntry);
+            return LookupKeyInScope(nsScope, key, span, ctx);
+        }
+        ctx.Diagnostics.Add(new WowDiagnostic(
+            "WOW012",
+            $"Undefined LESS map/namespace '#{nsName}'.",
+            WowDiagnosticSeverity.Error,
+            span));
+        return LessEvalValue.FromRaw($"#{nsName}[{key}]");
+    }
+
+    private static LessEvalValue ParseMapLookupFromValue(
+        LessEvalValue mapVal,
+        List<ValTok> tokens,
+        ref int idx,
+        LessScope scope,
+        WowSourceSpan span,
+        EvalContext ctx)
+    {
+        var key = ReadBracketKey(tokens, ref idx, scope, span, ctx);
+        if (mapVal.Kind == LessEvalKind.DetachedRuleset && mapVal.RulesetBody is not null)
+        {
+            var mapScope = MaterializeNamespaceScope(new LessNamespaceEntry(mapVal.RulesetBody, mapVal.RulesetScope ?? scope));
+            return LookupKeyInScope(mapScope, key, span, ctx);
+        }
+        return LessEvalValue.FromRaw($"{mapVal.ToCssString()}[{key}]");
+    }
+
+    private static string ReadBracketKey(List<ValTok> tokens, ref int idx, LessScope scope, WowSourceSpan span, EvalContext ctx)
+    {
+        idx++; // consume '['
+        var keySb = new StringBuilder();
+        while (idx < tokens.Count && tokens[idx].Kind != ValTokKind.End && tokens[idx].Kind != ValTokKind.RBracket)
+        {
+            var t = tokens[idx++];
+            if (t.Kind == ValTokKind.Variable)
+            {
+                keySb.Append(UnquoteForInterpolation(EvaluateVariable(t.Text, scope, span, ctx).ToCssString()));
+            }
+            else
+            {
+                keySb.Append(UnquoteForInterpolation(t.Text));
+            }
+        }
+        if (idx < tokens.Count && tokens[idx].Kind == ValTokKind.RBracket) idx++;
+        return keySb.ToString().Trim();
+    }
+
+    private static LessEvalValue LookupKeyInScope(LessScope mapScope, string key, WowSourceSpan span, EvalContext ctx)
+    {
+        if (key.Length > 0 && key[0] == '@')
+        {
+            var vName = key.Substring(1);
+            if (mapScope.Variables.ContainsKey(vName))
+            {
+                return EvaluateVariable(vName, mapScope, span, ctx);
+            }
+        }
+        if (mapScope.MapEntries.TryGetValue(key, out var rawVal))
+        {
+            return EvaluateValueExpression(rawVal, string.Empty, mapScope, span, ctx);
+        }
+        if (mapScope.Variables.ContainsKey(key))
+        {
+            return EvaluateVariable(key, mapScope, span, ctx);
+        }
+        ctx.Diagnostics.Add(new WowDiagnostic(
+            "WOW012",
+            $"Key '{key}' not found in LESS map.",
+            WowDiagnosticSeverity.Error,
+            span));
+        return LessEvalValue.FromRaw(string.Empty);
     }
 
     private static LessEvalValue EvaluateColorFunction(
@@ -2486,6 +3877,47 @@ public static class LessCompiler
                 tokens.Add(new ValTok(ValTokKind.Other, "{", 0, string.Empty, precededBySpace, PeekWs(s, pos)));
                 continue;
             }
+            if (c == '[')
+            {
+                pos++;
+                tokens.Add(new ValTok(ValTokKind.LBracket, "[", 0, string.Empty, precededBySpace, PeekWs(s, pos)));
+                continue;
+            }
+            if (c == ']')
+            {
+                pos++;
+                tokens.Add(new ValTok(ValTokKind.RBracket, "]", 0, string.Empty, precededBySpace, PeekWs(s, pos)));
+                continue;
+            }
+            if (c == '~' && pos + 1 < len && (s[pos + 1] == '"' || s[pos + 1] == '\''))
+            {
+                var q = s[pos + 1];
+                pos += 2;
+                var innerStart = pos;
+                var sbEsc = new StringBuilder();
+                while (pos < len)
+                {
+                    if (s[pos] == '\\' && pos + 1 < len) { sbEsc.Append(s[pos + 1]); pos += 2; continue; }
+                    if (s[pos] == q) { pos++; break; }
+                    sbEsc.Append(s[pos++]);
+                }
+                _ = innerStart;
+                tokens.Add(new ValTok(ValTokKind.EscapedString, sbEsc.ToString(), 0, string.Empty, precededBySpace, PeekWs(s, pos)));
+                continue;
+            }
+            if (c == '@' && pos + 1 < len && s[pos + 1] == '@')
+            {
+                var nameStart = pos + 2;
+                var cursor = nameStart;
+                while (cursor < len && IsLessIdentChar(s[cursor])) cursor++;
+                if (cursor > nameStart)
+                {
+                    var name = s.Substring(nameStart, cursor - nameStart);
+                    pos = cursor;
+                    tokens.Add(new ValTok(ValTokKind.IndirectVariable, name, 0, string.Empty, precededBySpace, PeekWs(s, pos)));
+                    continue;
+                }
+            }
             if (c == '@')
             {
                 var nameStart = pos + 1;
@@ -2505,8 +3937,21 @@ public static class LessCompiler
             if (c == '#')
             {
                 var start = pos++;
-                while (pos < len && IsHexChar(s[pos])) pos++;
-                tokens.Add(new ValTok(ValTokKind.ColorHex, s.Substring(start, pos - start), 0, string.Empty, precededBySpace, PeekWs(s, pos)));
+                var hexEnd = pos;
+                while (hexEnd < len && IsHexChar(s[hexEnd])) hexEnd++;
+                var identEnd = pos;
+                while (identEnd < len && IsLessIdentChar(s[identEnd])) identEnd++;
+                if (identEnd > hexEnd || (identEnd < len && s[identEnd] == '['))
+                {
+                    var ident = s.Substring(start + 1, identEnd - start - 1);
+                    pos = identEnd;
+                    tokens.Add(new ValTok(ValTokKind.HashIdent, ident, 0, string.Empty, precededBySpace, PeekWs(s, pos)));
+                }
+                else
+                {
+                    pos = hexEnd;
+                    tokens.Add(new ValTok(ValTokKind.ColorHex, s.Substring(start, pos - start), 0, string.Empty, precededBySpace, PeekWs(s, pos)));
+                }
                 continue;
             }
             if (IsAsciiDigit(c) || (c == '.' && pos + 1 < len && IsAsciiDigit(s[pos + 1])))

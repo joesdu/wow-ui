@@ -22,7 +22,15 @@ public static class CssPropertyCatalog
         "gap",
         "flex-grow",
         "padding",
+        "padding-top",
+        "padding-right",
+        "padding-bottom",
+        "padding-left",
         "margin",
+        "margin-top",
+        "margin-right",
+        "margin-bottom",
+        "margin-left",
         "border",
         "border-top",
         "border-right",
@@ -33,12 +41,21 @@ public static class CssPropertyCatalog
         "border-right-width",
         "border-bottom-width",
         "border-left-width",
+        "border-style",
+        "border-top-style",
+        "border-right-style",
+        "border-bottom-style",
+        "border-left-style",
         "border-color",
         "border-top-color",
         "border-right-color",
         "border-bottom-color",
         "border-left-color",
         "border-radius",
+        "border-top-left-radius",
+        "border-top-right-radius",
+        "border-bottom-right-radius",
+        "border-bottom-left-radius",
         "background",
         "background-color",
         "background-image",
@@ -46,15 +63,51 @@ public static class CssPropertyCatalog
         "font-family",
         "font-size",
         "font-weight",
+        "font-style",
         "line-height",
         "text-align",
         "white-space",
         "text-overflow",
+        "text-decoration",
+        "text-decoration-line",
+        "text-decoration-color",
+        "text-transform",
+        "letter-spacing",
+        "word-break",
+        "overflow-wrap",
+        "word-wrap",
+        "text-shadow",
         "direction",
+        "visibility",
+        "pointer-events",
+        "cursor",
+        "outline",
+        "outline-width",
+        "outline-style",
+        "outline-color",
+        "outline-offset",
         "opacity",
         "box-shadow",
+        "transform",
+        "transform-origin",
+        "transition",
+        "transition-property",
+        "transition-duration",
+        "transition-timing-function",
+        "transition-delay",
+        "animation",
+        "animation-name",
+        "animation-duration",
+        "animation-timing-function",
+        "animation-delay",
+        "animation-iteration-count",
+        "animation-direction",
+        "animation-fill-mode",
+        "animation-play-state",
 
         // Shared Flexbox properties (WowUI.Style + WowUI.Layout ExtendedLayoutStyle)
+        "flex",
+        "flex-flow",
         "flex-direction",
         "justify-content",
         "align-items",
@@ -85,9 +138,11 @@ public static class CssPropertyCatalog
         "z-index",
         "grid-template-columns",
         "grid-template-rows",
+        "grid-template-areas",
         "grid-auto-rows",
         "grid-auto-columns",
         "grid-auto-flow",
+        "grid-area",
         "grid-column",
         "grid-row",
         "grid-column-start",
@@ -95,12 +150,19 @@ public static class CssPropertyCatalog
         "grid-row-start",
         "grid-row-end",
         "justify-items",
-        "justify-self"
+        "justify-self",
+        "place-items",
+        "place-self",
+        "place-content",
+        "box-sizing",
+        "aspect-ratio"
     };
 
     private static readonly HashSet<string> ExtendedOnlyProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         "display",
+        "box-sizing",
+        "aspect-ratio",
         "flex-wrap",
         "flex-shrink",
         "flex-basis",
@@ -125,9 +187,11 @@ public static class CssPropertyCatalog
         "z-index",
         "grid-template-columns",
         "grid-template-rows",
+        "grid-template-areas",
         "grid-auto-rows",
         "grid-auto-columns",
         "grid-auto-flow",
+        "grid-area",
         "grid-column",
         "grid-row",
         "grid-column-start",
@@ -135,7 +199,10 @@ public static class CssPropertyCatalog
         "grid-row-start",
         "grid-row-end",
         "justify-items",
-        "justify-self"
+        "justify-self",
+        "place-items",
+        "place-self",
+        "place-content"
     };
 
     private static readonly HashSet<string> BorderStyleKeywords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -166,8 +233,16 @@ public static class CssPropertyCatalog
     public static bool IsSupportedProperty(string? propertyName)
     {
         if (string.IsNullOrWhiteSpace(propertyName)) return false;
-        return SupportedProperties.Contains(propertyName!.Trim().ToLowerInvariant());
+        var p = propertyName!.Trim();
+        if (p.Length > 2 && p[0] == '-' && p[1] == '-') return true; // CSS custom property (--*)
+        return SupportedProperties.Contains(p.ToLowerInvariant());
     }
+
+    public static bool IsCustomPropertyName(string? prop)
+        => prop != null && prop.Length > 2 && prop[0] == '-' && prop[1] == '-';
+
+    public static bool ContainsCssVarFunction(string? raw)
+        => raw != null && raw.Contains("var(", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Validates every CSS declaration across <paramref name="rules"/> and emits <c>WOW011</c> Warning diagnostics
@@ -186,6 +261,11 @@ public static class CssPropertyCatalog
 
                 var propSpan = !decl.PropertySpan.IsEmpty ? decl.PropertySpan : decl.ValueSpan;
                 var valSpan = !decl.ValueSpan.IsEmpty ? decl.ValueSpan : propSpan;
+
+                if (IsCustomPropertyName(decl.Property.Trim()))
+                {
+                    continue;
+                }
 
                 if (!SupportedProperties.Contains(prop))
                 {
@@ -211,7 +291,7 @@ public static class CssPropertyCatalog
                     continue;
                 }
 
-                if (IsSingleBraceExpression(raw))
+                if (IsSingleBraceExpression(raw) || ContainsCssVarFunction(raw))
                 {
                     continue;
                 }
@@ -258,6 +338,11 @@ public static class CssPropertyCatalog
         }
 
         var raw = decl.RawValue.Trim();
+        if (prop == "flex" || prop == "flex-flow")
+        {
+            return true;
+        }
+
         if (prop == "flex-direction")
         {
             return string.Equals(raw, "row-reverse", StringComparison.OrdinalIgnoreCase)
@@ -286,6 +371,11 @@ public static class CssPropertyCatalog
             return TryParseMarginAuto(raw, out _, out _);
         }
 
+        if (prop == "margin-top" || prop == "margin-right" || prop == "margin-bottom" || prop == "margin-left")
+        {
+            return string.Equals(raw, "auto", StringComparison.OrdinalIgnoreCase);
+        }
+
         return false;
     }
 
@@ -293,11 +383,17 @@ public static class CssPropertyCatalog
     {
         var prop = decl.Property.Trim().ToLowerInvariant();
         return ExtendedOnlyProperties.Contains(prop)
+            || prop == "flex"
+            || prop == "flex-flow"
             || prop == "flex-direction"
             || prop == "justify-content"
             || prop == "align-items"
             || prop == "gap"
-            || prop == "margin";
+            || prop == "margin"
+            || prop == "margin-top"
+            || prop == "margin-right"
+            || prop == "margin-bottom"
+            || prop == "margin-left";
     }
 
     // =========================================================================
@@ -309,19 +405,146 @@ public static class CssPropertyCatalog
         switch (prop)
         {
             case "display":
-                return TryMapDisplay(raw, out _) ? null : "expected 'flex' or 'grid'.";
+                return TryMapDisplay(raw, out _) ? null : "expected 'flex', 'inline-flex', 'grid', 'inline-grid', or 'none'.";
+            case "box-sizing":
+                return TryMapBoxSizing(raw, out _) ? null : "expected 'border-box' or 'content-box'.";
+            case "aspect-ratio":
+                return TryParseAspectRatio(raw, out _) ? null : "expected 'auto', a positive number, or '<width> / <height>'.";
+            case "flex":
+                return TryParseFlexShorthand(raw, out _, out _, out _) ? null : "expected 'none', 'auto', 'initial', or '<grow> [<shrink>] [<basis>]'.";
+            case "flex-flow":
+                return TryParseFlexFlowShorthand(raw, out _, out _) ? null : "expected '<flex-direction>' and/or '<flex-wrap>'.";
             case "flex-direction":
                 return TryMapFlexDirection(raw, out _) ? null : "expected 'row', 'column', 'row-reverse', or 'column-reverse'.";
             case "flex-wrap":
                 return TryMapFlexWrap(raw, out _) ? null : "expected 'nowrap', 'wrap', or 'wrap-reverse'.";
+            case "flex-grow":
+            case "flex-shrink":
+                return TryParseNonNegativeNumber(raw, out _) ? null : "expected a non-negative number.";
+            case "opacity":
+                return CssValueParser.TryParseNumber(raw, out _) ? null : "expected a finite number (0 to 1).";
+            case "width":
+            case "height":
+                return CssValueParser.TryParseLength(raw, out _) ? null : "expected a valid CSS length (px, %, em, rem, calc()) or 'auto'.";
+            case "gap":
+                return IsValidBoxLengthList(raw, minTokens: 1, maxTokens: 2, allowAuto: false)
+                    ? null
+                    : "expected 1 or 2 valid CSS length values (px, %, em, rem, calc()).";
+            case "row-gap":
+            case "column-gap":
+            case "font-size":
+            case "padding-top":
+            case "padding-right":
+            case "padding-bottom":
+            case "padding-left":
+            case "border-top-width":
+            case "border-right-width":
+            case "border-bottom-width":
+            case "border-left-width":
+            case "border-top-left-radius":
+            case "border-top-right-radius":
+            case "border-bottom-right-radius":
+            case "border-bottom-left-radius":
+            case "outline-width":
+            case "outline-offset":
+                return IsValidSingleLengthToken(raw, allowAuto: false, allowBorderWidthKeywords: prop.EndsWith("-width", StringComparison.Ordinal))
+                    ? null
+                    : "expected a valid CSS length value (px, %, em, rem, vw, vh, calc()).";
+            case "border-radius":
+                return IsValidBoxLengthList(raw, minTokens: 1, maxTokens: 4, allowAuto: false)
+                    ? null
+                    : "expected 1 to 4 valid CSS length values.";
+            case "font-style":
+                return TryMapFontStyle(raw, out _) ? null : "expected 'normal' or 'italic' (or 'oblique').";
+            case "text-decoration":
+            case "text-decoration-line":
+                return TryParseTextDecoration(raw, out _, out _) ? null : "expected 'none' or combination of 'underline', 'overline', 'line-through' [and optional color].";
+            case "text-decoration-color":
+            case "outline-color":
+                return IsValidColorOrCurrentColor(raw) ? null : "expected a valid CSS color.";
+            case "text-transform":
+                return TryMapTextTransform(raw, out _) ? null : "expected 'none', 'uppercase', 'lowercase', or 'capitalize'.";
+            case "letter-spacing":
+                return string.Equals(raw, "normal", StringComparison.OrdinalIgnoreCase) || IsValidSingleLengthToken(raw, allowAuto: false, allowBorderWidthKeywords: false)
+                    ? null
+                    : "expected 'normal' or a CSS length.";
+            case "word-break":
+                return TryMapWordBreak(raw, out _) ? null : "expected 'normal', 'break-all', or 'keep-all'.";
+            case "overflow-wrap":
+            case "word-wrap":
+                return TryMapOverflowWrap(raw, out _) ? null : "expected 'normal', 'break-word', or 'anywhere'.";
+            case "text-shadow":
+                return TryParseTextShadow(raw, out _) ? null : "expected 'none' or '<offset-x> <offset-y> [blur] [color]'.";
+            case "visibility":
+                return TryMapVisibility(raw, out _) ? null : "expected 'visible' or 'hidden'.";
+            case "pointer-events":
+                return TryMapPointerEvents(raw, out _) ? null : "expected 'auto' or 'none'.";
+            case "cursor":
+                return TryMapCursor(raw, out _) ? null : "expected a valid CSS cursor keyword (e.g. 'pointer', 'default', 'text', 'not-allowed').";
+            case "outline":
+                return TryParseBorderShorthand(raw, out _, out _, out _, out _) ? null : "expected 'none' or '<width> <style> <color>'.";
+            case "outline-style":
+                return TryMapBorderStyle(raw, out _) ? null : "expected 'solid', 'dashed', 'dotted', 'double', or 'none'.";
+            case "grid-template-areas":
+                return TryValidateGridTemplateAreas(raw) ? null : "expected 'none' or quoted row templates of equal column counts.";
+            case "grid-area":
+                return TryParseGridArea(raw, out _, out _, out _, out _, out _) ? null : "expected a named grid area or '<row-start> [/ <col-start> [/ <row-end> [/ <col-end>]]]'.";
+            case "place-items":
+                return TryParsePlaceItems(raw, out _, out _) ? null : "expected 1 or 2 alignment values ('stretch', 'start', 'center', 'end', 'baseline').";
+            case "place-self":
+                return TryParsePlaceSelf(raw, out _, out _) ? null : "expected 1 or 2 self-alignment values ('auto', 'stretch', 'start', 'center', 'end', 'baseline').";
+            case "place-content":
+                return TryParsePlaceContent(raw, out _, out _) ? null : "expected 1 or 2 content alignment values.";
+            case "margin-top":
+            case "margin-right":
+            case "margin-bottom":
+            case "margin-left":
+                return IsValidSingleLengthToken(raw, allowAuto: true, allowBorderWidthKeywords: false)
+                    ? null
+                    : "expected a valid CSS length value (px, %, em, rem, calc()) or 'auto'.";
+            case "padding":
+                return IsValidBoxLengthList(raw, minTokens: 1, maxTokens: 4, allowAuto: false)
+                    ? null
+                    : "expected 1 to 4 valid CSS length values (px, %, em, rem, calc()).";
+            case "margin":
+                return IsValidBoxLengthList(raw, minTokens: 1, maxTokens: 4, allowAuto: true)
+                    ? null
+                    : "expected 1 to 4 valid CSS length values (px, %, em, rem, calc()) or 'auto'.";
+            case "border-width":
+                return IsValidBoxLengthList(raw, minTokens: 1, maxTokens: 4, allowAuto: false, allowBorderWidthKeywords: true)
+                    ? null
+                    : "expected 1 to 4 valid CSS border width values (px, %, em, rem, thin, medium, thick).";
+            case "border-style":
+                return TryParseBorderStyleShorthand(raw, out _)
+                    ? null
+                    : "expected 1 to 4 valid CSS border styles ('solid', 'dashed', 'dotted', 'double', 'none', 'hidden').";
+            case "border-top-style":
+            case "border-right-style":
+            case "border-bottom-style":
+            case "border-left-style":
+                return TryMapBorderStyle(raw, out _)
+                    ? null
+                    : "expected 'solid', 'dashed', 'dotted', 'double', 'none', or 'hidden'.";
+            case "color":
+            case "background-color":
+            case "border-color":
+            case "border-top-color":
+            case "border-right-color":
+            case "border-bottom-color":
+            case "border-left-color":
+                return IsValidColorOrCurrentColor(raw) ? null : "expected a valid CSS color (#hex, rgb/rgba, hsl/hsla, named color, or 'currentColor').";
+            case "font-weight":
+                return CssValueParser.TryParseFontWeight(raw, out _) ? null : "expected 'normal', 'bold', 'bolder', 'lighter', or a weight between 1 and 1000.";
+            case "line-height":
+                return CssValueParser.TryParseLineHeight(raw, out _, out _) ? null : "expected 'normal', a non-negative number, or a length (px, %, em, rem).";
             case "justify-content":
                 return TryMapJustifyContent(raw, out _) ? null : "expected 'flex-start', 'start', 'center', 'flex-end', 'end', 'space-between', 'space-around', or 'space-evenly'.";
             case "align-items":
             case "justify-items":
-                return TryMapAlignItems(raw, out _) ? null : "expected 'stretch', 'flex-start', 'start', 'center', 'flex-end', or 'end'.";
+                return TryMapAlignItems(raw, out _) ? null : "expected 'stretch', 'flex-start', 'start', 'center', 'flex-end', 'end', or 'baseline'.";
             case "align-self":
             case "justify-self":
-                return TryMapAlignSelf(raw, out _) ? null : "expected 'auto', 'stretch', 'flex-start', 'start', 'center', 'flex-end', or 'end'.";
+                return TryMapAlignSelf(raw, out _) ? null : "expected 'auto', 'stretch', 'flex-start', 'start', 'center', 'flex-end', 'end', or 'baseline'.";
             case "align-content":
                 return TryMapAlignContent(raw, out _) ? null : "expected 'stretch', 'flex-start', 'start', 'center', 'flex-end', 'end', 'space-between', 'space-around', or 'space-evenly'.";
             case "overflow":
@@ -330,9 +553,9 @@ public static class CssPropertyCatalog
             case "overflow-y":
                 return TryMapOverflow(raw, out _) ? null : "expected 'visible', 'hidden', 'scroll', or 'auto'.";
             case "position":
-                return TryMapPosition(raw, out _) ? null : "expected 'static', 'relative', 'absolute', or 'fixed'.";
+                return TryMapPosition(raw, out _) ? null : "expected 'static', 'relative', 'absolute', 'fixed', or 'sticky'.";
             case "grid-auto-flow":
-                return TryMapGridAutoFlow(raw, out _) ? null : "expected 'row' or 'column'.";
+                return TryMapGridAutoFlow(raw, out _) ? null : "expected 'row', 'column', 'dense', 'row dense', or 'column dense'.";
             case "min-width":
             case "min-height":
             case "flex-basis":
@@ -371,11 +594,17 @@ public static class CssPropertyCatalog
             case "border-right":
             case "border-bottom":
             case "border-left":
-                return TryParseBorderShorthand(raw, out _, out _) ? null : "expected '<width> <style> <color>' or 'none'.";
+                return TryParseBorderShorthand(raw, out _, out _, out _, out _) ? null : "expected '<width> <style> <color>' or 'none'.";
             case "background":
-                return IsGradientFunction(raw)
-                    ? (TryParseBackgroundGradient(raw, out _) ? null : "expected a valid 'linear-gradient(...)' or 'radial-gradient(...)' expression.")
-                    : null;
+                if (string.Equals(raw, "none", StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+                if (IsGradientFunction(raw))
+                {
+                    return TryParseBackgroundGradient(raw, out _) ? null : "expected a valid 'linear-gradient(...)' or 'radial-gradient(...)' expression.";
+                }
+                return IsValidColorOrCurrentColor(raw) ? null : "expected a valid CSS color, 'none', 'linear-gradient(...)', or 'radial-gradient(...)'.";
             case "background-image":
                 return string.Equals(raw, "none", StringComparison.OrdinalIgnoreCase)
                     || TryParseBackgroundGradient(raw, out _)
@@ -389,6 +618,35 @@ public static class CssPropertyCatalog
                 return TryMapTextOverflow(raw, out _) ? null : "expected 'clip' or 'ellipsis'.";
             case "box-shadow":
                 return TryParseBoxShadow(raw, out _, out _) ? null : "expected 'none' or 1-3 '<offset-x> <offset-y> [blur [spread]] [color] [inset]' layers.";
+            case "transform":
+                return TryParseTransform(raw, out _) ? null : "expected 'none' or one or more 2D transform functions (translate*, scale*, rotate, skew*, matrix).";
+            case "transform-origin":
+                return TryParseTransformOrigin(raw, out _, out _) ? null : "expected 1 or 2 transform-origin keywords/percentages (e.g. 'center', 'top left', '50% 0%').";
+            case "transition":
+                return TryParseTransitionShorthand(raw) ? null : "expected 'none' or comma-separated '<property> <duration> [<easing>] [<delay>]'.";
+            case "transition-property":
+                return TryParseTransitionPropertyList(raw, out _) ? null : "expected 'none', 'all', or comma-separated animatable property names.";
+            case "transition-duration":
+            case "animation-duration":
+                return TryParseTimeMs(raw, out var durMs) && durMs >= 0f ? null : "expected a non-negative time in 'ms' or 's' (e.g. '200ms', '0.3s').";
+            case "transition-delay":
+            case "animation-delay":
+                return TryParseTimeMs(raw, out _) ? null : "expected a time in 'ms' or 's' (e.g. '50ms', '0.1s').";
+            case "transition-timing-function":
+            case "animation-timing-function":
+                return TryParseEasingExpr(raw, out _) ? null : "expected a valid CSS easing ('linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'cubic-bezier(...)', or 'steps(...)').";
+            case "animation":
+                return TryParseAnimationShorthand(raw) ? null : "expected 'none' or '<name> <duration> [<easing>] [<delay>] [<iteration-count>] [<direction>] [<fill-mode>] [<play-state>]'.";
+            case "animation-name":
+                return raw.Length > 0 ? null : "expected 'none' or a @keyframes identifier.";
+            case "animation-iteration-count":
+                return TryParseAnimationIterationCount(raw, out _) ? null : "expected 'infinite' or a non-negative number.";
+            case "animation-direction":
+                return TryMapAnimationDirection(raw, out _) ? null : "expected 'normal', 'reverse', 'alternate', or 'alternate-reverse'.";
+            case "animation-fill-mode":
+                return TryMapAnimationFillMode(raw, out _) ? null : "expected 'none', 'forwards', 'backwards', or 'both'.";
+            case "animation-play-state":
+                return TryMapAnimationPlayState(raw, out _) ? null : "expected 'running' or 'paused'.";
             case "font-family":
                 return TryParseFontFamily(raw, out _) ? null : "expected a non-empty font family name or comma-separated fallback list.";
             case "direction":
@@ -659,20 +917,295 @@ public static class CssPropertyCatalog
         return sb.ToString();
     }
 
-    public static bool TryMapDisplay(string raw, out string enumExpr)
+    public static bool TryMapBoxSizing(string raw, out string enumExpr)
     {
-        if (string.Equals(raw, "flex", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(raw, "border-box", StringComparison.OrdinalIgnoreCase))
         {
-            enumExpr = "global::WowUI.Layout.LayoutDisplayMode.Flex";
+            enumExpr = "global::WowUI.Layout.LayoutBoxSizing.BorderBox";
             return true;
         }
-        if (string.Equals(raw, "grid", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(raw, "content-box", StringComparison.OrdinalIgnoreCase))
         {
-            enumExpr = "global::WowUI.Layout.LayoutDisplayMode.Grid";
+            enumExpr = "global::WowUI.Layout.LayoutBoxSizing.ContentBox";
             return true;
         }
         enumExpr = string.Empty;
         return false;
+    }
+
+    public static bool TryParseAspectRatio(string raw, out float ratio)
+    {
+        ratio = 0f;
+        var t = raw.Trim();
+        if (t.Length == 0) return false;
+        if (string.Equals(t, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            ratio = 0f;
+            return true;
+        }
+
+        // Strip optional leading/trailing 'auto' keyword (e.g. "auto 16 / 9")
+        if (t.StartsWith("auto ", StringComparison.OrdinalIgnoreCase)) t = t.Substring(5).Trim();
+        else if (t.EndsWith(" auto", StringComparison.OrdinalIgnoreCase)) t = t.Substring(0, t.Length - 5).Trim();
+
+        var slash = t.IndexOf('/');
+        if (slash >= 0)
+        {
+            var left = t.Substring(0, slash).Trim();
+            var right = t.Substring(slash + 1).Trim();
+            if (CssValueParser.TryParseNumber(left, out var w) && CssValueParser.TryParseNumber(right, out var h) && w > 0f && h > 0f)
+            {
+                ratio = w / h;
+                return !float.IsNaN(ratio) && !float.IsInfinity(ratio) && ratio > 0f;
+            }
+            return false;
+        }
+
+        if (CssValueParser.TryParseNumber(t, out var single) && single > 0f)
+        {
+            ratio = single;
+            return true;
+        }
+        return false;
+    }
+
+    public static bool TryMapDisplay(string raw, out string enumExpr)
+    {
+        if (string.Equals(raw, "flex", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(raw, "inline-flex", StringComparison.OrdinalIgnoreCase))
+        {
+            enumExpr = "global::WowUI.Layout.LayoutDisplayMode.Flex";
+            return true;
+        }
+        if (string.Equals(raw, "grid", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(raw, "inline-grid", StringComparison.OrdinalIgnoreCase))
+        {
+            enumExpr = "global::WowUI.Layout.LayoutDisplayMode.Grid";
+            return true;
+        }
+        if (string.Equals(raw, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            enumExpr = "global::WowUI.Layout.LayoutDisplayMode.None";
+            return true;
+        }
+        enumExpr = string.Empty;
+        return false;
+    }
+
+    /// <summary>Maps a CSS <c>border-style</c> keyword to its canonical <c>CssBorderStyle</c> enum member name.</summary>
+    public static bool TryMapBorderStyleName(string raw, out string memberName)
+    {
+        var t = raw.Trim();
+        if (string.Equals(t, "solid", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t, "groove", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t, "ridge", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t, "inset", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t, "outset", StringComparison.OrdinalIgnoreCase))
+        {
+            memberName = "Solid";
+            return true;
+        }
+        if (string.Equals(t, "dashed", StringComparison.OrdinalIgnoreCase))
+        {
+            memberName = "Dashed";
+            return true;
+        }
+        if (string.Equals(t, "dotted", StringComparison.OrdinalIgnoreCase))
+        {
+            memberName = "Dotted";
+            return true;
+        }
+        if (string.Equals(t, "double", StringComparison.OrdinalIgnoreCase))
+        {
+            memberName = "Double";
+            return true;
+        }
+        if (string.Equals(t, "none", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t, "hidden", StringComparison.OrdinalIgnoreCase))
+        {
+            memberName = "None";
+            return true;
+        }
+        memberName = string.Empty;
+        return false;
+    }
+
+    public static bool TryMapBorderStyle(string raw, out string enumExpr)
+    {
+        if (TryMapBorderStyleName(raw, out var name))
+        {
+            enumExpr = "global::WowUI.Style.CssBorderStyle." + name;
+            return true;
+        }
+        enumExpr = string.Empty;
+        return false;
+    }
+
+    /// <summary>Parses CSS <c>border-style</c> shorthand (1 to 4 side styles).</summary>
+    public static bool TryParseBorderStyleShorthand(string raw, out List<string> enumExprs)
+    {
+        enumExprs = new List<string>(4);
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count < 1 || parts.Count > 4) return false;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (!TryMapBorderStyle(parts[i], out var e))
+            {
+                enumExprs.Clear();
+                return false;
+            }
+            enumExprs.Add(e);
+        }
+        return true;
+    }
+
+    /// <summary>Parses CSS <c>flex-flow</c> shorthand into raw direction and wrap tokens (either or both, any order).</summary>
+    public static bool TryParseFlexFlowTokens(string raw, out string? directionToken, out string? wrapToken)
+    {
+        directionToken = null;
+        wrapToken = null;
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count < 1 || parts.Count > 2) return false;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var tok = parts[i];
+            if (TryMapFlexDirection(tok, out _))
+            {
+                if (directionToken != null) return false;
+                directionToken = tok;
+                continue;
+            }
+            if (TryMapFlexWrap(tok, out _))
+            {
+                if (wrapToken != null) return false;
+                wrapToken = tok;
+                continue;
+            }
+            return false;
+        }
+        return directionToken != null || wrapToken != null;
+    }
+
+    /// <summary>Parses CSS <c>flex-flow</c> shorthand into C# enum expressions.</summary>
+    public static bool TryParseFlexFlowShorthand(string raw, out string? directionExpr, out string? wrapExpr)
+    {
+        directionExpr = null;
+        wrapExpr = null;
+        if (!TryParseFlexFlowTokens(raw, out var dirTok, out var wrapTok)) return false;
+        if (dirTok != null) TryMapFlexDirection(dirTok, out directionExpr);
+        if (wrapTok != null) TryMapFlexWrap(wrapTok, out wrapExpr);
+        return true;
+    }
+
+    /// <summary>
+    /// Parses CSS <c>flex</c> shorthand (<c>none</c>, <c>auto</c>, <c>initial</c>, 1-3 tokens) into raw
+    /// <c>flex-grow</c>, <c>flex-shrink</c>, and <c>flex-basis</c> token strings shared by Compiler, HotReload, Preview, and DevTools.
+    /// </summary>
+    public static bool TryParseFlexShorthandTokens(string raw, out string growRaw, out string shrinkRaw, out string basisRaw)
+    {
+        growRaw = string.Empty;
+        shrinkRaw = string.Empty;
+        basisRaw = string.Empty;
+
+        var t = raw.Trim();
+        if (t.Length == 0) return false;
+
+        if (string.Equals(t, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            growRaw = "0"; shrinkRaw = "0"; basisRaw = "auto";
+            return true;
+        }
+        if (string.Equals(t, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            growRaw = "1"; shrinkRaw = "1"; basisRaw = "auto";
+            return true;
+        }
+        if (string.Equals(t, "initial", StringComparison.OrdinalIgnoreCase))
+        {
+            growRaw = "0"; shrinkRaw = "1"; basisRaw = "auto";
+            return true;
+        }
+
+        var parts = SplitTopLevelWhitespace(t);
+        if (parts.Count == 1)
+        {
+            var p0 = parts[0];
+            if (IsSingleBraceExpression(p0) || TryParseNonNegativeNumber(p0, out _))
+            {
+                growRaw = p0; shrinkRaw = "1"; basisRaw = "0px";
+                return true;
+            }
+            if (TryParseLayoutLength(p0, allowNoneAsAuto: false, out _))
+            {
+                growRaw = "1"; shrinkRaw = "1"; basisRaw = p0;
+                return true;
+            }
+            return false;
+        }
+
+        if (parts.Count == 2)
+        {
+            var p0 = parts[0];
+            var p1 = parts[1];
+            if (!IsSingleBraceExpression(p0) && !TryParseNonNegativeNumber(p0, out _))
+            {
+                return false;
+            }
+            if (TryParseNonNegativeNumber(p1, out _))
+            {
+                growRaw = p0; shrinkRaw = p1; basisRaw = "0px";
+                return true;
+            }
+            if (TryParseLayoutLength(p1, allowNoneAsAuto: false, out _))
+            {
+                growRaw = p0; shrinkRaw = "1"; basisRaw = p1;
+                return true;
+            }
+            return false;
+        }
+
+        if (parts.Count == 3)
+        {
+            var p0 = parts[0];
+            var p1 = parts[1];
+            var p2 = parts[2];
+            if ((!IsSingleBraceExpression(p0) && !TryParseNonNegativeNumber(p0, out _)) ||
+                (!IsSingleBraceExpression(p1) && !TryParseNonNegativeNumber(p1, out _)) ||
+                !TryParseLayoutLength(p2, allowNoneAsAuto: false, out _))
+            {
+                return false;
+            }
+            growRaw = p0; shrinkRaw = p1; basisRaw = p2;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Parses CSS <c>flex</c> shorthand into C# expressions for grow, shrink, and LayoutLength basis.</summary>
+    public static bool TryParseFlexShorthand(string raw, out string growExpr, out string shrinkExpr, out string basisExpr)
+    {
+        growExpr = string.Empty;
+        shrinkExpr = string.Empty;
+        basisExpr = string.Empty;
+        if (!TryParseFlexShorthandTokens(raw, out var gRaw, out var sRaw, out var bRaw)) return false;
+
+        growExpr = IsSingleBraceExpression(gRaw) ? $"(float)({UnwrapBraces(gRaw)})" : FormatFloat(float.Parse(gRaw, NumberStyles.Float, CultureInfo.InvariantCulture));
+        shrinkExpr = IsSingleBraceExpression(sRaw) ? $"(float)({UnwrapBraces(sRaw)})" : FormatFloat(float.Parse(sRaw, NumberStyles.Float, CultureInfo.InvariantCulture));
+        return TryParseLayoutLength(bRaw, allowNoneAsAuto: false, out basisExpr);
+    }
+
+    /// <summary>Maps a single-side <c>margin-{top,right,bottom,left}</c> property to its <c>AutoMarginEdges</c> flag.</summary>
+    public static bool TryMapMarginSideEdgeFlag(string prop, out string edgeFlagExpr)
+    {
+        switch (prop)
+        {
+            case "margin-top": edgeFlagExpr = "global::WowUI.Layout.AutoMarginEdges.Top"; return true;
+            case "margin-right": edgeFlagExpr = "global::WowUI.Layout.AutoMarginEdges.Right"; return true;
+            case "margin-bottom": edgeFlagExpr = "global::WowUI.Layout.AutoMarginEdges.Bottom"; return true;
+            case "margin-left": edgeFlagExpr = "global::WowUI.Layout.AutoMarginEdges.Left"; return true;
+            default: edgeFlagExpr = string.Empty; return false;
+        }
     }
 
     public static bool TryMapFlexDirection(string raw, out string enumExpr)
@@ -784,6 +1317,11 @@ public static class CssPropertyCatalog
             enumExpr = "global::WowUI.Layout.AlignItems.End";
             return true;
         }
+        if (string.Equals(raw, "baseline", StringComparison.OrdinalIgnoreCase))
+        {
+            enumExpr = "global::WowUI.Layout.AlignItems.Baseline";
+            return true;
+        }
         enumExpr = string.Empty;
         return false;
     }
@@ -815,6 +1353,11 @@ public static class CssPropertyCatalog
             string.Equals(raw, "end", StringComparison.OrdinalIgnoreCase))
         {
             enumExpr = "global::WowUI.Layout.AlignSelf.End";
+            return true;
+        }
+        if (string.Equals(raw, "baseline", StringComparison.OrdinalIgnoreCase))
+        {
+            enumExpr = "global::WowUI.Layout.AlignSelf.Baseline";
             return true;
         }
         enumExpr = string.Empty;
@@ -931,23 +1474,289 @@ public static class CssPropertyCatalog
             enumExpr = "global::WowUI.Layout.PositionType.Fixed";
             return true;
         }
+        if (string.Equals(raw, "sticky", StringComparison.OrdinalIgnoreCase))
+        {
+            enumExpr = "global::WowUI.Layout.PositionType.Sticky";
+            return true;
+        }
         enumExpr = string.Empty;
         return false;
     }
 
     public static bool TryMapGridAutoFlow(string raw, out string enumExpr)
     {
-        if (string.Equals(raw, "row", StringComparison.OrdinalIgnoreCase))
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count == 1)
         {
-            enumExpr = "global::WowUI.Layout.GridAutoFlow.Row";
-            return true;
+            if (string.Equals(parts[0], "row", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Layout.GridAutoFlow.Row"; return true; }
+            if (string.Equals(parts[0], "column", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Layout.GridAutoFlow.Column"; return true; }
+            if (string.Equals(parts[0], "dense", StringComparison.OrdinalIgnoreCase)) { enumExpr = "global::WowUI.Layout.GridAutoFlow.RowDense"; return true; }
         }
-        if (string.Equals(raw, "column", StringComparison.OrdinalIgnoreCase))
+        else if (parts.Count == 2)
         {
-            enumExpr = "global::WowUI.Layout.GridAutoFlow.Column";
+            var a = parts[0].ToLowerInvariant();
+            var b = parts[1].ToLowerInvariant();
+            if ((a == "row" && b == "dense") || (a == "dense" && b == "row")) { enumExpr = "global::WowUI.Layout.GridAutoFlow.RowDense"; return true; }
+            if ((a == "column" && b == "dense") || (a == "dense" && b == "column")) { enumExpr = "global::WowUI.Layout.GridAutoFlow.ColumnDense"; return true; }
+        }
+        enumExpr = string.Empty;
+        return false;
+    }
+
+    public static bool TryMapFontStyle(string raw, out string enumExpr)
+    {
+        var t = raw.Trim().ToLowerInvariant();
+        if (t == "normal") { enumExpr = "global::WowUI.Style.CssFontStyle.Normal"; return true; }
+        if (t == "italic" || t == "oblique") { enumExpr = "global::WowUI.Style.CssFontStyle.Italic"; return true; }
+        enumExpr = string.Empty;
+        return false;
+    }
+
+    public static bool TryParseTextDecoration(string raw, out string lineEnumExpr, out string? colorExpr)
+    {
+        lineEnumExpr = "global::WowUI.Style.CssTextDecorationLine.None";
+        colorExpr = null;
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count == 0) return false;
+        var lines = new List<string>(3);
+        var sawNone = false;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var tok = parts[i].ToLowerInvariant();
+            if (tok == "none") { sawNone = true; continue; }
+            if (tok == "underline") { lines.Add("global::WowUI.Style.CssTextDecorationLine.Underline"); continue; }
+            if (tok == "overline") { lines.Add("global::WowUI.Style.CssTextDecorationLine.Overline"); continue; }
+            if (tok == "line-through") { lines.Add("global::WowUI.Style.CssTextDecorationLine.LineThrough"); continue; }
+            if (tok == "solid" || tok == "double" || tok == "dotted" || tok == "dashed" || tok == "wavy") continue;
+            if (TryFormatColorExpr(parts[i], out var col)) { colorExpr = col; continue; }
+            return false;
+        }
+        if (sawNone && lines.Count > 0) return false;
+        if (!sawNone && lines.Count == 0 && colorExpr == null) return false;
+        if (lines.Count > 0) lineEnumExpr = lines.Count == 1 ? lines[0] : "(" + string.Join(" | ", lines) + ")";
+        return true;
+    }
+
+    public static bool TryMapTextTransform(string raw, out string enumExpr)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "none": enumExpr = "global::WowUI.Style.CssTextTransform.None"; return true;
+            case "uppercase": enumExpr = "global::WowUI.Style.CssTextTransform.Uppercase"; return true;
+            case "lowercase": enumExpr = "global::WowUI.Style.CssTextTransform.Lowercase"; return true;
+            case "capitalize": enumExpr = "global::WowUI.Style.CssTextTransform.Capitalize"; return true;
+            default: enumExpr = string.Empty; return false;
+        }
+    }
+
+    public static bool TryMapWordBreak(string raw, out string enumExpr)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "normal": enumExpr = "global::WowUI.Style.CssWordBreak.Normal"; return true;
+            case "break-all": enumExpr = "global::WowUI.Style.CssWordBreak.BreakAll"; return true;
+            case "keep-all": enumExpr = "global::WowUI.Style.CssWordBreak.KeepAll"; return true;
+            default: enumExpr = string.Empty; return false;
+        }
+    }
+
+    public static bool TryMapOverflowWrap(string raw, out string enumExpr)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "normal": enumExpr = "global::WowUI.Style.CssOverflowWrap.Normal"; return true;
+            case "break-word": enumExpr = "global::WowUI.Style.CssOverflowWrap.BreakWord"; return true;
+            case "anywhere": enumExpr = "global::WowUI.Style.CssOverflowWrap.Anywhere"; return true;
+            default: enumExpr = string.Empty; return false;
+        }
+    }
+
+    public static bool TryParseTextShadow(string raw, out string expr)
+    {
+        expr = "global::WowUI.Style.TextShadowToken.None";
+        var t = raw.Trim();
+        if (t.Length == 0) return false;
+        if (string.Equals(t, "none", StringComparison.OrdinalIgnoreCase)) return true;
+
+        var parts = SplitTopLevelWhitespace(t);
+        if (parts.Count < 2 || parts.Count > 4) return false;
+        var nums = new List<float>(3);
+        string? colorExpr = null;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (CssValueParser.TryParseLength(parts[i], out var len) && len.Kind == ParsedCssLengthKind.Px)
+            {
+                if (nums.Count >= 3) return false;
+                nums.Add(len.Px);
+            }
+            else if (colorExpr == null && TryFormatColorExpr(parts[i], out var c))
+            {
+                colorExpr = c;
+            }
+            else return false;
+        }
+        if (nums.Count < 2) return false;
+        var blur = nums.Count >= 3 ? Math.Max(0f, nums[2]) : 0f;
+        colorExpr ??= "new ColorRgba(0, 0, 0, 128)";
+        expr = $"new global::WowUI.Style.TextShadowToken({FormatFloat(nums[0])}, {FormatFloat(nums[1])}, {FormatFloat(blur)}, {colorExpr}, true)";
+        return true;
+    }
+
+    public static bool TryMapVisibility(string raw, out string enumExpr)
+    {
+        var t = raw.Trim().ToLowerInvariant();
+        if (t == "visible") { enumExpr = "global::WowUI.Style.CssVisibility.Visible"; return true; }
+        if (t == "hidden" || t == "collapse") { enumExpr = "global::WowUI.Style.CssVisibility.Hidden"; return true; }
+        enumExpr = string.Empty;
+        return false;
+    }
+
+    public static bool TryMapPointerEvents(string raw, out string enumExpr)
+    {
+        var t = raw.Trim().ToLowerInvariant();
+        if (t == "auto") { enumExpr = "global::WowUI.Style.CssPointerEvents.Auto"; return true; }
+        if (t == "none") { enumExpr = "global::WowUI.Style.CssPointerEvents.None"; return true; }
+        enumExpr = string.Empty;
+        return false;
+    }
+
+    public static bool TryMapCursor(string raw, out string enumExpr)
+    {
+        var member = raw.Trim().ToLowerInvariant() switch
+        {
+            "auto" => "Auto",
+            "default" => "Default",
+            "pointer" => "Pointer",
+            "text" => "Text",
+            "move" => "Move",
+            "not-allowed" => "NotAllowed",
+            "grab" => "Grab",
+            "grabbing" => "Grabbing",
+            "crosshair" => "Crosshair",
+            "help" => "Help",
+            "wait" => "Wait",
+            "progress" => "Progress",
+            "ew-resize" => "EwResize",
+            "ns-resize" => "NsResize",
+            "nwse-resize" => "NwseResize",
+            "nesw-resize" => "NeswResize",
+            "col-resize" => "ColResize",
+            "row-resize" => "RowResize",
+            "zoom-in" => "ZoomIn",
+            "zoom-out" => "ZoomOut",
+            "none" => "None",
+            _ => null
+        };
+        if (member != null)
+        {
+            enumExpr = "global::WowUI.Style.CssCursor." + member;
             return true;
         }
         enumExpr = string.Empty;
+        return false;
+    }
+
+    public static bool TryValidateGridTemplateAreas(string raw)
+    {
+        var t = raw.Trim();
+        if (t.Length == 0) return false;
+        if (string.Equals(t, "none", StringComparison.OrdinalIgnoreCase)) return true;
+        var i = 0;
+        var colCount = -1;
+        var rowCount = 0;
+        while (i < t.Length)
+        {
+            while (i < t.Length && char.IsWhiteSpace(t[i])) i++;
+            if (i >= t.Length) break;
+            if (t[i] != '"' && t[i] != '\'') return false;
+            var q = t[i++];
+            var start = i;
+            while (i < t.Length && t[i] != q) i++;
+            if (i >= t.Length) return false;
+            var rowCols = SplitTopLevelWhitespace(t.Substring(start, i - start)).Count;
+            i++;
+            if (rowCols == 0) return false;
+            if (colCount < 0) colCount = rowCols;
+            else if (rowCols != colCount) return false;
+            rowCount++;
+        }
+        return rowCount > 0;
+    }
+
+    public static bool TryParseGridArea(
+        string raw,
+        out string? areaName,
+        out string? rowStart,
+        out string? colStart,
+        out string? rowEnd,
+        out string? colEnd)
+    {
+        areaName = null;
+        rowStart = colStart = rowEnd = colEnd = null;
+        var t = raw.Trim();
+        if (t.Length == 0) return false;
+
+        if (t.IndexOf('/') < 0)
+        {
+            if (TryParseGridLinePlacement(t, out var singleLine))
+            {
+                rowStart = singleLine;
+                return true;
+            }
+            // Named grid area identifier (e.g. "header", "sidebar", "main-content")
+            for (var i = 0; i < t.Length; i++)
+            {
+                var c = t[i];
+                if (!char.IsLetterOrDigit(c) && c != '-' && c != '_') return false;
+            }
+            areaName = t;
+            return true;
+        }
+
+        var parts = t.Split('/');
+        if (parts.Length < 2 || parts.Length > 4) return false;
+        if (!TryParseGridLinePlacement(parts[0], out var rs)) return false;
+        if (!TryParseGridLinePlacement(parts[1], out var cs)) return false;
+        rowStart = rs;
+        colStart = cs;
+        if (parts.Length >= 3)
+        {
+            if (!TryParseGridLinePlacement(parts[2], out var re)) return false;
+            rowEnd = re;
+        }
+        if (parts.Length == 4)
+        {
+            if (!TryParseGridLinePlacement(parts[3], out var ce)) return false;
+            colEnd = ce;
+        }
+        return true;
+    }
+
+    public static bool TryParsePlaceItems(string raw, out string alignExpr, out string justifyExpr)
+    {
+        alignExpr = justifyExpr = string.Empty;
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count == 1 && TryMapAlignItems(parts[0], out var a)) { alignExpr = justifyExpr = a; return true; }
+        if (parts.Count == 2 && TryMapAlignItems(parts[0], out alignExpr) && TryMapAlignItems(parts[1], out justifyExpr)) return true;
+        return false;
+    }
+
+    public static bool TryParsePlaceSelf(string raw, out string alignExpr, out string justifyExpr)
+    {
+        alignExpr = justifyExpr = string.Empty;
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count == 1 && TryMapAlignSelf(parts[0], out var a)) { alignExpr = justifyExpr = a; return true; }
+        if (parts.Count == 2 && TryMapAlignSelf(parts[0], out alignExpr) && TryMapAlignSelf(parts[1], out justifyExpr)) return true;
+        return false;
+    }
+
+    public static bool TryParsePlaceContent(string raw, out string alignExpr, out string justifyExpr)
+    {
+        alignExpr = justifyExpr = string.Empty;
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count == 1 && TryMapAlignContent(parts[0], out alignExpr) && TryMapJustifyContent(parts[0], out justifyExpr)) return true;
+        if (parts.Count == 1 && TryMapAlignContent(parts[0], out alignExpr)) { justifyExpr = "global::WowUI.Layout.JustifyContent.Start"; return true; }
+        if (parts.Count == 2 && TryMapAlignContent(parts[0], out alignExpr) && TryMapJustifyContent(parts[1], out justifyExpr)) return true;
         return false;
     }
 
@@ -1069,6 +1878,14 @@ public static class CssPropertyCatalog
         var bottomAuto = string.Equals(bottomRaw, "auto", StringComparison.OrdinalIgnoreCase);
         var leftAuto = string.Equals(leftRaw, "auto", StringComparison.OrdinalIgnoreCase);
 
+        if ((!topAuto && !IsValidSingleLengthToken(topRaw, allowAuto: false, allowBorderWidthKeywords: false)) ||
+            (!rightAuto && !IsValidSingleLengthToken(rightRaw, allowAuto: false, allowBorderWidthKeywords: false)) ||
+            (!bottomAuto && !IsValidSingleLengthToken(bottomRaw, allowAuto: false, allowBorderWidthKeywords: false)) ||
+            (!leftAuto && !IsValidSingleLengthToken(leftRaw, allowAuto: false, allowBorderWidthKeywords: false)))
+        {
+            return false;
+        }
+
         if (topAuto && rightAuto && bottomAuto && leftAuto)
         {
             autoEdgesExpr = "global::WowUI.Layout.AutoMarginEdges.All";
@@ -1108,19 +1925,38 @@ public static class CssPropertyCatalog
     // =========================================================================
 
     /// <summary>
-    /// Parses CSS <c>border</c> shorthand (e.g. <c>1px solid #d9d9d9</c>, <c>2px solid {token.ColorBorder}</c>,
+    /// Parses CSS <c>border</c> shorthand (e.g. <c>1px solid #d9d9d9</c>, <c>2px dashed red</c>,
     /// <c>{token.LineWidth} solid {token.ColorBorder}</c>, <c>none</c>).
     /// </summary>
     public static bool TryParseBorderShorthand(string raw, out string? widthExpr, out string? colorExpr)
+        => TryParseBorderShorthand(raw, out widthExpr, out colorExpr, out _, out _);
+
+    /// <summary>
+    /// Parses CSS <c>border</c> shorthand, preserving width, color (or <c>currentColor</c>), and <c>CssBorderStyle</c>.
+    /// </summary>
+    public static bool TryParseBorderShorthand(
+        string raw,
+        out string? widthExpr,
+        out string? colorExpr,
+        out string? styleExpr,
+        out bool colorIsCurrentColor)
     {
         widthExpr = null;
         colorExpr = null;
+        styleExpr = null;
+        colorIsCurrentColor = false;
 
         var t = raw.Trim();
         if (t.Length == 0) return false;
 
         if (string.Equals(t, "none", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(t, "0", StringComparison.Ordinal))
+            string.Equals(t, "hidden", StringComparison.OrdinalIgnoreCase))
+        {
+            widthExpr = "0f";
+            styleExpr = "global::WowUI.Style.CssBorderStyle.None";
+            return true;
+        }
+        if (string.Equals(t, "0", StringComparison.Ordinal))
         {
             widthExpr = "0f";
             return true;
@@ -1140,6 +1976,10 @@ public static class CssPropertyCatalog
             {
                 if (seenStyle) return false;
                 seenStyle = true;
+                if (TryMapBorderStyle(tok, out var mappedStyle))
+                {
+                    styleExpr = mappedStyle;
+                }
                 if (string.Equals(tok, "none", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(tok, "hidden", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1173,7 +2013,7 @@ public static class CssPropertyCatalog
                 continue;
             }
 
-            if (CssValueParser.TryParseLength(tok, out var parsedLen))
+            if (CssValueParser.TryParseLength(tok, out var parsedLen) && parsedLen.Kind != ParsedCssLengthKind.Auto)
             {
                 if (widthExpr != null) return false;
                 widthExpr = parsedLen.Kind == ParsedCssLengthKind.Px
@@ -1182,9 +2022,16 @@ public static class CssPropertyCatalog
                 continue;
             }
 
+            if (CssValueParser.IsCurrentColor(tok))
+            {
+                if (colorExpr != null || colorIsCurrentColor) return false;
+                colorIsCurrentColor = true;
+                continue;
+            }
+
             if (TryFormatColorExpr(tok, out var parsedColor))
             {
-                if (colorExpr != null) return false;
+                if (colorExpr != null || colorIsCurrentColor) return false;
                 colorExpr = parsedColor;
                 continue;
             }
@@ -1196,7 +2043,7 @@ public static class CssPropertyCatalog
         for (var i = 0; i < dynamicTokens.Count; i++)
         {
             var dyn = dynamicTokens[i];
-            if (widthExpr == null && colorExpr == null)
+            if (widthExpr == null && colorExpr == null && !colorIsCurrentColor)
             {
                 // When followed by another dynamic token, first is width and second is color.
                 if (i + 1 < dynamicTokens.Count)
@@ -1216,7 +2063,7 @@ public static class CssPropertyCatalog
             {
                 widthExpr = dyn.Expr;
             }
-            else if (colorExpr == null)
+            else if (colorExpr == null && !colorIsCurrentColor)
             {
                 colorExpr = dyn.Expr;
             }
@@ -1231,7 +2078,126 @@ public static class CssPropertyCatalog
             widthExpr = "0f";
         }
 
-        return widthExpr != null || colorExpr != null;
+        return widthExpr != null || colorExpr != null || colorIsCurrentColor || styleExpr != null;
+    }
+
+    /// <summary>
+    /// Token-level border shorthand parser shared by HotReload, PreviewHost, and DevTools so border parsing
+    /// follows the exact same token rules as <see cref="TryParseBorderShorthand"/>.
+    /// </summary>
+    public static bool TryParseBorderShorthandTokens(
+        string raw,
+        out string? widthToken,
+        out string? colorToken,
+        out string? styleMemberName,
+        out bool isNoneOrHidden)
+    {
+        widthToken = null;
+        colorToken = null;
+        styleMemberName = null;
+        isNoneOrHidden = false;
+
+        var t = raw.Trim();
+        if (t.Length == 0) return false;
+
+        if (string.Equals(t, "none", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t, "hidden", StringComparison.OrdinalIgnoreCase))
+        {
+            widthToken = "0px";
+            styleMemberName = "None";
+            isNoneOrHidden = true;
+            return true;
+        }
+        if (string.Equals(t, "0", StringComparison.Ordinal))
+        {
+            widthToken = "0px";
+            return true;
+        }
+
+        var parts = SplitTopLevelWhitespace(t);
+        if (parts.Count == 0 || parts.Count > 3) return false;
+
+        var seenStyle = false;
+        var dynamicTokens = new List<(string Raw, bool AfterStyle)>(2);
+
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var tok = parts[i];
+            if (BorderStyleKeywords.Contains(tok))
+            {
+                if (seenStyle) return false;
+                seenStyle = true;
+                TryMapBorderStyleName(tok, out styleMemberName);
+                if (string.Equals(tok, "none", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(tok, "hidden", StringComparison.OrdinalIgnoreCase))
+                {
+                    isNoneOrHidden = true;
+                }
+                continue;
+            }
+
+            if (string.Equals(tok, "thin", StringComparison.OrdinalIgnoreCase))
+            {
+                if (widthToken != null) return false;
+                widthToken = "1px";
+                continue;
+            }
+            if (string.Equals(tok, "medium", StringComparison.OrdinalIgnoreCase))
+            {
+                if (widthToken != null) return false;
+                widthToken = "2px";
+                continue;
+            }
+            if (string.Equals(tok, "thick", StringComparison.OrdinalIgnoreCase))
+            {
+                if (widthToken != null) return false;
+                widthToken = "4px";
+                continue;
+            }
+
+            if (IsSingleBraceExpression(tok))
+            {
+                dynamicTokens.Add((tok, seenStyle));
+                continue;
+            }
+
+            if (CssValueParser.TryParseLength(tok, out var len) && len.Kind != ParsedCssLengthKind.Auto)
+            {
+                if (widthToken != null) return false;
+                widthToken = tok;
+                continue;
+            }
+
+            if (CssValueParser.IsCurrentColor(tok) || CssValueParser.TryParseColor(tok, out _, out _, out _, out _))
+            {
+                if (colorToken != null) return false;
+                colorToken = tok;
+                continue;
+            }
+
+            return false;
+        }
+
+        for (var i = 0; i < dynamicTokens.Count; i++)
+        {
+            var dyn = dynamicTokens[i];
+            if (widthToken == null && colorToken == null)
+            {
+                if (i + 1 < dynamicTokens.Count) widthToken = dyn.Raw;
+                else if (dyn.AfterStyle || LooksLikeColorExpression(UnwrapBraces(dyn.Raw))) colorToken = dyn.Raw;
+                else widthToken = dyn.Raw;
+            }
+            else if (widthToken == null) widthToken = dyn.Raw;
+            else if (colorToken == null) colorToken = dyn.Raw;
+            else return false;
+        }
+
+        if (isNoneOrHidden && widthToken == null)
+        {
+            widthToken = "0px";
+        }
+
+        return widthToken != null || colorToken != null || styleMemberName != null;
     }
 
     private static bool LooksLikeColorExpression(string expr)
@@ -1429,6 +2395,12 @@ public static class CssPropertyCatalog
 
             if (StartsWithFunction(token, "repeat"))
             {
+                if (TryParseGridAutoRepeat(token))
+                {
+                    // Auto-repeat track lists defer expansion until container size is known; emit GridTemplateTracks.Parse(...)
+                    emittedExpr = $"global::WowUI.Layout.GridTemplateTracks.Parse(\"{EscapeCSharpString(t)}\")";
+                    return true;
+                }
                 if (!TryParseGridRepeat(token, trackExprs))
                 {
                     return false;
@@ -1457,6 +2429,34 @@ public static class CssPropertyCatalog
         sb.Append(')');
         emittedExpr = sb.ToString();
         return true;
+    }
+
+    private static bool TryParseGridAutoRepeat(string token)
+    {
+        var openIdx = token.IndexOf('(');
+        if (openIdx < 0 || token[token.Length - 1] != ')') return false;
+        var inner = token.Substring(openIdx + 1, token.Length - openIdx - 2).Trim();
+        var commaIdx = FindTopLevelChar(inner, ',');
+        if (commaIdx <= 0 || commaIdx >= inner.Length - 1) return false;
+        var countStr = inner.Substring(0, commaIdx).Trim();
+        if (!string.Equals(countStr, "auto-fill", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(countStr, "auto-fit", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        var patternStr = inner.Substring(commaIdx + 1).Trim();
+        if (patternStr.Length == 0) return false;
+        var pos = 0;
+        var count = 0;
+        while (pos < patternStr.Length)
+        {
+            while (pos < patternStr.Length && char.IsWhiteSpace(patternStr[pos])) pos++;
+            if (pos >= patternStr.Length) break;
+            if (!ReadTopLevelGridToken(patternStr, ref pos, out var subTok)) return false;
+            if (StartsWithFunction(subTok, "repeat") || !TryParseGridTrackSize(subTok, out _)) return false;
+            count++;
+        }
+        return count > 0;
     }
 
     private static bool TryParseGridRepeat(string token, List<string> target)
@@ -1662,6 +2662,524 @@ public static class CssPropertyCatalog
     }
 
     // =========================================================================
+    // Transform, Transition & Animation Parsers (CSS-02)
+    // =========================================================================
+
+    public readonly struct ParsedTransform2D
+    {
+        public readonly float TranslateX;
+        public readonly float TranslateY;
+        public readonly float ScaleX;
+        public readonly float ScaleY;
+        public readonly float RotationDeg;
+        public readonly float SkewXDeg;
+        public readonly float SkewYDeg;
+        public readonly bool IsNone;
+
+        public ParsedTransform2D(float tx, float ty, float sx, float sy, float rot, float skx, float sky, bool isNone = false)
+        {
+            TranslateX = tx;
+            TranslateY = ty;
+            ScaleX = sx;
+            ScaleY = sy;
+            RotationDeg = rot;
+            SkewXDeg = skx;
+            SkewYDeg = sky;
+            IsNone = isNone;
+        }
+    }
+
+    public static bool TryParseTransform(string raw, out ParsedTransform2D result)
+    {
+        result = new ParsedTransform2D(0f, 0f, 1f, 1f, 0f, 0f, 0f, isNone: true);
+        var s = raw.Trim();
+        if (s.Length == 0) return false;
+        if (string.Equals(s, "none", StringComparison.OrdinalIgnoreCase)) return true;
+
+        float tx = 0f, ty = 0f, sx = 1f, sy = 1f, rot = 0f, skx = 0f, sky = 0f;
+        var any = false;
+        var pos = 0;
+
+        while (pos < s.Length)
+        {
+            while (pos < s.Length && char.IsWhiteSpace(s[pos])) pos++;
+            if (pos >= s.Length) break;
+
+            var nameStart = pos;
+            while (pos < s.Length && s[pos] != '(' && !char.IsWhiteSpace(s[pos])) pos++;
+            var fn = s.Substring(nameStart, pos - nameStart).ToLowerInvariant();
+            while (pos < s.Length && char.IsWhiteSpace(s[pos])) pos++;
+            if (pos >= s.Length || s[pos] != '(') return false;
+            pos++;
+            var argStart = pos;
+            var depth = 1;
+            while (pos < s.Length && depth > 0)
+            {
+                if (s[pos] == '(') depth++;
+                else if (s[pos] == ')') depth--;
+                if (depth > 0) pos++;
+            }
+            if (depth != 0) return false;
+            var argsRaw = s.Substring(argStart, pos - argStart).Trim();
+            pos++;
+
+            var args = SplitTopLevelCommas(argsRaw);
+            if (args.Count == 0) return false;
+
+            switch (fn)
+            {
+                case "translatex":
+                    if (args.Count != 1 || !TryParseTransformPx(args[0], out var vx)) return false;
+                    tx += vx;
+                    break;
+                case "translatey":
+                    if (args.Count != 1 || !TryParseTransformPx(args[0], out var vy)) return false;
+                    ty += vy;
+                    break;
+                case "translate":
+                case "translate3d":
+                    if (args.Count < 1 || args.Count > 3 || !TryParseTransformPx(args[0], out var tvx)) return false;
+                    tx += tvx;
+                    if (args.Count >= 2)
+                    {
+                        if (!TryParseTransformPx(args[1], out var tvy)) return false;
+                        ty += tvy;
+                    }
+                    if (args.Count == 3 && !TryParseTransformPx(args[2], out _)) return false;
+                    break;
+                case "scalex":
+                    if (args.Count != 1 || !TryParseTransformScale(args[0], out var svx)) return false;
+                    sx *= svx;
+                    break;
+                case "scaley":
+                    if (args.Count != 1 || !TryParseTransformScale(args[0], out var svy)) return false;
+                    sy *= svy;
+                    break;
+                case "scale":
+                    if (args.Count == 1)
+                    {
+                        if (!TryParseTransformScale(args[0], out var sv)) return false;
+                        sx *= sv; sy *= sv;
+                    }
+                    else if (args.Count == 2)
+                    {
+                        if (!TryParseTransformScale(args[0], out var sv1) || !TryParseTransformScale(args[1], out var sv2)) return false;
+                        sx *= sv1; sy *= sv2;
+                    }
+                    else return false;
+                    break;
+                case "rotate":
+                case "rotatez":
+                    if (args.Count != 1 || !TryParseAngleDeg(args[0], out var deg)) return false;
+                    rot += deg;
+                    break;
+                case "skewx":
+                    if (args.Count != 1 || !TryParseAngleDeg(args[0], out var kx)) return false;
+                    skx += kx;
+                    break;
+                case "skewy":
+                    if (args.Count != 1 || !TryParseAngleDeg(args[0], out var ky)) return false;
+                    sky += ky;
+                    break;
+                case "skew":
+                    if (args.Count == 1)
+                    {
+                        if (!TryParseAngleDeg(args[0], out var kx1)) return false;
+                        skx += kx1;
+                    }
+                    else if (args.Count == 2)
+                    {
+                        if (!TryParseAngleDeg(args[0], out var kx2) || !TryParseAngleDeg(args[1], out var ky2)) return false;
+                        skx += kx2; sky += ky2;
+                    }
+                    else return false;
+                    break;
+                case "matrix":
+                    if (args.Count != 6) return false;
+                    var m = new float[6];
+                    for (var i = 0; i < 6; i++)
+                    {
+                        if (!CssValueParser.TryParseNumber(args[i], out m[i])) return false;
+                    }
+                    tx += m[4];
+                    ty += m[5];
+                    var mSx = (float)Math.Sqrt(m[0] * m[0] + m[1] * m[1]);
+                    var mSy = (float)Math.Sqrt(m[2] * m[2] + m[3] * m[3]);
+                    if (m[0] * m[3] - m[1] * m[2] < 0f) mSy = -mSy;
+                    if (mSx > 1e-5f) { sx *= mSx; rot += (float)(Math.Atan2(m[1], m[0]) * (180.0 / Math.PI)); }
+                    if (Math.Abs(mSy) > 1e-5f) sy *= mSy;
+                    break;
+                default:
+                    return false;
+            }
+            any = true;
+        }
+
+        if (!any) return false;
+        result = new ParsedTransform2D(tx, ty, sx, sy, rot, skx, sky, isNone: false);
+        return true;
+    }
+
+    public static bool TryParseTransformOrigin(string raw, out float originXRatio, out float originYRatio)
+    {
+        originXRatio = 0.5f;
+        originYRatio = 0.5f;
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count < 1 || parts.Count > 3) return false;
+        if (parts.Count == 3 && !TryParseTransformPx(parts[2], out _)) return false;
+
+        if (parts.Count == 1)
+        {
+            var t = parts[0].ToLowerInvariant();
+            if (t == "center") { originXRatio = 0.5f; originYRatio = 0.5f; return true; }
+            if (t == "left") { originXRatio = 0f; originYRatio = 0.5f; return true; }
+            if (t == "right") { originXRatio = 1f; originYRatio = 0.5f; return true; }
+            if (t == "top") { originXRatio = 0.5f; originYRatio = 0f; return true; }
+            if (t == "bottom") { originXRatio = 0.5f; originYRatio = 1f; return true; }
+            if (TryParseOriginRatio(t, out var rx)) { originXRatio = rx; originYRatio = 0.5f; return true; }
+            return false;
+        }
+
+        var t1 = parts[0].ToLowerInvariant();
+        var t2 = parts[1].ToLowerInvariant();
+        if (t1 == "top" || t1 == "bottom" || t2 == "left" || t2 == "right")
+        {
+            var tmp = t1; t1 = t2; t2 = tmp;
+        }
+        return TryParseOriginAxis(t1, isY: false, out originXRatio)
+            && TryParseOriginAxis(t2, isY: true, out originYRatio);
+    }
+
+    private static bool TryParseOriginAxis(string tok, bool isY, out float ratio)
+    {
+        if (tok == "center") { ratio = 0.5f; return true; }
+        if (!isY && tok == "left") { ratio = 0f; return true; }
+        if (!isY && tok == "right") { ratio = 1f; return true; }
+        if (isY && tok == "top") { ratio = 0f; return true; }
+        if (isY && tok == "bottom") { ratio = 1f; return true; }
+        return TryParseOriginRatio(tok, out ratio);
+    }
+
+    private static bool TryParseOriginRatio(string tok, out float ratio)
+    {
+        ratio = 0.5f;
+        if (tok.Length > 1 && tok[tok.Length - 1] == '%' &&
+            CssValueParser.TryParseNumber(tok.Substring(0, tok.Length - 1), out var pct))
+        {
+            ratio = pct * 0.01f;
+            return true;
+        }
+        if (tok == "0" || string.Equals(tok, "0px", StringComparison.OrdinalIgnoreCase))
+        {
+            ratio = 0f;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseTransformPx(string raw, out float px)
+    {
+        px = 0f;
+        var t = raw.Trim();
+        if (t.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+            return CssValueParser.TryParseNumber(t.Substring(0, t.Length - 2), out px);
+        if (CssValueParser.TryParseNumber(t, out var z) && z == 0f) { px = 0f; return true; }
+        return false;
+    }
+
+    private static bool TryParseTransformScale(string raw, out float scale)
+    {
+        scale = 1f;
+        var t = raw.Trim();
+        if (t.Length > 1 && t[t.Length - 1] == '%' && CssValueParser.TryParseNumber(t.Substring(0, t.Length - 1), out var pct))
+        {
+            scale = pct * 0.01f;
+            return true;
+        }
+        return CssValueParser.TryParseNumber(t, out scale);
+    }
+
+    public static bool TryParseAngleDeg(string raw, out float deg)
+    {
+        deg = 0f;
+        var t = raw.Trim();
+        if (t.EndsWith("deg", StringComparison.OrdinalIgnoreCase))
+            return CssValueParser.TryParseNumber(t.Substring(0, t.Length - 3), out deg);
+        if (t.EndsWith("rad", StringComparison.OrdinalIgnoreCase) && CssValueParser.TryParseNumber(t.Substring(0, t.Length - 3), out var rad))
+        {
+            deg = (float)(rad * (180.0 / Math.PI));
+            return true;
+        }
+        if (t.EndsWith("grad", StringComparison.OrdinalIgnoreCase) && CssValueParser.TryParseNumber(t.Substring(0, t.Length - 4), out var grad))
+        {
+            deg = grad * 0.9f;
+            return true;
+        }
+        if (t.EndsWith("turn", StringComparison.OrdinalIgnoreCase) && CssValueParser.TryParseNumber(t.Substring(0, t.Length - 4), out var turn))
+        {
+            deg = turn * 360f;
+            return true;
+        }
+        if (CssValueParser.TryParseNumber(t, out var z) && z == 0f) { deg = 0f; return true; }
+        return false;
+    }
+
+    public static bool TryParseTimeMs(string raw, out float ms)
+    {
+        ms = 0f;
+        var t = raw.Trim();
+        if (t.Length == 0) return false;
+        if (t.EndsWith("ms", StringComparison.OrdinalIgnoreCase))
+            return CssValueParser.TryParseNumber(t.Substring(0, t.Length - 2), out ms);
+        if (t.Length > 1 && (t[t.Length - 1] == 's' || t[t.Length - 1] == 'S') &&
+            CssValueParser.TryParseNumber(t.Substring(0, t.Length - 1), out var sec))
+        {
+            ms = sec * 1000f;
+            return true;
+        }
+        if (CssValueParser.TryParseNumber(t, out var z) && z == 0f) { ms = 0f; return true; }
+        return false;
+    }
+
+    public static bool TryMapSingleAnimatableProperty(string raw, out string enumExpr)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "none": enumExpr = "global::WowUI.Style.AnimatableProperty.None"; return true;
+            case "all": enumExpr = "global::WowUI.Style.AnimatableProperty.All"; return true;
+            case "opacity": enumExpr = "global::WowUI.Style.AnimatableProperty.Opacity"; return true;
+            case "transform": enumExpr = "global::WowUI.Style.AnimatableProperty.Transform"; return true;
+            case "translate-x":
+            case "translatex": enumExpr = "global::WowUI.Style.AnimatableProperty.TranslateX"; return true;
+            case "translate-y":
+            case "translatey": enumExpr = "global::WowUI.Style.AnimatableProperty.TranslateY"; return true;
+            case "scale": enumExpr = "(global::WowUI.Style.AnimatableProperty.ScaleX | global::WowUI.Style.AnimatableProperty.ScaleY)"; return true;
+            case "scale-x":
+            case "scalex": enumExpr = "global::WowUI.Style.AnimatableProperty.ScaleX"; return true;
+            case "scale-y":
+            case "scaley": enumExpr = "global::WowUI.Style.AnimatableProperty.ScaleY"; return true;
+            case "rotate":
+            case "rotation": enumExpr = "global::WowUI.Style.AnimatableProperty.RotationDeg"; return true;
+            case "background":
+            case "background-color": enumExpr = "global::WowUI.Style.AnimatableProperty.Background"; return true;
+            case "color": enumExpr = "global::WowUI.Style.AnimatableProperty.Color"; return true;
+            case "border-color": enumExpr = "global::WowUI.Style.AnimatableProperty.BorderColor"; return true;
+            case "border-radius": enumExpr = "global::WowUI.Style.AnimatableProperty.BorderRadius"; return true;
+            case "width": enumExpr = "global::WowUI.Style.AnimatableProperty.Width"; return true;
+            case "height": enumExpr = "global::WowUI.Style.AnimatableProperty.Height"; return true;
+            case "font-size": enumExpr = "global::WowUI.Style.AnimatableProperty.FontSize"; return true;
+            case "padding": enumExpr = "global::WowUI.Style.AnimatableProperty.Padding"; return true;
+            case "margin": enumExpr = "global::WowUI.Style.AnimatableProperty.Margin"; return true;
+            default: enumExpr = string.Empty; return false;
+        }
+    }
+
+    public static bool TryParseTransitionPropertyList(string raw, out string combinedEnumExpr)
+    {
+        combinedEnumExpr = string.Empty;
+        var parts = SplitTopLevelCommas(raw);
+        if (parts.Count == 0) return false;
+        var mapped = new List<string>(parts.Count);
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (!TryMapSingleAnimatableProperty(parts[i], out var e)) return false;
+            mapped.Add(e);
+        }
+        combinedEnumExpr = mapped.Count == 1 ? mapped[0] : "(" + string.Join(" | ", mapped) + ")";
+        return true;
+    }
+
+    public static bool TryParseEasingExpr(string raw, out string expr)
+    {
+        expr = string.Empty;
+        var t = raw.Trim();
+        switch (t.ToLowerInvariant())
+        {
+            case "linear": expr = "global::WowUI.Style.CssEasing.Linear"; return true;
+            case "ease": expr = "global::WowUI.Style.CssEasing.Ease"; return true;
+            case "ease-in": expr = "global::WowUI.Style.CssEasing.EaseIn"; return true;
+            case "ease-out": expr = "global::WowUI.Style.CssEasing.EaseOut"; return true;
+            case "ease-in-out": expr = "global::WowUI.Style.CssEasing.EaseInOut"; return true;
+            case "step-start": expr = "global::WowUI.Style.CssEasing.StepStart"; return true;
+            case "step-end": expr = "global::WowUI.Style.CssEasing.StepEnd"; return true;
+        }
+
+        if (StartsWithFunction(t, "cubic-bezier") && t[t.Length - 1] == ')')
+        {
+            var inner = t.Substring("cubic-bezier(".Length, t.Length - "cubic-bezier(".Length - 1);
+            var args = SplitTopLevelCommas(inner);
+            if (args.Count == 4 &&
+                CssValueParser.TryParseNumber(args[0], out var x1) && x1 >= 0f && x1 <= 1f &&
+                CssValueParser.TryParseNumber(args[1], out var y1) &&
+                CssValueParser.TryParseNumber(args[2], out var x2) && x2 >= 0f && x2 <= 1f &&
+                CssValueParser.TryParseNumber(args[3], out var y2))
+            {
+                expr = $"global::WowUI.Style.CssEasing.CubicBezier({FormatFloat(x1)}, {FormatFloat(y1)}, {FormatFloat(x2)}, {FormatFloat(y2)})";
+                return true;
+            }
+            return false;
+        }
+
+        if (StartsWithFunction(t, "steps") && t[t.Length - 1] == ')')
+        {
+            var inner = t.Substring("steps(".Length, t.Length - "steps(".Length - 1);
+            var args = SplitTopLevelCommas(inner);
+            if (args.Count is 1 or 2 && TryParseInt(args[0], out var count) && count >= 1)
+            {
+                var stepPos = "global::WowUI.Style.CssStepPosition.JumpEnd";
+                if (args.Count == 2)
+                {
+                    switch (args[1].Trim().ToLowerInvariant())
+                    {
+                        case "start":
+                        case "jump-start": stepPos = "global::WowUI.Style.CssStepPosition.JumpStart"; break;
+                        case "end":
+                        case "jump-end": stepPos = "global::WowUI.Style.CssStepPosition.JumpEnd"; break;
+                        case "jump-none": stepPos = "global::WowUI.Style.CssStepPosition.JumpNone"; break;
+                        case "jump-both": stepPos = "global::WowUI.Style.CssStepPosition.JumpBoth"; break;
+                        default: return false;
+                    }
+                }
+                expr = $"global::WowUI.Style.CssEasing.Steps({count.ToString(CultureInfo.InvariantCulture)}, {stepPos})";
+                return true;
+            }
+            return false;
+        }
+
+        return false;
+    }
+
+    public static bool TryParseTransitionShorthand(string raw)
+    {
+        var t = raw.Trim();
+        if (t.Length == 0) return false;
+        if (string.Equals(t, "none", StringComparison.OrdinalIgnoreCase)) return true;
+
+        var items = SplitTopLevelCommas(t);
+        if (items.Count == 0) return false;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var parts = SplitTopLevelWhitespace(items[i]);
+            if (parts.Count == 0) return false;
+            var hasProp = false;
+            var timeCount = 0;
+            var hasEase = false;
+            for (var p = 0; p < parts.Count; p++)
+            {
+                var tok = parts[p];
+                if (TryParseTimeMs(tok, out var ms))
+                {
+                    if (timeCount == 0 && ms < 0f) return false;
+                    timeCount++;
+                    if (timeCount > 2) return false;
+                }
+                else if (!hasEase && TryParseEasingExpr(tok, out _))
+                {
+                    hasEase = true;
+                }
+                else if (!hasProp && TryMapSingleAnimatableProperty(tok, out _))
+                {
+                    hasProp = true;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    public static bool TryParseAnimationIterationCount(string raw, out string expr)
+    {
+        var t = raw.Trim();
+        if (string.Equals(t, "infinite", StringComparison.OrdinalIgnoreCase))
+        {
+            expr = "float.PositiveInfinity";
+            return true;
+        }
+        if (TryParseNonNegativeNumber(t, out var n))
+        {
+            expr = FormatFloat(n);
+            return true;
+        }
+        expr = string.Empty;
+        return false;
+    }
+
+    public static bool TryMapAnimationDirection(string raw, out string enumExpr)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "normal": enumExpr = "global::WowUI.Style.AnimationDirection.Normal"; return true;
+            case "reverse": enumExpr = "global::WowUI.Style.AnimationDirection.Reverse"; return true;
+            case "alternate": enumExpr = "global::WowUI.Style.AnimationDirection.Alternate"; return true;
+            case "alternate-reverse": enumExpr = "global::WowUI.Style.AnimationDirection.AlternateReverse"; return true;
+            default: enumExpr = string.Empty; return false;
+        }
+    }
+
+    public static bool TryMapAnimationFillMode(string raw, out string enumExpr)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "none": enumExpr = "global::WowUI.Style.AnimationFillMode.None"; return true;
+            case "forwards": enumExpr = "global::WowUI.Style.AnimationFillMode.Forwards"; return true;
+            case "backwards": enumExpr = "global::WowUI.Style.AnimationFillMode.Backwards"; return true;
+            case "both": enumExpr = "global::WowUI.Style.AnimationFillMode.Both"; return true;
+            default: enumExpr = string.Empty; return false;
+        }
+    }
+
+    public static bool TryMapAnimationPlayState(string raw, out string enumExpr)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "running": enumExpr = "global::WowUI.Style.AnimationPlayState.Running"; return true;
+            case "paused": enumExpr = "global::WowUI.Style.AnimationPlayState.Paused"; return true;
+            default: enumExpr = string.Empty; return false;
+        }
+    }
+
+    public static bool TryParseAnimationShorthand(string raw)
+    {
+        var t = raw.Trim();
+        if (t.Length == 0) return false;
+        if (string.Equals(t, "none", StringComparison.OrdinalIgnoreCase)) return true;
+
+        var items = SplitTopLevelCommas(t);
+        if (items.Count == 0) return false;
+        var parts = SplitTopLevelWhitespace(items[0]);
+        if (parts.Count == 0) return false;
+
+        var timeCount = 0;
+        var hasEase = false;
+        var hasIter = false;
+        var hasDir = false;
+        var hasFill = false;
+        var hasPlay = false;
+        var hasName = false;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var tok = parts[i];
+            if (TryParseTimeMs(tok, out var ms))
+            {
+                if (timeCount == 0 && ms < 0f) return false;
+                timeCount++;
+                if (timeCount > 2) return false;
+            }
+            else if (!hasEase && TryParseEasingExpr(tok, out _)) hasEase = true;
+            else if (!hasIter && TryParseAnimationIterationCount(tok, out _)) hasIter = true;
+            else if (!hasDir && TryMapAnimationDirection(tok, out _)) hasDir = true;
+            else if (!hasFill && TryMapAnimationFillMode(tok, out _)) hasFill = true;
+            else if (!hasPlay && TryMapAnimationPlayState(tok, out _)) hasPlay = true;
+            else if (!hasName) hasName = true;
+            else return false;
+        }
+        return hasName;
+    }
+
+    // =========================================================================
     // Shared Tokenization & Formatting Helpers
     // =========================================================================
 
@@ -1760,6 +3278,47 @@ public static class CssPropertyCatalog
     private static bool TryParseInt(string raw, out int value)
         => int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
 
+    private static bool TryParseNonNegativeNumber(string raw, out float value)
+        => CssValueParser.TryParseNumber(raw, out value) && value >= 0f;
+
+    private static bool IsValidColorOrCurrentColor(string raw)
+        => IsSingleBraceExpression(raw)
+        || CssValueParser.IsCurrentColor(raw)
+        || CssValueParser.TryParseColor(raw, out _, out _, out _, out _);
+
+    private static bool IsValidSingleLengthToken(string raw, bool allowAuto, bool allowBorderWidthKeywords)
+    {
+        var t = raw.Trim();
+        if (t.Length == 0) return false;
+        if (IsSingleBraceExpression(t)) return true;
+        if (allowBorderWidthKeywords &&
+            (string.Equals(t, "thin", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(t, "medium", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(t, "thick", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        if (CssValueParser.TryParseLength(t, out var len))
+        {
+            return allowAuto || len.Kind != ParsedCssLengthKind.Auto;
+        }
+        return false;
+    }
+
+    private static bool IsValidBoxLengthList(string raw, int minTokens, int maxTokens, bool allowAuto, bool allowBorderWidthKeywords = false)
+    {
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count < minTokens || parts.Count > maxTokens) return false;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (!IsValidSingleLengthToken(parts[i], allowAuto, allowBorderWidthKeywords))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static bool TryParseNonNegativeUnit(string s, string unit, out float value)
     {
         value = 0f;
@@ -1856,8 +3415,13 @@ public static class CssPropertyCatalog
         ParsedCssLengthKind.Percent => $"CssLength.Percent({FormatFloat(len.Percent)})",
         ParsedCssLengthKind.Em => $"CssLength.Em({FormatFloat(len.Em)})",
         ParsedCssLengthKind.Rem => $"CssLength.Rem({FormatFloat(len.Rem)})",
+        ParsedCssLengthKind.Vw => $"CssLength.Vw({FormatFloat(len.Px)})",
+        ParsedCssLengthKind.Vh => $"CssLength.Vh({FormatFloat(len.Px)})",
+        ParsedCssLengthKind.Vmin => $"CssLength.Vmin({FormatFloat(len.Px)})",
+        ParsedCssLengthKind.Vmax => $"CssLength.Vmax({FormatFloat(len.Px)})",
         ParsedCssLengthKind.Auto => "CssLength.Auto",
         ParsedCssLengthKind.Calc => $"CssLength.Calc({FormatFloat(len.Px)}, {FormatFloat(len.Percent)}, {FormatFloat(len.Em)}, {FormatFloat(len.Rem)})",
+        ParsedCssLengthKind.MathFunc => $"CssLength.Parse(\"{EscapeCSharpString(len.RawMathExpr ?? "0px")}\")",
         _ => "CssLength.Zero"
     };
 

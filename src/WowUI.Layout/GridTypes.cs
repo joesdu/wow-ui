@@ -16,14 +16,133 @@ public enum LayoutDisplayMode : byte
     None = 2
 }
 
-/// <summary>CSS <c>grid-auto-flow</c> placement direction for auto-placed grid items.</summary>
+/// <summary>CSS <c>grid-auto-flow</c> placement direction and packing mode for auto-placed grid items.</summary>
 public enum GridAutoFlow : byte
 {
     /// <summary>Places auto-placed items row by row, adding implicit rows as needed (default).</summary>
     Row = 0,
 
     /// <summary>Places auto-placed items column by column, adding implicit columns as needed.</summary>
-    Column = 1
+    Column = 1,
+
+    /// <summary>Row-major dense packing that back-fills earlier empty grid cells.</summary>
+    RowDense = 2,
+
+    /// <summary>Column-major dense packing that back-fills earlier empty grid cells.</summary>
+    ColumnDense = 3
+}
+
+/// <summary>Auto-repeat expansion mode for CSS Grid <c>repeat(auto-fill | auto-fit, ...)</c>.</summary>
+public enum GridAutoRepeatMode : byte
+{
+    None = 0,
+    AutoFill = 1,
+    AutoFit = 2
+}
+
+/// <summary>Immutable parsed CSS <c>grid-template-areas</c> named area map.</summary>
+public sealed class GridTemplateAreas
+{
+    private readonly Dictionary<string, GridPlacement> _areas;
+
+    private GridTemplateAreas(int rowCount, int columnCount, Dictionary<string, GridPlacement> areas)
+    {
+        RowCount = rowCount;
+        ColumnCount = columnCount;
+        _areas = areas;
+    }
+
+    public int RowCount { get; }
+    public int ColumnCount { get; }
+
+    public bool TryGetArea(string? name, out GridPlacement placement)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            placement = default;
+            return false;
+        }
+        return _areas.TryGetValue(name.Trim(), out placement);
+    }
+
+    public static GridTemplateAreas Parse(string cssAreas)
+    {
+        if (!TryParse(cssAreas, out var parsed) || parsed is null)
+            throw new FormatException($"Invalid CSS grid-template-areas: '{cssAreas}'.");
+        return parsed;
+    }
+
+    /// <summary>Parses quoted row strings like <c>"header header" "nav main"</c> into rectangular named grid areas.</summary>
+    public static bool TryParse(string? raw, out GridTemplateAreas? result)
+    {
+        result = null;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var s = raw.Trim();
+        if (s.Equals("none", StringComparison.OrdinalIgnoreCase)) return true;
+
+        var rows = new List<string[]>(4);
+        var i = 0;
+        var colCount = -1;
+        while (i < s.Length)
+        {
+            while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
+            if (i >= s.Length) break;
+            if (s[i] is not ('"' or '\'')) return false;
+            var quote = s[i++];
+            var start = i;
+            while (i < s.Length && s[i] != quote) i++;
+            if (i >= s.Length) return false;
+            var rowText = s.Substring(start, i - start).Trim();
+            i++;
+            var cells = rowText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (cells.Length == 0) return false;
+            if (colCount < 0) colCount = cells.Length;
+            else if (cells.Length != colCount) return false;
+            rows.Add(cells);
+        }
+
+        if (rows.Count == 0 || colCount <= 0) return false;
+
+        var bounds = new Dictionary<string, (int MinR, int MaxR, int MinC, int MaxC, int Count)>(StringComparer.Ordinal);
+        for (var r = 0; r < rows.Count; r++)
+        {
+            var cells = rows[r];
+            for (var c = 0; c < cells.Length; c++)
+            {
+                var cell = cells[c];
+                if (IsDotCell(cell)) continue;
+                if (bounds.TryGetValue(cell, out var b))
+                {
+                    bounds[cell] = (Math.Min(b.MinR, r), Math.Max(b.MaxR, r), Math.Min(b.MinC, c), Math.Max(b.MaxC, c), b.Count + 1);
+                }
+                else
+                {
+                    bounds[cell] = (r, r, c, c, 1);
+                }
+            }
+        }
+
+        var map = new Dictionary<string, GridPlacement>(bounds.Count, StringComparer.Ordinal);
+        foreach (var kv in bounds)
+        {
+            var b = kv.Value;
+            var expectedCells = (b.MaxR - b.MinR + 1) * (b.MaxC - b.MinC + 1);
+            if (b.Count != expectedCells) return false;
+            map[kv.Key] = GridPlacement.Area(b.MinR + 1, b.MinC + 1, b.MaxR - b.MinR + 1, b.MaxC - b.MinC + 1);
+        }
+
+        result = new GridTemplateAreas(rows.Count, colCount, map);
+        return true;
+    }
+
+    private static bool IsDotCell(string token)
+    {
+        for (var i = 0; i < token.Length; i++)
+        {
+            if (token[i] != '.') return false;
+        }
+        return token.Length > 0;
+    }
 }
 
 /// <summary>Unit discriminant for CSS Grid track sizing functions.</summary>
@@ -145,11 +264,94 @@ public readonly struct GridTemplateTracks : IEquatable<GridTemplateTracks>
     private const int MaxRepeatExpansion = 4096;
 
     private readonly GridTrackSize[]? _tracks;
+    private readonly GridAutoRepeatMode _autoRepeatMode;
+    private readonly int _autoRepeatInsertIndex;
+    private readonly GridTrackSize[]? _autoRepeatPattern;
 
-    private GridTemplateTracks(GridTrackSize[]? tracks)
+    private GridTemplateTracks(
+        GridTrackSize[]? tracks,
+        GridAutoRepeatMode autoRepeatMode = GridAutoRepeatMode.None,
+        int autoRepeatInsertIndex = 0,
+        GridTrackSize[]? autoRepeatPattern = null)
     {
         _tracks = tracks;
+        _autoRepeatMode = autoRepeatMode;
+        _autoRepeatInsertIndex = autoRepeatInsertIndex;
+        _autoRepeatPattern = autoRepeatPattern;
     }
+
+    /// <summary>True when this track list uses <c>repeat(auto-fill, ...)</c> or <c>repeat(auto-fit, ...)</c>.</summary>
+    public bool HasAutoRepeat => _autoRepeatMode != GridAutoRepeatMode.None && _autoRepeatPattern is { Length: > 0 };
+
+    /// <summary>Auto-repeat mode (<c>None</c>, <c>AutoFill</c>, or <c>AutoFit</c>).</summary>
+    public GridAutoRepeatMode AutoRepeatMode => _autoRepeatMode;
+
+    /// <summary>
+    /// Expands <c>repeat(auto-fill | auto-fit, ...)</c> against <paramref name="containerContentSize"/> and
+    /// <paramref name="gap"/> per W3C CSS Grid L1 §7.2.3.2. Returns <c>this</c> unchanged when no auto-repeat is present.
+    /// </summary>
+    public GridTemplateTracks ResolveForContainer(float containerContentSize, float gap, out int autoRepeatStart, out int autoRepeatEnd)
+    {
+        autoRepeatStart = 0;
+        autoRepeatEnd = 0;
+        if (!HasAutoRepeat) return this;
+
+        var fixedTracks = _tracks ?? Array.Empty<GridTrackSize>();
+        var pattern = _autoRepeatPattern!;
+        var patternLen = pattern.Length;
+
+        var fixedUsed = 0f;
+        for (var i = 0; i < fixedTracks.Length; i++)
+        {
+            fixedUsed += EstimateTrackMinPx(fixedTracks[i], containerContentSize);
+        }
+
+        var patternUnitSize = 0f;
+        for (var i = 0; i < patternLen; i++)
+        {
+            patternUnitSize += MathF.Max(1f, EstimateTrackMinPx(pattern[i], containerContentSize));
+        }
+        var patternStride = patternUnitSize + gap * patternLen;
+
+        var repeats = 1;
+        if (float.IsFinite(containerContentSize) && containerContentSize > 0f && patternStride > 0.001f)
+        {
+            var availForRepeat = containerContentSize - fixedUsed - gap * Math.Max(0, fixedTracks.Length);
+            var fit = (int)MathF.Floor((availForRepeat + gap) / patternStride);
+            repeats = Math.Clamp(fit, 1, MaxRepeatExpansion / Math.Max(1, patternLen));
+        }
+
+        var total = fixedTracks.Length + repeats * patternLen;
+        var expanded = new GridTrackSize[total];
+        var insertAt = Math.Clamp(_autoRepeatInsertIndex, 0, fixedTracks.Length);
+        if (insertAt > 0) Array.Copy(fixedTracks, 0, expanded, 0, insertAt);
+        autoRepeatStart = insertAt;
+        var dst = insertAt;
+        for (var r = 0; r < repeats; r++)
+        {
+            for (var p = 0; p < patternLen; p++)
+            {
+                expanded[dst++] = pattern[p];
+            }
+        }
+        autoRepeatEnd = dst;
+        if (insertAt < fixedTracks.Length) Array.Copy(fixedTracks, insertAt, expanded, dst, fixedTracks.Length - insertAt);
+
+        return new GridTemplateTracks(expanded);
+    }
+
+    private static float EstimateTrackMinPx(GridTrackSize t, float containerSize) => t.Kind switch
+    {
+        GridTrackSizeKind.Px => t.Value,
+        GridTrackSizeKind.Percent => float.IsFinite(containerSize) ? containerSize * t.Value * 0.01f : 0f,
+        GridTrackSizeKind.MinMax => t.MinBound.Kind switch
+        {
+            GridTrackSizeKind.Px => t.MinBound.Value,
+            GridTrackSizeKind.Percent => float.IsFinite(containerSize) ? containerSize * t.MinBound.Value * 0.01f : 0f,
+            _ => t.MaxBound.Kind == GridTrackSizeKind.Px ? t.MaxBound.Value : 0f
+        },
+        _ => 0f
+    };
 
     /// <summary>Empty track list (<c>grid-template-*: none</c>).</summary>
     public static GridTemplateTracks Empty => default;
@@ -244,6 +446,9 @@ public readonly struct GridTemplateTracks : IEquatable<GridTemplateTracks>
 
         var rented = ArrayPool<GridTrackSize>.Shared.Rent(16);
         var count = 0;
+        var autoMode = GridAutoRepeatMode.None;
+        var autoInsertIdx = 0;
+        GridTrackSize[]? autoPattern = null;
         try
         {
             var pos = 0;
@@ -259,7 +464,7 @@ public readonly struct GridTemplateTracks : IEquatable<GridTemplateTracks>
 
                 if (StartsWithFunction(token, "repeat"))
                 {
-                    if (!TryParseRepeat(token, ref rented, ref count))
+                    if (!TryParseRepeat(token, ref rented, ref count, ref autoMode, ref autoInsertIdx, ref autoPattern))
                     {
                         return false;
                     }
@@ -278,14 +483,17 @@ public readonly struct GridTemplateTracks : IEquatable<GridTemplateTracks>
                 }
             }
 
-            if (count == 0)
+            if (count == 0 && autoMode == GridAutoRepeatMode.None)
             {
                 return false;
             }
 
-            var finalTracks = new GridTrackSize[count];
-            rented.AsSpan(0, count).CopyTo(finalTracks);
-            result = new GridTemplateTracks(finalTracks);
+            var finalTracks = count > 0 ? new GridTrackSize[count] : null;
+            if (finalTracks is not null)
+            {
+                rented.AsSpan(0, count).CopyTo(finalTracks);
+            }
+            result = new GridTemplateTracks(finalTracks, autoMode, autoInsertIdx, autoPattern);
             return true;
         }
         finally
@@ -318,6 +526,15 @@ public readonly struct GridTemplateTracks : IEquatable<GridTemplateTracks>
     /// <inheritdoc />
     public bool Equals(GridTemplateTracks other)
     {
+        if (_autoRepeatMode != other._autoRepeatMode || _autoRepeatInsertIndex != other._autoRepeatInsertIndex) return false;
+        if ((_autoRepeatPattern?.Length ?? 0) != (other._autoRepeatPattern?.Length ?? 0)) return false;
+        if (_autoRepeatPattern is not null && other._autoRepeatPattern is not null)
+        {
+            for (var i = 0; i < _autoRepeatPattern.Length; i++)
+            {
+                if (_autoRepeatPattern[i] != other._autoRepeatPattern[i]) return false;
+            }
+        }
         if (ReferenceEquals(_tracks, other._tracks)) return true;
         if (Count != other.Count) return false;
         var a = AsSpan();
@@ -348,18 +565,30 @@ public readonly struct GridTemplateTracks : IEquatable<GridTemplateTracks>
     public static bool operator ==(GridTemplateTracks left, GridTemplateTracks right) => left.Equals(right);
     public static bool operator !=(GridTemplateTracks left, GridTemplateTracks right) => !left.Equals(right);
 
-    private static bool TryParseRepeat(ReadOnlySpan<char> token, ref GridTrackSize[] buffer, ref int count)
+    private static bool TryParseRepeat(
+        ReadOnlySpan<char> token,
+        ref GridTrackSize[] buffer,
+        ref int count,
+        ref GridAutoRepeatMode autoMode,
+        ref int autoInsertIdx,
+        ref GridTrackSize[]? autoPattern)
     {
         var openIdx = token.IndexOf('(');
         if (openIdx < 0 || token[^1] != ')') return false;
         var inner = token.Slice(openIdx + 1, token.Length - openIdx - 2).Trim();
 
-        // Find top-level comma separating repeat count from track list
         var commaIdx = FindTopLevelChar(inner, ',');
         if (commaIdx <= 0 || commaIdx >= inner.Length - 1) return false;
 
         var countSpan = inner[..commaIdx].Trim();
-        if (!int.TryParse(countSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out var repeatCount)
+        var isAutoFill = countSpan.Equals("auto-fill", StringComparison.OrdinalIgnoreCase);
+        var isAutoFit = countSpan.Equals("auto-fit", StringComparison.OrdinalIgnoreCase);
+        var repeatCount = 0;
+        if (isAutoFill || isAutoFit)
+        {
+            if (autoMode != GridAutoRepeatMode.None) return false;
+        }
+        else if (!int.TryParse(countSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out repeatCount)
             || repeatCount < 1
             || repeatCount > MaxRepeatExpansion)
         {
@@ -384,7 +613,6 @@ public readonly struct GridTemplateTracks : IEquatable<GridTemplateTracks>
                     return false;
                 }
 
-                // Nested repeat() is invalid per CSS Grid L1 §7.2.3.1.
                 if (StartsWithFunction(subToken, "repeat") || !TryParseSingleTrack(subToken, out var subTrack))
                 {
                     return false;
@@ -393,7 +621,18 @@ public readonly struct GridTemplateTracks : IEquatable<GridTemplateTracks>
                 AppendTrack(ref patternBuf, ref patternCount, subTrack);
             }
 
-            if (patternCount == 0 || (long)count + (long)repeatCount * patternCount > MaxRepeatExpansion)
+            if (patternCount == 0) return false;
+
+            if (isAutoFill || isAutoFit)
+            {
+                autoMode = isAutoFit ? GridAutoRepeatMode.AutoFit : GridAutoRepeatMode.AutoFill;
+                autoInsertIdx = count;
+                autoPattern = new GridTrackSize[patternCount];
+                Array.Copy(patternBuf, autoPattern, patternCount);
+                return true;
+            }
+
+            if ((long)count + (long)repeatCount * patternCount > MaxRepeatExpansion)
             {
                 return false;
             }

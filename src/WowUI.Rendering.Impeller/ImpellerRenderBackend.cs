@@ -381,6 +381,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     private ImpellerPaint? _rasterPathFillPaint;
     private ImpellerPaint? _rasterPathStrokePaint;
     private readonly Dictionary<(uint PathId, VectorFillRule FillRule), ImpellerPath> _nativePathCache = new();
+    private readonly Dictionary<(int W, int H, int R, int StrokeQ, byte Style), ImpellerPath> _dashedBorderPathCache = new();
     private long _rasterFrameIndex;
 
     private RenderExecutionMode _executionMode;
@@ -728,6 +729,8 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             _nativeLayerCache.Clear();
             foreach (var path in _nativePathCache.Values) path.Dispose();
             _nativePathCache.Clear();
+            foreach (var path in _dashedBorderPathCache.Values) path.Dispose();
+            _dashedBorderPathCache.Clear();
             _headlessParagraphCache.Clear();
             _headlessLayerVersions.Clear();
         }
@@ -2403,13 +2406,15 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
 
                 case DisplayListCommandKind.DrawRRect:
                     fillPaint.SetColor(ToImpellerColor(cmd.ColorRgba));
-                    builder.DrawRoundedRect(ToImpellerRect(cmd.Rect), ToUniformRadii(cmd.Radius), fillPaint);
+                    builder.DrawRoundedRect(ToImpellerRect(cmd.Rect), ToEffectiveRadii(cmd.Radius, cmd.CornerRadii), fillPaint);
                     break;
 
                 case DisplayListCommandKind.DrawBorderRRect:
-                    strokePaint.SetColor(ToImpellerColor(cmd.ColorRgba));
-                    strokePaint.SetStrokeWidth(MathF.Max(1f, cmd.StrokeWidth));
-                    builder.DrawRoundedRect(ToImpellerRect(cmd.Rect), ToUniformRadii(cmd.Radius), strokePaint);
+                    DrawBorderRRectCommand(builder, strokePaint, in cmd);
+                    break;
+
+                case DisplayListCommandKind.DrawLine:
+                    DrawLineCommand(builder, strokePaint, in cmd);
                     break;
 
                 case DisplayListCommandKind.DrawBoxShadow:
@@ -4412,6 +4417,22 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         };
     }
 
+    private static ImpellerRoundingRadii ToEffectiveRadii(float fallbackRadius, CornerRadii corners)
+    {
+        if (!corners.HasAnyOverride) return ToUniformRadii(fallbackRadius);
+        var tl = MathF.Max(0f, corners.ResolveTopLeft(fallbackRadius));
+        var tr = MathF.Max(0f, corners.ResolveTopRight(fallbackRadius));
+        var br = MathF.Max(0f, corners.ResolveBottomRight(fallbackRadius));
+        var bl = MathF.Max(0f, corners.ResolveBottomLeft(fallbackRadius));
+        return new ImpellerRoundingRadii
+        {
+            Top_left = new ImpellerPoint { X = tl, Y = tl },
+            Top_right = new ImpellerPoint { X = tr, Y = tr },
+            Bottom_right = new ImpellerPoint { X = br, Y = br },
+            Bottom_left = new ImpellerPoint { X = bl, Y = bl }
+        };
+    }
+
     private void DrawBoxShadowCommand(ImpellerDisplayListBuilder builder, in DisplayListCommand cmd)
     {
         var shadow = cmd.BoxShadow;
@@ -4960,6 +4981,257 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         return built;
     }
 
+    private void DrawBorderRRectCommand(ImpellerDisplayListBuilder builder, ImpellerPaint strokePaint, in DisplayListCommand cmd)
+    {
+        if (cmd.BorderStyle == CssBorderStyle.None || cmd.Rect.Width <= 0f || cmd.Rect.Height <= 0f)
+        {
+            return;
+        }
+
+        var w = MathF.Max(1f, cmd.StrokeWidth);
+        strokePaint.SetColor(ToImpellerColor(cmd.ColorRgba));
+
+        if (cmd.BorderStyle == CssBorderStyle.Solid)
+        {
+            strokePaint.SetStrokeWidth(w);
+            strokePaint.SetStrokeCap(ImpellerStrokeCap.kImpellerStrokeCapButt);
+            builder.DrawRoundedRect(ToImpellerRect(cmd.Rect), ToEffectiveRadii(cmd.Radius, cmd.CornerRadii), strokePaint);
+            return;
+        }
+
+        if (cmd.BorderStyle == CssBorderStyle.Double)
+        {
+            var lineW = MathF.Max(1f, w / 3f);
+            var outerInset = lineW * 0.5f;
+            var innerInset = MathF.Max(outerInset + lineW * 2f, w - lineW * 0.5f);
+            strokePaint.SetStrokeWidth(lineW);
+            strokePaint.SetStrokeCap(ImpellerStrokeCap.kImpellerStrokeCapButt);
+            var outerW = cmd.Rect.Width - outerInset * 2f;
+            var outerH = cmd.Rect.Height - outerInset * 2f;
+            if (outerW > 0.5f && outerH > 0.5f)
+            {
+                var outerRect = new LayoutRect(cmd.Rect.X + outerInset, cmd.Rect.Y + outerInset, outerW, outerH);
+                builder.DrawRoundedRect(ToImpellerRect(outerRect), ToUniformRadii(MathF.Max(0f, cmd.Radius - outerInset)), strokePaint);
+            }
+            var innerW = cmd.Rect.Width - innerInset * 2f;
+            var innerH = cmd.Rect.Height - innerInset * 2f;
+            if (innerW > 0.5f && innerH > 0.5f)
+            {
+                var innerRect = new LayoutRect(cmd.Rect.X + innerInset, cmd.Rect.Y + innerInset, innerW, innerH);
+                builder.DrawRoundedRect(ToImpellerRect(innerRect), ToUniformRadii(MathF.Max(0f, cmd.Radius - innerInset)), strokePaint);
+            }
+            return;
+        }
+
+        // Dashed or Dotted border
+        var isDotted = cmd.BorderStyle == CssBorderStyle.Dotted;
+        var onLen = isDotted ? 0.01f : MathF.Max(3f, w * 3f);
+        var offLen = isDotted ? MathF.Max(2f, w * 2f) : MathF.Max(2f, w * 2f);
+        strokePaint.SetStrokeWidth(w);
+        strokePaint.SetStrokeCap(isDotted ? ImpellerStrokeCap.kImpellerStrokeCapRound : ImpellerStrokeCap.kImpellerStrokeCapButt);
+
+        if (cmd.Radius <= 0.5f)
+        {
+            var r = cmd.Rect;
+            builder.DrawDashedLine(new ImpellerPoint { X = r.X, Y = r.Y }, new ImpellerPoint { X = r.Right, Y = r.Y }, onLen, offLen, strokePaint);
+            builder.DrawDashedLine(new ImpellerPoint { X = r.Right, Y = r.Y }, new ImpellerPoint { X = r.Right, Y = r.Bottom }, onLen, offLen, strokePaint);
+            builder.DrawDashedLine(new ImpellerPoint { X = r.Right, Y = r.Bottom }, new ImpellerPoint { X = r.X, Y = r.Bottom }, onLen, offLen, strokePaint);
+            builder.DrawDashedLine(new ImpellerPoint { X = r.X, Y = r.Bottom }, new ImpellerPoint { X = r.X, Y = r.Y }, onLen, offLen, strokePaint);
+            strokePaint.SetStrokeCap(ImpellerStrokeCap.kImpellerStrokeCapButt);
+            return;
+        }
+
+        var dashedPath = GetOrCreateDashedRRectPath(cmd.Rect.Width, cmd.Rect.Height, cmd.Radius, w, cmd.BorderStyle);
+        if (dashedPath is not null)
+        {
+            builder.Save();
+            builder.Translate(cmd.Rect.X, cmd.Rect.Y);
+            builder.DrawPath(dashedPath, strokePaint);
+            builder.Restore();
+        }
+        else
+        {
+            builder.DrawRoundedRect(ToImpellerRect(cmd.Rect), ToUniformRadii(cmd.Radius), strokePaint);
+        }
+        strokePaint.SetStrokeCap(ImpellerStrokeCap.kImpellerStrokeCapButt);
+    }
+
+    private static void DrawLineCommand(ImpellerDisplayListBuilder builder, ImpellerPaint strokePaint, in DisplayListCommand cmd)
+    {
+        if (cmd.BorderStyle == CssBorderStyle.None || (cmd.ColorRgba >> 24) == 0)
+        {
+            return;
+        }
+
+        var x1 = cmd.Rect.X;
+        var y1 = cmd.Rect.Y;
+        var x2 = x1 + cmd.Rect.Width;
+        var y2 = y1 + cmd.Rect.Height;
+        var w = MathF.Max(1f, cmd.StrokeWidth);
+        strokePaint.SetColor(ToImpellerColor(cmd.ColorRgba));
+
+        switch (cmd.BorderStyle)
+        {
+            case CssBorderStyle.Dashed:
+                strokePaint.SetStrokeWidth(w);
+                strokePaint.SetStrokeCap(ImpellerStrokeCap.kImpellerStrokeCapButt);
+                builder.DrawDashedLine(
+                    new ImpellerPoint { X = x1, Y = y1 },
+                    new ImpellerPoint { X = x2, Y = y2 },
+                    MathF.Max(3f, w * 3f),
+                    MathF.Max(2f, w * 2f),
+                    strokePaint);
+                break;
+
+            case CssBorderStyle.Dotted:
+                strokePaint.SetStrokeWidth(w);
+                strokePaint.SetStrokeCap(ImpellerStrokeCap.kImpellerStrokeCapRound);
+                builder.DrawDashedLine(
+                    new ImpellerPoint { X = x1, Y = y1 },
+                    new ImpellerPoint { X = x2, Y = y2 },
+                    0.01f,
+                    MathF.Max(2f, w * 2f),
+                    strokePaint);
+                strokePaint.SetStrokeCap(ImpellerStrokeCap.kImpellerStrokeCapButt);
+                break;
+
+            case CssBorderStyle.Double:
+            {
+                var lineW = MathF.Max(1f, w / 3f);
+                var offset = MathF.Max(lineW, (w - lineW) * 0.5f);
+                strokePaint.SetStrokeWidth(lineW);
+                strokePaint.SetStrokeCap(ImpellerStrokeCap.kImpellerStrokeCapButt);
+                var dx = x2 - x1;
+                var dy = y2 - y1;
+                var len = MathF.Sqrt(dx * dx + dy * dy);
+                if (len > 0.001f)
+                {
+                    var nx = -dy / len * offset;
+                    var ny = dx / len * offset;
+                    builder.DrawLine(new ImpellerPoint { X = x1 + nx, Y = y1 + ny }, new ImpellerPoint { X = x2 + nx, Y = y2 + ny }, strokePaint);
+                    builder.DrawLine(new ImpellerPoint { X = x1 - nx, Y = y1 - ny }, new ImpellerPoint { X = x2 - nx, Y = y2 - ny }, strokePaint);
+                }
+                break;
+            }
+
+            default:
+                strokePaint.SetStrokeWidth(w);
+                strokePaint.SetStrokeCap(ImpellerStrokeCap.kImpellerStrokeCapButt);
+                builder.DrawLine(new ImpellerPoint { X = x1, Y = y1 }, new ImpellerPoint { X = x2, Y = y2 }, strokePaint);
+                break;
+        }
+    }
+
+    private ImpellerPath? GetOrCreateDashedRRectPath(float width, float height, float radius, float strokeWidth, CssBorderStyle style)
+    {
+        var wq = Math.Max(1, (int)MathF.Round(width * 2f));
+        var hq = Math.Max(1, (int)MathF.Round(height * 2f));
+        var rq = Math.Max(0, (int)MathF.Round(radius * 2f));
+        var sq = Math.Max(1, (int)MathF.Round(strokeWidth * 4f));
+        var key = (wq, hq, rq, sq, (byte)style);
+        if (_dashedBorderPathCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        if (_dashedBorderPathCache.Count >= 512)
+        {
+            foreach (var existing in _dashedBorderPathCache.Values) existing.Dispose();
+            _dashedBorderPathCache.Clear();
+        }
+
+        using var pb = ImpellerPathBuilder.New();
+        if (pb is null) return null;
+
+        var r = MathF.Min(radius, MathF.Min(width, height) * 0.5f);
+        var isDotted = style == CssBorderStyle.Dotted;
+        var onLen = isDotted ? 0.25f : MathF.Max(3f, strokeWidth * 3f);
+        var offLen = MathF.Max(2f, strokeWidth * 2f);
+        var period = onLen + offLen;
+
+        // Sample the rounded-rectangle perimeter into 8 segments (4 straights + 4 quarter-circle arcs)
+        // and emit dash/dot subpaths along arc length.
+        const int arcSteps = 8;
+        const int maxPts = 4 + 4 * arcSteps + 1;
+        Span<float> px = stackalloc float[maxPts];
+        Span<float> py = stackalloc float[maxPts];
+        var count = 0;
+
+        static void AddPoint(Span<float> pxs, Span<float> pys, ref int cnt, float x, float y)
+        {
+            if (cnt > 0 && MathF.Abs(pxs[cnt - 1] - x) < 0.01f && MathF.Abs(pys[cnt - 1] - y) < 0.01f) return;
+            pxs[cnt] = x;
+            pys[cnt] = y;
+            cnt++;
+        }
+
+        static void AddArc(Span<float> pxs, Span<float> pys, ref int cnt, float cx, float cy, float radiusVal, float startAngle, float endAngle)
+        {
+            for (var s = 0; s <= arcSteps; s++)
+            {
+                var a = startAngle + (endAngle - startAngle) * (s / (float)arcSteps);
+                AddPoint(pxs, pys, ref cnt, cx + MathF.Cos(a) * radiusVal, cy + MathF.Sin(a) * radiusVal);
+            }
+        }
+
+        AddArc(px, py, ref count, width - r, r, r, -MathF.PI * 0.5f, 0f);
+        AddArc(px, py, ref count, width - r, height - r, r, 0f, MathF.PI * 0.5f);
+        AddArc(px, py, ref count, r, height - r, r, MathF.PI * 0.5f, MathF.PI);
+        AddArc(px, py, ref count, r, r, r, MathF.PI, MathF.PI * 1.5f);
+        AddPoint(px, py, ref count, px[0], py[0]);
+
+        var dist = 0f;
+        var drawing = false;
+        for (var i = 1; i < count; i++)
+        {
+            var x0 = px[i - 1];
+            var y0 = py[i - 1];
+            var x1 = px[i];
+            var y1 = py[i];
+            var dx = x1 - x0;
+            var dy = y1 - y0;
+            var segLen = MathF.Sqrt(dx * dx + dy * dy);
+            if (segLen < 0.001f) continue;
+
+            var pos = 0f;
+            while (pos < segLen)
+            {
+                var phase = dist % period;
+                var inOn = phase < onLen;
+                var rem = inOn ? (onLen - phase) : (period - phase);
+                var step = MathF.Min(rem, segLen - pos);
+                var t0 = pos / segLen;
+                var t1 = (pos + step) / segLen;
+                if (inOn)
+                {
+                    var sx = x0 + dx * t0;
+                    var sy = y0 + dy * t0;
+                    var ex = x0 + dx * t1;
+                    var ey = y0 + dy * t1;
+                    if (!drawing)
+                    {
+                        pb.MoveTo(new ImpellerPoint { X = sx, Y = sy });
+                        drawing = true;
+                    }
+                    pb.LineTo(new ImpellerPoint { X = ex, Y = ey });
+                }
+                else
+                {
+                    drawing = false;
+                }
+                pos += step;
+                dist += step;
+            }
+        }
+
+        var built = pb.TakePathNew(ImpellerFillType.kImpellerFillTypeNonZero);
+        if (built is not null)
+        {
+            _dashedBorderPathCache[key] = built;
+        }
+        return built;
+    }
+
     private static uint ScaleColorAlpha(uint argb, float opacity)
     {
         if (opacity >= 0.999f) return argb;
@@ -5095,6 +5367,8 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         }
         foreach (var p in _nativePathCache.Values) p.Dispose();
         _nativePathCache.Clear();
+        foreach (var p in _dashedBorderPathCache.Values) p.Dispose();
+        _dashedBorderPathCache.Clear();
         foreach (var mf in _blurMaskFilterCache.Values) mf.Dispose();
         _blurMaskFilterCache.Clear();
     }

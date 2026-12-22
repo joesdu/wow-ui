@@ -239,10 +239,10 @@ public sealed class CompilerIncrementalCachingTests
             </template>
             <style scoped>
             .box {
-              cursor: pointer;
+              clear: both;
               float: left;
               display: table;
-              position: sticky;
+              position: running;
               grid-template-columns: repeat(0, 1fr);
               box-shadow: 0 4px -2px #000000;
               color: #1677FF;
@@ -258,8 +258,8 @@ public sealed class CompilerIncrementalCachingTests
         Assert.Equal(6, wow011.Count);
         Assert.All(wow011, d => Assert.Equal(WowDiagnosticSeverity.Warning, d.Severity));
 
-        var cursorWarn = Assert.Single(wow011, d => d.Message.Contains("cursor", StringComparison.Ordinal));
-        Assert.Equal("cursor", source.Substring(cursorWarn.StartOffset, cursorWarn.Length));
+        var clearWarn = Assert.Single(wow011, d => d.Message.Contains("clear", StringComparison.Ordinal));
+        Assert.Equal("clear", source.Substring(clearWarn.StartOffset, clearWarn.Length));
 
         var floatWarn = Assert.Single(wow011, d => d.Message.Contains("float", StringComparison.Ordinal));
         Assert.Equal("float", source.Substring(floatWarn.StartOffset, floatWarn.Length));

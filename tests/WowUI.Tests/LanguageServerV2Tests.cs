@@ -149,7 +149,7 @@ public sealed class LanguageServerV2Tests
         [
             new LspTextDocumentContentChangeEvent(
                 new LspRange(new LspPosition(5, 8), new LspPosition(5, 23)),
-                "cursor: pointer")
+                "filter: blur(2)")
         ], version: 2);
 
         var wow011 = Assert.Single(badDiags, d => d.Code == "WOW011" && d.Severity == 2);
@@ -629,8 +629,8 @@ public sealed class LanguageServerV2Tests
         Enqueue($"{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{\"processId\":1,\"rootUri\":{rootUriJson},\"capabilities\":{{}}}}}}");
         Enqueue("""{"jsonrpc":"2.0","method":"initialized","params":{}}""");
         Enqueue($"{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":{docUriJson},\"languageId\":\"wowui\",\"version\":1,\"text\":{initialDocJson}}}}}}}");
-        // Incremental ranged edit replacing "color: {token.ColorPrimary}" with unknown "cursor: pointer"
-        Enqueue($"{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{{\"textDocument\":{{\"uri\":{docUriJson},\"version\":2}},\"contentChanges\":[{{\"range\":{{\"start\":{{\"line\":5,\"character\":5}},\"end\":{{\"line\":5,\"character\":32}}}},\"text\":\"cursor: pointer\"}}]}}}}");
+        // Incremental ranged edit replacing "color: {token.ColorPrimary}" with unknown "filter: blur(2)"
+        Enqueue($"{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{{\"textDocument\":{{\"uri\":{docUriJson},\"version\":2}},\"contentChanges\":[{{\"range\":{{\"start\":{{\"line\":5,\"character\":5}},\"end\":{{\"line\":5,\"character\":32}}}},\"text\":\"filter: blur(2)\"}}]}}}}");
         // Incremental ranged edit restoring valid property
         Enqueue($"{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{{\"textDocument\":{{\"uri\":{docUriJson},\"version\":3}},\"contentChanges\":[{{\"range\":{{\"start\":{{\"line\":5,\"character\":5}},\"end\":{{\"line\":5,\"character\":20}}}},\"text\":\"color: {{token.ColorPrimary}}\"}}]}}}}");
         Enqueue($"{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/completion\",\"params\":{{\"textDocument\":{{\"uri\":{docUriJson}}},\"position\":{{\"line\":5,\"character\":20}}}}}}");

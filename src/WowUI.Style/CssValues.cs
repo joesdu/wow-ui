@@ -19,17 +19,29 @@ public enum CssLengthUnit : byte
     /// <summary>Automatic / intrinsic sizing (<c>auto</c>).</summary>
     Auto = 4,
     /// <summary>Linear combination <c>Px + Percent% + Em*em + Rem*rem</c> produced by <c>calc()</c>.</summary>
-    Calc = 5
+    Calc = 5,
+    /// <summary>1% of viewport width (<c>vw</c>).</summary>
+    Vw = 6,
+    /// <summary>1% of viewport height (<c>vh</c>).</summary>
+    Vh = 7,
+    /// <summary>1% of the smaller viewport dimension (<c>vmin</c>).</summary>
+    Vmin = 8,
+    /// <summary>1% of the larger viewport dimension (<c>vmax</c>).</summary>
+    Vmax = 9,
+    /// <summary>General CSS math expression (<c>min()</c>, <c>max()</c>, <c>clamp()</c>, or viewport-mixed <c>calc()</c>).</summary>
+    MathExpr = 10
 }
 
 /// <summary>
-/// Context providing containing block and font-size reference values for resolving relative CSS lengths.
+/// Context providing containing block, font-size, and viewport reference values for resolving relative CSS lengths.
 /// </summary>
 public readonly record struct CssLengthContext(
     float ContainingBlockSize,
     float ElementFontSize,
     float ParentFontSize,
-    float RootFontSize)
+    float RootFontSize,
+    float ViewportWidth = 0f,
+    float ViewportHeight = 0f)
 {
     /// <summary>Default resolution context with zero containing block and default 14px font sizes.</summary>
     public static CssLengthContext Default => new(
@@ -37,6 +49,185 @@ public readonly record struct CssLengthContext(
         ElementFontSize: NodeVisualStyle.Default.FontSize,
         ParentFontSize: NodeVisualStyle.Default.FontSize,
         RootFontSize: NodeVisualStyle.Default.FontSize);
+}
+
+/// <summary>
+/// Thread-safe static registry of immutable <see cref="CssMathExpression"/> ASTs indexed by integer handle
+/// so <see cref="CssLength"/> remains an <c>unmanaged</c> zero-GC-barrier struct.
+/// </summary>
+internal static class CssMathExpressionRegistry
+{
+    private static readonly Lock s_lock = new();
+    private static CssMathExpression[] s_entries = new CssMathExpression[32];
+    private static int s_count;
+
+    public static int Register(CssMathExpression expr)
+    {
+        lock (s_lock)
+        {
+            var id = ++s_count; // 1-based; 0 = none
+            if (id >= s_entries.Length)
+            {
+                var next = new CssMathExpression[s_entries.Length * 2];
+                Array.Copy(s_entries, next, s_entries.Length);
+                s_entries = next;
+            }
+            s_entries[id] = expr;
+            return id;
+        }
+    }
+
+    public static CssMathExpression? Resolve(int id)
+    {
+        var arr = s_entries;
+        return (uint)id < (uint)arr.Length ? arr[id] : null;
+    }
+}
+
+/// <summary>
+/// Immutable, zero-allocation-at-evaluation-time AST node for CSS <c>min()</c>, <c>max()</c>, <c>clamp()</c>,
+/// and viewport-unit <c>calc()</c> expressions.
+/// </summary>
+internal sealed class CssMathExpression
+{
+    internal enum NodeKind : byte
+    {
+        Linear = 0,
+        Min = 1,
+        Max = 2,
+        Clamp = 3,
+        Add = 4,
+        Sub = 5,
+        Mul = 6,
+        Div = 7
+    }
+
+    public readonly NodeKind Kind;
+    public readonly float Px, Percent, Em, Rem, Vw, Vh, Vmin, Vmax;
+    public readonly float Scalar;
+    public readonly bool IsScalar;
+    public readonly CssMathExpression? Left;
+    public readonly CssMathExpression? Right;
+    public readonly CssMathExpression? Third;
+    public readonly CssMathExpression[]? Args;
+    public readonly bool UsesPercent;
+    public readonly bool UsesEm;
+    public readonly bool UsesRem;
+    public readonly bool UsesViewport;
+
+    public CssMathExpression(float px, float percent, float em, float rem, float vw, float vh, float vmin, float vmax, bool isScalar = false, float scalar = 0f)
+    {
+        Kind = NodeKind.Linear;
+        Px = px; Percent = percent; Em = em; Rem = rem;
+        Vw = vw; Vh = vh; Vmin = vmin; Vmax = vmax;
+        IsScalar = isScalar; Scalar = scalar;
+        UsesPercent = percent != 0f;
+        UsesEm = em != 0f;
+        UsesRem = rem != 0f;
+        UsesViewport = vw != 0f || vh != 0f || vmin != 0f || vmax != 0f;
+    }
+
+    public CssMathExpression(NodeKind kind, CssMathExpression[] args)
+    {
+        Kind = kind;
+        Args = args;
+        for (var i = 0; i < args.Length; i++)
+        {
+            UsesPercent |= args[i].UsesPercent;
+            UsesEm |= args[i].UsesEm;
+            UsesRem |= args[i].UsesRem;
+            UsesViewport |= args[i].UsesViewport;
+        }
+    }
+
+    public CssMathExpression(CssMathExpression minExpr, CssMathExpression prefExpr, CssMathExpression maxExpr)
+    {
+        Kind = NodeKind.Clamp;
+        Left = minExpr;
+        Right = prefExpr;
+        Third = maxExpr;
+        UsesPercent = minExpr.UsesPercent | prefExpr.UsesPercent | maxExpr.UsesPercent;
+        UsesEm = minExpr.UsesEm | prefExpr.UsesEm | maxExpr.UsesEm;
+        UsesRem = minExpr.UsesRem | prefExpr.UsesRem | maxExpr.UsesRem;
+        UsesViewport = minExpr.UsesViewport | prefExpr.UsesViewport | maxExpr.UsesViewport;
+    }
+
+    public CssMathExpression(NodeKind kind, CssMathExpression left, CssMathExpression right)
+    {
+        Kind = kind;
+        Left = left;
+        Right = right;
+        IsScalar = left.IsScalar && right.IsScalar;
+        UsesPercent = left.UsesPercent | right.UsesPercent;
+        UsesEm = left.UsesEm | right.UsesEm;
+        UsesRem = left.UsesRem | right.UsesRem;
+        UsesViewport = left.UsesViewport | right.UsesViewport;
+    }
+
+    public float Evaluate(in CssLengthContext ctx, bool forFontSize)
+    {
+        switch (Kind)
+        {
+            case NodeKind.Linear:
+            {
+                if (IsScalar) return Scalar;
+                var emBasis = forFontSize ? ctx.ParentFontSize : ctx.ElementFontSize;
+                var pctBasis = forFontSize ? ctx.ParentFontSize : ctx.ContainingBlockSize;
+                var result = Px
+                    + (Percent * pctBasis) * 0.01f
+                    + Em * emBasis
+                    + Rem * ctx.RootFontSize;
+                if (UsesViewport)
+                {
+                    result += (Vw * ctx.ViewportWidth) * 0.01f
+                        + (Vh * ctx.ViewportHeight) * 0.01f
+                        + (Vmin * MathF.Min(ctx.ViewportWidth, ctx.ViewportHeight)) * 0.01f
+                        + (Vmax * MathF.Max(ctx.ViewportWidth, ctx.ViewportHeight)) * 0.01f;
+                }
+                return result;
+            }
+            case NodeKind.Min:
+            {
+                var best = Args![0].Evaluate(in ctx, forFontSize);
+                for (var i = 1; i < Args.Length; i++)
+                {
+                    var v = Args[i].Evaluate(in ctx, forFontSize);
+                    if (v < best) best = v;
+                }
+                return best;
+            }
+            case NodeKind.Max:
+            {
+                var best = Args![0].Evaluate(in ctx, forFontSize);
+                for (var i = 1; i < Args.Length; i++)
+                {
+                    var v = Args[i].Evaluate(in ctx, forFontSize);
+                    if (v > best) best = v;
+                }
+                return best;
+            }
+            case NodeKind.Clamp:
+            {
+                var minV = Left!.Evaluate(in ctx, forFontSize);
+                var prefV = Right!.Evaluate(in ctx, forFontSize);
+                var maxV = Third!.Evaluate(in ctx, forFontSize);
+                return MathF.Max(minV, MathF.Min(prefV, maxV));
+            }
+            case NodeKind.Add:
+                return Left!.Evaluate(in ctx, forFontSize) + Right!.Evaluate(in ctx, forFontSize);
+            case NodeKind.Sub:
+                return Left!.Evaluate(in ctx, forFontSize) - Right!.Evaluate(in ctx, forFontSize);
+            case NodeKind.Mul:
+                return Left!.Evaluate(in ctx, forFontSize) * Right!.Evaluate(in ctx, forFontSize);
+            case NodeKind.Div:
+            {
+                var denom = Right!.Evaluate(in ctx, forFontSize);
+                return denom == 0f ? 0f : Left!.Evaluate(in ctx, forFontSize) / denom;
+            }
+            default:
+                return 0f;
+        }
+    }
 }
 
 /// <summary>
@@ -51,13 +242,16 @@ public readonly record struct CssLength
     /// <summary>CSS <c>auto</c> keyword.</summary>
     public static readonly CssLength Auto = new(CssLengthUnit.Auto, 0f, 0f, 0f, 0f);
 
-    private CssLength(CssLengthUnit unit, float px, float percent, float em, float rem)
+    private readonly int _exprId;
+
+    private CssLength(CssLengthUnit unit, float px, float percent, float em, float rem, int exprId = 0)
     {
         Unit = unit;
         PxValue = px;
         PercentValue = percent;
         EmValue = em;
         RemValue = rem;
+        _exprId = exprId;
     }
 
     /// <summary>Primary unit classification.</summary>
@@ -75,31 +269,43 @@ public readonly record struct CssLength
     /// <summary>Root-relative font-size multiplier (<c>rem</c>).</summary>
     public float RemValue { get; }
 
-    /// <summary>Scalar value for single-unit lengths (<c>0</c> for <c>auto</c> and <c>calc()</c>).</summary>
+    /// <summary>Scalar value for single-unit lengths (<c>0</c> for <c>auto</c>, <c>calc()</c>, and math expressions).</summary>
     public float Value => Unit switch
     {
         CssLengthUnit.Px => PxValue,
         CssLengthUnit.Percent => PercentValue,
         CssLengthUnit.Em => EmValue,
         CssLengthUnit.Rem => RemValue,
+        CssLengthUnit.Vw or CssLengthUnit.Vh or CssLengthUnit.Vmin or CssLengthUnit.Vmax => PxValue,
         _ => 0f
     };
 
     /// <summary>True when this length is <c>auto</c>.</summary>
     public bool IsAuto => Unit == CssLengthUnit.Auto;
 
-    /// <summary>True when resolution depends only on fixed pixel values (no %, em, rem, or auto).</summary>
+    /// <summary>True when resolution depends only on fixed pixel values (no %, em, rem, viewport, or auto).</summary>
     public bool IsAbsolutePx => Unit == CssLengthUnit.Px
-        || (Unit == CssLengthUnit.Calc && PercentValue == 0f && EmValue == 0f && RemValue == 0f);
+        || (Unit == CssLengthUnit.Calc && PercentValue == 0f && EmValue == 0f && RemValue == 0f)
+        || (Unit == CssLengthUnit.MathExpr && CssMathExpressionRegistry.Resolve(_exprId) is { UsesPercent: false, UsesEm: false, UsesRem: false, UsesViewport: false });
 
     /// <summary>True when resolution depends on containing block / parent percentage basis.</summary>
-    public bool UsesPercent => Unit == CssLengthUnit.Percent || (Unit == CssLengthUnit.Calc && PercentValue != 0f);
+    public bool UsesPercent => Unit == CssLengthUnit.Percent
+        || (Unit == CssLengthUnit.Calc && PercentValue != 0f)
+        || (Unit == CssLengthUnit.MathExpr && (CssMathExpressionRegistry.Resolve(_exprId)?.UsesPercent ?? false));
 
     /// <summary>True when resolution depends on <c>em</c>.</summary>
-    public bool UsesEm => Unit == CssLengthUnit.Em || (Unit == CssLengthUnit.Calc && EmValue != 0f);
+    public bool UsesEm => Unit == CssLengthUnit.Em
+        || (Unit == CssLengthUnit.Calc && EmValue != 0f)
+        || (Unit == CssLengthUnit.MathExpr && (CssMathExpressionRegistry.Resolve(_exprId)?.UsesEm ?? false));
 
     /// <summary>True when resolution depends on <c>rem</c>.</summary>
-    public bool UsesRem => Unit == CssLengthUnit.Rem || (Unit == CssLengthUnit.Calc && RemValue != 0f);
+    public bool UsesRem => Unit == CssLengthUnit.Rem
+        || (Unit == CssLengthUnit.Calc && RemValue != 0f)
+        || (Unit == CssLengthUnit.MathExpr && (CssMathExpressionRegistry.Resolve(_exprId)?.UsesRem ?? false));
+
+    /// <summary>True when resolution depends on viewport dimensions (<c>vw</c>/<c>vh</c>/<c>vmin</c>/<c>vmax</c>).</summary>
+    public bool UsesViewport => Unit is CssLengthUnit.Vw or CssLengthUnit.Vh or CssLengthUnit.Vmin or CssLengthUnit.Vmax
+        || (Unit == CssLengthUnit.MathExpr && (CssMathExpressionRegistry.Resolve(_exprId)?.UsesViewport ?? false));
 
     /// <summary>Creates an absolute pixel length.</summary>
     public static CssLength Px(float value) => new(CssLengthUnit.Px, value, 0f, 0f, 0f);
@@ -112,6 +318,18 @@ public readonly record struct CssLength
 
     /// <summary>Creates a <c>rem</c> length relative to root font size.</summary>
     public static CssLength Rem(float value) => new(CssLengthUnit.Rem, 0f, 0f, 0f, value);
+
+    /// <summary>Creates a viewport-width length (<c>1vw</c> = 1% of viewport width).</summary>
+    public static CssLength Vw(float value) => new(CssLengthUnit.Vw, value, 0f, 0f, 0f);
+
+    /// <summary>Creates a viewport-height length (<c>1vh</c> = 1% of viewport height).</summary>
+    public static CssLength Vh(float value) => new(CssLengthUnit.Vh, value, 0f, 0f, 0f);
+
+    /// <summary>Creates a <c>vmin</c> length (1% of smaller viewport dimension).</summary>
+    public static CssLength Vmin(float value) => new(CssLengthUnit.Vmin, value, 0f, 0f, 0f);
+
+    /// <summary>Creates a <c>vmax</c> length (1% of larger viewport dimension).</summary>
+    public static CssLength Vmax(float value) => new(CssLengthUnit.Vmax, value, 0f, 0f, 0f);
 
     /// <summary>Creates a linear <c>calc()</c> length <c>px + percent% + em*em + rem*rem</c>.</summary>
     public static CssLength Calc(float px = 0f, float percent = 0f, float em = 0f, float rem = 0f)
@@ -141,10 +359,15 @@ public readonly record struct CssLength
             CssLengthUnit.Percent => (PercentValue * percentBasis) / 100f,
             CssLengthUnit.Em => EmValue * emBasis,
             CssLengthUnit.Rem => RemValue * ctx.RootFontSize,
+            CssLengthUnit.Vw => (PxValue * ctx.ViewportWidth) * 0.01f,
+            CssLengthUnit.Vh => (PxValue * ctx.ViewportHeight) * 0.01f,
+            CssLengthUnit.Vmin => (PxValue * MathF.Min(ctx.ViewportWidth, ctx.ViewportHeight)) * 0.01f,
+            CssLengthUnit.Vmax => (PxValue * MathF.Max(ctx.ViewportWidth, ctx.ViewportHeight)) * 0.01f,
             CssLengthUnit.Calc => PxValue
                 + (PercentValue * percentBasis) / 100f
                 + EmValue * emBasis
                 + RemValue * ctx.RootFontSize,
+            CssLengthUnit.MathExpr => CssMathExpressionRegistry.Resolve(_exprId) is { } expr ? expr.Evaluate(in ctx, forFontSize) : 0f,
             _ => 0f
         };
         return true;
@@ -181,33 +404,48 @@ public readonly record struct CssLength
             return true;
         }
 
-        if (span.Length >= 6 &&
-            span.StartsWith("calc(", StringComparison.OrdinalIgnoreCase) &&
-            span[^1] == ')')
+        if (span.Length >= 5 && span[^1] == ')' &&
+            (span.StartsWith("calc(", StringComparison.OrdinalIgnoreCase) ||
+             span.StartsWith("min(", StringComparison.OrdinalIgnoreCase) ||
+             span.StartsWith("max(", StringComparison.OrdinalIgnoreCase) ||
+             span.StartsWith("clamp(", StringComparison.OrdinalIgnoreCase)))
         {
-            var inner = span.Slice(5, span.Length - 6);
-            var pos = 0;
-            if (!TryParseCalcExpr(inner, ref pos, out var calcVal))
+            if (span.StartsWith("calc(", StringComparison.OrdinalIgnoreCase))
             {
-                return false;
+                var inner = span.Slice(5, span.Length - 6);
+                var pos = 0;
+                if (TryParseCalcExpr(inner, ref pos, out var calcVal))
+                {
+                    SkipWs(inner, ref pos);
+                    if (pos == inner.Length)
+                    {
+                        if (calcVal.IsScalar)
+                        {
+                            if (calcVal.Scalar != 0f) return false;
+                            length = Calc(0f, 0f, 0f, 0f);
+                            return true;
+                        }
+                        if (IsFinite(calcVal.Px) && IsFinite(calcVal.Percent) && IsFinite(calcVal.Em) && IsFinite(calcVal.Rem))
+                        {
+                            length = Calc(calcVal.Px, calcVal.Percent, calcVal.Em, calcVal.Rem);
+                            return true;
+                        }
+                    }
+                }
             }
-            SkipWs(inner, ref pos);
-            if (pos != inner.Length) return false;
 
-            if (calcVal.IsScalar)
+            // General CSS math expression AST supporting min(), max(), clamp(), and viewport-unit calc()
+            var mPos = 0;
+            if (TryParseMathExpr(span, ref mPos, out var ast, depth: 0) && ast is not null && !ast.IsScalar)
             {
-                if (calcVal.Scalar != 0f) return false;
-                length = Calc(0f, 0f, 0f, 0f);
-                return true;
+                SkipWs(span, ref mPos);
+                if (mPos == span.Length)
+                {
+                    length = new CssLength(CssLengthUnit.MathExpr, 0f, 0f, 0f, 0f, CssMathExpressionRegistry.Register(ast));
+                    return true;
+                }
             }
-
-            if (!IsFinite(calcVal.Px) || !IsFinite(calcVal.Percent) || !IsFinite(calcVal.Em) || !IsFinite(calcVal.Rem))
-            {
-                return false;
-            }
-
-            length = Calc(calcVal.Px, calcVal.Percent, calcVal.Em, calcVal.Rem);
-            return true;
+            return false;
         }
 
         var idx = 0;
@@ -228,29 +466,180 @@ public readonly record struct CssLength
             return false;
         }
 
-        if (unitSpan.Equals("px", StringComparison.OrdinalIgnoreCase))
-        {
-            length = Px(num);
-            return true;
-        }
-        if (unitSpan.Equals("%", StringComparison.Ordinal))
-        {
-            length = Percent(num);
-            return true;
-        }
-        if (unitSpan.Equals("em", StringComparison.OrdinalIgnoreCase))
-        {
-            length = Em(num);
-            return true;
-        }
-        if (unitSpan.Equals("rem", StringComparison.OrdinalIgnoreCase))
-        {
-            length = Rem(num);
-            return true;
-        }
+        if (unitSpan.Equals("px", StringComparison.OrdinalIgnoreCase)) { length = Px(num); return true; }
+        if (unitSpan.Equals("%", StringComparison.Ordinal)) { length = Percent(num); return true; }
+        if (unitSpan.Equals("em", StringComparison.OrdinalIgnoreCase)) { length = Em(num); return true; }
+        if (unitSpan.Equals("rem", StringComparison.OrdinalIgnoreCase)) { length = Rem(num); return true; }
+        if (unitSpan.Equals("vw", StringComparison.OrdinalIgnoreCase)) { length = Vw(num); return true; }
+        if (unitSpan.Equals("vh", StringComparison.OrdinalIgnoreCase)) { length = Vh(num); return true; }
+        if (unitSpan.Equals("vmin", StringComparison.OrdinalIgnoreCase)) { length = Vmin(num); return true; }
+        if (unitSpan.Equals("vmax", StringComparison.OrdinalIgnoreCase)) { length = Vmax(num); return true; }
 
         return false;
     }
+
+    private static bool TryParseMathExpr(ReadOnlySpan<char> s, ref int pos, out CssMathExpression? node, int depth)
+    {
+        node = null;
+        if (depth > MaxCalcRecursionDepth) return false;
+        if (!TryParseMathTerm(s, ref pos, out node, depth) || node is null) return false;
+
+        while (true)
+        {
+            var beforeWs = pos;
+            var hadLeadingWs = SkipWs(s, ref pos);
+            if (pos >= s.Length) break;
+
+            var op = s[pos];
+            if (op != '+' && op != '-') { pos = beforeWs; break; }
+            if (!hadLeadingWs || pos + 1 >= s.Length || !char.IsWhiteSpace(s[pos + 1])) return false;
+
+            pos++;
+            SkipWs(s, ref pos);
+            if (!TryParseMathTerm(s, ref pos, out var rhs, depth) || rhs is null) return false;
+            if (node.IsScalar != rhs.IsScalar) return false;
+            node = new CssMathExpression(op == '+' ? CssMathExpression.NodeKind.Add : CssMathExpression.NodeKind.Sub, node, rhs);
+        }
+
+        return true;
+    }
+
+    private static bool TryParseMathTerm(ReadOnlySpan<char> s, ref int pos, out CssMathExpression? node, int depth)
+    {
+        node = null;
+        if (!TryParseMathFactor(s, ref pos, out node, depth) || node is null) return false;
+
+        while (true)
+        {
+            var saved = pos;
+            SkipWs(s, ref pos);
+            if (pos >= s.Length) { pos = saved; break; }
+            var op = s[pos];
+            if (op != '*' && op != '/') { pos = saved; break; }
+
+            pos++;
+            SkipWs(s, ref pos);
+            if (!TryParseMathFactor(s, ref pos, out var rhs, depth) || rhs is null) return false;
+
+            if (op == '*')
+            {
+                if (!node.IsScalar && !rhs.IsScalar) return false;
+                node = new CssMathExpression(CssMathExpression.NodeKind.Mul, node, rhs);
+            }
+            else
+            {
+                if (!rhs.IsScalar || (rhs.Kind == CssMathExpression.NodeKind.Linear && rhs.Scalar == 0f)) return false;
+                node = new CssMathExpression(CssMathExpression.NodeKind.Div, node, rhs);
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryParseMathFactor(ReadOnlySpan<char> s, ref int pos, out CssMathExpression? node, int depth)
+    {
+        node = null;
+        if (depth > MaxCalcRecursionDepth) return false;
+        SkipWs(s, ref pos);
+        if (pos >= s.Length) return false;
+
+        var negate = false;
+        if ((s[pos] == '+' || s[pos] == '-') && pos + 1 < s.Length && (s[pos + 1] == '(' || char.IsLetter(s[pos + 1])))
+        {
+            negate = s[pos] == '-';
+            pos++;
+        }
+
+        if (pos < s.Length && s[pos] == '(')
+        {
+            pos++;
+            if (!TryParseMathExpr(s, ref pos, out node, depth + 1) || node is null) return false;
+            SkipWs(s, ref pos);
+            if (pos >= s.Length || s[pos] != ')') return false;
+            pos++;
+            if (negate) node = new CssMathExpression(CssMathExpression.NodeKind.Mul, new CssMathExpression(0, 0, 0, 0, 0, 0, 0, 0, isScalar: true, scalar: -1f), node);
+            return true;
+        }
+
+        if (StartsWithIgnoreCase(s, pos, "calc("))
+        {
+            pos += 5;
+            if (!TryParseMathExpr(s, ref pos, out node, depth + 1) || node is null) return false;
+            SkipWs(s, ref pos);
+            if (pos >= s.Length || s[pos] != ')') return false;
+            pos++;
+            if (negate) node = new CssMathExpression(CssMathExpression.NodeKind.Mul, new CssMathExpression(0, 0, 0, 0, 0, 0, 0, 0, isScalar: true, scalar: -1f), node);
+            return true;
+        }
+
+        if (StartsWithIgnoreCase(s, pos, "min(") || StartsWithIgnoreCase(s, pos, "max("))
+        {
+            var isMin = s[pos + 1] is 'i' or 'I';
+            pos += 4;
+            if (!TryParseMathArgList(s, ref pos, out var args, depth + 1) || args.Count < 1) return false;
+            node = new CssMathExpression(isMin ? CssMathExpression.NodeKind.Min : CssMathExpression.NodeKind.Max, args.ToArray());
+            if (negate) node = new CssMathExpression(CssMathExpression.NodeKind.Mul, new CssMathExpression(0, 0, 0, 0, 0, 0, 0, 0, isScalar: true, scalar: -1f), node);
+            return true;
+        }
+
+        if (StartsWithIgnoreCase(s, pos, "clamp("))
+        {
+            pos += 6;
+            if (!TryParseMathArgList(s, ref pos, out var args, depth + 1) || args.Count != 3) return false;
+            node = new CssMathExpression(args[0], args[1], args[2]);
+            if (negate) node = new CssMathExpression(CssMathExpression.NodeKind.Mul, new CssMathExpression(0, 0, 0, 0, 0, 0, 0, 0, isScalar: true, scalar: -1f), node);
+            return true;
+        }
+
+        if (!TryReadNumber(s, ref pos, out var num)) return false;
+        if (negate) num = -num;
+
+        var unitStart = pos;
+        if (pos < s.Length && s[pos] == '%') { pos++; }
+        else { while (pos < s.Length && char.IsLetter(s[pos])) pos++; }
+        var u = s.Slice(unitStart, pos - unitStart);
+        if (u.IsEmpty)
+        {
+            node = new CssMathExpression(0, 0, 0, 0, 0, 0, 0, 0, isScalar: true, scalar: num);
+            return true;
+        }
+        if (u.Equals("px", StringComparison.OrdinalIgnoreCase)) { node = new CssMathExpression(num, 0, 0, 0, 0, 0, 0, 0); return true; }
+        if (u.Equals("%", StringComparison.Ordinal)) { node = new CssMathExpression(0, num, 0, 0, 0, 0, 0, 0); return true; }
+        if (u.Equals("em", StringComparison.OrdinalIgnoreCase)) { node = new CssMathExpression(0, 0, num, 0, 0, 0, 0, 0); return true; }
+        if (u.Equals("rem", StringComparison.OrdinalIgnoreCase)) { node = new CssMathExpression(0, 0, 0, num, 0, 0, 0, 0); return true; }
+        if (u.Equals("vw", StringComparison.OrdinalIgnoreCase)) { node = new CssMathExpression(0, 0, 0, 0, num, 0, 0, 0); return true; }
+        if (u.Equals("vh", StringComparison.OrdinalIgnoreCase)) { node = new CssMathExpression(0, 0, 0, 0, 0, num, 0, 0); return true; }
+        if (u.Equals("vmin", StringComparison.OrdinalIgnoreCase)) { node = new CssMathExpression(0, 0, 0, 0, 0, 0, num, 0); return true; }
+        if (u.Equals("vmax", StringComparison.OrdinalIgnoreCase)) { node = new CssMathExpression(0, 0, 0, 0, 0, 0, 0, num); return true; }
+        return false;
+    }
+
+    private static bool TryParseMathArgList(ReadOnlySpan<char> s, ref int pos, out List<CssMathExpression> args, int depth)
+    {
+        args = new List<CssMathExpression>(3);
+        while (true)
+        {
+            SkipWs(s, ref pos);
+            if (!TryParseMathExpr(s, ref pos, out var arg, depth) || arg is null) return false;
+            if (arg.IsScalar && arg.Kind == CssMathExpression.NodeKind.Linear && arg.Scalar == 0f)
+            {
+                arg = new CssMathExpression(0, 0, 0, 0, 0, 0, 0, 0);
+            }
+            else if (arg.IsScalar)
+            {
+                return false;
+            }
+            args.Add(arg);
+            SkipWs(s, ref pos);
+            if (pos >= s.Length) return false;
+            if (s[pos] == ')') { pos++; return true; }
+            if (s[pos] == ',') { pos++; continue; }
+            return false;
+        }
+    }
+
+    private static bool StartsWithIgnoreCase(ReadOnlySpan<char> s, int pos, string literal)
+        => pos + literal.Length <= s.Length && s.Slice(pos, literal.Length).Equals(literal.AsSpan(), StringComparison.OrdinalIgnoreCase);
 
     private readonly struct CalcValue
     {
@@ -604,6 +993,7 @@ public readonly record struct CssEdgeInsets(CssLength Top, CssLength Right, CssL
 
     /// <summary>True when any side uses <c>rem</c>.</summary>
     public bool UsesRem => Top.UsesRem || Right.UsesRem || Bottom.UsesRem || Left.UsesRem;
+    public bool UsesViewport => Top.UsesViewport || Right.UsesViewport || Bottom.UsesViewport || Left.UsesViewport;
 
     /// <summary>
     /// Resolves CSS padding/margin box spacing where percentages on all four sides resolve against
@@ -983,26 +1373,181 @@ internal static class CssColorParser
         return hadWs;
     }
 
+    /// <summary>Returns true when <paramref name="input"/> is the CSS <c>currentColor</c> keyword.</summary>
+    public static bool IsCurrentColor(ReadOnlySpan<char> input)
+        => input.Trim().Equals("currentColor", StringComparison.OrdinalIgnoreCase);
+
+    private static readonly Dictionary<string, uint> s_namedColors = BuildNamedColors();
+
+    private static Dictionary<string, uint> BuildNamedColors()
+    {
+        // W3C CSS Color Module Level 4: transparent + all 148 standard named colors (packed 0xAARRGGBB).
+        return new Dictionary<string, uint>(160, StringComparer.OrdinalIgnoreCase)
+        {
+            ["transparent"] = 0x00000000u,
+            ["aliceblue"] = 0xFFF0F8FFu,
+            ["antiquewhite"] = 0xFFFAEBD7u,
+            ["aqua"] = 0xFF00FFFFu,
+            ["aquamarine"] = 0xFF7FFFD4u,
+            ["azure"] = 0xFFF0FFFFu,
+            ["beige"] = 0xFFF5F5DCu,
+            ["bisque"] = 0xFFFFE4C4u,
+            ["black"] = 0xFF000000u,
+            ["blanchedalmond"] = 0xFFFFEBCDu,
+            ["blue"] = 0xFF0000FFu,
+            ["blueviolet"] = 0xFF8A2BE2u,
+            ["brown"] = 0xFFA52A2Au,
+            ["burlywood"] = 0xFFDEB887u,
+            ["cadetblue"] = 0xFF5F9EA0u,
+            ["chartreuse"] = 0xFF7FFF00u,
+            ["chocolate"] = 0xFFD2691Eu,
+            ["coral"] = 0xFFFF7F50u,
+            ["cornflowerblue"] = 0xFF6495EDu,
+            ["cornsilk"] = 0xFFFFF8DCu,
+            ["crimson"] = 0xFFDC143Cu,
+            ["cyan"] = 0xFF00FFFFu,
+            ["darkblue"] = 0xFF00008Bu,
+            ["darkcyan"] = 0xFF008B8Bu,
+            ["darkgoldenrod"] = 0xFFB8860Bu,
+            ["darkgray"] = 0xFFA9A9A9u,
+            ["darkgreen"] = 0xFF006400u,
+            ["darkgrey"] = 0xFFA9A9A9u,
+            ["darkkhaki"] = 0xFFBDB76Bu,
+            ["darkmagenta"] = 0xFF8B008Bu,
+            ["darkolivegreen"] = 0xFF556B2Fu,
+            ["darkorange"] = 0xFFFF8C00u,
+            ["darkorchid"] = 0xFF9932CCu,
+            ["darkred"] = 0xFF8B0000u,
+            ["darksalmon"] = 0xFFE9967Au,
+            ["darkseagreen"] = 0xFF8FBC8Fu,
+            ["darkslateblue"] = 0xFF483D8Bu,
+            ["darkslategray"] = 0xFF2F4F4Fu,
+            ["darkslategrey"] = 0xFF2F4F4Fu,
+            ["darkturquoise"] = 0xFF00CED1u,
+            ["darkviolet"] = 0xFF9400D3u,
+            ["deeppink"] = 0xFFFF1493u,
+            ["deepskyblue"] = 0xFF00BFFFu,
+            ["dimgray"] = 0xFF696969u,
+            ["dimgrey"] = 0xFF696969u,
+            ["dodgerblue"] = 0xFF1E90FFu,
+            ["firebrick"] = 0xFFB22222u,
+            ["floralwhite"] = 0xFFFFFAF0u,
+            ["forestgreen"] = 0xFF228B22u,
+            ["fuchsia"] = 0xFFFF00FFu,
+            ["gainsboro"] = 0xFFDCDCDCu,
+            ["ghostwhite"] = 0xFFF8F8FFu,
+            ["gold"] = 0xFFFFD700u,
+            ["goldenrod"] = 0xFFDAA520u,
+            ["gray"] = 0xFF808080u,
+            ["green"] = 0xFF008000u,
+            ["greenyellow"] = 0xFFADFF2Fu,
+            ["grey"] = 0xFF808080u,
+            ["honeydew"] = 0xFFF0FFF0u,
+            ["hotpink"] = 0xFFFF69B4u,
+            ["indianred"] = 0xFFCD5C5Cu,
+            ["indigo"] = 0xFF4B0082u,
+            ["ivory"] = 0xFFFFFFF0u,
+            ["khaki"] = 0xFFF0E68Cu,
+            ["lavender"] = 0xFFE6E6FAu,
+            ["lavenderblush"] = 0xFFFFF0F5u,
+            ["lawngreen"] = 0xFF7CFC00u,
+            ["lemonchiffon"] = 0xFFFFFACDu,
+            ["lightblue"] = 0xFFADD8E6u,
+            ["lightcoral"] = 0xFFF08080u,
+            ["lightcyan"] = 0xFFE0FFFFu,
+            ["lightgoldenrodyellow"] = 0xFFFAFAD2u,
+            ["lightgray"] = 0xFFD3D3D3u,
+            ["lightgreen"] = 0xFF90EE90u,
+            ["lightgrey"] = 0xFFD3D3D3u,
+            ["lightpink"] = 0xFFFFB6C1u,
+            ["lightsalmon"] = 0xFFFFA07Au,
+            ["lightseagreen"] = 0xFF20B2AAu,
+            ["lightskyblue"] = 0xFF87CEFAu,
+            ["lightslategray"] = 0xFF778899u,
+            ["lightslategrey"] = 0xFF778899u,
+            ["lightsteelblue"] = 0xFFB0C4DEu,
+            ["lightyellow"] = 0xFFFFFFE0u,
+            ["lime"] = 0xFF00FF00u,
+            ["limegreen"] = 0xFF32CD32u,
+            ["linen"] = 0xFFFAF0E6u,
+            ["magenta"] = 0xFFFF00FFu,
+            ["maroon"] = 0xFF800000u,
+            ["mediumaquamarine"] = 0xFF66CDAAu,
+            ["mediumblue"] = 0xFF0000CDu,
+            ["mediumorchid"] = 0xFFBA55D3u,
+            ["mediumpurple"] = 0xFF9370DBu,
+            ["mediumseagreen"] = 0xFF3CB371u,
+            ["mediumslateblue"] = 0xFF7B68EEu,
+            ["mediumspringgreen"] = 0xFF00FA9Au,
+            ["mediumturquoise"] = 0xFF48D1CCu,
+            ["mediumvioletred"] = 0xFFC71585u,
+            ["midnightblue"] = 0xFF191970u,
+            ["mintcream"] = 0xFFF5FFFAu,
+            ["mistyrose"] = 0xFFFFE4E1u,
+            ["moccasin"] = 0xFFFFE4B5u,
+            ["navajowhite"] = 0xFFFFDEADu,
+            ["navy"] = 0xFF000080u,
+            ["oldlace"] = 0xFFFDF5E6u,
+            ["olive"] = 0xFF808000u,
+            ["olivedrab"] = 0xFF6B8E23u,
+            ["orange"] = 0xFFFFA500u,
+            ["orangered"] = 0xFFFF4500u,
+            ["orchid"] = 0xFFDA70D6u,
+            ["palegoldenrod"] = 0xFFEEE8AAu,
+            ["palegreen"] = 0xFF98FB98u,
+            ["paleturquoise"] = 0xFFAFEEEEu,
+            ["palevioletred"] = 0xFFDB7093u,
+            ["papayawhip"] = 0xFFFFEFD5u,
+            ["peachpuff"] = 0xFFFFDAB9u,
+            ["peru"] = 0xFFCD853Fu,
+            ["pink"] = 0xFFFFC0CBu,
+            ["plum"] = 0xFFDDA0DDu,
+            ["powderblue"] = 0xFFB0E0E6u,
+            ["purple"] = 0xFF800080u,
+            ["rebeccapurple"] = 0xFF663399u,
+            ["red"] = 0xFFFF0000u,
+            ["rosybrown"] = 0xFFBC8F8Fu,
+            ["royalblue"] = 0xFF4169E1u,
+            ["saddlebrown"] = 0xFF8B4513u,
+            ["salmon"] = 0xFFFA8072u,
+            ["sandybrown"] = 0xFFF4A460u,
+            ["seagreen"] = 0xFF2E8B57u,
+            ["seashell"] = 0xFFFFF5EEu,
+            ["sienna"] = 0xFFA0522Du,
+            ["silver"] = 0xFFC0C0C0u,
+            ["skyblue"] = 0xFF87CEEBu,
+            ["slateblue"] = 0xFF6A5ACDu,
+            ["slategray"] = 0xFF708090u,
+            ["slategrey"] = 0xFF708090u,
+            ["snow"] = 0xFFFFFAFAu,
+            ["springgreen"] = 0xFF00FF7Fu,
+            ["steelblue"] = 0xFF4682B4u,
+            ["tan"] = 0xFFD2B48Cu,
+            ["teal"] = 0xFF008080u,
+            ["thistle"] = 0xFFD8BFD8u,
+            ["tomato"] = 0xFFFF6347u,
+            ["turquoise"] = 0xFF40E0D0u,
+            ["violet"] = 0xFFEE82EEu,
+            ["wheat"] = 0xFFF5DEB3u,
+            ["white"] = 0xFFFFFFFFu,
+            ["whitesmoke"] = 0xFFF5F5F5u,
+            ["yellow"] = 0xFFFFFF00u,
+            ["yellowgreen"] = 0xFF9ACD32u
+        };
+    }
+
     private static bool TryParseNamed(ReadOnlySpan<char> name, out ColorRgba color)
     {
-        if (name.Equals("transparent", StringComparison.OrdinalIgnoreCase)) { color = new(0, 0, 0, 0); return true; }
-        if (name.Equals("black", StringComparison.OrdinalIgnoreCase)) { color = new(0, 0, 0, 255); return true; }
-        if (name.Equals("white", StringComparison.OrdinalIgnoreCase)) { color = new(255, 255, 255, 255); return true; }
-        if (name.Equals("red", StringComparison.OrdinalIgnoreCase)) { color = new(255, 0, 0, 255); return true; }
-        if (name.Equals("green", StringComparison.OrdinalIgnoreCase)) { color = new(0, 128, 0, 255); return true; }
-        if (name.Equals("lime", StringComparison.OrdinalIgnoreCase)) { color = new(0, 255, 0, 255); return true; }
-        if (name.Equals("blue", StringComparison.OrdinalIgnoreCase)) { color = new(0, 0, 255, 255); return true; }
-        if (name.Equals("yellow", StringComparison.OrdinalIgnoreCase)) { color = new(255, 255, 0, 255); return true; }
-        if (name.Equals("cyan", StringComparison.OrdinalIgnoreCase) || name.Equals("aqua", StringComparison.OrdinalIgnoreCase)) { color = new(0, 255, 255, 255); return true; }
-        if (name.Equals("magenta", StringComparison.OrdinalIgnoreCase) || name.Equals("fuchsia", StringComparison.OrdinalIgnoreCase)) { color = new(255, 0, 255, 255); return true; }
-        if (name.Equals("gray", StringComparison.OrdinalIgnoreCase) || name.Equals("grey", StringComparison.OrdinalIgnoreCase)) { color = new(128, 128, 128, 255); return true; }
-        if (name.Equals("silver", StringComparison.OrdinalIgnoreCase)) { color = new(192, 192, 192, 255); return true; }
-        if (name.Equals("maroon", StringComparison.OrdinalIgnoreCase)) { color = new(128, 0, 0, 255); return true; }
-        if (name.Equals("olive", StringComparison.OrdinalIgnoreCase)) { color = new(128, 128, 0, 255); return true; }
-        if (name.Equals("teal", StringComparison.OrdinalIgnoreCase)) { color = new(0, 128, 128, 255); return true; }
-        if (name.Equals("navy", StringComparison.OrdinalIgnoreCase)) { color = new(0, 0, 128, 255); return true; }
-        if (name.Equals("purple", StringComparison.OrdinalIgnoreCase)) { color = new(128, 0, 128, 255); return true; }
-        if (name.Equals("orange", StringComparison.OrdinalIgnoreCase)) { color = new(255, 165, 0, 255); return true; }
+        var lookup = s_namedColors.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (lookup.TryGetValue(name, out var argb))
+        {
+            color = new ColorRgba(
+                (byte)((argb >> 16) & 0xFF),
+                (byte)((argb >> 8) & 0xFF),
+                (byte)(argb & 0xFF),
+                (byte)((argb >> 24) & 0xFF));
+            return true;
+        }
 
         color = default;
         return false;

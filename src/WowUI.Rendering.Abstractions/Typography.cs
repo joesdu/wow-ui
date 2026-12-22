@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Style;
 
 namespace WowUI.Rendering.Abstractions;
 
@@ -85,6 +86,8 @@ public sealed class TextParagraphStyle
     public float TargetBaselineOffset { get; init; } = float.NaN;
     public TextDecorations Decorations { get; init; } = TextDecorations.None;
     public uint DecorationColorRgba { get; init; }
+    public float LetterSpacing { get; init; }
+    public TextShadowToken TextShadow { get; init; }
     public IReadOnlyList<TextSpanRun>? Spans { get; init; }
 
     /// <summary>
@@ -125,6 +128,8 @@ public sealed class TextParagraphStyle
             TargetBaselineOffset = TargetBaselineOffset,
             Decorations = Decorations,
             DecorationColorRgba = DecorationColorRgba,
+            LetterSpacing = LetterSpacing,
+            TextShadow = TextShadow,
             Spans = frozenSpans
         };
     }

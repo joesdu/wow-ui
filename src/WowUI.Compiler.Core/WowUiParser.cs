@@ -170,7 +170,7 @@ public static class WowUiParser
             }
         }
 
-        var inlineStyleLangs = new List<string>(styleSections.Count);
+        var inlineStyleHeaders = new List<(string Lang, bool Scoped, string TokenType)>(styleSections.Count);
         if (styleSections.Count > 0)
         {
             var firstStyle = styleSections[0];
@@ -179,11 +179,11 @@ public static class WowUiParser
             doc.StyleSpan = firstStyle.ContentSpan;
 
             ParseStyleSectionHeader(firstStyle, doc, out var firstLang);
-            inlineStyleLangs.Add(firstLang);
+            inlineStyleHeaders.Add((firstLang, doc.StyleScoped, doc.StyleTokenType ?? "AliasToken"));
 
             for (var i = 1; i < styleSections.Count; i++)
             {
-                inlineStyleLangs.Add(ExtractStyleLangOnly(styleSections[i], doc));
+                inlineStyleHeaders.Add(ParseSecondaryStyleHeader(styleSections[i], doc));
             }
         }
         else if (doc.SyntaxKind == WowComponentSyntaxKind.ComponentDeclaration || hasExternalStyleImports)
@@ -192,13 +192,19 @@ public static class WowUiParser
             doc.StyleTokenType = "AliasToken";
         }
 
+        // Create component-level shared LESS scope so sequential @import "*.less" and inline <style lang="less"> share variables/mixins
+        var sharedLessScope = LessCompiler.CreateSharedScope();
+
         // Resolve external component imports (validation) and compile external style imports in declaration order
-        ProcessExternalImports(filePath, doc, externalFileResolver);
+        ProcessExternalImports(filePath, doc, externalFileResolver, sharedLessScope);
 
         // Compile inline <style> block(s) last so inline rules override equal-specificity external rules
         for (var i = 0; i < styleSections.Count; i++)
         {
-            CompileInlineStyleSection(source, filePath, styleSections[i], inlineStyleLangs[i], lineMap, doc);
+            var hdr = inlineStyleHeaders[i];
+            CompileInlineStyleSection(
+                source, filePath, styleSections[i], hdr.Lang, hdr.Scoped, hdr.TokenType,
+                lineMap, doc, externalFileResolver, sharedLessScope);
         }
 
         return doc;
@@ -1926,34 +1932,65 @@ public static class WowUiParser
         doc.StyleLang = lang;
     }
 
-    private static string ExtractStyleLangOnly(WowSectionSlice styleSection, WowUiDocument doc)
+    private static (string Lang, bool Scoped, string TokenType) ParseSecondaryStyleHeader(WowSectionSlice styleSection, WowUiDocument doc)
     {
+        var lang = "css";
+        var scoped = doc.StyleScoped;
+        var tokenType = string.IsNullOrWhiteSpace(doc.StyleTokenType) ? "AliasToken" : doc.StyleTokenType!.Trim();
+
         for (var i = 0; i < styleSection.Attributes.Count; i++)
         {
             var attr = styleSection.Attributes[i];
-            if (string.Equals(attr.Name, "lang", StringComparison.OrdinalIgnoreCase) && attr.HasValue)
+            if (string.Equals(attr.Name, "scoped", StringComparison.OrdinalIgnoreCase))
+            {
+                scoped = !(attr.HasValue && string.Equals(attr.Value?.Trim(), "false", StringComparison.OrdinalIgnoreCase));
+            }
+            else if (string.Equals(attr.Name, "token", StringComparison.OrdinalIgnoreCase) && attr.HasValue)
+            {
+                var rawToken = attr.Value ?? string.Empty;
+                var trimmedToken = rawToken.Trim();
+                if (trimmedToken.Length == 0 || !IsValidQualifiedIdentifier(trimmedToken))
+                {
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW010",
+                        $"Invalid <style token=\"{rawToken}\"> type name. Expected a valid C# type identifier (e.g. AliasToken or ButtonToken).",
+                        WowDiagnosticSeverity.Error,
+                        attr.Span));
+                }
+                else
+                {
+                    tokenType = trimmedToken;
+                    if (string.Equals(doc.StyleTokenType, "AliasToken", StringComparison.Ordinal))
+                    {
+                        doc.StyleTokenType = trimmedToken;
+                    }
+                }
+            }
+            else if (string.Equals(attr.Name, "lang", StringComparison.OrdinalIgnoreCase) && attr.HasValue)
             {
                 var rawLang = (attr.Value ?? string.Empty).Trim().ToLowerInvariant();
                 if (rawLang == "css" || rawLang == "less")
                 {
-                    return rawLang;
+                    lang = rawLang;
                 }
-
-                doc.Diagnostics.Add(new WowDiagnostic(
-                    "WOW010",
-                    $"Unsupported <style lang=\"{attr.Value}\">. Expected \"css\" or \"less\".",
-                    WowDiagnosticSeverity.Error,
-                    attr.Span));
-                return "css";
+                else
+                {
+                    doc.Diagnostics.Add(new WowDiagnostic(
+                        "WOW010",
+                        $"Unsupported <style lang=\"{attr.Value}\">. Expected \"css\" or \"less\".",
+                        WowDiagnosticSeverity.Error,
+                        attr.Span));
+                }
             }
         }
-        return "css";
+        return (lang, scoped, tokenType);
     }
 
     private static void ProcessExternalImports(
         string filePath,
         WowUiDocument doc,
-        IWowUiExternalFileResolver? externalFileResolver)
+        IWowUiExternalFileResolver? externalFileResolver,
+        LessCompiler.LessCompilationScope sharedLessScope)
     {
         var seenStylePaths = new HashSet<string>(StringComparer.Ordinal);
         var effectiveTokenType = string.IsNullOrWhiteSpace(doc.StyleTokenType) ? "AliasToken" : doc.StyleTokenType!.Trim();
@@ -2012,9 +2049,11 @@ public static class WowUiParser
                 var order = doc.StyleSources.Count;
                 var styleLineMap = new SourceLineMap(styleText);
                 var styleRules = new List<WowCssRule>();
+                var styleKeyframes = new List<WowCssKeyframesRule>();
                 var styleDiags = new List<WowDiagnostic>();
                 var lang = string.Equals(imp.StyleLang, "less", StringComparison.OrdinalIgnoreCase) ? "less" : "css";
 
+                var fileLessScope = lang == "less" ? LessCompiler.CreateSharedScope() : null;
                 LessCompiler.Compile(
                     styleText,
                     styleText,
@@ -2024,10 +2063,18 @@ public static class WowUiParser
                     styleRules,
                     styleDiags,
                     sourceFilePath: styleFilePath,
-                    styleSourceOrder: order);
+                    styleSourceOrder: order,
+                    keyframesOut: styleKeyframes,
+                    externalFileResolver: externalFileResolver,
+                    sharedScope: fileLessScope);
+                if (fileLessScope != null)
+                {
+                    sharedLessScope.MergeFrom(fileLessScope);
+                }
 
                 ValidateCssSelectors(styleRules, styleDiags);
                 CssPropertyCatalog.ValidateDeclarations(styleRules, styleDiags);
+                ValidateKeyframeDeclarations(styleKeyframes, styleDiags);
 
                 for (var d = 0; d < styleDiags.Count; d++)
                 {
@@ -2046,6 +2093,12 @@ public static class WowUiParser
                     span: styleLineMap.GetSpan(0, styleText.Length),
                     order: order,
                     rules: styleRules);
+
+                for (var kf = 0; kf < styleKeyframes.Count; kf++)
+                {
+                    styleSource.Keyframes.Add(styleKeyframes[kf]);
+                    doc.Keyframes.Add(styleKeyframes[kf]);
+                }
 
                 doc.StyleSources.Add(styleSource);
                 for (var r = 0; r < styleRules.Count; r++)
@@ -2112,48 +2165,92 @@ public static class WowUiParser
         string filePath,
         WowSectionSlice styleSection,
         string lang,
+        bool scoped,
+        string tokenType,
         SourceLineMap lineMap,
-        WowUiDocument doc)
+        WowUiDocument doc,
+        IWowUiExternalFileResolver? externalFileResolver,
+        LessCompiler.LessCompilationScope sharedLessScope)
     {
         var order = doc.StyleSources.Count;
         var inlineRules = new List<WowCssRule>();
+        var inlineKeyframes = new List<WowCssKeyframesRule>();
+        var isLess = string.Equals(lang, "less", StringComparison.OrdinalIgnoreCase);
 
         LessCompiler.Compile(
             source,
             styleSection.Content,
             styleSection.ContentSpan.StartOffset,
-            isLess: string.Equals(lang, "less", StringComparison.OrdinalIgnoreCase),
+            isLess: isLess,
             lineMap,
             inlineRules,
             doc.Diagnostics,
             sourceFilePath: filePath,
-            styleSourceOrder: order);
+            styleSourceOrder: order,
+            keyframesOut: inlineKeyframes,
+            externalFileResolver: externalFileResolver,
+            sharedScope: isLess ? sharedLessScope : null);
 
         ValidateCssSelectors(inlineRules, doc.Diagnostics);
         CssPropertyCatalog.ValidateDeclarations(inlineRules, doc.Diagnostics);
+        ValidateKeyframeDeclarations(inlineKeyframes, doc.Diagnostics);
 
         if (!string.IsNullOrWhiteSpace(styleSection.Content))
         {
-            var effectiveTokenType = string.IsNullOrWhiteSpace(doc.StyleTokenType) ? "AliasToken" : doc.StyleTokenType!.Trim();
-            doc.StyleSources.Add(new WowStyleSource(
+            var effectiveTokenType = string.IsNullOrWhiteSpace(tokenType) ? "AliasToken" : tokenType.Trim();
+            var inlineSource = new WowStyleSource(
                 WowStyleSourceKind.Inline,
                 filePath,
                 importPath: null,
                 lang,
-                doc.StyleScoped,
+                scoped,
                 effectiveTokenType,
                 styleSection.Content,
                 styleSection.ContentSpan.StartLine,
                 styleSection.ContentSpan,
                 order,
-                inlineRules));
+                inlineRules);
+            for (var kf = 0; kf < inlineKeyframes.Count; kf++)
+            {
+                inlineSource.Keyframes.Add(inlineKeyframes[kf]);
+            }
+            doc.StyleSources.Add(inlineSource);
         }
 
         for (var i = 0; i < inlineRules.Count; i++)
         {
             doc.CssRules.Add(inlineRules[i]);
         }
+        for (var kf = 0; kf < inlineKeyframes.Count; kf++)
+        {
+            doc.Keyframes.Add(inlineKeyframes[kf]);
+        }
     }
+
+    private static void ValidateKeyframeDeclarations(List<WowCssKeyframesRule> keyframes, List<WowDiagnostic> diagnostics)
+    {
+        if (keyframes.Count == 0) return;
+        var syntheticRules = new List<WowCssRule>();
+        for (var i = 0; i < keyframes.Count; i++)
+        {
+            var kf = keyframes[i];
+            for (var s = 0; s < kf.Stops.Count; s++)
+            {
+                var stop = kf.Stops[s];
+                var syn = new WowCssRule($"@keyframes {kf.Name}", kf.Line, stop.Span, kf.SourceFilePath);
+                for (var d = 0; d < stop.Declarations.Count; d++)
+                {
+                    syn.Declarations.Add(stop.Declarations[d]);
+                }
+                syntheticRules.Add(syn);
+            }
+        }
+        CssPropertyCatalog.ValidateDeclarations(syntheticRules, diagnostics);
+    }
+
+    /// <summary>Validates CSS selectors in standalone imported <c>.css</c>/<c>.less</c> rules (emits <c>WOW009</c>).</summary>
+    public static void ValidateExternalCssSelectors(List<WowCssRule> rules, List<WowDiagnostic> diagnostics)
+        => ValidateCssSelectors(rules, diagnostics);
 
     private static void ValidateCssSelectors(List<WowCssRule> rules, List<WowDiagnostic> diagnostics)
     {
@@ -2172,36 +2269,80 @@ public static class WowUiParser
                 continue;
             }
 
-            for (var s = 0; s < parsed.Count; s++)
+            ValidateParsedSelectorList(parsed, rule.Selector, rule.SelectorSpan, diagnostics);
+        }
+    }
+
+    private static void ValidateParsedSelectorList(
+        List<ParsedComplexSelector> parsed,
+        string originalSelector,
+        WowSourceSpan span,
+        List<WowDiagnostic> diagnostics)
+    {
+        for (var s = 0; s < parsed.Count; s++)
+        {
+            var segments = parsed[s].Segments;
+            for (var j = 0; j < segments.Count; j++)
             {
-                var segments = parsed[s].Segments;
-                for (var j = 0; j < segments.Count; j++)
+                var seg = segments[j];
+                for (var p = 0; p < seg.PseudoClasses.Count; p++)
                 {
-                    var seg = segments[j];
-                    for (var p = 0; p < seg.PseudoClasses.Count; p++)
+                    var pseudo = seg.PseudoClasses[p];
+                    var parenIdx = pseudo.IndexOf('(');
+                    if (parenIdx > 0 && pseudo[pseudo.Length - 1] == ')')
                     {
-                        var pseudo = seg.PseudoClasses[p];
-                        if (!IsSupportedPseudoClass(pseudo))
+                        var fnName = pseudo.Substring(0, parenIdx);
+                        var inner = pseudo.Substring(parenIdx + 1, pseudo.Length - parenIdx - 2).Trim();
+                        if (fnName == "nth-child" || fnName == "nth-last-child")
                         {
-                            diagnostics.Add(new WowDiagnostic(
-                                "WOW009",
-                                $"Unsupported pseudo-class ':{pseudo}' in selector '{rule.Selector}'.",
-                                WowDiagnosticSeverity.Warning,
-                                rule.SelectorSpan));
+                            if (!CssSelectorParser.TryParseNthExpression(inner, out _, out _))
+                            {
+                                diagnostics.Add(new WowDiagnostic(
+                                    "WOW009",
+                                    $"Invalid An+B expression '{inner}' in ':{fnName}(...)' in selector '{originalSelector}'.",
+                                    WowDiagnosticSeverity.Error,
+                                    span));
+                            }
+                            continue;
+                        }
+                        if (fnName == "not" || fnName == "is" || fnName == "where")
+                        {
+                            if (!CssSelectorParser.TryParseSelectorList(inner, out var innerList, out var innerErr))
+                            {
+                                diagnostics.Add(new WowDiagnostic(
+                                    "WOW009",
+                                    $"Invalid selector inside ':{fnName}(...)' in '{originalSelector}': {innerErr}",
+                                    WowDiagnosticSeverity.Error,
+                                    span));
+                            }
+                            else
+                            {
+                                ValidateParsedSelectorList(innerList, originalSelector, span, diagnostics);
+                            }
+                            continue;
                         }
                     }
 
-                    for (var a = 0; a < seg.Attributes.Count; a++)
+                    if (!IsSupportedPseudoClass(pseudo))
                     {
-                        var attrName = seg.Attributes[a].Name;
-                        if (!attrName.StartsWith("data-", StringComparison.Ordinal))
-                        {
-                            diagnostics.Add(new WowDiagnostic(
-                                "WOW009",
-                                $"Only [data-*] attribute selectors are supported; found '[{attrName}]' in '{rule.Selector}'.",
-                                WowDiagnosticSeverity.Warning,
-                                rule.SelectorSpan));
-                        }
+                        diagnostics.Add(new WowDiagnostic(
+                            "WOW009",
+                            $"Unsupported pseudo-class ':{pseudo}' in selector '{originalSelector}'.",
+                            WowDiagnosticSeverity.Warning,
+                            span));
+                    }
+                }
+
+                for (var a = 0; a < seg.Attributes.Count; a++)
+                {
+                    var attrName = seg.Attributes[a].Name;
+                    if (!attrName.StartsWith("data-", StringComparison.Ordinal))
+                    {
+                        diagnostics.Add(new WowDiagnostic(
+                            "WOW009",
+                            $"Only [data-*] attribute selectors are supported; found '[{attrName}]' in '{originalSelector}'.",
+                            WowDiagnosticSeverity.Warning,
+                            span));
                     }
                 }
             }
@@ -2213,12 +2354,18 @@ public static class WowUiParser
            pseudo == "active" ||
            pseudo == "focus" ||
            pseudo == "focus-visible" ||
+           pseudo == "focus-within" ||
            pseudo == "disabled" ||
+           pseudo == "enabled" ||
            pseudo == "checked" ||
            pseudo == "selected" ||
            pseudo == "loading" ||
            pseudo == "dragging" ||
-           pseudo == "drag-over";
+           pseudo == "drag-over" ||
+           pseudo == "first-child" ||
+           pseudo == "last-child" ||
+           pseudo == "only-child" ||
+           pseudo == "empty";
 
     // =========================================================================
     // 3. Recursive-Descent Template AST Parser with Ancestor-Unwind Recovery

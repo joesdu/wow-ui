@@ -119,6 +119,10 @@ public static class WowUiCodeEmitter
             sb.Append("    public static ResolvedStyleSheet GenerateStyles(in ").Append(tokenType).Append(" token)\n");
             sb.Append("    {\n");
             sb.Append("        var css = new StyleSheetBuilder(").Append(doc.StyleScoped ? "StyleKey.ScopeId" : "(ushort)0").Append(");\n");
+            foreach (var kf in doc.Keyframes)
+            {
+                EmitKeyframeRegistration(sb, kf);
+            }
             foreach (var rule in doc.CssRules)
             {
                 if (rule.Declarations.Count == 0) continue;
@@ -162,6 +166,10 @@ public static class WowUiCodeEmitter
             sb.Append("    public static ResolvedStyleSheet GenerateStyles(in ").Append(tokenType).Append(" token)\n");
             sb.Append("    {\n");
             sb.Append("        var css = new StyleSheetBuilder(").Append(builderScopeExpr).Append(");\n");
+            foreach (var kf in doc.Keyframes)
+            {
+                EmitKeyframeRegistration(sb, kf);
+            }
             foreach (var rule in doc.CssRules)
             {
                 if (rule.Declarations.Count == 0) continue;
@@ -1917,6 +1925,28 @@ public static class WowUiCodeEmitter
                       .Append(", EventKind.").Append(eventKindName).Append(", ref ").Append(dispVar).Append(',');
                     AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                     sb.Append(");\n");
+                }
+            }
+            else if (string.Equals(kv.Key, "id", StringComparison.OrdinalIgnoreCase))
+            {
+                var rawVal = kv.Value.Trim();
+                if (IsSingleBraceExpression(rawVal))
+                {
+                    var expr = UnwrapBraces(rawVal);
+                    sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                      .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive).Append("var __v =");
+                    AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
+                    sb.Append("; StyleResolver.SetElementId(__arena, ").Append(varName).Append(", __v?.ToString());");
+                    if (emitCtx.HasExtendedLayout)
+                    {
+                        sb.Append(" if (__hasExtToken && !RootNode.IsNone) ApplyExtendedLayoutTree(__arena, RootNode, in __lastExtToken);");
+                    }
+                    sb.Append(" })); }\n");
+                }
+                else
+                {
+                    sb.Append(indent).Append("StyleResolver.SetElementId(").Append(ctxVar).Append(".Arena, ").Append(varName)
+                      .Append(", \"").Append(EscapeString(kv.Value)).Append("\");\n");
                 }
             }
             else if (kv.Key.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
@@ -4648,6 +4678,49 @@ public static class WowUiCodeEmitter
         sb.Append(indent).Append('}');
     }
 
+    private static void EmitKeyframeRegistration(StringBuilder sb, WowCssKeyframesRule kf)
+    {
+        if (string.IsNullOrWhiteSpace(kf.Name) || kf.Stops.Count == 0) return;
+        sb.Append("        css.Keyframe(new global::WowUI.Style.KeyframeAnimation(\"")
+          .Append(EscapeString(kf.Name))
+          .Append("\", new global::WowUI.Style.KeyframeStop[] {\n");
+        for (var i = 0; i < kf.Stops.Count; i++)
+        {
+            var stop = kf.Stops[i];
+            var inits = new List<string>();
+            for (var j = 0; j < stop.Declarations.Count; j++)
+            {
+                var d = stop.Declarations[j];
+                var p = d.Property.Trim().ToLowerInvariant();
+                var v = d.RawValue.Trim();
+                if (p == "opacity" && TryToNumberExpr(v, out var op)) inits.Add($"Opacity = {op}");
+                else if (p == "background" || p == "background-color") { if (TryToColorExpr(v, out var bg)) inits.Add($"Background = {bg}"); }
+                else if (p == "color") { if (TryToColorExpr(v, out var fg)) inits.Add($"Color = {fg}"); }
+                else if (p == "border-color") { if (TryToColorExpr(v, out var bc)) inits.Add($"BorderColor = {bc}"); }
+                else if (p == "border-radius" && TryToPxGapFloatExpr(v, out var br)) inits.Add($"BorderRadius = {br}");
+                else if (p == "width" && TryToPxGapFloatExpr(v, out var w)) inits.Add($"Width = {w}");
+                else if (p == "height" && TryToPxGapFloatExpr(v, out var h)) inits.Add($"Height = {h}");
+                else if (p == "font-size" && TryToPxGapFloatExpr(v, out var fs)) inits.Add($"FontSize = {fs}");
+                else if (p == "animation-timing-function" && CssPropertyCatalog.TryParseEasingExpr(v, out var ke)) inits.Add($"Easing = {ke}");
+                else if (p == "transform" && CssPropertyCatalog.TryParseTransform(v, out var tr))
+                {
+                    if (tr.TranslateX != 0f || tr.IsNone) inits.Add($"TranslateX = {FormatFloat(tr.TranslateX)}");
+                    if (tr.TranslateY != 0f || tr.IsNone) inits.Add($"TranslateY = {FormatFloat(tr.TranslateY)}");
+                    if (tr.ScaleX != 1f || tr.IsNone) inits.Add($"ScaleX = {FormatFloat(tr.ScaleX)}");
+                    if (tr.ScaleY != 1f || tr.IsNone) inits.Add($"ScaleY = {FormatFloat(tr.ScaleY)}");
+                    if (tr.RotationDeg != 0f || tr.IsNone) inits.Add($"RotationDeg = {FormatFloat(tr.RotationDeg)}");
+                }
+            }
+            sb.Append("            new global::WowUI.Style.KeyframeStop(").Append(FormatFloat(stop.Offset)).Append(')');
+            if (inits.Count > 0)
+            {
+                sb.Append(" { ").Append(string.Join(", ", inits)).Append(" }");
+            }
+            sb.Append(i + 1 < kf.Stops.Count ? ",\n" : "\n");
+        }
+        sb.Append("        }));\n");
+    }
+
     private static void EmitCssRule(StringBuilder sb, string defaultFilePath, WowCssRule rule, bool emitStyleOrigins)
     {
         if (!CssSelectorParser.TryParseSelectorList(rule.Selector, out var selectors, out _))
@@ -4656,56 +4729,105 @@ public static class WowUiCodeEmitter
         }
 
         var ruleFilePath = !string.IsNullOrEmpty(rule.SourceFilePath) ? rule.SourceFilePath! : defaultFilePath;
-        var declSb = new StringBuilder();
+        var normalDeclSb = new StringBuilder();
+        StringBuilder? importantDeclSb = null;
         foreach (var d in rule.Declarations)
         {
-            var p = d.Property.Trim().ToLowerInvariant();
+            var declSb = d.IsImportant ? (importantDeclSb ??= new StringBuilder()) : normalDeclSb;
+            var rawProp = d.Property.Trim();
+            var p = rawProp.ToLowerInvariant();
             var v = d.RawValue.Trim();
+
+            if (CssPropertyCatalog.IsCustomPropertyName(rawProp))
+            {
+                declSb.Append(".CustomProperty(\"").Append(EscapeString(rawProp)).Append("\", \"").Append(EscapeString(v)).Append("\")");
+                continue;
+            }
+            if (CssPropertyCatalog.ContainsCssVarFunction(v))
+            {
+                declSb.Append(".VarProperty(\"").Append(EscapeString(p)).Append("\", \"").Append(EscapeString(v)).Append("\")");
+                continue;
+            }
+
             if (p == "flex-direction" && string.Equals(v, "row", StringComparison.OrdinalIgnoreCase)) declSb.Append(".FlexRow()");
             else if (p == "flex-direction" && string.Equals(v, "column", StringComparison.OrdinalIgnoreCase)) declSb.Append(".FlexColumn()");
-            else if (p == "width") AppendCssCall(declSb, ".Width(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
-            else if (p == "height") AppendCssCall(declSb, ".Height(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
+            else if (p == "flex-flow" && CssPropertyCatalog.TryParseFlexFlowTokens(v, out var flowDirTok, out _))
+            {
+                if (string.Equals(flowDirTok, "row", StringComparison.OrdinalIgnoreCase)) declSb.Append(".FlexRow()");
+                else if (string.Equals(flowDirTok, "column", StringComparison.OrdinalIgnoreCase)) declSb.Append(".FlexColumn()");
+            }
+            else if (p == "flex" && CssPropertyCatalog.TryParseFlexShorthand(v, out var flexGrowExpr, out _, out _))
+            {
+                declSb.Append(".FlexGrow(").Append(flexGrowExpr).Append(')');
+            }
+            else if (p == "width") { if (TryToLengthExpr(v, allowAuto: true, out var lenExpr)) AppendCssCall(declSb, ".Width(", ruleFilePath, v, lenExpr, d.ValueSpan); }
+            else if (p == "height") { if (TryToLengthExpr(v, allowAuto: true, out var lenExpr)) AppendCssCall(declSb, ".Height(", ruleFilePath, v, lenExpr, d.ValueSpan); }
             else if (p == "gap")
             {
-                if (IsSingleBraceExpression(v) || SplitTopLevelWhitespace(v).Count == 1)
+                if ((IsSingleBraceExpression(v) || SplitTopLevelWhitespace(v).Count == 1)
+                    && TryToLengthExpr(v, allowAuto: false, out var gapExpr))
                 {
-                    AppendCssCall(declSb, ".Gap(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
+                    AppendCssCall(declSb, ".Gap(", ruleFilePath, v, gapExpr, d.ValueSpan);
                 }
             }
-            else if (p == "flex-grow") AppendCssCall(declSb, ".FlexGrow(", ruleFilePath, v, ToFloatExpr(v), d.ValueSpan);
-            else if (p == "padding") AppendCssCall(declSb, ".Padding(", ruleFilePath, v, ToBoxSpacingExpr(v), d.ValueSpan);
+            else if (p == "flex-grow") { if (TryToNonNegativeFloatExpr(v, out var fgExpr)) AppendCssCall(declSb, ".FlexGrow(", ruleFilePath, v, fgExpr, d.ValueSpan); }
+            else if (p == "padding") { if (TryToBoxSpacingExpr(v, allowAuto: false, out var padExpr)) AppendCssCall(declSb, ".Padding(", ruleFilePath, v, padExpr, d.ValueSpan); }
+            else if (p == "padding-top") { if (TryToLengthExpr(v, allowAuto: false, out var lenExpr)) AppendCssCall(declSb, ".PaddingTop(", ruleFilePath, v, lenExpr, d.ValueSpan); }
+            else if (p == "padding-right") { if (TryToLengthExpr(v, allowAuto: false, out var lenExpr)) AppendCssCall(declSb, ".PaddingRight(", ruleFilePath, v, lenExpr, d.ValueSpan); }
+            else if (p == "padding-bottom") { if (TryToLengthExpr(v, allowAuto: false, out var lenExpr)) AppendCssCall(declSb, ".PaddingBottom(", ruleFilePath, v, lenExpr, d.ValueSpan); }
+            else if (p == "padding-left") { if (TryToLengthExpr(v, allowAuto: false, out var lenExpr)) AppendCssCall(declSb, ".PaddingLeft(", ruleFilePath, v, lenExpr, d.ValueSpan); }
             else if (p == "margin")
             {
                 if (CssPropertyCatalog.TryParseMarginAuto(v, out var autoMarginRuleArgs, out _))
                 {
                     declSb.Append(".Margin(").Append(autoMarginRuleArgs).Append(')');
                 }
-                else
+                else if (TryToBoxSpacingExpr(v, allowAuto: false, out var marginExpr))
                 {
-                    AppendCssCall(declSb, ".Margin(", ruleFilePath, v, ToBoxSpacingExpr(v), d.ValueSpan);
+                    AppendCssCall(declSb, ".Margin(", ruleFilePath, v, marginExpr, d.ValueSpan);
+                }
+            }
+            else if (p == "margin-top" || p == "margin-right" || p == "margin-bottom" || p == "margin-left")
+            {
+                var sideCall = p switch
+                {
+                    "margin-top" => ".MarginTop(",
+                    "margin-right" => ".MarginRight(",
+                    "margin-bottom" => ".MarginBottom(",
+                    _ => ".MarginLeft("
+                };
+                if (string.Equals(v, "auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    declSb.Append(sideCall).Append("0f)");
+                }
+                else if (TryToLengthExpr(v, allowAuto: false, out var lenExpr))
+                {
+                    AppendCssCall(declSb, sideCall, ruleFilePath, v, lenExpr, d.ValueSpan);
                 }
             }
             else if (p == "border")
             {
-                if (CssPropertyCatalog.TryParseBorderShorthand(v, out var bwExpr, out var bcExpr))
+                if (CssPropertyCatalog.TryParseBorderShorthand(v, out var bwExpr, out var bcExpr, out var bsExpr, out var bcIsCurrentColor))
                 {
                     if (bwExpr != null && bcExpr != null)
                     {
                         declSb.Append(".Border(").Append(bwExpr).Append(", ").Append(bcExpr).Append(')');
                     }
-                    else if (bwExpr != null)
+                    else
                     {
-                        declSb.Append(".BorderWidth(").Append(bwExpr).Append(')');
+                        if (bwExpr != null) declSb.Append(".BorderWidth(").Append(bwExpr).Append(')');
+                        if (bcIsCurrentColor) declSb.Append(".BorderColorCurrentColor()");
+                        else if (bcExpr != null) declSb.Append(".BorderColor(").Append(bcExpr).Append(')');
                     }
-                    else if (bcExpr != null)
+                    if (bsExpr != null)
                     {
-                        declSb.Append(".BorderColor(").Append(bcExpr).Append(')');
+                        declSb.Append(".BorderStyle(").Append(bsExpr).Append(')');
                     }
                 }
             }
             else if (p == "border-top" || p == "border-right" || p == "border-bottom" || p == "border-left")
             {
-                if (CssPropertyCatalog.TryParseBorderShorthand(v, out var bwExpr, out var bcExpr))
+                if (CssPropertyCatalog.TryParseBorderShorthand(v, out var bwExpr, out var bcExpr, out var bsExpr, out var bcIsCurrentColor))
                 {
                     var sidePrefix = p switch
                     {
@@ -4718,25 +4840,144 @@ public static class WowUiCodeEmitter
                     {
                         declSb.Append(sidePrefix).Append('(').Append(bwExpr).Append(", ").Append(bcExpr).Append(')');
                     }
-                    else if (bwExpr != null)
+                    else
                     {
-                        declSb.Append(sidePrefix).Append("Width(").Append(bwExpr).Append(')');
+                        if (bwExpr != null) declSb.Append(sidePrefix).Append("Width(").Append(bwExpr).Append(')');
+                        if (bcIsCurrentColor) declSb.Append(sidePrefix).Append("ColorCurrentColor()");
+                        else if (bcExpr != null) declSb.Append(sidePrefix).Append("Color(").Append(bcExpr).Append(')');
                     }
-                    else if (bcExpr != null)
+                    if (bsExpr != null)
                     {
-                        declSb.Append(sidePrefix).Append("Color(").Append(bcExpr).Append(')');
+                        declSb.Append(sidePrefix).Append("Style(").Append(bsExpr).Append(')');
                     }
                 }
             }
-            else if (p == "border-top-width") AppendCssCall(declSb, ".BorderTopWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
-            else if (p == "border-right-width") AppendCssCall(declSb, ".BorderRightWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
-            else if (p == "border-bottom-width") AppendCssCall(declSb, ".BorderBottomWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
-            else if (p == "border-left-width") AppendCssCall(declSb, ".BorderLeftWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
-            else if (p == "border-top-color") AppendCssCall(declSb, ".BorderTopColor(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
-            else if (p == "border-right-color") AppendCssCall(declSb, ".BorderRightColor(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
-            else if (p == "border-bottom-color") AppendCssCall(declSb, ".BorderBottomColor(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
-            else if (p == "border-left-color") AppendCssCall(declSb, ".BorderLeftColor(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
-            else if (p == "border-radius") AppendCssCall(declSb, ".BorderRadius(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
+            else if (p == "border-style")
+            {
+                if (IsSingleBraceExpression(v))
+                {
+                    AppendCssCall(declSb, ".BorderStyle(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                }
+                else if (CssPropertyCatalog.TryParseBorderStyleShorthand(v, out var styles))
+                {
+                    if (styles.Count == 1)
+                    {
+                        declSb.Append(".BorderStyle(").Append(styles[0]).Append(')');
+                    }
+                    else if (styles.Count == 2)
+                    {
+                        declSb.Append(".BorderTopStyle(").Append(styles[0])
+                              .Append(").BorderRightStyle(").Append(styles[1])
+                              .Append(").BorderBottomStyle(").Append(styles[0])
+                              .Append(").BorderLeftStyle(").Append(styles[1]).Append(')');
+                    }
+                    else if (styles.Count == 3)
+                    {
+                        declSb.Append(".BorderTopStyle(").Append(styles[0])
+                              .Append(").BorderRightStyle(").Append(styles[1])
+                              .Append(").BorderBottomStyle(").Append(styles[2])
+                              .Append(").BorderLeftStyle(").Append(styles[1]).Append(')');
+                    }
+                    else
+                    {
+                        declSb.Append(".BorderTopStyle(").Append(styles[0])
+                              .Append(").BorderRightStyle(").Append(styles[1])
+                              .Append(").BorderBottomStyle(").Append(styles[2])
+                              .Append(").BorderLeftStyle(").Append(styles[3]).Append(')');
+                    }
+                }
+            }
+            else if (p == "border-top-style" || p == "border-right-style" || p == "border-bottom-style" || p == "border-left-style")
+            {
+                var sideStyleCall = p switch
+                {
+                    "border-top-style" => ".BorderTopStyle(",
+                    "border-right-style" => ".BorderRightStyle(",
+                    "border-bottom-style" => ".BorderBottomStyle(",
+                    _ => ".BorderLeftStyle("
+                };
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, sideStyleCall, ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryMapBorderStyle(v, out var sideStyleEnum)) declSb.Append(sideStyleCall).Append(sideStyleEnum).Append(')');
+            }
+            else if (p == "border-top-width") { if (TryToBorderWidthLengthExpr(v, out var lenExpr)) AppendCssCall(declSb, ".BorderTopWidth(", ruleFilePath, v, lenExpr, d.ValueSpan); }
+            else if (p == "border-right-width") { if (TryToBorderWidthLengthExpr(v, out var lenExpr)) AppendCssCall(declSb, ".BorderRightWidth(", ruleFilePath, v, lenExpr, d.ValueSpan); }
+            else if (p == "border-bottom-width") { if (TryToBorderWidthLengthExpr(v, out var lenExpr)) AppendCssCall(declSb, ".BorderBottomWidth(", ruleFilePath, v, lenExpr, d.ValueSpan); }
+            else if (p == "border-left-width") { if (TryToBorderWidthLengthExpr(v, out var lenExpr)) AppendCssCall(declSb, ".BorderLeftWidth(", ruleFilePath, v, lenExpr, d.ValueSpan); }
+            else if (p == "border-top-color")
+            {
+                if (CssValueParser.IsCurrentColor(v)) declSb.Append(".BorderTopColorCurrentColor()");
+                else if (TryToColorExpr(v, out var colExpr)) AppendCssCall(declSb, ".BorderTopColor(", ruleFilePath, v, colExpr, d.ValueSpan);
+            }
+            else if (p == "border-right-color")
+            {
+                if (CssValueParser.IsCurrentColor(v)) declSb.Append(".BorderRightColorCurrentColor()");
+                else if (TryToColorExpr(v, out var colExpr)) AppendCssCall(declSb, ".BorderRightColor(", ruleFilePath, v, colExpr, d.ValueSpan);
+            }
+            else if (p == "border-bottom-color")
+            {
+                if (CssValueParser.IsCurrentColor(v)) declSb.Append(".BorderBottomColorCurrentColor()");
+                else if (TryToColorExpr(v, out var colExpr)) AppendCssCall(declSb, ".BorderBottomColor(", ruleFilePath, v, colExpr, d.ValueSpan);
+            }
+            else if (p == "border-left-color")
+            {
+                if (CssValueParser.IsCurrentColor(v)) declSb.Append(".BorderLeftColorCurrentColor()");
+                else if (TryToColorExpr(v, out var colExpr)) AppendCssCall(declSb, ".BorderLeftColor(", ruleFilePath, v, colExpr, d.ValueSpan);
+            }
+            else if (p == "border-radius")
+            {
+                var rParts = SplitTopLevelWhitespace(v);
+                if (!IsSingleBraceExpression(v) && rParts.Count >= 2 && rParts.Count <= 4
+                    && TryToPxGapFloatExpr(rParts[0], out var rtl)
+                    && TryToPxGapFloatExpr(rParts[1], out var rtr))
+                {
+                    var rbr = rParts.Count >= 3 && TryToPxGapFloatExpr(rParts[2], out var r2) ? r2 : rtl;
+                    var rbl = rParts.Count == 4 && TryToPxGapFloatExpr(rParts[3], out var r3) ? r3 : rtr;
+                    declSb.Append(".BorderRadius(").Append(rtl).Append(", ").Append(rtr).Append(", ").Append(rbr).Append(", ").Append(rbl).Append(')');
+                }
+                else if (TryToLengthExpr(v, allowAuto: false, out var lenExpr))
+                {
+                    AppendCssCall(declSb, ".BorderRadius(", ruleFilePath, v, lenExpr, d.ValueSpan);
+                }
+            }
+            else if (p == "border-top-left-radius") { if (TryToPxGapFloatExpr(v, out var cr)) AppendCssCall(declSb, ".BorderTopLeftRadius(", ruleFilePath, v, cr, d.ValueSpan); }
+            else if (p == "border-top-right-radius") { if (TryToPxGapFloatExpr(v, out var cr)) AppendCssCall(declSb, ".BorderTopRightRadius(", ruleFilePath, v, cr, d.ValueSpan); }
+            else if (p == "border-bottom-right-radius") { if (TryToPxGapFloatExpr(v, out var cr)) AppendCssCall(declSb, ".BorderBottomRightRadius(", ruleFilePath, v, cr, d.ValueSpan); }
+            else if (p == "border-bottom-left-radius") { if (TryToPxGapFloatExpr(v, out var cr)) AppendCssCall(declSb, ".BorderBottomLeftRadius(", ruleFilePath, v, cr, d.ValueSpan); }
+            else if (p == "font-style") { if (CssPropertyCatalog.TryMapFontStyle(v, out var fsEnum)) declSb.Append(".FontStyle(").Append(fsEnum).Append(')'); }
+            else if (p == "text-decoration" || p == "text-decoration-line")
+            {
+                if (CssPropertyCatalog.TryParseTextDecoration(v, out var tdLine, out var tdCol))
+                {
+                    declSb.Append(".TextDecoration(").Append(tdLine).Append(')');
+                    if (tdCol != null) declSb.Append(".TextDecorationColor(").Append(tdCol).Append(')');
+                }
+            }
+            else if (p == "text-decoration-color") { if (TryToColorExpr(v, out var tdc)) AppendCssCall(declSb, ".TextDecorationColor(", ruleFilePath, v, tdc, d.ValueSpan); }
+            else if (p == "text-transform") { if (CssPropertyCatalog.TryMapTextTransform(v, out var ttEnum)) declSb.Append(".TextTransform(").Append(ttEnum).Append(')'); }
+            else if (p == "letter-spacing")
+            {
+                if (string.Equals(v, "normal", StringComparison.OrdinalIgnoreCase)) declSb.Append(".LetterSpacing(0f)");
+                else if (TryToPxGapFloatExpr(v, out var ls)) AppendCssCall(declSb, ".LetterSpacing(", ruleFilePath, v, ls, d.ValueSpan);
+            }
+            else if (p == "word-break") { if (CssPropertyCatalog.TryMapWordBreak(v, out var wbEnum)) declSb.Append(".WordBreak(").Append(wbEnum).Append(')'); }
+            else if (p == "overflow-wrap" || p == "word-wrap") { if (CssPropertyCatalog.TryMapOverflowWrap(v, out var owEnum)) declSb.Append(".OverflowWrap(").Append(owEnum).Append(')'); }
+            else if (p == "text-shadow") { if (CssPropertyCatalog.TryParseTextShadow(v, out var tsExpr)) declSb.Append(".TextShadow(").Append(tsExpr).Append(')'); }
+            else if (p == "visibility") { if (CssPropertyCatalog.TryMapVisibility(v, out var visEnum)) declSb.Append(".Visibility(").Append(visEnum).Append(')'); }
+            else if (p == "pointer-events") { if (CssPropertyCatalog.TryMapPointerEvents(v, out var peEnum)) declSb.Append(".PointerEvents(").Append(peEnum).Append(')'); }
+            else if (p == "cursor") { if (CssPropertyCatalog.TryMapCursor(v, out var curEnum)) declSb.Append(".Cursor(").Append(curEnum).Append(')'); }
+            else if (p == "outline")
+            {
+                if (CssPropertyCatalog.TryParseBorderShorthand(v, out var owExpr, out var ocExpr, out var osExpr, out _))
+                {
+                    if (owExpr != null) declSb.Append(".OutlineWidth(").Append(owExpr).Append(')');
+                    if (osExpr != null) declSb.Append(".OutlineStyle(").Append(osExpr).Append(')');
+                    if (ocExpr != null) declSb.Append(".OutlineColor(").Append(ocExpr).Append(')');
+                }
+            }
+            else if (p == "outline-width") { if (TryToBorderWidthLengthExpr(v, out var ow)) AppendCssCall(declSb, ".OutlineWidth(", ruleFilePath, v, ow, d.ValueSpan); }
+            else if (p == "outline-style") { if (CssPropertyCatalog.TryMapBorderStyle(v, out var os)) declSb.Append(".OutlineStyle(").Append(os).Append(')'); }
+            else if (p == "outline-color") { if (TryToColorExpr(v, out var oc)) AppendCssCall(declSb, ".OutlineColor(", ruleFilePath, v, oc, d.ValueSpan); }
+            else if (p == "outline-offset") { if (TryToPxGapFloatExpr(v, out var oo)) AppendCssCall(declSb, ".OutlineOffset(", ruleFilePath, v, oo, d.ValueSpan); }
             else if (p == "font-family") AppendCssCall(declSb, ".FontFamily(", ruleFilePath, v, ToFontFamilyExpr(v), d.ValueSpan);
             else if (p == "text-align")
             {
@@ -4786,24 +5027,36 @@ public static class WowUiCodeEmitter
                     AppendCssCall(declSb, ".Direction(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
                 }
             }
-            else if (p == "font-size") AppendCssCall(declSb, ".FontSize(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
-            else if (p == "font-weight") AppendCssCall(declSb, ".FontWeight(", ruleFilePath, v, ToFontWeightExpr(v), d.ValueSpan);
-            else if (p == "line-height") AppendCssCall(declSb, ".LineHeight(", ruleFilePath, v, ToLineHeightExpr(v), d.ValueSpan);
-            else if (p == "opacity") AppendCssCall(declSb, ".Opacity(", ruleFilePath, v, ToFloatExpr(v), d.ValueSpan);
+            else if (p == "font-size") { if (TryToLengthExpr(v, allowAuto: false, out var fsExpr)) AppendCssCall(declSb, ".FontSize(", ruleFilePath, v, fsExpr, d.ValueSpan); }
+            else if (p == "font-weight") { if (TryToFontWeightExpr(v, out var fwExpr)) AppendCssCall(declSb, ".FontWeight(", ruleFilePath, v, fwExpr, d.ValueSpan); }
+            else if (p == "line-height") { if (TryToLineHeightExpr(v, out var lhExpr)) AppendCssCall(declSb, ".LineHeight(", ruleFilePath, v, lhExpr, d.ValueSpan); }
+            else if (p == "opacity") { if (TryToNumberExpr(v, out var opExpr)) AppendCssCall(declSb, ".Opacity(", ruleFilePath, v, opExpr, d.ValueSpan); }
             else if (p == "background")
             {
-                if (CssPropertyCatalog.IsGradientFunction(v) && CssPropertyCatalog.TryParseBackgroundGradient(v, out var gradExpr))
+                if (string.Equals(v, "none", StringComparison.OrdinalIgnoreCase))
+                {
+                    declSb.Append(".Background(new ColorRgba(0, 0, 0, 0))");
+                }
+                else if (CssValueParser.IsCurrentColor(v))
+                {
+                    declSb.Append(".BackgroundCurrentColor()");
+                }
+                else if (CssPropertyCatalog.IsGradientFunction(v) && CssPropertyCatalog.TryParseBackgroundGradient(v, out var gradExpr))
                 {
                     declSb.Append(".BackgroundGradient(").Append(gradExpr).Append(')');
                 }
-                else
+                else if (TryToColorExpr(v, out var bgExpr))
                 {
-                    AppendCssCall(declSb, ".Background(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
+                    AppendCssCall(declSb, ".Background(", ruleFilePath, v, bgExpr, d.ValueSpan);
                 }
             }
             else if (p == "background-image")
             {
-                if (CssPropertyCatalog.TryParseBackgroundGradient(v, out var gradExpr))
+                if (string.Equals(v, "none", StringComparison.OrdinalIgnoreCase))
+                {
+                    declSb.Append(".BackgroundGradient((string?)null)");
+                }
+                else if (CssPropertyCatalog.TryParseBackgroundGradient(v, out var gradExpr))
                 {
                     declSb.Append(".BackgroundGradient(").Append(gradExpr).Append(')');
                 }
@@ -4812,21 +5065,31 @@ public static class WowUiCodeEmitter
                     AppendCssCall(declSb, ".BackgroundGradient(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
                 }
             }
-            else if (p == "background-color") AppendCssCall(declSb, ".Background(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
-            else if (p == "border-color") AppendCssCall(declSb, ".BorderColor(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
+            else if (p == "background-color")
+            {
+                if (CssValueParser.IsCurrentColor(v)) declSb.Append(".BackgroundCurrentColor()");
+                else if (TryToColorExpr(v, out var bgcExpr)) AppendCssCall(declSb, ".Background(", ruleFilePath, v, bgcExpr, d.ValueSpan);
+            }
+            else if (p == "border-color")
+            {
+                if (CssValueParser.IsCurrentColor(v)) declSb.Append(".BorderColorCurrentColor()");
+                else if (TryToColorExpr(v, out var bcExpr)) AppendCssCall(declSb, ".BorderColor(", ruleFilePath, v, bcExpr, d.ValueSpan);
+            }
             else if (p == "border-width")
             {
                 var bwTokens = SplitTopLevelWhitespace(v);
                 if (!IsSingleBraceExpression(v) && bwTokens.Count > 1)
                 {
-                    AppendCssCall(declSb, ".BorderWidth(", ruleFilePath, v, ToBoxSpacingExpr(v), d.ValueSpan);
+                    if (TryToBoxSpacingExpr(v, allowAuto: false, out var bwBoxExpr, allowBorderWidthKeywords: true))
+                        AppendCssCall(declSb, ".BorderWidth(", ruleFilePath, v, bwBoxExpr, d.ValueSpan);
                 }
                 else
                 {
-                    AppendCssCall(declSb, ".BorderWidth(", ruleFilePath, v, ToLengthExpr(v), d.ValueSpan);
+                    if (TryToBorderWidthLengthExpr(v, out var bwSingleExpr))
+                        AppendCssCall(declSb, ".BorderWidth(", ruleFilePath, v, bwSingleExpr, d.ValueSpan);
                 }
             }
-            else if (p == "color") AppendCssCall(declSb, ".Color(", ruleFilePath, v, ToColorExpr(v), d.ValueSpan);
+            else if (p == "color") { if (TryToColorExpr(v, out var cExpr)) AppendCssCall(declSb, ".Color(", ruleFilePath, v, cExpr, d.ValueSpan); }
             else if (p == "box-shadow")
             {
                 if (CssPropertyCatalog.TryParseBoxShadow(v, out var shadowExpr, out var isSingleBrace))
@@ -4841,6 +5104,113 @@ public static class WowUiCodeEmitter
                     }
                 }
             }
+            else if (p == "transform")
+            {
+                if (IsSingleBraceExpression(v))
+                {
+                    AppendCssCall(declSb, ".Transform(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                }
+                else if (CssPropertyCatalog.TryParseTransform(v, out var tr))
+                {
+                    declSb.Append(".Translate(").Append(FormatFloat(tr.TranslateX)).Append(", ").Append(FormatFloat(tr.TranslateY)).Append(')');
+                    declSb.Append(".Scale(").Append(FormatFloat(tr.ScaleX)).Append(", ").Append(FormatFloat(tr.ScaleY)).Append(')');
+                    declSb.Append(".Rotate(").Append(FormatFloat(tr.RotationDeg)).Append(')');
+                    if (tr.SkewXDeg != 0f || tr.SkewYDeg != 0f || tr.IsNone)
+                    {
+                        declSb.Append(".Skew(").Append(FormatFloat(tr.SkewXDeg)).Append(", ").Append(FormatFloat(tr.SkewYDeg)).Append(')');
+                    }
+                }
+            }
+            else if (p == "transform-origin")
+            {
+                if (CssPropertyCatalog.TryParseTransformOrigin(v, out var ox, out var oy))
+                {
+                    declSb.Append(".TransformOrigin(").Append(FormatFloat(ox)).Append(", ").Append(FormatFloat(oy)).Append(')');
+                }
+            }
+            else if (p == "transition")
+            {
+                if (IsSingleBraceExpression(v))
+                {
+                    AppendCssCall(declSb, ".Transition(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                }
+                else if (CssPropertyCatalog.TryParseTransitionShorthand(v))
+                {
+                    declSb.Append(".Transition(\"").Append(EscapeString(v)).Append("\")");
+                }
+            }
+            else if (p == "transition-property")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".TransitionProperty(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryParseTransitionPropertyList(v, out var tpExpr)) declSb.Append(".TransitionProperty(").Append(tpExpr).Append(')');
+            }
+            else if (p == "transition-duration")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".TransitionDuration(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryParseTimeMs(v, out var tdMs) && tdMs >= 0f) declSb.Append(".TransitionDuration(").Append(FormatFloat(tdMs)).Append(')');
+            }
+            else if (p == "transition-timing-function")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".TransitionTimingFunction(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryParseEasingExpr(v, out var teExpr)) declSb.Append(".TransitionTimingFunction(").Append(teExpr).Append(')');
+            }
+            else if (p == "transition-delay")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".TransitionDelay(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryParseTimeMs(v, out var tdelMs)) declSb.Append(".TransitionDelay(").Append(FormatFloat(tdelMs)).Append(')');
+            }
+            else if (p == "animation")
+            {
+                if (IsSingleBraceExpression(v))
+                {
+                    AppendCssCall(declSb, ".Animation(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                }
+                else if (CssPropertyCatalog.TryParseAnimationShorthand(v))
+                {
+                    declSb.Append(".Animation(\"").Append(EscapeString(v)).Append("\")");
+                }
+            }
+            else if (p == "animation-name")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".AnimationName(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (string.Equals(v, "none", StringComparison.OrdinalIgnoreCase)) declSb.Append(".AnimationName(null)");
+                else declSb.Append(".AnimationName(\"").Append(EscapeString(v)).Append("\")");
+            }
+            else if (p == "animation-duration")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".AnimationDuration(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryParseTimeMs(v, out var adMs) && adMs >= 0f) declSb.Append(".AnimationDuration(").Append(FormatFloat(adMs)).Append(')');
+            }
+            else if (p == "animation-timing-function")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".AnimationTimingFunction(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryParseEasingExpr(v, out var aeExpr)) declSb.Append(".AnimationTimingFunction(").Append(aeExpr).Append(')');
+            }
+            else if (p == "animation-delay")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".AnimationDelay(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryParseTimeMs(v, out var adelMs)) declSb.Append(".AnimationDelay(").Append(FormatFloat(adelMs)).Append(')');
+            }
+            else if (p == "animation-iteration-count")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".AnimationIterationCount(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryParseAnimationIterationCount(v, out var aicExpr)) declSb.Append(".AnimationIterationCount(").Append(aicExpr).Append(')');
+            }
+            else if (p == "animation-direction")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".AnimationDirection(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryMapAnimationDirection(v, out var adirExpr)) declSb.Append(".AnimationDirection(").Append(adirExpr).Append(')');
+            }
+            else if (p == "animation-fill-mode")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".AnimationFillMode(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryMapAnimationFillMode(v, out var afmExpr)) declSb.Append(".AnimationFillMode(").Append(afmExpr).Append(')');
+            }
+            else if (p == "animation-play-state")
+            {
+                if (IsSingleBraceExpression(v)) AppendCssCall(declSb, ".AnimationPlayState(", ruleFilePath, v, UnwrapBraces(v), d.ValueSpan);
+                else if (CssPropertyCatalog.TryMapAnimationPlayState(v, out var apsExpr)) declSb.Append(".AnimationPlayState(").Append(apsExpr).Append(')');
+            }
             else if (p == "justify-content" && string.Equals(v, "center", StringComparison.OrdinalIgnoreCase))
             {
                 declSb.Append(".JustifyCenter()");
@@ -4849,14 +5219,19 @@ public static class WowUiCodeEmitter
             {
                 declSb.Append(".AlignCenter()");
             }
+            else if (p == "align-items" && string.Equals(v, "baseline", StringComparison.OrdinalIgnoreCase))
+            {
+                declSb.Append(".AlignItems(4)");
+            }
         }
 
-        if (declSb.Length == 0)
+        if (normalDeclSb.Length == 0 && (importantDeclSb == null || importantDeclSb.Length == 0))
         {
             return;
         }
 
-        var declChain = declSb.ToString();
+        var normalChain = normalDeclSb.Length > 0 ? normalDeclSb.ToString() : null;
+        var importantChain = importantDeclSb is { Length: > 0 } ? importantDeclSb.ToString() : null;
         for (var i = 0; i < selectors.Count; i++)
         {
             var complex = selectors[i];
@@ -4865,39 +5240,78 @@ public static class WowUiCodeEmitter
                 continue;
             }
 
-            sb.Append("        ").Append(ruleCall);
-            if (emitStyleOrigins && !string.IsNullOrEmpty(ruleFilePath))
+            if (normalChain != null)
             {
-                sb.Append(".FromSource(\"")
-                  .Append(EscapeString(ruleFilePath))
-                  .Append("\", ")
-                  .Append(rule.Line.ToString(CultureInfo.InvariantCulture))
-                  .Append(')');
+                EmitFormattedCssRule(sb, ruleCall, ruleFilePath, rule.Line, emitStyleOrigins, rule.MediaQuery, isImportant: false, normalChain);
             }
-            sb.Append(declChain).Append(";\n");
+            if (importantChain != null)
+            {
+                EmitFormattedCssRule(sb, ruleCall, ruleFilePath, rule.Line, emitStyleOrigins, rule.MediaQuery, isImportant: true, importantChain);
+            }
         }
+    }
+
+    private static void EmitFormattedCssRule(
+        StringBuilder sb,
+        string ruleCall,
+        string ruleFilePath,
+        int line,
+        bool emitStyleOrigins,
+        string? mediaQuery,
+        bool isImportant,
+        string declChain)
+    {
+        sb.Append("        ").Append(ruleCall);
+        if (emitStyleOrigins && !string.IsNullOrEmpty(ruleFilePath))
+        {
+            sb.Append(".FromSource(\"")
+              .Append(EscapeString(ruleFilePath))
+              .Append("\", ")
+              .Append(line.ToString(CultureInfo.InvariantCulture))
+              .Append(')');
+        }
+        if (!string.IsNullOrEmpty(mediaQuery))
+        {
+            sb.Append(".Media(\"")
+              .Append(EscapeString(mediaQuery!))
+              .Append("\")");
+        }
+        if (isImportant)
+        {
+            sb.Append(".Important()");
+        }
+        sb.Append(declChain).Append(";\n");
     }
 
     private sealed class ExtendedLayoutRuleEntry
     {
         public string SelectorExpr { get; }
+        public int IdSpecificity { get; }
         public int ClassLikeSpecificity { get; }
         public int TypeSpecificity { get; }
         public int SourceOrder { get; }
         public List<WowCssDeclaration> Declarations { get; }
+        public string? MediaQuery { get; }
+        public bool IsImportant { get; }
 
         public ExtendedLayoutRuleEntry(
             string selectorExpr,
+            int idSpecificity,
             int classLikeSpecificity,
             int typeSpecificity,
             int sourceOrder,
-            List<WowCssDeclaration> declarations)
+            List<WowCssDeclaration> declarations,
+            string? mediaQuery = null,
+            bool isImportant = false)
         {
             SelectorExpr = selectorExpr;
+            IdSpecificity = idSpecificity;
             ClassLikeSpecificity = classLikeSpecificity;
             TypeSpecificity = typeSpecificity;
             SourceOrder = sourceOrder;
             Declarations = declarations;
+            MediaQuery = mediaQuery;
+            IsImportant = isImportant;
         }
     }
 
@@ -4909,15 +5323,18 @@ public static class WowUiCodeEmitter
         for (var i = 0; i < doc.CssRules.Count; i++)
         {
             var rule = doc.CssRules[i];
-            var extDecls = new List<WowCssDeclaration>();
+            var normalExtDecls = new List<WowCssDeclaration>();
+            List<WowCssDeclaration>? importantExtDecls = null;
             for (var j = 0; j < rule.Declarations.Count; j++)
             {
-                if (CssPropertyCatalog.DeclarationAppliesInExtendedLayout(rule.Declarations[j]))
+                var d = rule.Declarations[j];
+                if (CssPropertyCatalog.DeclarationAppliesInExtendedLayout(d))
                 {
-                    extDecls.Add(rule.Declarations[j]);
+                    if (d.IsImportant) (importantExtDecls ??= new List<WowCssDeclaration>()).Add(d);
+                    else normalExtDecls.Add(d);
                 }
             }
-            if (extDecls.Count == 0) continue;
+            if (normalExtDecls.Count == 0 && (importantExtDecls == null || importantExtDecls.Count == 0)) continue;
 
             if (!CssSelectorParser.TryParseSelectorList(rule.Selector, out var selectors, out _))
             {
@@ -4932,15 +5349,26 @@ public static class WowUiCodeEmitter
                     continue;
                 }
 
-                ComputeSelectorSpecificity(complex, out var classLike, out var typeCount);
-                entries.Add(new ExtendedLayoutRuleEntry(selExpr, classLike, typeCount, order++, extDecls));
+                ComputeSelectorSpecificity(complex, out var idCount, out var classLike, out var typeCount);
+                if (normalExtDecls.Count > 0)
+                {
+                    entries.Add(new ExtendedLayoutRuleEntry(selExpr, idCount, classLike, typeCount, order++, normalExtDecls, rule.MediaQuery, isImportant: false));
+                }
+                if (importantExtDecls is { Count: > 0 })
+                {
+                    entries.Add(new ExtendedLayoutRuleEntry(selExpr, idCount, classLike, typeCount, order++, importantExtDecls, rule.MediaQuery, isImportant: true));
+                }
             }
         }
 
-        // Sort by CSS cascade order: (Specificity, SourceOrder) ascending so later/more-specific rules override earlier ones
+        // Sort by CSS cascade order: (IsImportant, Specificity, SourceOrder) ascending so later/more-specific/important rules override earlier ones
         entries.Sort(static (a, b) =>
         {
-            var cmp = a.ClassLikeSpecificity.CompareTo(b.ClassLikeSpecificity);
+            var cmp = a.IsImportant.CompareTo(b.IsImportant);
+            if (cmp != 0) return cmp;
+            cmp = a.IdSpecificity.CompareTo(b.IdSpecificity);
+            if (cmp != 0) return cmp;
+            cmp = a.ClassLikeSpecificity.CompareTo(b.ClassLikeSpecificity);
             if (cmp != 0) return cmp;
             cmp = a.TypeSpecificity.CompareTo(b.TypeSpecificity);
             if (cmp != 0) return cmp;
@@ -4992,6 +5420,27 @@ public static class WowUiCodeEmitter
         }
         sb.Append("    };\n\n");
 
+        var hasAnyExtMedia = false;
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (!string.IsNullOrEmpty(entries[i].MediaQuery)) { hasAnyExtMedia = true; break; }
+        }
+        if (hasAnyExtMedia)
+        {
+            sb.Append("    private static readonly global::WowUI.Style.CssMediaQuery?[] __ExtLayoutMedia =\n");
+            sb.Append("    {\n");
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var mq = entries[i].MediaQuery;
+                sb.Append("        ");
+                if (string.IsNullOrEmpty(mq)) sb.Append("null");
+                else sb.Append("global::WowUI.Style.CssMediaQuery.TryParse(\"").Append(EscapeString(mq!)).Append("\", out var __mq").Append(i.ToString(CultureInfo.InvariantCulture)).Append(") ? __mq").Append(i.ToString(CultureInfo.InvariantCulture)).Append(" : null");
+                if (i + 1 < entries.Count) sb.Append(',');
+                sb.Append('\n');
+            }
+            sb.Append("    };\n\n");
+        }
+
         sb.Append("    private static void ApplyExtendedLayoutTree(NodeArena arena, NodeId node, in ").Append(tokenType).Append(" token)\n");
         AppendLf(sb, "    {");
         AppendLf(sb, "        if (node.IsNone || !arena.IsAlive(node)) return;");
@@ -5014,14 +5463,27 @@ public static class WowUiCodeEmitter
         }
         AppendLf(sb, "        var ext = default(global::WowUI.Layout.ExtendedLayoutStyle);");
         AppendLf(sb, "        var matched = false;");
+        if (hasAnyExtMedia)
+        {
+            AppendLf(sb, "        var __mediaEnv = StyleResolver.GetMediaEnvironment(arena);");
+        }
 
         for (var i = 0; i < entries.Count; i++)
         {
             var stmts = ruleBodies[i];
             if (stmts.Count == 0) continue;
 
-            sb.Append("        if (__ExtLayoutSelectors[").Append(i.ToString(CultureInfo.InvariantCulture))
-              .Append("].Matches(arena, node, ").Append(scopeArg).Append("))\n");
+            var idxStr = i.ToString(CultureInfo.InvariantCulture);
+            if (!string.IsNullOrEmpty(entries[i].MediaQuery))
+            {
+                sb.Append("        if ((__ExtLayoutMedia[").Append(idxStr).Append("]?.Matches(in __mediaEnv) ?? false) && __ExtLayoutSelectors[").Append(idxStr)
+                  .Append("].Matches(arena, node, ").Append(scopeArg).Append("))\n");
+            }
+            else
+            {
+                sb.Append("        if (__ExtLayoutSelectors[").Append(idxStr)
+                  .Append("].Matches(arena, node, ").Append(scopeArg).Append("))\n");
+            }
             AppendLf(sb, "        {");
             AppendLf(sb, "            matched = true;");
             for (var s = 0; s < stmts.Count; s++)
@@ -5057,6 +5519,38 @@ public static class WowUiCodeEmitter
                 if (CssPropertyCatalog.TryMapDisplay(v, out var disp))
                     stmts.Add($"ext.Display = {disp};");
                 break;
+            case "box-sizing":
+                if (CssPropertyCatalog.TryMapBoxSizing(v, out var bsVal))
+                    stmts.Add($"ext.BoxSizing = {bsVal};");
+                break;
+            case "aspect-ratio":
+                if (IsSingleBraceExpression(v))
+                    stmts.Add($"ext.AspectRatio = (float)({UnwrapBraces(v)});");
+                else if (CssPropertyCatalog.TryParseAspectRatio(v, out var arVal))
+                    stmts.Add($"ext.AspectRatio = {FormatFloat(arVal)};");
+                break;
+            case "flex":
+                if (CssPropertyCatalog.TryParseFlexShorthand(v, out _, out var flexShrinkVal, out var flexBasisVal))
+                {
+                    stmts.Add("ext.HasFlexShrink = true;");
+                    stmts.Add($"ext.FlexShrink = {flexShrinkVal};");
+                    stmts.Add($"ext.FlexBasis = {flexBasisVal};");
+                }
+                break;
+            case "flex-flow":
+                if (CssPropertyCatalog.TryParseFlexFlowShorthand(v, out var flowDir, out var flowWrap))
+                {
+                    if (flowDir != null)
+                    {
+                        stmts.Add("ext.HasFlexDirection = true;");
+                        stmts.Add($"ext.FlexDirection = {flowDir};");
+                    }
+                    if (flowWrap != null)
+                    {
+                        stmts.Add($"ext.FlexWrap = {flowWrap};");
+                    }
+                }
+                break;
             case "flex-direction":
                 if (CssPropertyCatalog.TryMapFlexDirection(v, out var dir))
                 {
@@ -5069,8 +5563,11 @@ public static class WowUiCodeEmitter
                     stmts.Add($"ext.FlexWrap = {wrap};");
                 break;
             case "flex-shrink":
-                stmts.Add("ext.HasFlexShrink = true;");
-                stmts.Add($"ext.FlexShrink = {ToFloatExpr(v)};");
+                if (TryToNonNegativeFloatExpr(v, out var fsVal))
+                {
+                    stmts.Add("ext.HasFlexShrink = true;");
+                    stmts.Add($"ext.FlexShrink = {fsVal};");
+                }
                 break;
             case "flex-basis":
                 if (CssPropertyCatalog.TryParseLayoutLength(v, allowNoneAsAuto: false, out var basis))
@@ -5099,26 +5596,33 @@ public static class WowUiCodeEmitter
                     stmts.Add($"ext.AlignContent = {ac};");
                 break;
             case "order":
-                stmts.Add($"ext.Order = {ToIntExpr(v)};");
+                if (TryToIntExpr(v, out var ordVal))
+                    stmts.Add($"ext.Order = {ordVal};");
                 break;
             case "row-gap":
-                stmts.Add("ext.HasRowGap = true;");
-                stmts.Add($"ext.RowGap = {ToFloatExpr(v)};");
+                if (TryToPxGapFloatExpr(v, out var rgVal))
+                {
+                    stmts.Add("ext.HasRowGap = true;");
+                    stmts.Add($"ext.RowGap = {rgVal};");
+                }
                 break;
             case "column-gap":
-                stmts.Add("ext.HasColumnGap = true;");
-                stmts.Add($"ext.ColumnGap = {ToFloatExpr(v)};");
+                if (TryToPxGapFloatExpr(v, out var cgVal))
+                {
+                    stmts.Add("ext.HasColumnGap = true;");
+                    stmts.Add($"ext.ColumnGap = {cgVal};");
+                }
                 break;
             case "gap":
                 {
                     var parts = SplitTopLevelWhitespace(v);
-                    if (parts.Count == 2)
+                    if (parts.Count == 2 && TryToPxGapFloatExpr(parts[0], out var gRow) && TryToPxGapFloatExpr(parts[1], out var gCol))
                     {
-                        stmts.Add($"ext.SetGap({ToFloatExpr(parts[0])}, {ToFloatExpr(parts[1])});");
+                        stmts.Add($"ext.SetGap({gRow}, {gCol});");
                     }
-                    else if (parts.Count == 1)
+                    else if (parts.Count == 1 && TryToPxGapFloatExpr(parts[0], out var gBoth))
                     {
-                        stmts.Add($"ext.SetGap({ToFloatExpr(parts[0])});");
+                        stmts.Add($"ext.SetGap({gBoth});");
                     }
                 }
                 break;
@@ -5143,6 +5647,18 @@ public static class WowUiCodeEmitter
                     stmts.Add($"ext.AutoMargins = {autoEdges};");
                 else
                     stmts.Add("ext.AutoMargins = global::WowUI.Layout.AutoMarginEdges.None;");
+                break;
+            case "margin-top":
+            case "margin-right":
+            case "margin-bottom":
+            case "margin-left":
+                if (CssPropertyCatalog.TryMapMarginSideEdgeFlag(p, out var marginSideFlag))
+                {
+                    if (string.Equals(v, "auto", StringComparison.OrdinalIgnoreCase))
+                        stmts.Add($"ext.AutoMargins |= {marginSideFlag};");
+                    else
+                        stmts.Add($"ext.AutoMargins &= ~{marginSideFlag};");
+                }
                 break;
             case "overflow":
                 if (CssPropertyCatalog.TryMapOverflowShorthand(v, out var ox, out var oy))
@@ -5192,9 +5708,9 @@ public static class WowUiCodeEmitter
                 {
                     stmts.Add("ext.HasZIndex = false; ext.ZIndex = 0;");
                 }
-                else
+                else if (TryToIntExpr(v, out var zVal))
                 {
-                    stmts.Add($"ext.SetZIndex({ToIntExpr(v)});");
+                    stmts.Add($"ext.SetZIndex({zVal});");
                 }
                 break;
             case "grid-template-columns":
@@ -5239,6 +5755,52 @@ public static class WowUiCodeEmitter
                 if (CssPropertyCatalog.TryMapGridAutoFlow(v, out var gaf))
                     stmts.Add($"ext.GridAutoFlow = {gaf};");
                 break;
+            case "grid-template-areas":
+                if (string.Equals(v, "none", StringComparison.OrdinalIgnoreCase))
+                    stmts.Add("ext.GridTemplateAreas = null;");
+                else if (CssPropertyCatalog.TryValidateGridTemplateAreas(v))
+                    stmts.Add($"ext.SetGridTemplateAreas(\"{EscapeString(v)}\");");
+                break;
+            case "grid-area":
+                if (CssPropertyCatalog.TryParseGridArea(v, out var areaName, out var gaRs, out var gaCs, out var gaRe, out var gaCe))
+                {
+                    if (areaName != null)
+                    {
+                        stmts.Add($"ext.GridAreaName = \"{EscapeString(areaName)}\";");
+                    }
+                    else
+                    {
+                        stmts.Add("ext.GridAreaName = null;");
+                        if (gaRs != null) stmts.Add($"ext.GridPlacement.RowStart = {gaRs};");
+                        if (gaCs != null) stmts.Add($"ext.GridPlacement.ColumnStart = {gaCs};");
+                        if (gaRe != null) stmts.Add($"ext.GridPlacement.RowEnd = {gaRe};");
+                        if (gaCe != null) stmts.Add($"ext.GridPlacement.ColumnEnd = {gaCe};");
+                    }
+                }
+                break;
+            case "place-items":
+                if (CssPropertyCatalog.TryParsePlaceItems(v, out var piAlign, out var piJustify))
+                {
+                    stmts.Add("ext.HasAlignItems = true;");
+                    stmts.Add($"ext.AlignItems = {piAlign};");
+                    stmts.Add($"ext.JustifyItems = {piJustify};");
+                }
+                break;
+            case "place-self":
+                if (CssPropertyCatalog.TryParsePlaceSelf(v, out var psAlign, out var psJustify))
+                {
+                    stmts.Add($"ext.AlignSelf = {psAlign};");
+                    stmts.Add($"ext.JustifySelf = {psJustify};");
+                }
+                break;
+            case "place-content":
+                if (CssPropertyCatalog.TryParsePlaceContent(v, out var pcAlign, out var pcJustify))
+                {
+                    stmts.Add($"ext.AlignContent = {pcAlign};");
+                    stmts.Add("ext.HasJustifyContent = true;");
+                    stmts.Add($"ext.JustifyContent = {pcJustify};");
+                }
+                break;
             case "grid-column":
                 if (IsSingleBraceExpression(v))
                     stmts.Add($"ext.SetGridColumn({UnwrapBraces(v)});");
@@ -5278,34 +5840,334 @@ public static class WowUiCodeEmitter
         }
     }
 
-    private static void ComputeSelectorSpecificity(ParsedComplexSelector complex, out int classLike, out int typeCount)
+    private static void ComputeSelectorSpecificity(ParsedComplexSelector complex, out int idCount, out int classLike, out int typeCount)
     {
+        idCount = 0;
         classLike = 0;
         typeCount = 0;
         for (var i = 0; i < complex.Segments.Count; i++)
         {
             var seg = complex.Segments[i];
             if (seg.TagName != null) typeCount++;
+            idCount += seg.Ids.Count;
             classLike += seg.Classes.Count + seg.Attributes.Count;
 
             var uniquePseudos = new HashSet<string>(StringComparer.Ordinal);
             for (var p = 0; p < seg.PseudoClasses.Count; p++)
             {
-                uniquePseudos.Add(seg.PseudoClasses[p]);
+                var pseudo = seg.PseudoClasses[p];
+                var parenIdx = pseudo.IndexOf('(');
+                if (parenIdx > 0 && pseudo[pseudo.Length - 1] == ')')
+                {
+                    var fn = pseudo.Substring(0, parenIdx);
+                    var inner = pseudo.Substring(parenIdx + 1, pseudo.Length - parenIdx - 2).Trim();
+                    if (fn == "where")
+                    {
+                        continue;
+                    }
+                    if ((fn == "not" || fn == "is") && CssSelectorParser.TryParseSelectorList(inner, out var innerList, out _))
+                    {
+                        var maxId = 0;
+                        var maxCls = 0;
+                        var maxType = 0;
+                        for (var k = 0; k < innerList.Count; k++)
+                        {
+                            ComputeSelectorSpecificity(innerList[k], out var iid, out var icls, out var itype);
+                            if (iid > maxId || (iid == maxId && (icls > maxCls || (icls == maxCls && itype > maxType))))
+                            {
+                                maxId = iid;
+                                maxCls = icls;
+                                maxType = itype;
+                            }
+                        }
+                        idCount += maxId;
+                        classLike += maxCls;
+                        typeCount += maxType;
+                        continue;
+                    }
+                }
+                uniquePseudos.Add(pseudo);
             }
             classLike += uniquePseudos.Count;
         }
     }
 
-    private static string ToIntExpr(string raw)
+    private static bool TryToIntExpr(string raw, out string expr)
     {
         if (IsSingleBraceExpression(raw))
         {
-            return UnwrapBraces(raw);
+            expr = UnwrapBraces(raw);
+            return true;
         }
-        return int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var val)
-            ? val.ToString(CultureInfo.InvariantCulture)
-            : "0";
+        if (int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+        {
+            expr = val.ToString(CultureInfo.InvariantCulture);
+            return true;
+        }
+        expr = string.Empty;
+        return false;
+    }
+
+    private static bool TryToNumberExpr(string raw, out string expr)
+    {
+        if (IsSingleBraceExpression(raw))
+        {
+            expr = UnwrapBraces(raw);
+            return true;
+        }
+        if (CssValueParser.TryParseNumber(raw, out var val))
+        {
+            expr = FormatFloat(val);
+            return true;
+        }
+        expr = string.Empty;
+        return false;
+    }
+
+    private static bool TryToNonNegativeFloatExpr(string raw, out string expr)
+    {
+        if (IsSingleBraceExpression(raw))
+        {
+            expr = UnwrapBraces(raw);
+            return true;
+        }
+        if (CssValueParser.TryParseNumber(raw, out var val) && val >= 0f)
+        {
+            expr = FormatFloat(val);
+            return true;
+        }
+        expr = string.Empty;
+        return false;
+    }
+
+    private static bool TryToPxGapFloatExpr(string raw, out string expr)
+    {
+        if (IsSingleBraceExpression(raw))
+        {
+            expr = UnwrapBraces(raw);
+            return true;
+        }
+        if (CssValueParser.TryParseLength(raw, out var len))
+        {
+            if (len.Kind == ParsedCssLengthKind.Px)
+            {
+                expr = FormatFloat(len.Px);
+                return true;
+            }
+            if (len.Kind == ParsedCssLengthKind.Rem)
+            {
+                expr = FormatFloat(len.Rem * 16f);
+                return true;
+            }
+            if (len.Kind == ParsedCssLengthKind.Em)
+            {
+                expr = FormatFloat(len.Em * 14f);
+                return true;
+            }
+        }
+        expr = string.Empty;
+        return false;
+    }
+
+    private static bool TryToLineHeightExpr(string raw, out string expr)
+    {
+        if (IsSingleBraceExpression(raw))
+        {
+            expr = UnwrapBraces(raw);
+            return true;
+        }
+        if (CssValueParser.TryParseLineHeight(raw, out var val, out _))
+        {
+            expr = FormatFloat(val);
+            return true;
+        }
+        expr = string.Empty;
+        return false;
+    }
+
+    private static bool TryToLengthExpr(string raw, bool allowAuto, out string expr)
+    {
+        if (IsSingleBraceExpression(raw))
+        {
+            expr = UnwrapBraces(raw);
+            return true;
+        }
+        if (CssValueParser.TryParseLength(raw, out var parsed) && (allowAuto || parsed.Kind != ParsedCssLengthKind.Auto))
+        {
+            expr = parsed.Kind == ParsedCssLengthKind.Px
+                ? FormatFloat(parsed.Px)
+                : FormatCssLengthCtor(parsed);
+            return true;
+        }
+        expr = string.Empty;
+        return false;
+    }
+
+    private static bool TryToBorderWidthLengthExpr(string raw, out string expr)
+    {
+        var t = raw.Trim();
+        if (string.Equals(t, "thin", StringComparison.OrdinalIgnoreCase)) { expr = "1f"; return true; }
+        if (string.Equals(t, "medium", StringComparison.OrdinalIgnoreCase)) { expr = "2f"; return true; }
+        if (string.Equals(t, "thick", StringComparison.OrdinalIgnoreCase)) { expr = "4f"; return true; }
+        return TryToLengthExpr(t, allowAuto: false, out expr);
+    }
+
+    private static bool TryToBoxSpacingTokenCssLength(string token, bool allowBorderWidthKeywords, out string cssLengthExpr)
+    {
+        var t = token.Trim();
+        if (IsSingleBraceExpression(t))
+        {
+            cssLengthExpr = $"CssLength.Px({UnwrapBraces(t)})";
+            return true;
+        }
+        if (allowBorderWidthKeywords)
+        {
+            if (string.Equals(t, "thin", StringComparison.OrdinalIgnoreCase)) { cssLengthExpr = "CssLength.Px(1f)"; return true; }
+            if (string.Equals(t, "medium", StringComparison.OrdinalIgnoreCase)) { cssLengthExpr = "CssLength.Px(2f)"; return true; }
+            if (string.Equals(t, "thick", StringComparison.OrdinalIgnoreCase)) { cssLengthExpr = "CssLength.Px(4f)"; return true; }
+        }
+        if (CssValueParser.TryParseLength(t, out var len) && len.Kind != ParsedCssLengthKind.Auto)
+        {
+            cssLengthExpr = FormatCssLengthCtor(len);
+            return true;
+        }
+        cssLengthExpr = string.Empty;
+        return false;
+    }
+
+    private static bool TryToBoxSpacingExpr(string raw, bool allowAuto, out string expr, bool allowBorderWidthKeywords = false)
+    {
+        if (IsSingleBraceExpression(raw))
+        {
+            expr = UnwrapBraces(raw);
+            return true;
+        }
+
+        if (!allowBorderWidthKeywords && CssValueParser.TrySplitLengthTokens(raw, out var tokens))
+        {
+            for (var i = 0; i < tokens.Count; i++)
+            {
+                if (!allowAuto && tokens[i].Kind == ParsedCssLengthKind.Auto)
+                {
+                    expr = string.Empty;
+                    return false;
+                }
+            }
+            if (tokens.Count == 1)
+            {
+                expr = tokens[0].Kind == ParsedCssLengthKind.Px
+                    ? FormatFloat(tokens[0].Px)
+                    : FormatCssLengthCtor(tokens[0]);
+                return true;
+            }
+            if (tokens.Count == 2)
+            {
+                expr = (tokens[0].Kind == ParsedCssLengthKind.Px && tokens[1].Kind == ParsedCssLengthKind.Px)
+                    ? $"{FormatFloat(tokens[0].Px)}, {FormatFloat(tokens[1].Px)}"
+                    : $"{FormatCssLengthCtor(tokens[0])}, {FormatCssLengthCtor(tokens[1])}";
+                return true;
+            }
+            if (tokens.Count == 3)
+            {
+                expr = $"new CssEdgeInsets({FormatCssLengthCtor(tokens[0])}, {FormatCssLengthCtor(tokens[1])}, {FormatCssLengthCtor(tokens[2])}, {FormatCssLengthCtor(tokens[1])})";
+                return true;
+            }
+            expr = $"new CssEdgeInsets({FormatCssLengthCtor(tokens[0])}, {FormatCssLengthCtor(tokens[1])}, {FormatCssLengthCtor(tokens[2])}, {FormatCssLengthCtor(tokens[3])})";
+            return true;
+        }
+
+        // Space-separated mixed dynamic expressions or border-width keywords
+        var parts = SplitTopLevelWhitespace(raw);
+        if (parts.Count < 1 || parts.Count > 4)
+        {
+            expr = string.Empty;
+            return false;
+        }
+
+        var cssTokens = new string[parts.Count];
+        var allPlainPxOrBrace = true;
+        var plainExprs = new string[parts.Count];
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var pt = parts[i];
+            if (!TryToBoxSpacingTokenCssLength(pt, allowBorderWidthKeywords, out cssTokens[i]))
+            {
+                expr = string.Empty;
+                return false;
+            }
+            if (IsSingleBraceExpression(pt))
+            {
+                plainExprs[i] = UnwrapBraces(pt);
+            }
+            else if (allowBorderWidthKeywords && TryToBorderWidthLengthExpr(pt, out var bwLit) && bwLit.Length > 0 && bwLit[bwLit.Length - 1] == 'f')
+            {
+                plainExprs[i] = bwLit;
+            }
+            else if (CssValueParser.TryParseLength(pt, out var parsed) && parsed.Kind == ParsedCssLengthKind.Px)
+            {
+                plainExprs[i] = FormatFloat(parsed.Px);
+            }
+            else
+            {
+                allPlainPxOrBrace = false;
+            }
+        }
+
+        if (parts.Count == 1)
+        {
+            expr = allPlainPxOrBrace ? plainExprs[0] : cssTokens[0];
+            return true;
+        }
+        if (parts.Count == 2)
+        {
+            expr = allPlainPxOrBrace ? $"{plainExprs[0]}, {plainExprs[1]}" : $"{cssTokens[0]}, {cssTokens[1]}";
+            return true;
+        }
+        if (parts.Count == 3)
+        {
+            expr = $"new CssEdgeInsets({cssTokens[0]}, {cssTokens[1]}, {cssTokens[2]}, {cssTokens[1]})";
+            return true;
+        }
+        expr = $"new CssEdgeInsets({cssTokens[0]}, {cssTokens[1]}, {cssTokens[2]}, {cssTokens[3]})";
+        return true;
+    }
+
+    private static bool TryToFontWeightExpr(string raw, out string expr)
+    {
+        if (IsSingleBraceExpression(raw))
+        {
+            expr = UnwrapBraces(raw);
+            return true;
+        }
+        if (CssValueParser.TryParseFontWeight(raw, out var w))
+        {
+            expr = w.ToString(CultureInfo.InvariantCulture);
+            return true;
+        }
+        expr = string.Empty;
+        return false;
+    }
+
+    private static bool TryToColorExpr(string raw, out string expr)
+    {
+        if (IsSingleBraceExpression(raw))
+        {
+            expr = UnwrapBraces(raw);
+            return true;
+        }
+        if (raw.StartsWith('#') && (raw.Length == 7 || raw.Length == 9) &&
+            CssValueParser.TryParseColor(raw, out _, out _, out _, out _))
+        {
+            expr = $"ColorRgba.FromHex(\"{EscapeString(raw)}\")";
+            return true;
+        }
+        if (CssValueParser.TryParseColor(raw, out var r, out var g, out var b, out var a))
+        {
+            expr = $"new ColorRgba({r}, {g}, {b}, {a})";
+            return true;
+        }
+        expr = string.Empty;
+        return false;
     }
 
     private static void AppendCssCall(
@@ -5364,13 +6226,13 @@ public static class WowUiCodeEmitter
         ruleCall = string.Empty;
         if (complex.Segments.Count == 0) return false;
 
-        // Compact overload for simple 0..2 class selectors without tag, attributes, or combinators
+        // Compact overload for simple 0..2 class selectors without tag, IDs, attributes, or combinators
         if (complex.Segments.Count == 1)
         {
             var only = complex.Segments[0];
-            if (only.TagName == null && only.Attributes.Count == 0 && only.Classes.Count <= 2)
+            if (only.TagName == null && only.Ids.Count == 0 && only.Attributes.Count == 0 && only.Classes.Count <= 2 &&
+                TryFormatStateFlags(only.PseudoClasses, out var stateExpr))
             {
-                if (!TryFormatStateFlags(only.PseudoClasses, out var stateExpr)) return false;
                 var primary = only.Classes.Count > 0 ? $"CssAtomRegistry.Intern(\"{EscapeString(only.Classes[0])}\")" : "(ushort)0";
                 var extra = only.Classes.Count > 1 ? $"CssAtomRegistry.Intern(\"{EscapeString(only.Classes[1])}\")" : "(ushort)0";
                 ruleCall = $"css.Rule({primary}, {extra}, {stateExpr})";
@@ -5395,9 +6257,9 @@ public static class WowUiCodeEmitter
         if (complex.Segments.Count == 1)
         {
             var only = complex.Segments[0];
-            if (only.TagName == null && only.Attributes.Count == 0 && only.Classes.Count <= 2)
+            if (only.TagName == null && only.Ids.Count == 0 && only.Attributes.Count == 0 && only.Classes.Count <= 2 &&
+                TryFormatStateFlags(only.PseudoClasses, out var stateExpr))
             {
-                if (!TryFormatStateFlags(only.PseudoClasses, out var stateExpr)) return false;
                 var primary = only.Classes.Count > 0 ? $"CssAtomRegistry.Intern(\"{EscapeString(only.Classes[0])}\")" : "(ushort)0";
                 var extra = only.Classes.Count > 1 ? $"CssAtomRegistry.Intern(\"{EscapeString(only.Classes[1])}\")" : "(ushort)0";
                 selectorExpr = $"StyleSelector.ForClass({primary}, {extra}, {stateExpr})";
@@ -5408,9 +6270,112 @@ public static class WowUiCodeEmitter
         return TryFormatComplexStyleSelectorExpr(complex, out selectorExpr);
     }
 
+    private static bool RequiresRuntimeSelectorParse(ParsedComplexSelector complex)
+    {
+        for (var i = 0; i < complex.Segments.Count; i++)
+        {
+            var seg = complex.Segments[i];
+            if (seg.Ids.Count > 0) return true;
+            if (seg.CombinatorFromLeft == ParsedSelectorCombinator.AdjacentSibling ||
+                seg.CombinatorFromLeft == ParsedSelectorCombinator.GeneralSibling) return true;
+            if (!TryFormatStateFlags(seg.PseudoClasses, out _)) return true;
+        }
+        return false;
+    }
+
+    private static bool TryReconstructSelectorString(ParsedComplexSelector complex, out string text)
+    {
+        var sb = new StringBuilder();
+        for (var i = 0; i < complex.Segments.Count; i++)
+        {
+            var seg = complex.Segments[i];
+            if (i > 0)
+            {
+                sb.Append(seg.CombinatorFromLeft switch
+                {
+                    ParsedSelectorCombinator.Child => " > ",
+                    ParsedSelectorCombinator.AdjacentSibling => " + ",
+                    ParsedSelectorCombinator.GeneralSibling => " ~ ",
+                    _ => " "
+                });
+            }
+            var wroteAny = false;
+            if (seg.TagName != null) { sb.Append(seg.TagName); wroteAny = true; }
+            for (var id = 0; id < seg.Ids.Count; id++) { sb.Append('#').Append(seg.Ids[id]); wroteAny = true; }
+            for (var c = 0; c < seg.Classes.Count; c++) { sb.Append('.').Append(seg.Classes[c]); wroteAny = true; }
+            for (var a = 0; a < seg.Attributes.Count; a++)
+            {
+                var attr = seg.Attributes[a];
+                if (!attr.Name.StartsWith("data-", StringComparison.Ordinal)) { text = string.Empty; return false; }
+                sb.Append('[').Append(attr.Name);
+                if (attr.MatchKind != ParsedAttributeMatchKind.Exists)
+                {
+                    sb.Append(attr.MatchKind switch
+                    {
+                        ParsedAttributeMatchKind.Equals => "=",
+                        ParsedAttributeMatchKind.Prefix => "^=",
+                        ParsedAttributeMatchKind.Suffix => "$=",
+                        ParsedAttributeMatchKind.Substring => "*=",
+                        ParsedAttributeMatchKind.IncludesWord => "~=",
+                        ParsedAttributeMatchKind.DashMatch => "|=",
+                        _ => "="
+                    });
+                    sb.Append('"').Append((attr.Value ?? string.Empty).Replace("\\", "\\\\").Replace("\"", "\\\"")).Append('"');
+                }
+                sb.Append(']');
+                wroteAny = true;
+            }
+            for (var p = 0; p < seg.PseudoClasses.Count; p++)
+            {
+                var pseudo = seg.PseudoClasses[p];
+                if (!IsSupportedRuntimePseudo(pseudo)) { text = string.Empty; return false; }
+                sb.Append(':').Append(pseudo);
+                wroteAny = true;
+            }
+            if (!wroteAny) sb.Append('*');
+        }
+        text = sb.ToString();
+        return text.Length > 0;
+    }
+
+    private static bool IsSupportedRuntimePseudo(string pseudo)
+    {
+        var parenIdx = pseudo.IndexOf('(');
+        if (parenIdx > 0 && pseudo[pseudo.Length - 1] == ')')
+        {
+            var fn = pseudo.Substring(0, parenIdx);
+            var inner = pseudo.Substring(parenIdx + 1, pseudo.Length - parenIdx - 2).Trim();
+            if (fn == "nth-child" || fn == "nth-last-child")
+            {
+                return CssSelectorParser.TryParseNthExpression(inner, out _, out _);
+            }
+            if (fn == "not" || fn == "is" || fn == "where")
+            {
+                if (!CssSelectorParser.TryParseSelectorList(inner, out var innerList, out _)) return false;
+                for (var i = 0; i < innerList.Count; i++)
+                {
+                    if (!TryReconstructSelectorString(innerList[i], out _)) return false;
+                }
+                return true;
+            }
+            return false;
+        }
+        return pseudo == "hover" || pseudo == "active" || pseudo == "focus" || pseudo == "focus-visible" ||
+               pseudo == "focus-within" || pseudo == "disabled" || pseudo == "enabled" || pseudo == "checked" ||
+               pseudo == "selected" || pseudo == "loading" || pseudo == "dragging" || pseudo == "drag-over" ||
+               pseudo == "first-child" || pseudo == "last-child" || pseudo == "only-child" || pseudo == "empty";
+    }
+
     private static bool TryFormatComplexStyleSelectorExpr(ParsedComplexSelector complex, out string selectorExpr)
     {
         selectorExpr = string.Empty;
+        if (RequiresRuntimeSelectorParse(complex))
+        {
+            if (!TryReconstructSelectorString(complex, out var rawText)) return false;
+            selectorExpr = $"StyleSelector.Parse(\"{EscapeString(rawText)}\")";
+            return true;
+        }
+
         var sb = new StringBuilder();
         sb.Append("new StyleSelector(");
         for (var i = 0; i < complex.Segments.Count; i++)
@@ -5629,8 +6594,13 @@ public static class WowUiCodeEmitter
         ParsedCssLengthKind.Percent => $"CssLength.Percent({FormatFloat(len.Percent)})",
         ParsedCssLengthKind.Em => $"CssLength.Em({FormatFloat(len.Em)})",
         ParsedCssLengthKind.Rem => $"CssLength.Rem({FormatFloat(len.Rem)})",
+        ParsedCssLengthKind.Vw => $"CssLength.Vw({FormatFloat(len.Px)})",
+        ParsedCssLengthKind.Vh => $"CssLength.Vh({FormatFloat(len.Px)})",
+        ParsedCssLengthKind.Vmin => $"CssLength.Vmin({FormatFloat(len.Px)})",
+        ParsedCssLengthKind.Vmax => $"CssLength.Vmax({FormatFloat(len.Px)})",
         ParsedCssLengthKind.Auto => "CssLength.Auto",
         ParsedCssLengthKind.Calc => $"CssLength.Calc({FormatFloat(len.Px)}, {FormatFloat(len.Percent)}, {FormatFloat(len.Em)}, {FormatFloat(len.Rem)})",
+        ParsedCssLengthKind.MathFunc => $"CssLength.Parse(\"{EscapeString(len.RawMathExpr ?? "0px")}\")",
         _ => "CssLength.Zero"
     };
 

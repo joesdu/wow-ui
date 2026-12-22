@@ -1,5 +1,6 @@
 using System.Buffers;
 using WowUI.Core;
+using WowUI.Style;
 
 namespace WowUI.Layout;
 
@@ -122,21 +123,24 @@ public static class LayoutStacking
         ArgumentNullException.ThrowIfNull(arena);
         if (!arena.IsAlive(root)) return NodeId.None;
 
-        // Zero-allocation fast path when no extended positioning, z-index, overflow, or flex order exists in this arena.
-        if (!LayoutStyleTable.TryGetTable(arena, out var extTable) || extTable is null)
+        // Zero-allocation fast path when no extended positioning, z-index, overflow, flex order, or compositor transform exists.
+        var hasExtTable = LayoutStyleTable.TryGetTable(arena, out var extTable) && extTable is not null;
+        var hasCompositorTransforms = StyleResolver.HasAnyCompositorTransforms(arena);
+        var hasVisibilityHidden = StyleResolver.HasAnyVisibilityHidden(arena);
+        if (!hasExtTable && !hasCompositorTransforms && !hasVisibilityHidden)
         {
             return arena.HitTest(root, x, y);
         }
 
         var paintOrder = new PooledBuffer<NodeId>();
-        var anyClipScrollOrTransform = false;
+        var anyClipScrollOrTransform = hasCompositorTransforms;
         try
         {
             CollectStackingContext(arena, extTable, root, ref paintOrder, ref anyClipScrollOrTransform);
             for (var i = paintOrder.Count - 1; i >= 0; i--)
             {
                 var candidate = paintOrder[i];
-                if (IsIgnoredForHitTest(arena, root, candidate))
+                if (IsIgnoredForHitTest(arena, root, candidate) || StyleResolver.IsVisibilityHidden(arena, candidate))
                 {
                     continue;
                 }
@@ -180,7 +184,7 @@ public static class LayoutStacking
             for (var i = paintOrder.Count - 1; i >= 0; i--)
             {
                 var candidate = paintOrder[i];
-                if (IsIgnoredForHitTest(arena, root, candidate))
+                if (IsIgnoredForHitTest(arena, root, candidate) || StyleResolver.IsVisibilityHidden(arena, candidate))
                 {
                     continue;
                 }
@@ -289,6 +293,13 @@ public static class LayoutStacking
                 ref var ancVisual = ref arena.GetVisualStyle(ancestor);
                 localX -= ancVisual.TranslateX;
                 localY -= ancVisual.TranslateY;
+                if (StyleResolver.TryGetCompositorTransform(arena, ancestor, out var ancTr) && !ancTr.IsIdentity)
+                {
+                    if (!TryInverseTransformPoint(arena.GetBoxModel(ancestor).BorderBox, in ancTr, ref localX, ref localY))
+                    {
+                        return false;
+                    }
+                }
 
                 if (extTable is not null)
                 {
@@ -314,7 +325,15 @@ public static class LayoutStacking
             ref var candVisual = ref arena.GetVisualStyle(candidate);
             localX -= candVisual.TranslateX;
             localY -= candVisual.TranslateY;
-            return arena.GetBoxModel(candidate).BorderBox.Contains(localX, localY);
+            var candBox = arena.GetBoxModel(candidate).BorderBox;
+            if (StyleResolver.TryGetCompositorTransform(arena, candidate, out var candTr) && !candTr.IsIdentity)
+            {
+                if (!TryInverseTransformPoint(candBox, in candTr, ref localX, ref localY))
+                {
+                    return false;
+                }
+            }
+            return candBox.Contains(localX, localY);
         }
         finally
         {
@@ -323,6 +342,27 @@ public static class LayoutStacking
                 ArrayPool<NodeId>.Shared.Return(rentedChain, clearArray: false);
             }
         }
+    }
+
+    private static bool TryInverseTransformPoint(
+        in LayoutRect bounds,
+        in NodeCompositorTransform transform,
+        ref float x,
+        ref float y)
+    {
+        var pivotX = bounds.X + bounds.Width * transform.OriginXRatio;
+        var pivotY = bounds.Y + bounds.Height * transform.OriginYRatio;
+        var m = System.Numerics.Matrix3x2.CreateTranslation(-pivotX, -pivotY)
+            * transform.ToMatrix3x2()
+            * System.Numerics.Matrix3x2.CreateTranslation(pivotX, pivotY);
+        if (!System.Numerics.Matrix3x2.Invert(m, out var inv))
+        {
+            return false;
+        }
+        var pt = System.Numerics.Vector2.Transform(new System.Numerics.Vector2(x, y), inv);
+        x = pt.X;
+        y = pt.Y;
+        return true;
     }
 
     private static bool ContainsRoundedRect(LayoutRect rect, float radius, float x, float y)

@@ -188,7 +188,8 @@ internal enum RelativeLengthDeps : byte
     UsesParentFontSize = 1 << 0,
     UsesEm = 1 << 1,
     UsesRem = 1 << 2,
-    UsesPercent = 1 << 3
+    UsesPercent = 1 << 3,
+    UsesViewport = 1 << 4
 }
 
 /// <summary>
@@ -202,7 +203,15 @@ internal struct PendingLengthValues
     public bool HasHeight;
     public bool HasGap;
     public bool HasPadding;
+    public bool HasPaddingTop;
+    public bool HasPaddingRight;
+    public bool HasPaddingBottom;
+    public bool HasPaddingLeft;
     public bool HasMargin;
+    public bool HasMarginTop;
+    public bool HasMarginRight;
+    public bool HasMarginBottom;
+    public bool HasMarginLeft;
     public bool HasBorder;
     public bool HasBorderTop;
     public bool HasBorderRight;
@@ -214,7 +223,15 @@ internal struct PendingLengthValues
     public CssLength Height;
     public CssLength Gap;
     public CssEdgeInsets Padding;
+    public CssLength PaddingTop;
+    public CssLength PaddingRight;
+    public CssLength PaddingBottom;
+    public CssLength PaddingLeft;
     public CssEdgeInsets Margin;
+    public CssLength MarginTop;
+    public CssLength MarginRight;
+    public CssLength MarginBottom;
+    public CssLength MarginLeft;
     public CssEdgeInsets Border;
     public CssLength BorderTop;
     public CssLength BorderRight;
@@ -230,6 +247,7 @@ internal struct PendingLengthValues
         if (length.UsesEm) deps |= RelativeLengthDeps.UsesEm;
         if (length.UsesRem) deps |= RelativeLengthDeps.UsesRem;
         if (length.UsesPercent) deps |= RelativeLengthDeps.UsesPercent;
+        if (length.UsesViewport) deps |= RelativeLengthDeps.UsesViewport;
         return deps;
     }
 
@@ -239,6 +257,7 @@ internal struct PendingLengthValues
         if (insets.UsesEm) deps |= RelativeLengthDeps.UsesEm;
         if (insets.UsesRem) deps |= RelativeLengthDeps.UsesRem;
         if (insets.UsesPercent) deps |= RelativeLengthDeps.UsesPercent;
+        if (insets.UsesViewport) deps |= RelativeLengthDeps.UsesViewport;
         return deps;
     }
 
@@ -247,13 +266,15 @@ internal struct PendingLengthValues
         float containingBlockWidth,
         float containingBlockHeight,
         float parentFontSize,
-        float rootFontSize)
+        float rootFontSize,
+        float viewportWidth = 0f,
+        float viewportHeight = 0f)
     {
         if (!HasAny) return;
 
         var elementFontSize = target.FontSize;
-        var widthCtx = new CssLengthContext(containingBlockWidth, elementFontSize, parentFontSize, rootFontSize);
-        var heightCtx = new CssLengthContext(containingBlockHeight, elementFontSize, parentFontSize, rootFontSize);
+        var widthCtx = new CssLengthContext(containingBlockWidth, elementFontSize, parentFontSize, rootFontSize, viewportWidth, viewportHeight);
+        var heightCtx = new CssLengthContext(containingBlockHeight, elementFontSize, parentFontSize, rootFontSize, viewportWidth, viewportHeight);
 
         if (HasWidth)
         {
@@ -293,9 +314,29 @@ internal struct PendingLengthValues
             target.Padding = Padding.ResolveBoxSpacing(in widthCtx);
         }
 
+        if (HasPaddingTop || HasPaddingRight || HasPaddingBottom || HasPaddingLeft)
+        {
+            var p = target.Padding;
+            target.Padding = new EdgeInsets(
+                Top: HasPaddingTop ? PaddingTop.Resolve(in widthCtx) : p.Top,
+                Right: HasPaddingRight ? PaddingRight.Resolve(in widthCtx) : p.Right,
+                Bottom: HasPaddingBottom ? PaddingBottom.Resolve(in widthCtx) : p.Bottom,
+                Left: HasPaddingLeft ? PaddingLeft.Resolve(in widthCtx) : p.Left);
+        }
+
         if (HasMargin)
         {
             target.Margin = Margin.ResolveBoxSpacing(in widthCtx);
+        }
+
+        if (HasMarginTop || HasMarginRight || HasMarginBottom || HasMarginLeft)
+        {
+            var m = target.Margin;
+            target.Margin = new EdgeInsets(
+                Top: HasMarginTop ? MarginTop.Resolve(in widthCtx) : m.Top,
+                Right: HasMarginRight ? MarginRight.Resolve(in widthCtx) : m.Right,
+                Bottom: HasMarginBottom ? MarginBottom.Resolve(in widthCtx) : m.Bottom,
+                Left: HasMarginLeft ? MarginLeft.Resolve(in widthCtx) : m.Left);
         }
 
         if (HasBorder)
@@ -324,7 +365,7 @@ internal struct PendingLengthValues
 /// Tracks which CSS inherited properties were explicitly specified on a node (by rules or inline overrides).
 /// </summary>
 [Flags]
-internal enum InheritedPropertyFlags : byte
+internal enum InheritedPropertyFlags : ushort
 {
     None = 0,
     Color = 1 << 0,
@@ -335,7 +376,16 @@ internal enum InheritedPropertyFlags : byte
     Direction = 1 << 5,
     TextAlign = 1 << 6,
     WhiteSpace = 1 << 7,
+    FontStyle = 1 << 8,
+    TextTransform = 1 << 9,
+    LetterSpacing = 1 << 10,
+    WordBreak = 1 << 11,
+    OverflowWrap = 1 << 12,
+    Visibility = 1 << 13,
+    PointerEvents = 1 << 14,
+    Cursor = 1 << 15,
     All = Color | FontSize | FontWeight | LineHeight | FontFamily | Direction | TextAlign | WhiteSpace
+        | FontStyle | TextTransform | LetterSpacing | WordBreak | OverflowWrap | Visibility | PointerEvents | Cursor
 }
 
 /// <summary>
@@ -351,6 +401,14 @@ internal struct InheritedStyle
     public LayoutDirection Direction;
     public CssTextAlign TextAlign;
     public CssWhiteSpace WhiteSpace;
+    public CssFontStyle FontStyle;
+    public CssTextTransform TextTransform;
+    public float LetterSpacing;
+    public CssWordBreak WordBreak;
+    public CssOverflowWrap OverflowWrap;
+    public CssVisibility Visibility;
+    public CssPointerEvents PointerEvents;
+    public CssCursor Cursor;
 
     public static InheritedStyle Default => new()
     {
@@ -361,7 +419,15 @@ internal struct InheritedStyle
         FontFamilyAtom = 0,
         Direction = LayoutDirection.Ltr,
         TextAlign = CssTextAlign.Unset,
-        WhiteSpace = CssWhiteSpace.Normal
+        WhiteSpace = CssWhiteSpace.Normal,
+        FontStyle = CssFontStyle.Normal,
+        TextTransform = CssTextTransform.None,
+        LetterSpacing = 0f,
+        WordBreak = CssWordBreak.Normal,
+        OverflowWrap = CssOverflowWrap.Normal,
+        Visibility = CssVisibility.Visible,
+        PointerEvents = CssPointerEvents.Auto,
+        Cursor = CssCursor.Auto
     };
 
     public static InheritedStyle FromComputed(in ComputedStyle style) => new()
@@ -373,7 +439,15 @@ internal struct InheritedStyle
         FontFamilyAtom = style.FontFamilyAtom,
         Direction = style.Direction,
         TextAlign = style.TextAlign,
-        WhiteSpace = style.WhiteSpace
+        WhiteSpace = style.WhiteSpace,
+        FontStyle = style.FontStyle,
+        TextTransform = style.TextTransform,
+        LetterSpacing = style.LetterSpacing,
+        WordBreak = style.WordBreak,
+        OverflowWrap = style.OverflowWrap,
+        Visibility = style.Visibility,
+        PointerEvents = style.PointerEvents,
+        Cursor = style.Cursor
     };
 }
 
@@ -429,6 +503,10 @@ public struct ComputedStyle
     public float ScaleX;
     public float ScaleY;
     public float RotationDeg;
+    public float SkewXDeg;
+    public float SkewYDeg;
+    public float OriginXRatio;
+    public float OriginYRatio;
     public uint ThemeHash;
 
     /// <summary>Multi-layer CSS <c>box-shadow</c> token resolved from stylesheet rules or inline overrides.</summary>
@@ -436,6 +514,18 @@ public struct ComputedStyle
 
     /// <summary>Optional per-side border color overrides (<c>border-top-color</c> / <c>right</c> / <c>bottom</c> / <c>left</c>).</summary>
     public SideBorderColors SideBorderColors;
+
+    /// <summary>Unified CSS <c>border-style</c> (<see cref="CssBorderStyle.Solid"/> by default).</summary>
+    public CssBorderStyle BorderStyle;
+
+    /// <summary>Optional per-side border style overrides (<c>border-top-style</c> / <c>right</c> / <c>bottom</c> / <c>left</c>).</summary>
+    public SideBorderStyles SideBorderStyles;
+
+    /// <summary>
+    /// Internal bitmask tracking which color slots requested CSS <c>currentColor</c> during cascade:
+    /// bit 0 = background, bit 1 = border-color, bits 2..5 = border-top/right/bottom/left-color.
+    /// </summary>
+    internal byte CurrentColorMask;
 
     /// <summary>Inherited CSS <c>text-align</c> value.</summary>
     public CssTextAlign TextAlign;
@@ -449,6 +539,45 @@ public struct ComputedStyle
     /// <summary>Optional CSS gradient background expression (<c>linear-gradient(...)</c> / <c>radial-gradient(...)</c>).</summary>
     public string? BackgroundGradientCss;
 
+    /// <summary>Inherited CSS <c>font-style</c> (<c>normal</c> or <c>italic</c>).</summary>
+    public CssFontStyle FontStyle;
+
+    /// <summary>CSS <c>text-decoration-line</c> bitmask (<c>underline</c>/<c>overline</c>/<c>line-through</c>).</summary>
+    public CssTextDecorationLine TextDecorationLine;
+
+    /// <summary>Optional explicit CSS <c>text-decoration-color</c> (0 = use text color).</summary>
+    public uint TextDecorationColorRgba;
+
+    /// <summary>Inherited CSS <c>text-transform</c> mode.</summary>
+    public CssTextTransform TextTransform;
+
+    /// <summary>Inherited CSS <c>letter-spacing</c> in logical pixels (0 = normal).</summary>
+    public float LetterSpacing;
+
+    /// <summary>Inherited CSS <c>word-break</c> mode.</summary>
+    public CssWordBreak WordBreak;
+
+    /// <summary>Inherited CSS <c>overflow-wrap</c> mode.</summary>
+    public CssOverflowWrap OverflowWrap;
+
+    /// <summary>Optional CSS <c>text-shadow</c> token.</summary>
+    public TextShadowToken TextShadow;
+
+    /// <summary>Inherited CSS <c>visibility</c> (<c>visible</c> or <c>hidden</c>).</summary>
+    public CssVisibility Visibility;
+
+    /// <summary>Inherited CSS <c>pointer-events</c> (<c>auto</c> or <c>none</c>).</summary>
+    public CssPointerEvents PointerEvents;
+
+    /// <summary>Inherited CSS <c>cursor</c> hint.</summary>
+    public CssCursor Cursor;
+
+    /// <summary>Non-layout CSS <c>outline</c> stroke drawn outside <c>BorderBox</c>.</summary>
+    public OutlineStyleToken Outline;
+
+    /// <summary>Optional per-corner <c>border-radius</c> overrides.</summary>
+    public CornerRadii CornerRadii;
+
     /// <summary>Initial CSS default values before any inheritance, stylesheet rule, or inline override is applied.</summary>
     public static ComputedStyle Default => new()
     {
@@ -459,7 +588,9 @@ public struct ComputedStyle
         Direction = LayoutDirection.Ltr,
         Opacity = NodeVisualStyle.Default.Opacity,
         ScaleX = 1f,
-        ScaleY = 1f
+        ScaleY = 1f,
+        OriginXRatio = 0.5f,
+        OriginYRatio = 0.5f
     };
 
     internal static ComputedStyle FromInherited(in InheritedStyle inherited, uint themeHash) => new()
@@ -472,9 +603,19 @@ public struct ComputedStyle
         Direction = inherited.Direction,
         TextAlign = inherited.TextAlign,
         WhiteSpace = inherited.WhiteSpace,
+        FontStyle = inherited.FontStyle,
+        TextTransform = inherited.TextTransform,
+        LetterSpacing = inherited.LetterSpacing,
+        WordBreak = inherited.WordBreak,
+        OverflowWrap = inherited.OverflowWrap,
+        Visibility = inherited.Visibility,
+        PointerEvents = inherited.PointerEvents,
+        Cursor = inherited.Cursor,
         Opacity = NodeVisualStyle.Default.Opacity,
         ScaleX = 1f,
         ScaleY = 1f,
+        OriginXRatio = 0.5f,
+        OriginYRatio = 0.5f,
         ThemeHash = themeHash
     };
 
@@ -512,6 +653,10 @@ public struct ComputedStyle
             ScaleX = transform.ScaleX,
             ScaleY = transform.ScaleY,
             RotationDeg = transform.RotationDeg,
+            SkewXDeg = transform.SkewXDeg,
+            SkewYDeg = transform.SkewYDeg,
+            OriginXRatio = transform.OriginXRatio,
+            OriginYRatio = transform.OriginYRatio,
             ThemeHash = visual.ThemeHash
         };
     }
@@ -768,6 +913,9 @@ internal sealed class ArenaStyleState
         if (_ruleAnimations is not null && idx < _ruleAnimations.Length) _ruleAnimations[idx] = Optional<AnimationSpec>.None;
         if (_nodeTransitions is not null && idx < _nodeTransitions.Length) _nodeTransitions[idx] = null;
         if (_nodeAnimations is not null && idx < _nodeAnimations.Length) _nodeAnimations[idx] = Optional<AnimationSpec>.None;
+        if (_elementIds is not null && idx < _elementIds.Length) _elementIds[idx] = 0;
+        if (_customProps is not null && idx < _customProps.Length) _customProps[idx] = null;
+        if (_inlineCustomProps is not null && idx < _inlineCustomProps.Length) _inlineCustomProps[idx] = null;
     }
 
     public static bool TryGet(NodeArena arena, out ArenaStyleState? state)
@@ -816,6 +964,9 @@ internal sealed class ArenaStyleState
             if (_ruleAnimations is not null) _ruleAnimations[idx] = Optional<AnimationSpec>.None;
             if (_nodeTransitions is not null) _nodeTransitions[idx] = null;
             if (_nodeAnimations is not null) _nodeAnimations[idx] = Optional<AnimationSpec>.None;
+            if (_elementIds is not null) _elementIds[idx] = 0;
+            if (_customProps is not null) _customProps[idx] = null;
+            if (_inlineCustomProps is not null) _inlineCustomProps[idx] = null;
         }
 
         return idx;
@@ -824,10 +975,36 @@ internal sealed class ArenaStyleState
     public bool HasAnyCompositorTransforms => _hasAnyCompositorTransforms;
     public bool HasAnyMotion => _hasAnyMotion;
 
+    private Dictionary<string, KeyframeAnimation>? _sheetKeyframes;
+
     public AnimationController? AnimationController
     {
         get => _animationController;
-        set => _animationController = value;
+        set
+        {
+            _animationController = value;
+            if (value is not null && _sheetKeyframes is not null)
+            {
+                foreach (var kf in _sheetKeyframes.Values)
+                {
+                    value.Registry.Register(kf);
+                }
+            }
+        }
+    }
+
+    public void RegisterSheetKeyframes(ResolvedStyleSheet sheet)
+    {
+        var kfs = sheet.Keyframes;
+        if (kfs.Length == 0) return;
+        _sheetKeyframes ??= new Dictionary<string, KeyframeAnimation>(kfs.Length, StringComparer.Ordinal);
+        var ctrl = _animationController;
+        for (var i = 0; i < kfs.Length; i++)
+        {
+            var kf = kfs[i];
+            _sheetKeyframes[kf.Name] = kf;
+            ctrl?.Registry.Register(kf);
+        }
     }
 
     public bool SuppressAutoTransitions
@@ -1056,10 +1233,171 @@ internal sealed class ArenaStyleState
         }
     }
 
+    private uint _viewportVersion;
+    private uint _lastResolvedViewportVersion;
+    private bool _mediaPrefersDark;
+    private bool _mediaPrefersReducedMotion;
+    private float _mediaScaleFactor = 1f;
+    private uint _mediaVersion;
+    private uint _lastResolvedMediaVersion;
+    private bool _hasAnyViewportUnits;
+    private bool _hasAnyVisibilityHidden;
+    private bool _hasAnyCustomProperties;
+    private ushort[]? _elementIds;
+
+    public ushort GetElementIdAtom(NodeId node)
+    {
+        if (_elementIds is null) return 0;
+        var idx = node.Index;
+        if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation)
+        {
+            return _elementIds[idx];
+        }
+        return 0;
+    }
+
+    public bool SetElementIdAtom(NodeArena arena, NodeId node, ushort idAtom)
+    {
+        var idx = EnsureSlot(arena, node);
+        if (idAtom == 0)
+        {
+            if (_elementIds is null || _elementIds[idx] == 0) return false;
+            _elementIds[idx] = 0;
+            return true;
+        }
+        _elementIds ??= new ushort[_generations.Length];
+        if (_elementIds[idx] == idAtom) return false;
+        _elementIds[idx] = idAtom;
+        return true;
+    }
+
+    public bool HasAnyVisibilityHidden => _hasAnyVisibilityHidden;
+    public void MarkVisibilityHiddenPresent() => _hasAnyVisibilityHidden = true;
+    private Dictionary<string, string>?[]? _customProps;
+    private Dictionary<string, string>?[]? _inlineCustomProps;
+
+    public bool HasAnyCustomProperties => _hasAnyCustomProperties;
+
+    public void SetInlineCustomProperty(NodeArena arena, NodeId node, string name, string? value)
+    {
+        var idx = EnsureSlot(arena, node);
+        if (value is null)
+        {
+            _inlineCustomProps?[idx]?.Remove(name);
+            return;
+        }
+        _hasAnyCustomProperties = true;
+        _inlineCustomProps ??= new Dictionary<string, string>?[_generations.Length];
+        (_inlineCustomProps[idx] ??= new Dictionary<string, string>(StringComparer.Ordinal))[name] = value;
+    }
+
+    public string? GetEffectiveCustomProperty(NodeId node, string name)
+    {
+        if (!_hasAnyCustomProperties || _customProps is null) return null;
+        var idx = node.Index;
+        if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation && _customProps[idx] is { } map && map.TryGetValue(name, out var val))
+        {
+            return val;
+        }
+        return null;
+    }
+
+    public Dictionary<string, string>? ResolveAndStoreCustomProperties(
+        NodeArena arena,
+        NodeId node,
+        int slot,
+        Dictionary<string, string>? ruleCustomProps,
+        Dictionary<string, string>? inlineDeclCustomProps)
+    {
+        var parent = arena.GetTopology(node).Parent;
+        Dictionary<string, string>? parentMap = null;
+        if (!parent.IsNone && _customProps is not null && (uint)parent.Index < (uint)_generations.Length && _generations[parent.Index] == parent.Generation)
+        {
+            parentMap = _customProps[parent.Index];
+        }
+        var explicitInlineMap = _inlineCustomProps is not null && (uint)slot < (uint)_inlineCustomProps.Length ? _inlineCustomProps[slot] : null;
+
+        if (parentMap is null && ruleCustomProps is null && inlineDeclCustomProps is null && explicitInlineMap is null)
+        {
+            if (_customProps is not null) _customProps[slot] = null;
+            return null;
+        }
+
+        _hasAnyCustomProperties = true;
+        _customProps ??= new Dictionary<string, string>?[_generations.Length];
+
+        // Zero-copy fast path when node only inherits parent's custom properties without overriding any
+        if (ruleCustomProps is null && inlineDeclCustomProps is null && explicitInlineMap is null)
+        {
+            _customProps[slot] = parentMap;
+            return parentMap;
+        }
+
+        var merged = parentMap is not null
+            ? new Dictionary<string, string>(parentMap, StringComparer.Ordinal)
+            : new Dictionary<string, string>(StringComparer.Ordinal);
+        if (ruleCustomProps is not null)
+        {
+            foreach (var kv in ruleCustomProps) merged[kv.Key] = kv.Value;
+        }
+        if (inlineDeclCustomProps is not null)
+        {
+            foreach (var kv in inlineDeclCustomProps) merged[kv.Key] = kv.Value;
+        }
+        if (explicitInlineMap is not null)
+        {
+            foreach (var kv in explicitInlineMap) merged[kv.Key] = kv.Value;
+        }
+        _customProps[slot] = merged;
+        return merged;
+    }
+
+    public float ViewportWidth => _viewportWidth;
+    public float ViewportHeight => _viewportHeight;
+    public uint ViewportVersion => _viewportVersion;
+    public uint LastResolvedViewportVersion { get => _lastResolvedViewportVersion; set => _lastResolvedViewportVersion = value; }
+    public uint MediaVersion => _mediaVersion;
+    public uint LastResolvedMediaVersion { get => _lastResolvedMediaVersion; set => _lastResolvedMediaVersion = value; }
+    public bool HasAnyViewportUnits => _hasAnyViewportUnits;
+
+    public MediaEnvironment GetMediaEnvironment()
+        => new(_viewportWidth, _viewportHeight, _mediaPrefersDark, _mediaPrefersReducedMotion, _mediaScaleFactor);
+
     public void SetViewportSize(float width, float height)
     {
-        _viewportWidth = MathF.Max(0f, width);
-        _viewportHeight = MathF.Max(0f, height);
+        var w = MathF.Max(0f, width);
+        var h = MathF.Max(0f, height);
+        if (_viewportWidth != w || _viewportHeight != h)
+        {
+            _viewportWidth = w;
+            _viewportHeight = h;
+            _viewportVersion++;
+        }
+    }
+
+    public void SetMediaEnvironment(bool prefersDark, bool prefersReducedMotion, float scaleFactor = 1f)
+    {
+        var sf = float.IsFinite(scaleFactor) && scaleFactor > 0f ? scaleFactor : 1f;
+        if (_mediaPrefersDark != prefersDark || _mediaPrefersReducedMotion != prefersReducedMotion || _mediaScaleFactor != sf)
+        {
+            _mediaPrefersDark = prefersDark;
+            _mediaPrefersReducedMotion = prefersReducedMotion;
+            _mediaScaleFactor = sf;
+            _mediaVersion++;
+        }
+    }
+
+    public bool HasAnyMediaRules()
+    {
+        for (var i = 0; i < _globalSheets.Count; i++)
+        {
+            if (_globalSheets[i].HasMediaRules) return true;
+        }
+        foreach (var kv in _scopedSheets)
+        {
+            if (kv.Value.HasMediaRules) return true;
+        }
+        return false;
     }
 
     public void GetContainingBlockSize(NodeArena arena, NodeId node, out float width, out float height)
@@ -1109,7 +1447,11 @@ internal sealed class ArenaStyleState
     }
 
     public RelativeLengthDeps GetRelativeDepsUnchecked(int slot) => _relativeDeps[slot];
-    public void SetRelativeDepsUnchecked(int slot, RelativeLengthDeps deps) => _relativeDeps[slot] = deps;
+    public void SetRelativeDepsUnchecked(int slot, RelativeLengthDeps deps)
+    {
+        _relativeDeps[slot] = deps;
+        if ((deps & RelativeLengthDeps.UsesViewport) != 0) _hasAnyViewportUnits = true;
+    }
 
     public NodeMatchSnapshot GetMatchSnapshot(int slot) => new(
         _hasMatchSnapshot[slot],
@@ -1512,6 +1854,32 @@ internal sealed class ArenaStyleState
         return false;
     }
 
+    public bool HasAnySiblingCombinatorRules()
+    {
+        for (var i = 0; i < _globalSheets.Count; i++)
+        {
+            if (_globalSheets[i].HasSiblingCombinatorRules) return true;
+        }
+        foreach (var sheet in _scopedSheets.Values)
+        {
+            if (sheet.HasSiblingCombinatorRules) return true;
+        }
+        return false;
+    }
+
+    public bool HasAnyFocusWithinRules()
+    {
+        for (var i = 0; i < _globalSheets.Count; i++)
+        {
+            if (_globalSheets[i].HasFocusWithinRules) return true;
+        }
+        foreach (var sheet in _scopedSheets.Values)
+        {
+            if (sheet.HasFocusWithinRules) return true;
+        }
+        return false;
+    }
+
     public StyleChangeImpact SyncInheritedFromParent(NodeArena arena, NodeId node, in ComputedStyle parentStyle, InheritedPropertyFlags changedMask)
     {
         if (changedMask == InheritedPropertyFlags.None) return StyleChangeImpact.None;
@@ -1626,6 +1994,24 @@ internal sealed class ArenaStyleState
             }
         }
         colors = default;
+        return false;
+    }
+
+    public bool TryGetComputedBorderStyle(NodeId node, out CssBorderStyle uniformStyle, out SideBorderStyles sideStyles)
+    {
+        var idx = node.Index;
+        if (idx < _generations.Length && _generations[idx] == node.Generation && _hasComputed[idx])
+        {
+            ref var c = ref _computed[idx];
+            if (c.BorderStyle != CssBorderStyle.Solid || c.SideBorderStyles.HasAnyOverride)
+            {
+                uniformStyle = c.BorderStyle;
+                sideStyles = c.SideBorderStyles;
+                return true;
+            }
+        }
+        uniformStyle = CssBorderStyle.Solid;
+        sideStyles = default;
         return false;
     }
 
@@ -1762,6 +2148,14 @@ internal sealed class ArenaStyleState
             if ((ruleExplicit & InheritedPropertyFlags.Direction) == 0) _ruleComputed[idx].Direction = inherited.Direction;
             if ((ruleExplicit & InheritedPropertyFlags.TextAlign) == 0) _ruleComputed[idx].TextAlign = inherited.TextAlign;
             if ((ruleExplicit & InheritedPropertyFlags.WhiteSpace) == 0) _ruleComputed[idx].WhiteSpace = inherited.WhiteSpace;
+            if ((ruleExplicit & InheritedPropertyFlags.FontStyle) == 0) _ruleComputed[idx].FontStyle = inherited.FontStyle;
+            if ((ruleExplicit & InheritedPropertyFlags.TextTransform) == 0) _ruleComputed[idx].TextTransform = inherited.TextTransform;
+            if ((ruleExplicit & InheritedPropertyFlags.LetterSpacing) == 0) _ruleComputed[idx].LetterSpacing = inherited.LetterSpacing;
+            if ((ruleExplicit & InheritedPropertyFlags.WordBreak) == 0) _ruleComputed[idx].WordBreak = inherited.WordBreak;
+            if ((ruleExplicit & InheritedPropertyFlags.OverflowWrap) == 0) _ruleComputed[idx].OverflowWrap = inherited.OverflowWrap;
+            if ((ruleExplicit & InheritedPropertyFlags.Visibility) == 0) _ruleComputed[idx].Visibility = inherited.Visibility;
+            if ((ruleExplicit & InheritedPropertyFlags.PointerEvents) == 0) _ruleComputed[idx].PointerEvents = inherited.PointerEvents;
+            if ((ruleExplicit & InheritedPropertyFlags.Cursor) == 0) _ruleComputed[idx].Cursor = inherited.Cursor;
         }
 
         if (inlineStyle is null)
@@ -1993,6 +2387,96 @@ internal sealed class ArenaStyleState
             }
         }
 
+        if ((passMask & InheritedPropertyFlags.FontStyle) != 0)
+        {
+            if (next.FontStyle != sourceStyle.FontStyle)
+            {
+                next.FontStyle = sourceStyle.FontStyle;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.FontStyle) != 0) _ruleComputed[idx].FontStyle = sourceStyle.FontStyle;
+        }
+
+        if ((passMask & InheritedPropertyFlags.TextTransform) != 0)
+        {
+            if (next.TextTransform != sourceStyle.TextTransform)
+            {
+                next.TextTransform = sourceStyle.TextTransform;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.TextTransform) != 0) _ruleComputed[idx].TextTransform = sourceStyle.TextTransform;
+        }
+
+        if ((passMask & InheritedPropertyFlags.LetterSpacing) != 0)
+        {
+            if (next.LetterSpacing != sourceStyle.LetterSpacing)
+            {
+                next.LetterSpacing = sourceStyle.LetterSpacing;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.LetterSpacing) != 0) _ruleComputed[idx].LetterSpacing = sourceStyle.LetterSpacing;
+        }
+
+        if ((passMask & InheritedPropertyFlags.WordBreak) != 0)
+        {
+            if (next.WordBreak != sourceStyle.WordBreak)
+            {
+                next.WordBreak = sourceStyle.WordBreak;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.WordBreak) != 0) _ruleComputed[idx].WordBreak = sourceStyle.WordBreak;
+        }
+
+        if ((passMask & InheritedPropertyFlags.OverflowWrap) != 0)
+        {
+            if (next.OverflowWrap != sourceStyle.OverflowWrap)
+            {
+                next.OverflowWrap = sourceStyle.OverflowWrap;
+                dirty |= DirtyFlags.Layout | DirtyFlags.Paint;
+                impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.OverflowWrap) != 0) _ruleComputed[idx].OverflowWrap = sourceStyle.OverflowWrap;
+        }
+
+        if ((passMask & InheritedPropertyFlags.Visibility) != 0)
+        {
+            if (next.Visibility != sourceStyle.Visibility)
+            {
+                next.Visibility = sourceStyle.Visibility;
+                if (sourceStyle.Visibility == CssVisibility.Hidden) _hasAnyVisibilityHidden = true;
+                dirty |= DirtyFlags.Paint;
+                impact |= StyleChangeImpact.PaintOnly;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.Visibility) != 0) _ruleComputed[idx].Visibility = sourceStyle.Visibility;
+        }
+
+        if ((passMask & InheritedPropertyFlags.PointerEvents) != 0)
+        {
+            if (next.PointerEvents != sourceStyle.PointerEvents)
+            {
+                next.PointerEvents = sourceStyle.PointerEvents;
+                var boundaries = arena.GetBoundaries(node);
+                if (sourceStyle.PointerEvents == CssPointerEvents.None)
+                    arena.SetBoundaries(node, boundaries | NodeBoundaryFlags.IgnoreHitTest);
+                else
+                    arena.SetBoundaries(node, boundaries & ~NodeBoundaryFlags.IgnoreHitTest);
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.PointerEvents) != 0) _ruleComputed[idx].PointerEvents = sourceStyle.PointerEvents;
+        }
+
+        if ((passMask & InheritedPropertyFlags.Cursor) != 0)
+        {
+            if (next.Cursor != sourceStyle.Cursor)
+            {
+                next.Cursor = sourceStyle.Cursor;
+            }
+            if ((ruleUpdateMask & InheritedPropertyFlags.Cursor) != 0) _ruleComputed[idx].Cursor = sourceStyle.Cursor;
+        }
+
         if (hasEmDependency)
         {
             // Re-resolve pending em-based lengths against the updated font size (and mark Style dirty if font-size itself used em).
@@ -2104,6 +2588,90 @@ internal sealed class ArenaStyleState
         }
     }
 
+    public bool TryGetComputedCornerRadii(NodeId node, out CornerRadii radii)
+    {
+        var idx = node.Index;
+        if (idx < _generations.Length && _generations[idx] == node.Generation && _hasComputed[idx])
+        {
+            var cr = _computed[idx].CornerRadii;
+            if (cr.HasAnyOverride) { radii = cr; return true; }
+        }
+        radii = default;
+        return false;
+    }
+
+    public bool TryGetComputedOutline(NodeId node, out OutlineStyleToken outline)
+    {
+        var idx = node.Index;
+        if (idx < _generations.Length && _generations[idx] == node.Generation && _hasComputed[idx])
+        {
+            var o = _computed[idx].Outline;
+            if (o.IsVisible) { outline = o; return true; }
+        }
+        outline = default;
+        return false;
+    }
+
+    public bool IsVisibilityHidden(NodeId node)
+    {
+        var idx = node.Index;
+        return idx < _generations.Length && _generations[idx] == node.Generation && _hasComputed[idx]
+            && _computed[idx].Visibility == CssVisibility.Hidden;
+    }
+
+    public CssCursor GetComputedCursor(NodeId node)
+    {
+        var idx = node.Index;
+        return idx < _generations.Length && _generations[idx] == node.Generation && _hasComputed[idx]
+            ? _computed[idx].Cursor
+            : CssCursor.Auto;
+    }
+
+    public bool TryGetComputedTypographyExtras(
+        NodeId node,
+        out CssFontStyle fontStyle,
+        out CssTextDecorationLine decorationLine,
+        out uint decorationColorRgba,
+        out CssTextTransform textTransform,
+        out float letterSpacing,
+        out CssWordBreak wordBreak,
+        out CssOverflowWrap overflowWrap,
+        out TextShadowToken textShadow)
+    {
+        var idx = node.Index;
+        if (idx < _generations.Length && _generations[idx] == node.Generation && _hasComputed[idx])
+        {
+            ref var c = ref _computed[idx];
+            if (c.FontStyle != CssFontStyle.Normal
+                || c.TextDecorationLine != CssTextDecorationLine.None
+                || c.TextTransform != CssTextTransform.None
+                || c.LetterSpacing != 0f
+                || c.WordBreak != CssWordBreak.Normal
+                || c.OverflowWrap != CssOverflowWrap.Normal
+                || c.TextShadow.HasShadow)
+            {
+                fontStyle = c.FontStyle;
+                decorationLine = c.TextDecorationLine;
+                decorationColorRgba = c.TextDecorationColorRgba;
+                textTransform = c.TextTransform;
+                letterSpacing = c.LetterSpacing;
+                wordBreak = c.WordBreak;
+                overflowWrap = c.OverflowWrap;
+                textShadow = c.TextShadow;
+                return true;
+            }
+        }
+        fontStyle = CssFontStyle.Normal;
+        decorationLine = CssTextDecorationLine.None;
+        decorationColorRgba = 0u;
+        textTransform = CssTextTransform.None;
+        letterSpacing = 0f;
+        wordBreak = CssWordBreak.Normal;
+        overflowWrap = CssOverflowWrap.Normal;
+        textShadow = TextShadowToken.None;
+        return false;
+    }
+
     public static InheritedPropertyFlags DiffInherited(in ComputedStyle previous, in ComputedStyle next)
     {
         var changed = InheritedPropertyFlags.None;
@@ -2115,6 +2683,14 @@ internal sealed class ArenaStyleState
         if (previous.Direction != next.Direction) changed |= InheritedPropertyFlags.Direction;
         if (previous.TextAlign != next.TextAlign) changed |= InheritedPropertyFlags.TextAlign;
         if (previous.WhiteSpace != next.WhiteSpace) changed |= InheritedPropertyFlags.WhiteSpace;
+        if (previous.FontStyle != next.FontStyle) changed |= InheritedPropertyFlags.FontStyle;
+        if (previous.TextTransform != next.TextTransform) changed |= InheritedPropertyFlags.TextTransform;
+        if (previous.LetterSpacing != next.LetterSpacing) changed |= InheritedPropertyFlags.LetterSpacing;
+        if (previous.WordBreak != next.WordBreak) changed |= InheritedPropertyFlags.WordBreak;
+        if (previous.OverflowWrap != next.OverflowWrap) changed |= InheritedPropertyFlags.OverflowWrap;
+        if (previous.Visibility != next.Visibility) changed |= InheritedPropertyFlags.Visibility;
+        if (previous.PointerEvents != next.PointerEvents) changed |= InheritedPropertyFlags.PointerEvents;
+        if (previous.Cursor != next.Cursor) changed |= InheritedPropertyFlags.Cursor;
         return changed;
     }
 
@@ -2161,5 +2737,8 @@ internal sealed class ArenaStyleState
         if (_ruleAnimations is not null) Array.Resize(ref _ruleAnimations, newCap);
         if (_nodeTransitions is not null) Array.Resize(ref _nodeTransitions, newCap);
         if (_nodeAnimations is not null) Array.Resize(ref _nodeAnimations, newCap);
+        if (_customProps is not null) Array.Resize(ref _customProps, newCap);
+        if (_inlineCustomProps is not null) Array.Resize(ref _inlineCustomProps, newCap);
+        if (_elementIds is not null) Array.Resize(ref _elementIds, newCap);
     }
 }

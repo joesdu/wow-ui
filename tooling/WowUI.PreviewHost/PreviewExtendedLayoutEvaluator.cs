@@ -24,6 +24,9 @@ internal static class PreviewExtendedLayoutEvaluator
     internal sealed class CompiledRule
     {
         public required StyleSelector Selector { get; init; }
+        public required int SourceOrder { get; init; }
+        public CssMediaQuery? MediaQuery { get; init; }
+        public bool IsImportant { get; init; }
         public required Action<ExtendedLayoutStyleBox> Apply { get; init; }
     }
 
@@ -49,34 +52,81 @@ internal static class PreviewExtendedLayoutEvaluator
             var rule = doc.CssRules[i];
             if (rule.Declarations.Count == 0) continue;
 
-            var ops = BuildRuleOperations(rule.Declarations, in alias, tokenResolver);
-            if (ops.Count == 0) continue;
+            var normalDecls = new List<WowCssDeclaration>();
+            List<WowCssDeclaration>? importantDecls = null;
+            for (var d = 0; d < rule.Declarations.Count; d++)
+            {
+                var decl = rule.Declarations[d];
+                if (decl.IsImportant) (importantDecls ??= new List<WowCssDeclaration>()).Add(decl);
+                else normalDecls.Add(decl);
+            }
+
+            var normalOps = normalDecls.Count > 0 ? BuildRuleOperations(normalDecls, in alias, tokenResolver) : null;
+            var importantOps = importantDecls is { Count: > 0 } ? BuildRuleOperations(importantDecls, in alias, tokenResolver) : null;
+            if ((normalOps is null || normalOps.Count == 0) && (importantOps is null || importantOps.Count == 0)) continue;
 
             if (!StyleSelector.TryParseList(rule.Selector, out var selectors, out _) || selectors is null)
             {
                 continue;
             }
 
-            var capturedOps = ops;
-            Action<ExtendedLayoutStyleBox> apply = box =>
+            CssMediaQuery? parsedMq = null;
+            if (!string.IsNullOrEmpty(rule.MediaQuery) && !CssMediaQuery.TryParse(rule.MediaQuery, out parsedMq))
             {
-                for (var k = 0; k < capturedOps.Count; k++)
-                {
-                    capturedOps[k](box);
-                }
-            };
+                parsedMq = null;
+            }
 
-            for (var s = 0; s < selectors.Length; s++)
+            if (normalOps is { Count: > 0 })
             {
-                compiledRules.Add(new CompiledRule
+                var capturedNormal = normalOps;
+                Action<ExtendedLayoutStyleBox> applyNormal = box =>
                 {
-                    Selector = selectors[s],
-                    Apply = apply
-                });
+                    for (var k = 0; k < capturedNormal.Count; k++) capturedNormal[k](box);
+                };
+                for (var s = 0; s < selectors.Length; s++)
+                {
+                    compiledRules.Add(new CompiledRule
+                    {
+                        Selector = selectors[s],
+                        SourceOrder = compiledRules.Count,
+                        MediaQuery = parsedMq,
+                        IsImportant = false,
+                        Apply = applyNormal
+                    });
+                }
+            }
+
+            if (importantOps is { Count: > 0 })
+            {
+                var capturedImp = importantOps;
+                Action<ExtendedLayoutStyleBox> applyImp = box =>
+                {
+                    for (var k = 0; k < capturedImp.Count; k++) capturedImp[k](box);
+                };
+                for (var s = 0; s < selectors.Length; s++)
+                {
+                    compiledRules.Add(new CompiledRule
+                    {
+                        Selector = selectors[s],
+                        SourceOrder = compiledRules.Count,
+                        MediaQuery = parsedMq,
+                        IsImportant = true,
+                        Apply = applyImp
+                    });
+                }
             }
         }
 
         if (compiledRules.Count == 0) return null;
+
+        // Sort by CSS cascade order: (IsImportant, Specificity, SourceOrder) ascending, matching WowUiCodeEmitter.
+        compiledRules.Sort(static (a, b) =>
+        {
+            var cmp = a.IsImportant.CompareTo(b.IsImportant);
+            if (cmp != 0) return cmp;
+            cmp = a.Selector.Specificity.CompareTo(b.Selector.Specificity);
+            return cmp != 0 ? cmp : a.SourceOrder.CompareTo(b.SourceOrder);
+        });
 
         return new CompiledSheet
         {
@@ -92,6 +142,7 @@ internal static class PreviewExtendedLayoutEvaluator
 
         var stack = new Stack<NodeId>(32);
         var box = new ExtendedLayoutStyleBox();
+        var mediaEnv = StyleResolver.GetMediaEnvironment(arena);
         stack.Push(root);
 
         while (stack.Count > 0)
@@ -117,6 +168,10 @@ internal static class PreviewExtendedLayoutEvaluator
                 for (var r = 0; r < rules.Count; r++)
                 {
                     var rule = rules[r];
+                    if (rule.MediaQuery is not null && !rule.MediaQuery.Matches(in mediaEnv))
+                    {
+                        continue;
+                    }
                     if (rule.Selector.Matches(arena, node, sheet.ScopeId))
                     {
                         rule.Apply(box);
@@ -162,10 +217,61 @@ internal static class PreviewExtendedLayoutEvaluator
             switch (p)
             {
                 case "display":
-                    if (string.Equals(v, "flex", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(v, "flex", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(v, "inline-flex", StringComparison.OrdinalIgnoreCase))
                         ops.Add(static b => b.Value.Display = LayoutDisplayMode.Flex);
-                    else if (string.Equals(v, "grid", StringComparison.OrdinalIgnoreCase))
+                    else if (string.Equals(v, "grid", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(v, "inline-grid", StringComparison.OrdinalIgnoreCase))
                         ops.Add(static b => b.Value.Display = LayoutDisplayMode.Grid);
+                    else if (string.Equals(v, "none", StringComparison.OrdinalIgnoreCase))
+                        ops.Add(static b => b.Value.Display = LayoutDisplayMode.None);
+                    break;
+
+                case "box-sizing":
+                    if (string.Equals(v, "content-box", StringComparison.OrdinalIgnoreCase))
+                        ops.Add(static b => b.Value.BoxSizing = LayoutBoxSizing.ContentBox);
+                    else if (string.Equals(v, "border-box", StringComparison.OrdinalIgnoreCase))
+                        ops.Add(static b => b.Value.BoxSizing = LayoutBoxSizing.BorderBox);
+                    break;
+
+                case "aspect-ratio":
+                    if (CssPropertyCatalog.TryParseAspectRatio(v, out var arVal))
+                    {
+                        var capturedAr = arVal;
+                        ops.Add(b => b.Value.AspectRatio = capturedAr);
+                    }
+                    break;
+
+                case "flex":
+                    if (CssPropertyCatalog.TryParseFlexShorthandTokens(v, out _, out var flexShrinkRaw, out var flexBasisRaw) &&
+                        HotReloadStyleEvaluator.TryEvaluateFloat(flexShrinkRaw, in alias, tokenResolver, out var flexShrinkVal) &&
+                        TryEvalLayoutLength(flexBasisRaw, allowNoneAsAuto: false, in alias, tokenResolver, out var flexBasisVal))
+                    {
+                        var capShrink = flexShrinkVal;
+                        var capBasis = flexBasisVal;
+                        ops.Add(b =>
+                        {
+                            b.Value.HasFlexShrink = true;
+                            b.Value.FlexShrink = capShrink;
+                            b.Value.FlexBasis = capBasis;
+                        });
+                    }
+                    break;
+
+                case "flex-flow":
+                    if (CssPropertyCatalog.TryParseFlexFlowTokens(v, out var ffDirTok, out var ffWrapTok))
+                    {
+                        if (ffDirTok != null && TryParseFlexDirection(ffDirTok, out var ffDir))
+                        {
+                            var capDir = ffDir;
+                            ops.Add(b => { b.Value.HasFlexDirection = true; b.Value.FlexDirection = capDir; });
+                        }
+                        if (ffWrapTok != null && TryParseFlexWrap(ffWrapTok, out var ffWrap))
+                        {
+                            var capWrap = ffWrap;
+                            ops.Add(b => b.Value.FlexWrap = capWrap);
+                        }
+                    }
                     break;
 
                 case "flex-direction":
@@ -267,6 +373,12 @@ internal static class PreviewExtendedLayoutEvaluator
                             var cCap = gCol;
                             ops.Add(b => b.Value.SetGap(rCap, cCap));
                         }
+                        else if (parts.Count == 1 &&
+                            HotReloadStyleEvaluator.TryEvaluateFloat(parts[0], in alias, tokenResolver, out var gBoth))
+                        {
+                            var bothCap = gBoth;
+                            ops.Add(b => b.Value.SetGap(bothCap));
+                        }
                     }
                     break;
 
@@ -323,6 +435,33 @@ internal static class PreviewExtendedLayoutEvaluator
                     {
                         var captured = autoEdges;
                         ops.Add(b => b.Value.AutoMargins = captured);
+                    }
+                    else
+                    {
+                        ops.Add(static b => b.Value.AutoMargins = AutoMarginEdges.None);
+                    }
+                    break;
+
+                case "margin-top":
+                case "margin-right":
+                case "margin-bottom":
+                case "margin-left":
+                    {
+                        var edge = p switch
+                        {
+                            "margin-top" => AutoMarginEdges.Top,
+                            "margin-right" => AutoMarginEdges.Right,
+                            "margin-bottom" => AutoMarginEdges.Bottom,
+                            _ => AutoMarginEdges.Left
+                        };
+                        if (string.Equals(v, "auto", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ops.Add(b => b.Value.AutoMargins |= edge);
+                        }
+                        else
+                        {
+                            ops.Add(b => b.Value.AutoMargins &= ~edge);
+                        }
                     }
                     break;
 
@@ -414,6 +553,14 @@ internal static class PreviewExtendedLayoutEvaluator
                             var cv = iV; var ch = iH;
                             ops.Add(b => b.Value.SetInset(cv, ch));
                         }
+                        else if (parts.Count == 3 &&
+                                 TryEvalLayoutLength(parts[0], false, in alias, tokenResolver, out var i3T) &&
+                                 TryEvalLayoutLength(parts[1], false, in alias, tokenResolver, out var i3H) &&
+                                 TryEvalLayoutLength(parts[2], false, in alias, tokenResolver, out var i3B))
+                        {
+                            var ct = i3T; var ch = i3H; var cb = i3B;
+                            ops.Add(b => b.Value.SetInset(ct, ch, cb, ch));
+                        }
                         else if (parts.Count == 4 &&
                                  TryEvalLayoutLength(parts[0], false, in alias, tokenResolver, out var iT) &&
                                  TryEvalLayoutLength(parts[1], false, in alias, tokenResolver, out var iR) &&
@@ -470,11 +617,81 @@ internal static class PreviewExtendedLayoutEvaluator
                     }
                     break;
 
+                case "grid-template-areas":
+                    if (string.Equals(v, "none", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ops.Add(static b => b.Value.GridTemplateAreas = null);
+                    }
+                    else if (GridTemplateAreas.TryParse(v, out var gta))
+                    {
+                        var capturedGta = gta;
+                        ops.Add(b => b.Value.GridTemplateAreas = capturedGta);
+                    }
+                    break;
+
+                case "grid-area":
+                    if (string.Equals(v, "auto", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ops.Add(static b => b.Value.GridAreaName = null);
+                    }
+                    else if (!v.Contains('/', StringComparison.Ordinal))
+                    {
+                        var capArea = v.Trim();
+                        ops.Add(b => b.Value.GridAreaName = capArea);
+                    }
+                    break;
+
+                case "place-items":
+                    {
+                        var piParts = CssPropertyCatalog.SplitTopLevelWhitespace(v);
+                        if (piParts.Count >= 1 && TryParseAlignItems(piParts[0], out var piAlign))
+                        {
+                            var piJustify = piParts.Count >= 2 && TryParseAlignItems(piParts[1], out var jv) ? jv : piAlign;
+                            var capA = piAlign; var capJ = piJustify;
+                            ops.Add(b => { b.Value.HasAlignItems = true; b.Value.AlignItems = capA; b.Value.JustifyItems = capJ; });
+                        }
+                    }
+                    break;
+
+                case "place-content":
+                    {
+                        var pcParts = CssPropertyCatalog.SplitTopLevelWhitespace(v);
+                        if (pcParts.Count >= 1 && TryParseAlignContent(pcParts[0], out var pcAlign))
+                        {
+                            var capA = pcAlign;
+                            if (TryParseJustifyContent(pcParts.Count >= 2 ? pcParts[1] : pcParts[0], out var pcJust))
+                            {
+                                var capJ = pcJust;
+                                ops.Add(b => { b.Value.AlignContent = capA; b.Value.HasJustifyContent = true; b.Value.JustifyContent = capJ; });
+                            }
+                            else
+                            {
+                                ops.Add(b => b.Value.AlignContent = capA);
+                            }
+                        }
+                    }
+                    break;
+
+                case "place-self":
+                    {
+                        var psParts = CssPropertyCatalog.SplitTopLevelWhitespace(v);
+                        if (psParts.Count >= 1 && TryParseAlignSelf(psParts[0], out var psAlign))
+                        {
+                            var psJust = psParts.Count >= 2 && TryParseAlignSelf(psParts[1], out var jv) ? jv : psAlign;
+                            var capA = psAlign; var capJ = psJust;
+                            ops.Add(b => { b.Value.AlignSelf = capA; b.Value.JustifySelf = capJ; });
+                        }
+                    }
+                    break;
+
                 case "grid-auto-flow":
-                    if (string.Equals(v, "row", StringComparison.OrdinalIgnoreCase))
-                        ops.Add(static b => b.Value.GridAutoFlow = GridAutoFlow.Row);
-                    else if (string.Equals(v, "column", StringComparison.OrdinalIgnoreCase))
-                        ops.Add(static b => b.Value.GridAutoFlow = GridAutoFlow.Column);
+                    {
+                        var fNorm = v.Trim().ToLowerInvariant();
+                        if (fNorm == "row") ops.Add(static b => b.Value.GridAutoFlow = GridAutoFlow.Row);
+                        else if (fNorm == "column") ops.Add(static b => b.Value.GridAutoFlow = GridAutoFlow.Column);
+                        else if (fNorm == "row dense" || fNorm == "dense row" || fNorm == "dense") ops.Add(static b => b.Value.GridAutoFlow = GridAutoFlow.RowDense);
+                        else if (fNorm == "column dense" || fNorm == "dense column") ops.Add(static b => b.Value.GridAutoFlow = GridAutoFlow.ColumnDense);
+                    }
                     break;
 
                 case "grid-column":
@@ -662,6 +879,7 @@ internal static class PreviewExtendedLayoutEvaluator
             case "center": ai = AlignItems.Center; return true;
             case "flex-end":
             case "end": ai = AlignItems.End; return true;
+            case "baseline": ai = AlignItems.Baseline; return true;
             default: ai = AlignItems.Stretch; return false;
         }
     }
@@ -677,6 +895,7 @@ internal static class PreviewExtendedLayoutEvaluator
             case "center": als = AlignSelf.Center; return true;
             case "flex-end":
             case "end": als = AlignSelf.End; return true;
+            case "baseline": als = AlignSelf.Baseline; return true;
             default: als = AlignSelf.Auto; return false;
         }
     }
@@ -719,6 +938,7 @@ internal static class PreviewExtendedLayoutEvaluator
             case "relative": pos = PositionType.Relative; return true;
             case "absolute": pos = PositionType.Absolute; return true;
             case "fixed": pos = PositionType.Fixed; return true;
+            case "sticky": pos = PositionType.Sticky; return true;
             default: pos = PositionType.Static; return false;
         }
     }

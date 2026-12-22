@@ -16,19 +16,25 @@ internal static class DevToolsCssEngine
     /// <summary>Canonical list of all CSS properties editable through DevTools F12.</summary>
     public static readonly string[] SupportedProperties =
     [
-        "display", "position", "top", "right", "bottom", "left", "z-index",
+        "display", "box-sizing", "aspect-ratio", "position", "top", "right", "bottom", "left", "inset", "z-index",
         "width", "height", "min-width", "max-width", "min-height", "max-height",
         "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
         "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
-        "flex-direction", "flex-wrap", "justify-content", "align-items", "align-self", "align-content",
+        "flex", "flex-flow", "flex-direction", "flex-wrap", "justify-content", "align-items", "align-self", "align-content",
         "flex-grow", "flex-shrink", "flex-basis", "order", "gap", "row-gap", "column-gap",
         "grid-template-columns", "grid-template-rows", "grid-column", "grid-row",
         "overflow", "overflow-x", "overflow-y",
-        "background", "background-color", "color",
-        "border", "border-width", "border-color", "border-radius",
+        "background", "background-color", "background-image", "color",
+        "border", "border-top", "border-right", "border-bottom", "border-left",
+        "border-width", "border-style", "border-color", "border-radius",
         "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+        "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+        "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
         "box-shadow", "opacity",
-        "font-size", "font-weight", "line-height", "font-family", "direction",
+        "font-size", "font-weight", "line-height", "font-family", "text-align", "white-space", "text-overflow", "direction",
+        "transform", "transform-origin", "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
+        "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-delay",
+        "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state",
         "translate-x", "translate-y", "scale", "scale-x", "scale-y", "rotate"
     ];
 
@@ -43,6 +49,20 @@ internal static class DevToolsCssEngine
         {
             "background-color" or "backgroundcolor" => "background",
             "bordercolor" => "border-color",
+            "borderstyle" => "border-style",
+            "bordertopstyle" => "border-top-style",
+            "borderrightstyle" => "border-right-style",
+            "borderbottomstyle" => "border-bottom-style",
+            "borderleftstyle" => "border-left-style",
+            "bordertopcolor" => "border-top-color",
+            "borderrightcolor" => "border-right-color",
+            "borderbottomcolor" => "border-bottom-color",
+            "borderleftcolor" => "border-left-color",
+            "backgroundimage" => "background-image",
+            "textalign" => "text-align",
+            "whitespace" => "white-space",
+            "textoverflow" => "text-overflow",
+            "flexflow" => "flex-flow",
             "borderwidth" => "border-width",
             "bordertopwidth" => "border-top-width",
             "borderrightwidth" => "border-right-width",
@@ -78,6 +98,8 @@ internal static class DevToolsCssEngine
             "marginbottom" => "margin-bottom",
             "marginleft" => "margin-left",
             "zindex" => "z-index",
+            "boxsizing" => "box-sizing",
+            "aspectratio" => "aspect-ratio",
             "overflowx" => "overflow-x",
             "overflowy" => "overflow-y",
             "gridtemplatecolumns" => "grid-template-columns",
@@ -89,6 +111,19 @@ internal static class DevToolsCssEngine
             "scalex" => "scale-x",
             "scaley" => "scale-y",
             "rotation" => "rotate",
+            "transformorigin" => "transform-origin",
+            "transitionproperty" => "transition-property",
+            "transitionduration" => "transition-duration",
+            "transitiontimingfunction" => "transition-timing-function",
+            "transitiondelay" => "transition-delay",
+            "animationname" => "animation-name",
+            "animationduration" => "animation-duration",
+            "animationtimingfunction" => "animation-timing-function",
+            "animationdelay" => "animation-delay",
+            "animationiterationcount" => "animation-iteration-count",
+            "animationdirection" => "animation-direction",
+            "animationfillmode" => "animation-fill-mode",
+            "animationplaystate" => "animation-play-state",
             _ => trimmed.ToLowerInvariant()
         };
     }
@@ -96,9 +131,9 @@ internal static class DevToolsCssEngine
     /// <summary>Returns true if <paramref name="canonicalProp"/> is backed by <see cref="LayoutStyleTable"/> rather than <see cref="StyleDeclaration"/>.</summary>
     public static bool IsExtendedLayoutProperty(string canonicalProp) => canonicalProp switch
     {
-        "display" or "position" or "top" or "right" or "bottom" or "left" or "z-index"
+        "display" or "box-sizing" or "aspect-ratio" or "position" or "top" or "right" or "bottom" or "left" or "inset" or "z-index"
             or "min-width" or "max-width" or "min-height" or "max-height"
-            or "flex-wrap" or "flex-shrink" or "flex-basis" or "align-self" or "align-content" or "order"
+            or "flex" or "flex-flow" or "flex-wrap" or "flex-shrink" or "flex-basis" or "align-self" or "align-content" or "order"
             or "row-gap" or "column-gap"
             or "overflow" or "overflow-x" or "overflow-y"
             or "grid-template-columns" or "grid-template-rows" or "grid-column" or "grid-row" => true,
@@ -180,9 +215,46 @@ internal static class DevToolsCssEngine
         switch (canonicalProp)
         {
             case "background":
+                if (val.Equals("none", StringComparison.OrdinalIgnoreCase))
+                {
+                    decl.Background = new ColorRgba(0, 0, 0, 0);
+                    decl.BackgroundGradientCss = Optional<string?>.None;
+                    decl.BackgroundUsesCurrentColor = false;
+                    return true;
+                }
+                if (val.Equals("currentColor", StringComparison.OrdinalIgnoreCase))
+                {
+                    decl.Background = Optional<ColorRgba>.None;
+                    decl.BackgroundGradientCss = Optional<string?>.None;
+                    decl.BackgroundUsesCurrentColor = true;
+                    return true;
+                }
+                if (val.StartsWith("linear-gradient(", StringComparison.OrdinalIgnoreCase) ||
+                    val.StartsWith("radial-gradient(", StringComparison.OrdinalIgnoreCase))
+                {
+                    decl.BackgroundGradientCss = val;
+                    return true;
+                }
                 if (!ColorRgba.TryParse(val, out var bg)) { error = Invalid(canonicalProp, val); return false; }
                 decl.Background = bg;
+                decl.BackgroundGradientCss = Optional<string?>.None;
+                decl.BackgroundUsesCurrentColor = false;
                 return true;
+
+            case "background-image":
+                if (val.Equals("none", StringComparison.OrdinalIgnoreCase))
+                {
+                    decl.BackgroundGradientCss = (string?)null;
+                    return true;
+                }
+                if (val.StartsWith("linear-gradient(", StringComparison.OrdinalIgnoreCase) ||
+                    val.StartsWith("radial-gradient(", StringComparison.OrdinalIgnoreCase))
+                {
+                    decl.BackgroundGradientCss = val;
+                    return true;
+                }
+                error = Invalid(canonicalProp, val);
+                return false;
 
             case "color":
                 if (!ColorRgba.TryParse(val, out var fg)) { error = Invalid(canonicalProp, val); return false; }
@@ -190,26 +262,126 @@ internal static class DevToolsCssEngine
                 return true;
 
             case "border-color":
+                if (val.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) { decl.BorderColor = Optional<ColorRgba>.None; decl.BorderColorUsesCurrentColor = true; return true; }
                 if (!ColorRgba.TryParse(val, out var bc)) { error = Invalid(canonicalProp, val); return false; }
                 decl.BorderColor = bc;
+                decl.BorderColorUsesCurrentColor = false;
                 return true;
+
+            case "border-top-color":
+                if (val.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) { decl.BorderTopColor = Optional<ColorRgba>.None; decl.BorderTopColorUsesCurrentColor = true; return true; }
+                if (!ColorRgba.TryParse(val, out var btc)) { error = Invalid(canonicalProp, val); return false; }
+                decl.BorderTopColor = btc; decl.BorderTopColorUsesCurrentColor = false; return true;
+
+            case "border-right-color":
+                if (val.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) { decl.BorderRightColor = Optional<ColorRgba>.None; decl.BorderRightColorUsesCurrentColor = true; return true; }
+                if (!ColorRgba.TryParse(val, out var brc)) { error = Invalid(canonicalProp, val); return false; }
+                decl.BorderRightColor = brc; decl.BorderRightColorUsesCurrentColor = false; return true;
+
+            case "border-bottom-color":
+                if (val.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) { decl.BorderBottomColor = Optional<ColorRgba>.None; decl.BorderBottomColorUsesCurrentColor = true; return true; }
+                if (!ColorRgba.TryParse(val, out var bbc)) { error = Invalid(canonicalProp, val); return false; }
+                decl.BorderBottomColor = bbc; decl.BorderBottomColorUsesCurrentColor = false; return true;
+
+            case "border-left-color":
+                if (val.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) { decl.BorderLeftColor = Optional<ColorRgba>.None; decl.BorderLeftColorUsesCurrentColor = true; return true; }
+                if (!ColorRgba.TryParse(val, out var blc)) { error = Invalid(canonicalProp, val); return false; }
+                decl.BorderLeftColor = blc; decl.BorderLeftColorUsesCurrentColor = false; return true;
+
+            case "border-style":
+                if (!TryParseBorderStyleKeyword(val, out var bStyle)) { error = Invalid(canonicalProp, val); return false; }
+                decl.BorderStyle = bStyle;
+                decl.BorderTopStyle = Optional<CssBorderStyle>.None;
+                decl.BorderRightStyle = Optional<CssBorderStyle>.None;
+                decl.BorderBottomStyle = Optional<CssBorderStyle>.None;
+                decl.BorderLeftStyle = Optional<CssBorderStyle>.None;
+                return true;
+
+            case "border-top-style":
+                if (!TryParseBorderStyleKeyword(val, out var bts)) { error = Invalid(canonicalProp, val); return false; }
+                decl.BorderTopStyle = bts; return true;
+            case "border-right-style":
+                if (!TryParseBorderStyleKeyword(val, out var brs)) { error = Invalid(canonicalProp, val); return false; }
+                decl.BorderRightStyle = brs; return true;
+            case "border-bottom-style":
+                if (!TryParseBorderStyleKeyword(val, out var bbs)) { error = Invalid(canonicalProp, val); return false; }
+                decl.BorderBottomStyle = bbs; return true;
+            case "border-left-style":
+                if (!TryParseBorderStyleKeyword(val, out var bls)) { error = Invalid(canonicalProp, val); return false; }
+                decl.BorderLeftStyle = bls; return true;
 
             case "border":
                 if (val.Equals("none", StringComparison.OrdinalIgnoreCase) || val == "0")
                 {
                     decl.Border = EdgeInsets.All(0f);
                     decl.BorderLength = Optional<CssEdgeInsets>.None;
+                    decl.BorderStyle = CssBorderStyle.None;
                     return true;
                 }
-                if (TryParseBorderShorthand(val, out var bwPx, out var bColor))
+                if (TryParseBorderShorthandWithStyle(val, out var bwPx, out var bColor, out var bParsedStyle))
                 {
                     decl.Border = EdgeInsets.All(bwPx);
                     decl.BorderLength = Optional<CssEdgeInsets>.None;
-                    if (bColor.HasValue) decl.BorderColor = bColor.Value;
+                    if (bColor.HasValue) { decl.BorderColor = bColor.Value; decl.BorderColorUsesCurrentColor = false; }
+                    if (bParsedStyle.HasValue) decl.BorderStyle = bParsedStyle.Value;
                     return true;
                 }
                 error = Invalid(canonicalProp, val);
                 return false;
+
+            case "border-top":
+            case "border-right":
+            case "border-bottom":
+            case "border-left":
+                if (val.Equals("none", StringComparison.OrdinalIgnoreCase) || val == "0")
+                {
+                    if (canonicalProp == "border-top") { decl.BorderTop = 0f; decl.BorderTopLength = Optional<CssLength>.None; decl.BorderTopStyle = CssBorderStyle.None; }
+                    else if (canonicalProp == "border-right") { decl.BorderRight = 0f; decl.BorderRightLength = Optional<CssLength>.None; decl.BorderRightStyle = CssBorderStyle.None; }
+                    else if (canonicalProp == "border-bottom") { decl.BorderBottom = 0f; decl.BorderBottomLength = Optional<CssLength>.None; decl.BorderBottomStyle = CssBorderStyle.None; }
+                    else { decl.BorderLeft = 0f; decl.BorderLeftLength = Optional<CssLength>.None; decl.BorderLeftStyle = CssBorderStyle.None; }
+                    return true;
+                }
+                if (TryParseBorderShorthandWithStyle(val, out var sbwPx, out var sbColor, out var sbStyle))
+                {
+                    if (canonicalProp == "border-top") { decl.BorderTop = sbwPx; decl.BorderTopLength = Optional<CssLength>.None; if (sbColor.HasValue) decl.BorderTopColor = sbColor.Value; if (sbStyle.HasValue) decl.BorderTopStyle = sbStyle.Value; }
+                    else if (canonicalProp == "border-right") { decl.BorderRight = sbwPx; decl.BorderRightLength = Optional<CssLength>.None; if (sbColor.HasValue) decl.BorderRightColor = sbColor.Value; if (sbStyle.HasValue) decl.BorderRightStyle = sbStyle.Value; }
+                    else if (canonicalProp == "border-bottom") { decl.BorderBottom = sbwPx; decl.BorderBottomLength = Optional<CssLength>.None; if (sbColor.HasValue) decl.BorderBottomColor = sbColor.Value; if (sbStyle.HasValue) decl.BorderBottomStyle = sbStyle.Value; }
+                    else { decl.BorderLeft = sbwPx; decl.BorderLeftLength = Optional<CssLength>.None; if (sbColor.HasValue) decl.BorderLeftColor = sbColor.Value; if (sbStyle.HasValue) decl.BorderLeftStyle = sbStyle.Value; }
+                    return true;
+                }
+                error = Invalid(canonicalProp, val);
+                return false;
+
+            case "text-align":
+                switch (val.ToLowerInvariant())
+                {
+                    case "left": decl.TextAlign = CssTextAlign.Left; return true;
+                    case "center": decl.TextAlign = CssTextAlign.Center; return true;
+                    case "right": decl.TextAlign = CssTextAlign.Right; return true;
+                    case "start": decl.TextAlign = CssTextAlign.Start; return true;
+                    case "end": decl.TextAlign = CssTextAlign.End; return true;
+                    case "justify": decl.TextAlign = CssTextAlign.Justify; return true;
+                    default: error = Invalid(canonicalProp, val); return false;
+                }
+
+            case "white-space":
+                switch (val.ToLowerInvariant())
+                {
+                    case "normal": decl.WhiteSpace = CssWhiteSpace.Normal; return true;
+                    case "nowrap": decl.WhiteSpace = CssWhiteSpace.NoWrap; return true;
+                    case "pre": decl.WhiteSpace = CssWhiteSpace.Pre; return true;
+                    case "pre-wrap": decl.WhiteSpace = CssWhiteSpace.PreWrap; return true;
+                    case "pre-line": decl.WhiteSpace = CssWhiteSpace.PreLine; return true;
+                    default: error = Invalid(canonicalProp, val); return false;
+                }
+
+            case "text-overflow":
+                switch (val.ToLowerInvariant())
+                {
+                    case "clip": decl.TextOverflow = CssTextOverflow.Clip; return true;
+                    case "ellipsis": decl.TextOverflow = CssTextOverflow.Ellipsis; return true;
+                    default: error = Invalid(canonicalProp, val); return false;
+                }
 
             case "border-width":
                 if (TryParseNumber(val, allowPxSuffix: true, out var bw) && bw >= 0f)
@@ -236,17 +408,10 @@ internal static class DevToolsCssEngine
                     error = Invalid(canonicalProp, val);
                     return false;
                 }
-                var curB = decl.Border.HasValue
-                    ? decl.Border.Value
-                    : (arena is not null && !node.IsNone && arena.IsAlive(node) ? arena.GetBoxModel(node).Border : default);
-                decl.Border = canonicalProp switch
-                {
-                    "border-top-width" => curB with { Top = bEdge },
-                    "border-right-width" => curB with { Right = bEdge },
-                    "border-bottom-width" => curB with { Bottom = bEdge },
-                    _ => curB with { Left = bEdge }
-                };
-                decl.BorderLength = Optional<CssEdgeInsets>.None;
+                if (canonicalProp == "border-top-width") { decl.BorderTop = bEdge; decl.BorderTopLength = Optional<CssLength>.None; }
+                else if (canonicalProp == "border-right-width") { decl.BorderRight = bEdge; decl.BorderRightLength = Optional<CssLength>.None; }
+                else if (canonicalProp == "border-bottom-width") { decl.BorderBottom = bEdge; decl.BorderBottomLength = Optional<CssLength>.None; }
+                else { decl.BorderLeft = bEdge; decl.BorderLeftLength = Optional<CssLength>.None; }
                 return true;
 
             case "border-radius":
@@ -377,23 +542,24 @@ internal static class DevToolsCssEngine
             case "padding-right":
             case "padding-bottom":
             case "padding-left":
-                if (!TryParseNumber(val, allowPxSuffix: true, out var padEdge) || padEdge < 0f)
+                if (TryParseNumber(val, allowPxSuffix: true, out var padEdge) && padEdge >= 0f)
                 {
-                    error = Invalid(canonicalProp, val);
-                    return false;
+                    if (canonicalProp == "padding-top") { decl.PaddingTop = padEdge; decl.PaddingTopLength = Optional<CssLength>.None; }
+                    else if (canonicalProp == "padding-right") { decl.PaddingRight = padEdge; decl.PaddingRightLength = Optional<CssLength>.None; }
+                    else if (canonicalProp == "padding-bottom") { decl.PaddingBottom = padEdge; decl.PaddingBottomLength = Optional<CssLength>.None; }
+                    else { decl.PaddingLeft = padEdge; decl.PaddingLeftLength = Optional<CssLength>.None; }
+                    return true;
                 }
-                var curPad = decl.Padding.HasValue
-                    ? decl.Padding.Value
-                    : (arena is not null && !node.IsNone && arena.IsAlive(node) ? arena.GetBoxModel(node).Padding : default);
-                decl.Padding = canonicalProp switch
+                if (CssLength.TryParse(val, out var padEdgeLen) && !padEdgeLen.IsAuto && IsNonNegativeLength(padEdgeLen))
                 {
-                    "padding-top" => curPad with { Top = padEdge },
-                    "padding-right" => curPad with { Right = padEdge },
-                    "padding-bottom" => curPad with { Bottom = padEdge },
-                    _ => curPad with { Left = padEdge }
-                };
-                decl.PaddingLength = Optional<CssEdgeInsets>.None;
-                return true;
+                    if (canonicalProp == "padding-top") { decl.PaddingTopLength = padEdgeLen; decl.PaddingTop = Optional<float>.None; }
+                    else if (canonicalProp == "padding-right") { decl.PaddingRightLength = padEdgeLen; decl.PaddingRight = Optional<float>.None; }
+                    else if (canonicalProp == "padding-bottom") { decl.PaddingBottomLength = padEdgeLen; decl.PaddingBottom = Optional<float>.None; }
+                    else { decl.PaddingLeftLength = padEdgeLen; decl.PaddingLeft = Optional<float>.None; }
+                    return true;
+                }
+                error = Invalid(canonicalProp, val);
+                return false;
 
             case "margin":
                 if (TryParseNumber(val, allowPxSuffix: true, out var marPx))
@@ -415,23 +581,24 @@ internal static class DevToolsCssEngine
             case "margin-right":
             case "margin-bottom":
             case "margin-left":
-                if (!TryParseNumber(val, allowPxSuffix: true, out var marEdge))
+                if (TryParseNumber(val, allowPxSuffix: true, out var marEdge))
                 {
-                    error = Invalid(canonicalProp, val);
-                    return false;
+                    if (canonicalProp == "margin-top") { decl.MarginTop = marEdge; decl.MarginTopLength = Optional<CssLength>.None; }
+                    else if (canonicalProp == "margin-right") { decl.MarginRight = marEdge; decl.MarginRightLength = Optional<CssLength>.None; }
+                    else if (canonicalProp == "margin-bottom") { decl.MarginBottom = marEdge; decl.MarginBottomLength = Optional<CssLength>.None; }
+                    else { decl.MarginLeft = marEdge; decl.MarginLeftLength = Optional<CssLength>.None; }
+                    return true;
                 }
-                var curMar = decl.Margin.HasValue
-                    ? decl.Margin.Value
-                    : (arena is not null && !node.IsNone && arena.IsAlive(node) ? arena.GetBoxModel(node).Margin : default);
-                decl.Margin = canonicalProp switch
+                if (CssLength.TryParse(val, out var marEdgeLen) && !marEdgeLen.IsAuto)
                 {
-                    "margin-top" => curMar with { Top = marEdge },
-                    "margin-right" => curMar with { Right = marEdge },
-                    "margin-bottom" => curMar with { Bottom = marEdge },
-                    _ => curMar with { Left = marEdge }
-                };
-                decl.MarginLength = Optional<CssEdgeInsets>.None;
-                return true;
+                    if (canonicalProp == "margin-top") { decl.MarginTopLength = marEdgeLen; decl.MarginTop = Optional<float>.None; }
+                    else if (canonicalProp == "margin-right") { decl.MarginRightLength = marEdgeLen; decl.MarginRight = Optional<float>.None; }
+                    else if (canonicalProp == "margin-bottom") { decl.MarginBottomLength = marEdgeLen; decl.MarginBottom = Optional<float>.None; }
+                    else { decl.MarginLeftLength = marEdgeLen; decl.MarginLeft = Optional<float>.None; }
+                    return true;
+                }
+                error = Invalid(canonicalProp, val);
+                return false;
 
             case "gap":
                 if (TryParseNumber(val, allowPxSuffix: true, out var gapPx))
@@ -534,7 +701,243 @@ internal static class DevToolsCssEngine
                 decl.BoxShadow = shadow;
                 return true;
 
+            case "transform":
+                if (!CssTransformParser.TryParse(val, out var tr)) { error = Invalid(canonicalProp, val); return false; }
+                decl.TranslateX = tr.TranslateX;
+                decl.TranslateY = tr.TranslateY;
+                decl.ScaleX = tr.ScaleX;
+                decl.ScaleY = tr.ScaleY;
+                decl.RotationDeg = tr.RotationDeg;
+                decl.SkewXDeg = tr.SkewXDeg;
+                decl.SkewYDeg = tr.SkewYDeg;
+                return true;
+
+            case "transform-origin":
+                if (!CssTransformParser.TryParseOrigin(val, out var ox, out var oy)) { error = Invalid(canonicalProp, val); return false; }
+                decl.OriginXRatio = ox;
+                decl.OriginYRatio = oy;
+                return true;
+
+            case "transition":
+                if (!CssTransitionParser.TryParseList(val, out var trSpecs)) { error = Invalid(canonicalProp, val); return false; }
+                decl.Transitions = trSpecs;
+                return true;
+
+            case "transition-property":
+            {
+                var parts = SplitTopLevelCommas(val);
+                var mask = AnimatableProperty.None;
+                for (var i = 0; i < parts.Count; i++)
+                {
+                    if (!AnimatableProperties.TryParse(parts[i], out var p)) { error = Invalid(canonicalProp, val); return false; }
+                    mask |= p;
+                }
+                decl.TransitionProperty = mask;
+                return true;
+            }
+
+            case "transition-duration":
+                if (!CssTransitionParser.TryParseTimeMs(val, out var tdMs) || tdMs < 0f) { error = Invalid(canonicalProp, val); return false; }
+                decl.TransitionDurationMs = tdMs;
+                return true;
+
+            case "transition-timing-function":
+                if (!CssEasing.TryParse(val, out var te)) { error = Invalid(canonicalProp, val); return false; }
+                decl.TransitionTimingFunction = te;
+                return true;
+
+            case "transition-delay":
+                if (!CssTransitionParser.TryParseTimeMs(val, out var tdelMs)) { error = Invalid(canonicalProp, val); return false; }
+                decl.TransitionDelayMs = tdelMs;
+                return true;
+
+            case "animation":
+                if (!CssAnimationParser.TryParse(val, out var aSpec)) { error = Invalid(canonicalProp, val); return false; }
+                decl.Animation = aSpec;
+                return true;
+
+            case "animation-name":
+                decl.AnimationName = val.Equals("none", StringComparison.OrdinalIgnoreCase) ? null : val;
+                return true;
+
+            case "animation-duration":
+                if (!CssTransitionParser.TryParseTimeMs(val, out var adMs) || adMs < 0f) { error = Invalid(canonicalProp, val); return false; }
+                decl.AnimationDurationMs = adMs;
+                return true;
+
+            case "animation-timing-function":
+                if (!CssEasing.TryParse(val, out var ae)) { error = Invalid(canonicalProp, val); return false; }
+                decl.AnimationTimingFunction = ae;
+                return true;
+
+            case "animation-delay":
+                if (!CssTransitionParser.TryParseTimeMs(val, out var adelMs)) { error = Invalid(canonicalProp, val); return false; }
+                decl.AnimationDelayMs = adelMs;
+                return true;
+
+            case "animation-iteration-count":
+                if (!CssAnimationParser.TryParseIterationCount(val, out var aic)) { error = Invalid(canonicalProp, val); return false; }
+                decl.AnimationIterationCount = aic;
+                return true;
+
+            case "animation-direction":
+                if (!CssAnimationParser.TryParseDirection(val, out var adir)) { error = Invalid(canonicalProp, val); return false; }
+                decl.AnimationDirection = adir;
+                return true;
+
+            case "animation-fill-mode":
+                if (!CssAnimationParser.TryParseFillMode(val, out var afm)) { error = Invalid(canonicalProp, val); return false; }
+                decl.AnimationFillMode = afm;
+                return true;
+
+            case "animation-play-state":
+                if (!CssAnimationParser.TryParsePlayState(val, out var aps)) { error = Invalid(canonicalProp, val); return false; }
+                decl.AnimationPlayState = aps;
+                return true;
+
+            case "font-style":
+                switch (val.ToLowerInvariant())
+                {
+                    case "normal": decl.FontStyle = CssFontStyle.Normal; return true;
+                    case "italic":
+                    case "oblique": decl.FontStyle = CssFontStyle.Italic; return true;
+                    default: error = Invalid(canonicalProp, val); return false;
+                }
+
+            case "text-decoration":
+            case "text-decoration-line":
+                {
+                    var lineMask = CssTextDecorationLine.None;
+                    ColorRgba? tdCol = null;
+                    var tdParts = val.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    for (var i = 0; i < tdParts.Length; i++)
+                    {
+                        var tk = tdParts[i].ToLowerInvariant();
+                        if (tk == "none") { lineMask = CssTextDecorationLine.None; }
+                        else if (tk == "underline") lineMask |= CssTextDecorationLine.Underline;
+                        else if (tk == "overline") lineMask |= CssTextDecorationLine.Overline;
+                        else if (tk == "line-through") lineMask |= CssTextDecorationLine.LineThrough;
+                        else if (canonicalProp == "text-decoration" && ColorRgba.TryParse(tdParts[i], out var c)) tdCol = c;
+                        else { error = Invalid(canonicalProp, val); return false; }
+                    }
+                    decl.TextDecorationLine = lineMask;
+                    if (tdCol.HasValue) decl.TextDecorationColor = tdCol.Value;
+                    return true;
+                }
+
+            case "text-decoration-color":
+                if (!ColorRgba.TryParse(val, out var tdc)) { error = Invalid(canonicalProp, val); return false; }
+                decl.TextDecorationColor = tdc;
+                return true;
+
+            case "text-transform":
+                switch (val.ToLowerInvariant())
+                {
+                    case "none": decl.TextTransform = CssTextTransform.None; return true;
+                    case "uppercase": decl.TextTransform = CssTextTransform.Uppercase; return true;
+                    case "lowercase": decl.TextTransform = CssTextTransform.Lowercase; return true;
+                    case "capitalize": decl.TextTransform = CssTextTransform.Capitalize; return true;
+                    default: error = Invalid(canonicalProp, val); return false;
+                }
+
+            case "letter-spacing":
+                if (val.Equals("normal", StringComparison.OrdinalIgnoreCase)) { decl.LetterSpacing = 0f; return true; }
+                if (!TryParseNumber(val, allowPxSuffix: true, out var lsVal)) { error = Invalid(canonicalProp, val); return false; }
+                decl.LetterSpacing = lsVal;
+                return true;
+
+            case "word-break":
+                switch (val.ToLowerInvariant())
+                {
+                    case "normal": decl.WordBreak = CssWordBreak.Normal; return true;
+                    case "break-all":
+                    case "break-word": decl.WordBreak = CssWordBreak.BreakAll; return true;
+                    case "keep-all": decl.WordBreak = CssWordBreak.KeepAll; return true;
+                    default: error = Invalid(canonicalProp, val); return false;
+                }
+
+            case "overflow-wrap":
+            case "word-wrap":
+                switch (val.ToLowerInvariant())
+                {
+                    case "normal": decl.OverflowWrap = CssOverflowWrap.Normal; return true;
+                    case "break-word": decl.OverflowWrap = CssOverflowWrap.BreakWord; return true;
+                    case "anywhere": decl.OverflowWrap = CssOverflowWrap.Anywhere; return true;
+                    default: error = Invalid(canonicalProp, val); return false;
+                }
+
+            case "visibility":
+                switch (val.ToLowerInvariant())
+                {
+                    case "visible": decl.Visibility = CssVisibility.Visible; return true;
+                    case "hidden":
+                    case "collapse": decl.Visibility = CssVisibility.Hidden; return true;
+                    default: error = Invalid(canonicalProp, val); return false;
+                }
+
+            case "pointer-events":
+                if (val.Equals("auto", StringComparison.OrdinalIgnoreCase)) { decl.PointerEvents = CssPointerEvents.Auto; return true; }
+                if (val.Equals("none", StringComparison.OrdinalIgnoreCase)) { decl.PointerEvents = CssPointerEvents.None; return true; }
+                error = Invalid(canonicalProp, val);
+                return false;
+
+            case "cursor":
+                if (Enum.TryParse<CssCursor>(val.Replace("-", string.Empty, StringComparison.Ordinal), ignoreCase: true, out var curVal))
+                {
+                    decl.Cursor = curVal;
+                    return true;
+                }
+                error = Invalid(canonicalProp, val);
+                return false;
+
+            case "outline":
+                if (val.Equals("none", StringComparison.OrdinalIgnoreCase) || val == "0")
+                {
+                    decl.OutlineWidth = 0f; decl.OutlineStyle = CssBorderStyle.None; return true;
+                }
+                if (TryParseBorderShorthandWithStyle(val, out var owPx, out var oCol, out var oSty))
+                {
+                    decl.OutlineWidth = owPx;
+                    if (oCol.HasValue) decl.OutlineColor = oCol.Value;
+                    if (oSty.HasValue) decl.OutlineStyle = oSty.Value;
+                    return true;
+                }
+                error = Invalid(canonicalProp, val);
+                return false;
+
+            case "outline-width":
+                if (!TryParseNumber(val, allowPxSuffix: true, out var owVal) || owVal < 0f) { error = Invalid(canonicalProp, val); return false; }
+                decl.OutlineWidth = owVal; return true;
+
+            case "outline-style":
+                if (!TryParseBorderStyleKeyword(val, out var osVal)) { error = Invalid(canonicalProp, val); return false; }
+                decl.OutlineStyle = osVal; return true;
+
+            case "outline-color":
+                if (!ColorRgba.TryParse(val, out var ocVal)) { error = Invalid(canonicalProp, val); return false; }
+                decl.OutlineColor = ocVal; return true;
+
+            case "outline-offset":
+                if (!TryParseNumber(val, allowPxSuffix: true, out var ooVal)) { error = Invalid(canonicalProp, val); return false; }
+                decl.OutlineOffset = ooVal; return true;
+
+            case "border-top-left-radius":
+            case "border-top-right-radius":
+            case "border-bottom-right-radius":
+            case "border-bottom-left-radius":
+                if (!TryParseNumber(val, allowPxSuffix: true, out var crVal) || crVal < 0f) { error = Invalid(canonicalProp, val); return false; }
+                if (canonicalProp == "border-top-left-radius") decl.BorderTopLeftRadius = crVal;
+                else if (canonicalProp == "border-top-right-radius") decl.BorderTopRightRadius = crVal;
+                else if (canonicalProp == "border-bottom-right-radius") decl.BorderBottomRightRadius = crVal;
+                else decl.BorderBottomLeftRadius = crVal;
+                return true;
+
             default:
+                if (canonicalProp.StartsWith("--", StringComparison.Ordinal))
+                {
+                    decl.SetCustomProperty(canonicalProp, val);
+                    return true;
+                }
                 error = $"Unsupported style property '{canonicalProp}'.";
                 return false;
         }
@@ -545,26 +948,76 @@ internal static class DevToolsCssEngine
     {
         switch (canonicalProp)
         {
-            case "background": decl.Background = Optional<ColorRgba>.None; return true;
+            case "background": decl.Background = Optional<ColorRgba>.None; decl.BackgroundGradientCss = Optional<string?>.None; decl.BackgroundUsesCurrentColor = false; return true;
+            case "background-image": decl.BackgroundGradientCss = Optional<string?>.None; return true;
             case "color": decl.Color = Optional<ColorRgba>.None; return true;
-            case "border-color": decl.BorderColor = Optional<ColorRgba>.None; return true;
+            case "border-color": decl.BorderColor = Optional<ColorRgba>.None; decl.BorderColorUsesCurrentColor = false; return true;
+            case "border-top-color": decl.BorderTopColor = Optional<ColorRgba>.None; decl.BorderTopColorUsesCurrentColor = false; return true;
+            case "border-right-color": decl.BorderRightColor = Optional<ColorRgba>.None; decl.BorderRightColorUsesCurrentColor = false; return true;
+            case "border-bottom-color": decl.BorderBottomColor = Optional<ColorRgba>.None; decl.BorderBottomColorUsesCurrentColor = false; return true;
+            case "border-left-color": decl.BorderLeftColor = Optional<ColorRgba>.None; decl.BorderLeftColorUsesCurrentColor = false; return true;
+            case "border-style":
+                decl.BorderStyle = Optional<CssBorderStyle>.None;
+                decl.BorderTopStyle = Optional<CssBorderStyle>.None;
+                decl.BorderRightStyle = Optional<CssBorderStyle>.None;
+                decl.BorderBottomStyle = Optional<CssBorderStyle>.None;
+                decl.BorderLeftStyle = Optional<CssBorderStyle>.None;
+                return true;
+            case "border-top-style": decl.BorderTopStyle = Optional<CssBorderStyle>.None; return true;
+            case "border-right-style": decl.BorderRightStyle = Optional<CssBorderStyle>.None; return true;
+            case "border-bottom-style": decl.BorderBottomStyle = Optional<CssBorderStyle>.None; return true;
+            case "border-left-style": decl.BorderLeftStyle = Optional<CssBorderStyle>.None; return true;
             case "border":
                 decl.Border = Optional<EdgeInsets>.None;
                 decl.BorderLength = Optional<CssEdgeInsets>.None;
                 decl.BorderColor = Optional<ColorRgba>.None;
+                decl.BorderColorUsesCurrentColor = false;
+                decl.BorderStyle = Optional<CssBorderStyle>.None;
                 return true;
+            case "border-top": decl.BorderTop = Optional<float>.None; decl.BorderTopLength = Optional<CssLength>.None; decl.BorderTopColor = Optional<ColorRgba>.None; decl.BorderTopStyle = Optional<CssBorderStyle>.None; return true;
+            case "border-right": decl.BorderRight = Optional<float>.None; decl.BorderRightLength = Optional<CssLength>.None; decl.BorderRightColor = Optional<ColorRgba>.None; decl.BorderRightStyle = Optional<CssBorderStyle>.None; return true;
+            case "border-bottom": decl.BorderBottom = Optional<float>.None; decl.BorderBottomLength = Optional<CssLength>.None; decl.BorderBottomColor = Optional<ColorRgba>.None; decl.BorderBottomStyle = Optional<CssBorderStyle>.None; return true;
+            case "border-left": decl.BorderLeft = Optional<float>.None; decl.BorderLeftLength = Optional<CssLength>.None; decl.BorderLeftColor = Optional<ColorRgba>.None; decl.BorderLeftStyle = Optional<CssBorderStyle>.None; return true;
             case "border-width":
-            case "border-top-width":
-            case "border-right-width":
-            case "border-bottom-width":
-            case "border-left-width":
                 decl.Border = Optional<EdgeInsets>.None;
                 decl.BorderLength = Optional<CssEdgeInsets>.None;
                 return true;
+            case "border-top-width": decl.BorderTop = Optional<float>.None; decl.BorderTopLength = Optional<CssLength>.None; return true;
+            case "border-right-width": decl.BorderRight = Optional<float>.None; decl.BorderRightLength = Optional<CssLength>.None; return true;
+            case "border-bottom-width": decl.BorderBottom = Optional<float>.None; decl.BorderBottomLength = Optional<CssLength>.None; return true;
+            case "border-left-width": decl.BorderLeft = Optional<float>.None; decl.BorderLeftLength = Optional<CssLength>.None; return true;
+            case "text-align": decl.TextAlign = Optional<CssTextAlign>.None; return true;
+            case "white-space": decl.WhiteSpace = Optional<CssWhiteSpace>.None; return true;
+            case "text-overflow": decl.TextOverflow = Optional<CssTextOverflow>.None; return true;
             case "border-radius":
                 decl.BorderRadius = Optional<float>.None;
                 decl.BorderRadiusLength = Optional<CssLength>.None;
+                decl.BorderTopLeftRadius = Optional<float>.None;
+                decl.BorderTopRightRadius = Optional<float>.None;
+                decl.BorderBottomRightRadius = Optional<float>.None;
+                decl.BorderBottomLeftRadius = Optional<float>.None;
                 return true;
+            case "border-top-left-radius": decl.BorderTopLeftRadius = Optional<float>.None; return true;
+            case "border-top-right-radius": decl.BorderTopRightRadius = Optional<float>.None; return true;
+            case "border-bottom-right-radius": decl.BorderBottomRightRadius = Optional<float>.None; return true;
+            case "border-bottom-left-radius": decl.BorderBottomLeftRadius = Optional<float>.None; return true;
+            case "font-style": decl.FontStyle = Optional<CssFontStyle>.None; return true;
+            case "text-decoration": decl.TextDecorationLine = Optional<CssTextDecorationLine>.None; decl.TextDecorationColor = Optional<ColorRgba>.None; return true;
+            case "text-decoration-line": decl.TextDecorationLine = Optional<CssTextDecorationLine>.None; return true;
+            case "text-decoration-color": decl.TextDecorationColor = Optional<ColorRgba>.None; return true;
+            case "text-transform": decl.TextTransform = Optional<CssTextTransform>.None; return true;
+            case "letter-spacing": decl.LetterSpacing = Optional<float>.None; return true;
+            case "word-break": decl.WordBreak = Optional<CssWordBreak>.None; return true;
+            case "overflow-wrap":
+            case "word-wrap": decl.OverflowWrap = Optional<CssOverflowWrap>.None; return true;
+            case "visibility": decl.Visibility = Optional<CssVisibility>.None; return true;
+            case "pointer-events": decl.PointerEvents = Optional<CssPointerEvents>.None; return true;
+            case "cursor": decl.Cursor = Optional<CssCursor>.None; return true;
+            case "outline": decl.OutlineWidth = Optional<float>.None; decl.OutlineStyle = Optional<CssBorderStyle>.None; decl.OutlineColor = Optional<ColorRgba>.None; return true;
+            case "outline-width": decl.OutlineWidth = Optional<float>.None; return true;
+            case "outline-style": decl.OutlineStyle = Optional<CssBorderStyle>.None; return true;
+            case "outline-color": decl.OutlineColor = Optional<ColorRgba>.None; return true;
+            case "outline-offset": decl.OutlineOffset = Optional<float>.None; return true;
             case "font-size":
                 decl.FontSize = Optional<float>.None;
                 decl.FontSizeLength = Optional<CssLength>.None;
@@ -590,21 +1043,29 @@ internal static class DevToolsCssEngine
             case "justify-content": decl.JustifyContent = Optional<byte>.None; return true;
             case "align-items": decl.AlignItems = Optional<byte>.None; return true;
             case "padding":
-            case "padding-top":
-            case "padding-right":
-            case "padding-bottom":
-            case "padding-left":
                 decl.Padding = Optional<EdgeInsets>.None;
                 decl.PaddingLength = Optional<CssEdgeInsets>.None;
+                decl.PaddingTop = Optional<float>.None; decl.PaddingRight = Optional<float>.None;
+                decl.PaddingBottom = Optional<float>.None; decl.PaddingLeft = Optional<float>.None;
+                decl.PaddingTopLength = Optional<CssLength>.None; decl.PaddingRightLength = Optional<CssLength>.None;
+                decl.PaddingBottomLength = Optional<CssLength>.None; decl.PaddingLeftLength = Optional<CssLength>.None;
                 return true;
+            case "padding-top": decl.PaddingTop = Optional<float>.None; decl.PaddingTopLength = Optional<CssLength>.None; return true;
+            case "padding-right": decl.PaddingRight = Optional<float>.None; decl.PaddingRightLength = Optional<CssLength>.None; return true;
+            case "padding-bottom": decl.PaddingBottom = Optional<float>.None; decl.PaddingBottomLength = Optional<CssLength>.None; return true;
+            case "padding-left": decl.PaddingLeft = Optional<float>.None; decl.PaddingLeftLength = Optional<CssLength>.None; return true;
             case "margin":
-            case "margin-top":
-            case "margin-right":
-            case "margin-bottom":
-            case "margin-left":
                 decl.Margin = Optional<EdgeInsets>.None;
                 decl.MarginLength = Optional<CssEdgeInsets>.None;
+                decl.MarginTop = Optional<float>.None; decl.MarginRight = Optional<float>.None;
+                decl.MarginBottom = Optional<float>.None; decl.MarginLeft = Optional<float>.None;
+                decl.MarginTopLength = Optional<CssLength>.None; decl.MarginRightLength = Optional<CssLength>.None;
+                decl.MarginBottomLength = Optional<CssLength>.None; decl.MarginLeftLength = Optional<CssLength>.None;
                 return true;
+            case "margin-top": decl.MarginTop = Optional<float>.None; decl.MarginTopLength = Optional<CssLength>.None; return true;
+            case "margin-right": decl.MarginRight = Optional<float>.None; decl.MarginRightLength = Optional<CssLength>.None; return true;
+            case "margin-bottom": decl.MarginBottom = Optional<float>.None; decl.MarginBottomLength = Optional<CssLength>.None; return true;
+            case "margin-left": decl.MarginLeft = Optional<float>.None; decl.MarginLeftLength = Optional<CssLength>.None; return true;
             case "opacity": decl.Opacity = Optional<float>.None; return true;
             case "translate-x": decl.TranslateX = Optional<float>.None; return true;
             case "translate-y": decl.TranslateY = Optional<float>.None; return true;
@@ -616,6 +1077,26 @@ internal static class DevToolsCssEngine
                 return true;
             case "rotate": decl.RotationDeg = Optional<float>.None; return true;
             case "box-shadow": decl.BoxShadow = Optional<BoxShadowToken>.None; return true;
+            case "transform":
+                decl.TranslateX = Optional<float>.None; decl.TranslateY = Optional<float>.None;
+                decl.ScaleX = Optional<float>.None; decl.ScaleY = Optional<float>.None;
+                decl.RotationDeg = Optional<float>.None; decl.SkewXDeg = Optional<float>.None; decl.SkewYDeg = Optional<float>.None;
+                return true;
+            case "transform-origin": decl.OriginXRatio = Optional<float>.None; decl.OriginYRatio = Optional<float>.None; return true;
+            case "transition": decl.Transitions = null; return true;
+            case "transition-property": decl.TransitionProperty = Optional<AnimatableProperty>.None; return true;
+            case "transition-duration": decl.TransitionDurationMs = Optional<float>.None; return true;
+            case "transition-timing-function": decl.TransitionTimingFunction = Optional<CssEasing>.None; return true;
+            case "transition-delay": decl.TransitionDelayMs = Optional<float>.None; return true;
+            case "animation": decl.Animation = Optional<AnimationSpec>.None; return true;
+            case "animation-name": decl.AnimationName = Optional<string?>.None; return true;
+            case "animation-duration": decl.AnimationDurationMs = Optional<float>.None; return true;
+            case "animation-timing-function": decl.AnimationTimingFunction = Optional<CssEasing>.None; return true;
+            case "animation-delay": decl.AnimationDelayMs = Optional<float>.None; return true;
+            case "animation-iteration-count": decl.AnimationIterationCount = Optional<float>.None; return true;
+            case "animation-direction": decl.AnimationDirection = Optional<AnimationDirection>.None; return true;
+            case "animation-fill-mode": decl.AnimationFillMode = Optional<AnimationFillMode>.None; return true;
+            case "animation-play-state": decl.AnimationPlayState = Optional<AnimationPlayState>.None; return true;
             default: return false;
         }
     }
@@ -637,6 +1118,33 @@ internal static class DevToolsCssEngine
                     case "none": ext.Display = LayoutDisplayMode.None; return true;
                     default: error = Invalid(canonicalProp, val); return false;
                 }
+
+            case "box-sizing":
+                if (lower == "border-box") { ext.BoxSizing = LayoutBoxSizing.BorderBox; return true; }
+                if (lower == "content-box") { ext.BoxSizing = LayoutBoxSizing.ContentBox; return true; }
+                error = Invalid(canonicalProp, val);
+                return false;
+
+            case "aspect-ratio":
+                if (lower == "auto") { ext.AspectRatio = 0f; return true; }
+                var slashIdx = val.IndexOf('/');
+                if (slashIdx > 0)
+                {
+                    if (TryParseNumber(val[..slashIdx], allowPxSuffix: false, out var arW) &&
+                        TryParseNumber(val[(slashIdx + 1)..], allowPxSuffix: false, out var arH) &&
+                        arW > 0f && arH > 0f)
+                    {
+                        ext.AspectRatio = arW / arH;
+                        return true;
+                    }
+                }
+                else if (TryParseNumber(val, allowPxSuffix: false, out var arSingle) && arSingle > 0f)
+                {
+                    ext.AspectRatio = arSingle;
+                    return true;
+                }
+                error = Invalid(canonicalProp, val);
+                return false;
 
             case "position":
                 switch (lower)
@@ -667,6 +1175,64 @@ internal static class DevToolsCssEngine
                 if (!TryParseLayoutLength(val, allowNegative: true, out var leftLen)) { error = Invalid(canonicalProp, val); return false; }
                 ext.InsetLeft = leftLen;
                 return true;
+
+            case "inset":
+            {
+                var parts = val.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 1 || parts.Length > 4) { error = Invalid(canonicalProp, val); return false; }
+                Span<LayoutLength> lens = stackalloc LayoutLength[4];
+                for (var i = 0; i < parts.Length; i++)
+                {
+                    if (!TryParseLayoutLength(parts[i], allowNegative: true, out lens[i])) { error = Invalid(canonicalProp, val); return false; }
+                }
+                if (parts.Length == 1) ext.SetInset(lens[0]);
+                else if (parts.Length == 2) ext.SetInset(lens[0], lens[1]);
+                else if (parts.Length == 3) ext.SetInset(lens[0], lens[1], lens[2], lens[1]);
+                else ext.SetInset(lens[0], lens[1], lens[2], lens[3]);
+                return true;
+            }
+
+            case "flex":
+            {
+                if (lower == "none") { ext.HasFlexShrink = true; ext.FlexShrink = 0f; ext.FlexBasis = LayoutLength.Auto; return true; }
+                if (lower == "auto" || lower == "initial") { ext.HasFlexShrink = true; ext.FlexShrink = 1f; ext.FlexBasis = LayoutLength.Auto; return true; }
+                var parts = val.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 1)
+                {
+                    if (TryParseNumber(parts[0], allowPxSuffix: false, out var g1) && g1 >= 0f) { ext.HasFlexShrink = true; ext.FlexShrink = 1f; ext.FlexBasis = LayoutLength.Px(0f); return true; }
+                    if (TryParseLayoutLength(parts[0], allowNegative: false, out var b1)) { ext.HasFlexShrink = true; ext.FlexShrink = 1f; ext.FlexBasis = b1; return true; }
+                }
+                else if (parts.Length == 2 && TryParseNumber(parts[0], allowPxSuffix: false, out var g2) && g2 >= 0f)
+                {
+                    if (TryParseNumber(parts[1], allowPxSuffix: false, out var s2) && s2 >= 0f) { ext.HasFlexShrink = true; ext.FlexShrink = s2; ext.FlexBasis = LayoutLength.Px(0f); return true; }
+                    if (TryParseLayoutLength(parts[1], allowNegative: false, out var b2)) { ext.HasFlexShrink = true; ext.FlexShrink = 1f; ext.FlexBasis = b2; return true; }
+                }
+                else if (parts.Length == 3 && TryParseNumber(parts[0], allowPxSuffix: false, out var g3) && g3 >= 0f && TryParseNumber(parts[1], allowPxSuffix: false, out var s3) && s3 >= 0f && TryParseLayoutLength(parts[2], allowNegative: false, out var b3))
+                {
+                    ext.HasFlexShrink = true; ext.FlexShrink = s3; ext.FlexBasis = b3; return true;
+                }
+                error = Invalid(canonicalProp, val);
+                return false;
+            }
+
+            case "flex-flow":
+            {
+                var parts = val.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 1 || parts.Length > 2) { error = Invalid(canonicalProp, val); return false; }
+                for (var i = 0; i < parts.Length; i++)
+                {
+                    var tok = parts[i].ToLowerInvariant();
+                    if (tok == "row") { ext.HasFlexDirection = true; ext.FlexDirection = FlexDirection.Row; }
+                    else if (tok == "column") { ext.HasFlexDirection = true; ext.FlexDirection = FlexDirection.Column; }
+                    else if (tok == "row-reverse") { ext.HasFlexDirection = true; ext.FlexDirection = FlexDirection.RowReverse; }
+                    else if (tok == "column-reverse") { ext.HasFlexDirection = true; ext.FlexDirection = FlexDirection.ColumnReverse; }
+                    else if (tok == "nowrap") ext.FlexWrap = FlexWrap.NoWrap;
+                    else if (tok == "wrap") ext.FlexWrap = FlexWrap.Wrap;
+                    else if (tok == "wrap-reverse") ext.FlexWrap = FlexWrap.WrapReverse;
+                    else { error = Invalid(canonicalProp, val); return false; }
+                }
+                return true;
+            }
 
             case "z-index":
                 if (lower == "auto") { ext.HasZIndex = false; ext.ZIndex = 0; return true; }
@@ -962,23 +1528,39 @@ internal static class DevToolsCssEngine
         }
     }
 
-    private static bool TryParseBorderShorthand(string raw, out float widthPx, out ColorRgba? color)
+    private static bool TryParseBorderStyleKeyword(string raw, out CssBorderStyle style)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "solid" or "groove" or "ridge" or "inset" or "outset": style = CssBorderStyle.Solid; return true;
+            case "dashed": style = CssBorderStyle.Dashed; return true;
+            case "dotted": style = CssBorderStyle.Dotted; return true;
+            case "double": style = CssBorderStyle.Double; return true;
+            case "none" or "hidden": style = CssBorderStyle.None; return true;
+            default: style = CssBorderStyle.Solid; return false;
+        }
+    }
+
+    private static bool TryParseBorderShorthandWithStyle(string raw, out float widthPx, out ColorRgba? color, out CssBorderStyle? style)
     {
         widthPx = 0f;
         color = null;
+        style = null;
         var tokens = SplitWhitespaceRespectingParens(raw);
-        if (tokens.Count == 0) return false;
+        if (tokens.Count == 0 || tokens.Count > 3) return false;
         var foundAny = false;
         for (var i = 0; i < tokens.Count; i++)
         {
             var tok = tokens[i];
-            if (tok.Equals("solid", StringComparison.OrdinalIgnoreCase)
-                || tok.Equals("dashed", StringComparison.OrdinalIgnoreCase)
-                || tok.Equals("dotted", StringComparison.OrdinalIgnoreCase))
+            if (TryParseBorderStyleKeyword(tok, out var parsedStyle))
             {
-                continue;
+                style = parsedStyle;
+                foundAny = true;
             }
-            if (TryParseNumber(tok, allowPxSuffix: true, out var w) && w >= 0f)
+            else if (tok.Equals("thin", StringComparison.OrdinalIgnoreCase)) { widthPx = 1f; foundAny = true; }
+            else if (tok.Equals("medium", StringComparison.OrdinalIgnoreCase)) { widthPx = 2f; foundAny = true; }
+            else if (tok.Equals("thick", StringComparison.OrdinalIgnoreCase)) { widthPx = 4f; foundAny = true; }
+            else if (TryParseNumber(tok, allowPxSuffix: true, out var w) && w >= 0f)
             {
                 widthPx = w;
                 foundAny = true;

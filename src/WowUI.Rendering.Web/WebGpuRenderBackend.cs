@@ -336,6 +336,13 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                 break;
             }
 
+            case DisplayListCommandKind.DrawLine:
+                WriteRect(cmd.Rect, ref offset);
+                WriteUInt32(cmd.ColorRgba, ref offset);
+                WriteSingle(cmd.StrokeWidth, ref offset);
+                WriteByte((byte)cmd.BorderStyle, ref offset);
+                break;
+
             default:
                 throw new InvalidDataException($"Unsupported DisplayListCommandKind '{cmd.Kind}'.");
         }
@@ -616,6 +623,14 @@ public sealed class WebGpuRenderBackend : IRenderBackend
                     StrokeWidth: strokeWidth,
                     Opacity: 1f,
                     VectorPath: layer);
+            }
+            case DisplayListCommandKind.DrawLine:
+            {
+                var rect = ReadRect(buffer, ref offset);
+                var color = ReadUInt32(buffer, ref offset);
+                var strokeWidth = ReadSingle(buffer, ref offset);
+                var style = (CssBorderStyle)ReadByte(buffer, ref offset);
+                return new DisplayListCommand(kind, rect, color, StrokeWidth: strokeWidth, BorderStyle: style);
             }
             default:
                 throw new InvalidDataException($"Unknown DisplayListCommandKind opcode {rawKind}.");
