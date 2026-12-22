@@ -24,12 +24,15 @@ public sealed class WowUIMobileSession : IDisposable
     private const float MinStartFlingSpeedPxPerSec = 60f;
     private const float MinContinueFlingSpeedPxPerSec = 18f;
     private const float FlingDecayRatePerSec = 3.2f;
+    private const float MaxOverscrollPx = 72f;
+    private const float OverscrollSpringDecayPerSec = 14.0f;
 
     private readonly WowUIMobileOptions _options;
     private readonly IWowUIDesignSystem[] _designSystems;
     private readonly List<IDisposable> _designSystemHandles = [];
     private readonly IDisposable _fileDialogAmbientHandle;
     private readonly IDisposable _inputServicesAmbientHandle;
+    private readonly IDisposable _hapticsAmbientHandle;
     private readonly StyleSheetCache _defaultStyleCache = new();
     private readonly ResolvedTheme _defaultTheme = ThemeEngine.Resolve();
     private readonly bool _ownsPlatformHost;
@@ -40,6 +43,9 @@ public sealed class WowUIMobileSession : IDisposable
     private float _flingVelocityX;
     private float _flingVelocityY;
     private bool _isFlingActive;
+    private NodeId _overscrollNode = NodeId.None;
+    private float _overscrollOffsetY;
+    private bool _isOverscrollRebounding;
     private float _lastContentWidth;
     private float _lastContentHeight;
     private bool _lastIsDarkTheme;
@@ -78,6 +84,7 @@ public sealed class WowUIMobileSession : IDisposable
             clipboard: platform.Clipboard,
             imeBridge: platform.ImeBridge,
             textMeasurer: Layout.TextMeasurer);
+        _hapticsAmbientHandle = MobileHapticsAmbient.Register(Arena, platform.Haptics);
         var animations = new AnimationController();
         animations.AttachToArena(Arena);
         Pipeline.Animations = animations;
@@ -92,7 +99,7 @@ public sealed class WowUIMobileSession : IDisposable
             FileDialogs = fileDialogs
         };
         Context.BackNavigationStateChanged += NotifyBackStateChanged;
-        Pipeline.AnimationActivePredicate = () => _isFlingActive;
+        Pipeline.AnimationActivePredicate = () => _isFlingActive || _isOverscrollRebounding;
         Pipeline.FrameActivePredicate = () => Context.HasActiveFrameDrivers;
 
         var metrics = platform.CurrentMetrics;
@@ -145,6 +152,10 @@ public sealed class WowUIMobileSession : IDisposable
         platform.SafeAreaChanged += OnSafeAreaChanged;
         platform.SurfaceStateChanged += OnSurfaceStateChanged;
 
+        DeveloperTools = services.GetService(typeof(IWowUIMobileDeveloperToolsRuntime)) is IWowUIMobileDeveloperToolsRuntime devToolsRuntime
+            ? devToolsRuntime.Attach(this)
+            : NullMobileDeveloperTools.Instance;
+
         ApplySafeAreaPadding(metrics.SafeArea);
         if (_designSystems.Length > 0)
         {
@@ -180,6 +191,12 @@ public sealed class WowUIMobileSession : IDisposable
     /// <summary>Raised whenever <see cref="RequestRender"/> marks the pipeline dirty so native hosts can schedule a frame.</summary>
     public event Action? RenderRequested;
 
+    /// <summary>Raised whenever an incoming Deep Link, App Link, or Universal Link URI is handled.</summary>
+    public event Action<string>? DeepLinkHandled;
+
+    /// <summary>Optional application-level deep-link handler invoked before decoupled context handlers (such as <c>WowUI.Router</c>).</summary>
+    public Func<string, bool>? OnDeepLinkRequested { get; set; }
+
     /// <summary>Optional application-level back navigation handler invoked when no overlay consumes system back.</summary>
     public Func<bool>? OnBackRequested { get; set; }
 
@@ -195,9 +212,16 @@ public sealed class WowUIMobileSession : IDisposable
     /// <summary>True while touch fling momentum scrolling is actively decaying across frames.</summary>
     public bool IsFlingActive => _isFlingActive;
 
-    /// <summary>True while fling momentum, animations/transitions, auto-fading scrollbars, or frame drivers require continuous VSync frames.</summary>
+    /// <summary>Active visual rubber-band overscroll offset in logical pixels (positive = pulled past top, negative = pulled past bottom).</summary>
+    public float ActiveOverscrollOffsetY => _overscrollOffsetY;
+
+    /// <summary>True while an edge overscroll rubber-band offset is springing back toward zero.</summary>
+    public bool IsOverscrollRebounding => _isOverscrollRebounding;
+
+    /// <summary>True while fling momentum, overscroll spring-back, animations/transitions, auto-fading scrollbars, or frame drivers require continuous VSync frames.</summary>
     public bool NeedsContinuousFrames => !_disposed
         && (_isFlingActive
+            || _isOverscrollRebounding
             || Pipeline.HasActiveAnimations
             || Pipeline.HasActiveScrollIndicator
             || Context.HasActiveFrameDrivers);
@@ -233,6 +257,9 @@ public sealed class WowUIMobileSession : IDisposable
     public RenderFramePipeline Pipeline { get; }
     public TouchInputRouter TouchRouter { get; }
     public IUiDispatcher Dispatcher { get; }
+
+    /// <summary>Debug remote F12 DevTools controller (no-op singleton in Release builds).</summary>
+    public IWowUIMobileDeveloperTools DeveloperTools { get; }
 
     /// <summary>Mounted root component, if any.</summary>
     public WowComponent? RootComponent { get; private set; }
@@ -355,6 +382,7 @@ public sealed class WowUIMobileSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         TouchRouter.ProcessTouch(in touch, timestampMs);
+        StartOverscrollReboundIfReleased();
         NotifyBackStateChanged();
         RequestRender();
     }
@@ -364,6 +392,7 @@ public sealed class WowUIMobileSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         TouchRouter.ProcessTouches(touches, timestampMs);
+        StartOverscrollReboundIfReleased();
         NotifyBackStateChanged();
         RequestRender();
     }
@@ -455,6 +484,46 @@ public sealed class WowUIMobileSession : IDisposable
     }
 
     /// <summary>
+    /// Routes an incoming Deep Link, App Link, Universal Link, or restored route path into <see cref="OnDeepLinkRequested"/>
+    /// or decoupled <see cref="WowUIContext"/> deep-link handlers (such as <c>WowUI.Router</c>).
+    /// </summary>
+    public bool HandleDeepLink(string? rawUri)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(rawUri))
+        {
+            return false;
+        }
+
+        var handled = false;
+        using (Scheduler.EnterScope())
+        {
+            if (OnDeepLinkRequested?.Invoke(rawUri) == true)
+            {
+                StyleResolver.ResolveDirtyTree(Arena, Context.Root);
+                handled = true;
+            }
+            else if (Context.TryHandleDeepLink(rawUri))
+            {
+                StyleResolver.ResolveDirtyTree(Arena, Context.Root);
+                handled = true;
+            }
+        }
+
+        NotifyBackStateChanged();
+        if (handled)
+        {
+            DeepLinkHandled?.Invoke(rawUri);
+            RequestRender();
+        }
+
+        return handled;
+    }
+
+    /// <summary>Captures the active route path (when a router is attached) for OS process-death state restoration.</summary>
+    public string? CaptureRestorationRoutePath()
+        => _disposed ? null : Context.GetCurrentRoutePath();
+
+    /// <summary>
     /// Executes one frame of the WowUI pipeline using <see cref="MobilePlatformHost.CurrentMetrics"/>.
     /// Skips cleanly while <see cref="SurfaceState.Lost"/> is active, while the app is backgrounded
     /// (<see cref="MobileAppLifecycleState.Paused"/>, <see cref="MobileAppLifecycleState.Stopped"/>,
@@ -488,6 +557,7 @@ public sealed class WowUIMobileSession : IDisposable
         Context.SetViewport(metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor);
         SyncSafeAreaViewport(metrics, resolveSubtree: true);
         AdvanceFlingMomentum(deltaMs);
+        AdvanceOverscrollRebound(deltaMs);
 
         if (forceRender)
         {
@@ -512,8 +582,10 @@ public sealed class WowUIMobileSession : IDisposable
         if (_disposed) return;
         _disposed = true;
         CancelFlingMomentum();
+        ClearOverscrollImmediate();
         _lastScrolledNode = NodeId.None;
 
+        DeveloperTools.Dispose();
         Scheduler.FrameWorkEnqueued -= RequestRender;
         Context.BackNavigationStateChanged -= NotifyBackStateChanged;
         TouchRouter.ScrollImpulseGenerated -= OnTouchScrollImpulse;
@@ -555,6 +627,7 @@ public sealed class WowUIMobileSession : IDisposable
         }
         _designSystemHandles.Clear();
         Context.Overlays.Dispose();
+        _hapticsAmbientHandle.Dispose();
         _inputServicesAmbientHandle.Dispose();
         _fileDialogAmbientHandle.Dispose();
         Backend.Dispose();
@@ -574,6 +647,7 @@ public sealed class WowUIMobileSession : IDisposable
         }
 
         CancelFlingMomentum();
+        _isOverscrollRebounding = false;
         _lastScrolledNode = NodeId.None;
 
         var hit = evt.Target;
@@ -776,6 +850,34 @@ public sealed class WowUIMobileSession : IDisposable
             {
                 var applyDx = ext.IsScrollableX ? scrollDeltaX : 0f;
                 var applyDy = ext.IsScrollableY ? scrollDeltaY : 0f;
+
+                // Unwind active rubber-band stretch back toward zero before scrolling content.
+                if (_options.EnableOverscrollBounce
+                    && _overscrollNode == cur
+                    && MathF.Abs(_overscrollOffsetY) > 0.01f
+                    && MathF.Abs(applyDy) > 0.0001f)
+                {
+                    var pullsBackTowardZero = (_overscrollOffsetY > 0f && applyDy > 0f)
+                        || (_overscrollOffsetY < 0f && applyDy < 0f);
+                    if (pullsBackTowardZero)
+                    {
+                        var remaining = _overscrollOffsetY - applyDy;
+                        var crossedZero = (_overscrollOffsetY > 0f && remaining <= 0f)
+                            || (_overscrollOffsetY < 0f && remaining >= 0f);
+                        if (!crossedZero)
+                        {
+                            _overscrollOffsetY = remaining;
+                            _isOverscrollRebounding = false;
+                            Pipeline.SetScrollOverscrollOffset(cur, 0f, _overscrollOffsetY);
+                            evt.PreventDefault();
+                            return;
+                        }
+
+                        applyDy = -remaining;
+                        ClearOverscrollImmediate();
+                    }
+                }
+
                 if ((applyDx != 0f || applyDy != 0f)
                     && LayoutStyleTable.ScrollBy(Arena, cur, applyDx, applyDy))
                 {
@@ -787,6 +889,32 @@ public sealed class WowUIMobileSession : IDisposable
                     evt.PreventDefault();
                     Pipeline.RequestFrame();
                     return;
+                }
+
+                // Rubber-band edge overscroll when clamped at top or bottom of a scrollable container.
+                if (_options.EnableOverscrollBounce && ext.IsScrollableY && MathF.Abs(applyDy) > 0.0001f)
+                {
+                    var state = LayoutStyleTable.GetScrollState(Arena, cur);
+                    if (state.MaxScrollY > 1f)
+                    {
+                        var atTopPullDown = state.ScrollOffsetY <= 0.5f && applyDy < 0f;
+                        var atBottomPullUp = state.ScrollOffsetY >= state.MaxScrollY - 0.5f && applyDy > 0f;
+                        if (atTopPullDown || atBottomPullUp)
+                        {
+                            var normalized = MathF.Min(1f, MathF.Abs(_overscrollOffsetY) / MaxOverscrollPx);
+                            var resistance = 0.38f * (1f - normalized * 0.72f);
+                            _overscrollNode = cur;
+                            _overscrollOffsetY = Math.Clamp(_overscrollOffsetY - (applyDy * resistance), -MaxOverscrollPx, MaxOverscrollPx);
+                            _isOverscrollRebounding = false;
+                            Pipeline.SetScrollOverscrollOffset(cur, 0f, _overscrollOffsetY);
+                            if (Pipeline.EnableAutoFadingScrollbars)
+                            {
+                                Pipeline.NotifyScrollActivity(cur);
+                            }
+                            evt.PreventDefault();
+                            return;
+                        }
+                    }
                 }
             }
 
@@ -906,6 +1034,52 @@ public sealed class WowUIMobileSession : IDisposable
         }
     }
 
+    private void StartOverscrollReboundIfReleased()
+    {
+        if (TouchRouter.ActiveTouchCount == 0
+            && !_overscrollNode.IsNone
+            && MathF.Abs(_overscrollOffsetY) > 0.1f)
+        {
+            CancelFlingMomentum();
+            _isOverscrollRebounding = true;
+            Pipeline.RequestFrame();
+        }
+    }
+
+    private void ClearOverscrollImmediate()
+    {
+        _overscrollNode = NodeId.None;
+        _overscrollOffsetY = 0f;
+        _isOverscrollRebounding = false;
+        Pipeline.ClearScrollOverscrollOffset();
+    }
+
+    private void AdvanceOverscrollRebound(double deltaMs)
+    {
+        if (!_isOverscrollRebounding)
+        {
+            return;
+        }
+
+        if (_overscrollNode.IsNone || !Arena.IsAlive(_overscrollNode))
+        {
+            ClearOverscrollImmediate();
+            return;
+        }
+
+        var dt = double.IsFinite(deltaMs)
+            ? Math.Clamp((float)(deltaMs / 1000.0), 0.001f, 0.05f)
+            : 0.016f;
+        _overscrollOffsetY *= MathF.Exp(-OverscrollSpringDecayPerSec * dt);
+        if (MathF.Abs(_overscrollOffsetY) < 0.25f)
+        {
+            ClearOverscrollImmediate();
+            return;
+        }
+
+        Pipeline.SetScrollOverscrollOffset(_overscrollNode, 0f, _overscrollOffsetY);
+    }
+
     private void OnSafeAreaChanged(SafeAreaInsets safeArea)
     {
         if (_disposed) return;
@@ -931,6 +1105,7 @@ public sealed class WowUIMobileSession : IDisposable
         if (state == SurfaceState.Lost)
         {
             CancelFlingMomentum();
+            ClearOverscrollImmediate();
         }
         else if (state == SurfaceState.Active)
         {

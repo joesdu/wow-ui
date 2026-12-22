@@ -25,8 +25,9 @@
     <AndroidManifest>Platforms\Android\AndroidManifest.xml</AndroidManifest>
     <DefineConstants>$(DefineConstants);ANDROID</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- Android build uses Mono/CoreCLR Android packager rather than desktop SingleFile/NativeAOT analyzers -->
-    <IsAotCompatible>false</IsAotCompatible>
+    <!-- Opt-in Android NativeAOT probe switch (scoped to net11.0-android so netstandard2.0 analyzer is unaffected) -->
+    <PublishAot Condition="'$(WowUIAndroidAot)' == 'true'">true</PublishAot>
+    <IsAotCompatible Condition="'$(WowUIAndroidAot)' != 'true'">false</IsAotCompatible>
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
   </PropertyGroup>
 

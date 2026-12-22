@@ -22,6 +22,9 @@ public interface IWowUIMobileServices
     INotificationCenter Notifications { get; }
     IMobilePermissionService Permissions { get; }
     IMobileDeviceFeatureService DeviceFeatures { get; }
+    IMobileHapticsService Haptics { get; }
+    IFileDialogService FileDialogs { get; }
+    IMobileShareService Share { get; }
     IUiDispatcher Dispatcher { get; }
 }
 
@@ -42,6 +45,9 @@ internal sealed class WowUIMobileServices : IWowUIMobileServices
     public INotificationCenter Notifications => Session.Platform.Notifications;
     public IMobilePermissionService Permissions => Session.Platform.Permissions;
     public IMobileDeviceFeatureService DeviceFeatures => Session.Platform.DeviceFeatures;
+    public IMobileHapticsService Haptics => Session.Platform.Haptics;
+    public IFileDialogService FileDialogs => Session.Platform.FileDialogs;
+    public IMobileShareService Share => Session.Platform.Share;
     public IUiDispatcher Dispatcher => Session.Dispatcher;
 
     internal void Attach(WowUIMobileSession session) => _session = session;

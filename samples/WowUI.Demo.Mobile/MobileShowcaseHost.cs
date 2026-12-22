@@ -76,6 +76,7 @@ public sealed class MobileShowcaseHost : IDisposable
         builder.Services.AddSingleton<MobileShowcaseApp>();
         builder.UseAntDesignMobile(opts => opts.Locale = AdmLocale.EnUS);
         builder.UseAntDesignCharts();
+        builder.UseDeveloperTools(opts => opts.RemoteServerPort = (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS()) ? 9229 : -1);
         builder.UseRouter(
             routes =>
             {
@@ -127,6 +128,9 @@ public sealed class MobileShowcaseHost : IDisposable
         };
         App.OnBackStateChanged = _ => _session.NotifyBackStateChanged();
         App.Clipboard = platformHost.Clipboard;
+        App.Haptics = platformHost.Haptics;
+        App.FileDialogs = platformHost.FileDialogs;
+        App.ShareService = platformHost.Share;
         App.PermissionService = activePermissions;
         App.AttachDeviceService(_deviceService);
         App.AttachRouter(Router);

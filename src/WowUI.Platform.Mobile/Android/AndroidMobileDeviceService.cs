@@ -659,11 +659,8 @@ public sealed class AndroidMobileDeviceService : IMobileDeviceFeatureService
 /// </summary>
 internal sealed class AndroidSynthAudioPlayer : IDisposable
 {
-    private const int SampleRate = 44_100;
+    private const int SampleRate = MobileSynthAudioGenerator.SampleRate;
     private const int ChunkSamples = 2_205; // 50ms per chunk
-
-    private static readonly float[] MelodyNotesHz = [523.25f, 659.25f, 783.99f, 1046.50f, 783.99f, 659.25f, 587.33f, 783.99f];
-    private static readonly float[] PadChordHz = [261.63f, 329.63f, 392.00f, 493.88f]; // Cmaj7
 
     private readonly Lock _lock = new();
     private CancellationTokenSource? _cts;
@@ -829,45 +826,9 @@ internal sealed class AndroidSynthAudioPlayer : IDisposable
             }
 
             long sampleCursor = 0;
-            const int noteSamples = SampleRate / 4; // 250ms per note
             while (!ct.IsCancellationRequested)
             {
-                if (preset == MobileAudioPreset.Melody)
-                {
-                    for (var i = 0; i < pcm.Length; i++)
-                    {
-                        var globalIdx = sampleCursor + i;
-                        var noteIdx = (int)((globalIdx / noteSamples) % MelodyNotesHz.Length);
-                        var posInNote = (int)(globalIdx % noteSamples);
-                        var tNote = (float)posInNote / noteSamples;
-                        // Smooth attack + exponential decay envelope for warm bell-like synth tone
-                        var env = tNote < 0.04f ? (tNote / 0.04f) : MathF.Exp(-(tNote - 0.04f) * 3.8f);
-                        var freq = MelodyNotesHz[noteIdx];
-                        var t = (float)globalIdx / SampleRate;
-                        var wave = (0.72f * MathF.Sin(2f * MathF.PI * freq * t))
-                                 + (0.22f * MathF.Sin(2f * MathF.PI * freq * 2f * t))
-                                 + (0.06f * MathF.Sin(2f * MathF.PI * freq * 3f * t));
-                        pcm[i] = (short)Math.Clamp((int)(wave * env * 18_000f), short.MinValue, short.MaxValue);
-                    }
-                }
-                else
-                {
-                    // Warm breathing Cmaj7 ambient chord pad
-                    for (var i = 0; i < pcm.Length; i++)
-                    {
-                        var globalIdx = sampleCursor + i;
-                        var t = (float)globalIdx / SampleRate;
-                        var lfo = 0.65f + (0.35f * MathF.Sin(2f * MathF.PI * 0.45f * t));
-                        var sum = 0f;
-                        for (var n = 0; n < PadChordHz.Length; n++)
-                        {
-                            sum += MathF.Sin(2f * MathF.PI * PadChordHz[n] * t);
-                        }
-
-                        pcm[i] = (short)Math.Clamp((int)((sum / PadChordHz.Length) * lfo * 14_000f), short.MinValue, short.MaxValue);
-                    }
-                }
-
+                MobileSynthAudioGenerator.FillPcm16Samples(preset, pcm, sampleCursor);
                 sampleCursor += pcm.Length;
                 _ = track.Write(pcm, 0, pcm.Length);
             }
@@ -916,24 +877,11 @@ internal sealed class AndroidSynthAudioPlayer : IDisposable
 
     private static void WriteChime(AudioTrack track, short[] pcm, CancellationToken ct)
     {
-        ReadOnlySpan<float> chimeNotes = [659.25f, 987.77f, 1318.51f]; // E5 -> B5 -> E6
-        const int noteLen = SampleRate / 5; // 200ms each
-        var totalSamples = chimeNotes.Length * noteLen;
+        const int totalSamples = MobileSynthAudioGenerator.ChimeSampleCount;
         for (var offset = 0; offset < totalSamples && !ct.IsCancellationRequested; offset += pcm.Length)
         {
             var count = Math.Min(pcm.Length, totalSamples - offset);
-            for (var i = 0; i < count; i++)
-            {
-                var idx = offset + i;
-                var nIdx = Math.Min(chimeNotes.Length - 1, idx / noteLen);
-                var localT = (float)(idx % noteLen) / noteLen;
-                var env = localT < 0.03f ? (localT / 0.03f) : MathF.Exp(-(localT - 0.03f) * 4.5f);
-                var t = (float)idx / SampleRate;
-                var wave = (0.8f * MathF.Sin(2f * MathF.PI * chimeNotes[nIdx] * t))
-                         + (0.2f * MathF.Sin(2f * MathF.PI * chimeNotes[nIdx] * 2f * t));
-                pcm[i] = (short)Math.Clamp((int)(wave * env * 20_000f), short.MinValue, short.MaxValue);
-            }
-
+            MobileSynthAudioGenerator.FillPcm16Samples(MobileAudioPreset.Chime, pcm.AsSpan(0, count), offset);
             _ = track.Write(pcm, 0, count);
         }
     }

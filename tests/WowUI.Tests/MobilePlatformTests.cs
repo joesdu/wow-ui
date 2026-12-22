@@ -2561,6 +2561,329 @@ public sealed class MobilePlatformTests
         Assert.True(panScrolls >= 3);
     }
 
+    [Fact]
+    public void Mob08a_MobileSynthAudioGenerator_AndIosClipboardAdapterAndSourceContracts_AreComplete()
+    {
+        // 1. Shared zero-allocation 44.1kHz PCM synth generates valid bounded waveforms across all 3 presets.
+        var floatBuf = new float[2048];
+        var pcm16Buf = new short[2048];
+        foreach (var preset in new[] { MobileAudioPreset.Melody, MobileAudioPreset.AmbientPad, MobileAudioPreset.Chime })
+        {
+            Assert.True(MobileSynthAudioGenerator.GetCanonicalSampleCount(preset) >= 20_000);
+
+            Array.Clear(floatBuf);
+            Array.Clear(pcm16Buf);
+            MobileSynthAudioGenerator.FillFloatSamples(preset, floatBuf, startSampleIndex: 512);
+            MobileSynthAudioGenerator.FillPcm16Samples(preset, pcm16Buf, startSampleIndex: 512);
+
+            var peakFloat = 0f;
+            var peakShort = 0;
+            for (var i = 0; i < floatBuf.Length; i++)
+            {
+                Assert.True(float.IsFinite(floatBuf[i]));
+                Assert.InRange(floatBuf[i], -1f, 1f);
+                peakFloat = MathF.Max(peakFloat, MathF.Abs(floatBuf[i]));
+                peakShort = Math.Max(peakShort, Math.Abs((int)pcm16Buf[i]));
+            }
+
+            Assert.True(peakFloat > 0.1f, $"Preset {preset} produced near-silent float PCM ({peakFloat}).");
+            Assert.True(peakShort > 3000, $"Preset {preset} produced near-silent PCM16 ({peakShort}).");
+        }
+
+        // Chime cleanly outputs silence beyond ChimeSampleCount.
+        var tail = new float[64];
+        MobileSynthAudioGenerator.FillFloatSamples(MobileAudioPreset.Chime, tail, startSampleIndex: MobileSynthAudioGenerator.ChimeSampleCount);
+        Assert.All(tail, static s => Assert.Equal(0f, s));
+
+        // 2. IosSurfaceHostOptions.ClipboardAdapter wires deterministically into IosSurfaceHost.Clipboard & MobilePlatformHost.Clipboard.
+        var fakeIosClipboard = new FakeIosClipboardAdapter();
+        using (var iosHost = new IosSurfaceHost(new IosSurfaceHostOptions { ClipboardAdapter = fakeIosClipboard }))
+        using (var iosPlatform = new MobilePlatformHost(iosHost))
+        {
+            Assert.Same(iosHost.Clipboard, iosPlatform.Clipboard);
+            Assert.False(iosPlatform.Clipboard.TryGetText(out _));
+            Assert.True(iosPlatform.Clipboard.SetText("WowUI iOS Pasteboard"));
+            Assert.True(iosPlatform.Clipboard.TryGetText(out var roundTrip));
+            Assert.Equal("WowUI iOS Pasteboard", roundTrip);
+            Assert.True(iosPlatform.Clipboard.Clear());
+            Assert.False(iosPlatform.Clipboard.TryGetText(out _));
+        }
+
+        // 3. Static source contracts guarding Xcode 27 / .NET 11 iOS CI build cleanliness & native parity.
+        var repoRoot = FindRepoRoot();
+        var notifSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "Ios", "IosPlatformNotificationAdapter.cs"));
+        Assert.Contains("UNNotificationInterruptionLevel.Passive2", notifSrc, StringComparison.Ordinal);
+        Assert.Contains("UNNotificationInterruptionLevel.TimeSensitive2", notifSrc, StringComparison.Ordinal);
+        Assert.Contains("UNNotificationInterruptionLevel.Active2", notifSrc, StringComparison.Ordinal);
+
+        var permSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "Ios", "IosMobilePermissionService.cs"));
+        Assert.DoesNotContain("CanOpenUrl(", permSrc, StringComparison.Ordinal);
+        Assert.Contains("_locationManager.WeakDelegate = null", permSrc, StringComparison.Ordinal);
+
+        var metalViewSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "Ios", "WowUiIosMetalView.cs"));
+        Assert.Contains("CA1010", metalViewSrc, StringComparison.Ordinal);
+
+        var vcSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Mobile", "Ios", "WowUiIosViewController.cs"));
+        Assert.Contains("CA1010", vcSrc, StringComparison.Ordinal);
+        Assert.Contains("transitionContext =>", vcSrc, StringComparison.Ordinal);
+
+        var clipSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "Ios", "IosPlatformClipboardAdapter.cs"));
+        Assert.Contains("UIPasteboard.General", clipSrc, StringComparison.Ordinal);
+
+        var devSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "Ios", "IosMobileDeviceService.cs"));
+        Assert.Contains("AVAudioEngine", devSrc, StringComparison.Ordinal);
+        Assert.Contains("AVAudioPlayerNode", devSrc, StringComparison.Ordinal);
+        Assert.Contains("UIImagePickerController", devSrc, StringComparison.Ordinal);
+        Assert.Contains("AttachPresenter(", devSrc, StringComparison.Ordinal);
+
+        var sceneSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Mobile", "Ios", "WowUiIosSceneDelegate.cs"));
+        Assert.Contains("CreateClipboardAdapter()", sceneSrc, StringComparison.Ordinal);
+        Assert.Contains("AttachPresenter(() => RootController)", sceneSrc, StringComparison.Ordinal);
+    }
+
+    private sealed class FakeIosClipboardAdapter : IIosClipboardAdapter
+    {
+        private string? _text;
+        public bool TryGetString(out string text)
+        {
+            if (_text is null)
+            {
+                text = string.Empty;
+                return false;
+            }
+            text = _text;
+            return true;
+        }
+        public bool SetString(string text) { _text = text; return true; }
+        public bool Clear() { _text = null; return true; }
+    }
+
+    [Fact]
+    public void Mob08b_AxisLockOverscrollPinchZoomAndHaptics_WorkEndToEnd()
+    {
+        var haptics = new HeadlessMobileHapticsService();
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.Android;
+            m.InitialSafeArea = new SafeAreaInsets(0f, 0f, 0f, 0f);
+            m.EnableFlingMomentum = true;
+            m.EnableOverscrollBounce = true;
+            m.HapticsService = haptics;
+        });
+
+        using var app = builder.Build();
+        using var session = app.CreateSession<TallScrollableRoot>();
+        var root = Assert.IsType<TallScrollableRoot>(session.RootComponent);
+
+        Assert.Same(haptics, app.Services.GetService(typeof(IMobileHapticsService)));
+        Assert.Same(haptics, MobileHapticsAmbient.TryGet(session.Arena));
+
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        session.Platform.OnSurfaceCreated(0xF801, physicalWidth: 800, physicalHeight: 600, scaleFactor: 2f); // 400x300
+        _ = session.RenderFrame(forceRender: true);
+
+        // 1. Axis lock: horizontal-dominant diagonal drag locks Horizontal and zeroes vertical scroll delta.
+        var wheelDeltas = new List<MouseWheelEvent>();
+        session.TouchRouter.ScrollWheelGenerated += wheelDeltas.Add;
+
+        session.DispatchTouch(new TouchPoint(1, 100f, 150f, 1f, TouchPhase.Began), timestampMs: 100);
+        session.DispatchTouch(new TouchPoint(1, 140f, 165f, 1f, TouchPhase.Moved), timestampMs: 116); // |dx|=40 >= |dy|*1.15
+        Assert.Equal(TouchPanAxisLock.Horizontal, session.TouchRouter.ActivePanAxis);
+        Assert.NotEmpty(wheelDeltas);
+        Assert.Equal(0f, wheelDeltas[^1].DeltaY, precision: 3);
+        Assert.Equal(0f, LayoutStyleTable.GetScrollState(session.Arena, root.ScrollNode).ScrollOffsetY, precision: 2);
+        session.DispatchTouch(new TouchPoint(1, 140f, 165f, 1f, TouchPhase.Ended), timestampMs: 132);
+        Assert.Equal(TouchPanAxisLock.None, session.TouchRouter.ActivePanAxis);
+
+        // 2. Overscroll rubber-band at top (ScrollOffsetY == 0, pulling finger downward) stretches visually & springs back to 0 on lift.
+        session.DispatchTouch(new TouchPoint(2, 200f, 100f, 1f, TouchPhase.Began), timestampMs: 200);
+        session.DispatchTouch(new TouchPoint(2, 200f, 160f, 1f, TouchPhase.Moved), timestampMs: 216);
+        session.DispatchTouch(new TouchPoint(2, 200f, 220f, 1f, TouchPhase.Moved), timestampMs: 232);
+        Assert.Equal(TouchPanAxisLock.Vertical, session.TouchRouter.ActivePanAxis);
+        Assert.True(session.ActiveOverscrollOffsetY > 5f, $"Expected positive top overscroll, got {session.ActiveOverscrollOffsetY:F2}.");
+
+        session.DispatchTouch(new TouchPoint(2, 200f, 220f, 1f, TouchPhase.Ended), timestampMs: 248);
+        Assert.True(session.IsOverscrollRebounding);
+        Assert.True(session.NeedsContinuousFrames);
+
+        var peakOverscroll = session.ActiveOverscrollOffsetY;
+        for (var i = 0; i < 40 && session.IsOverscrollRebounding; i++)
+        {
+            _ = session.RenderFrame(forceRender: false, deltaMs: 16.6);
+        }
+        Assert.False(session.IsOverscrollRebounding);
+        Assert.Equal(0f, session.ActiveOverscrollOffsetY, precision: 2);
+        Assert.True(peakOverscroll > 5f);
+
+        // 3. Two-finger pinch dispatches bubbling EventKind.PinchZoom onto the hit node.
+        var pinchEvents = new List<float>();
+        session.Arena.AddEventListener(root.ScrollNode, EventKind.PinchZoom, e => pinchEvents.Add(e.ScaleDelta));
+        session.DispatchTouches(
+        [
+            new TouchPoint(10, 150f, 150f, 1f, TouchPhase.Began),
+            new TouchPoint(11, 250f, 150f, 1f, TouchPhase.Began)
+        ], timestampMs: 500);
+        session.DispatchTouches(
+        [
+            new TouchPoint(10, 100f, 150f, 1f, TouchPhase.Moved),
+            new TouchPoint(11, 300f, 150f, 1f, TouchPhase.Moved)
+        ], timestampMs: 516);
+        Assert.NotEmpty(pinchEvents);
+        var cumulativePinch = 1f;
+        for (var i = 0; i < pinchEvents.Count; i++)
+        {
+            cumulativePinch *= pinchEvents[i];
+        }
+        Assert.Equal(2.0f, cumulativePinch, precision: 2);
+
+        // 4. Haptics ambient triggers cleanly and respects IsEnabled mute switch.
+        Assert.True(MobileHapticsAmbient.Trigger(session.Arena, MobileHapticFeedbackKind.MediumImpact));
+        Assert.Equal(MobileHapticFeedbackKind.MediumImpact, haptics.LastKind);
+        haptics.IsEnabled = false;
+        Assert.False(MobileHapticsAmbient.Trigger(session.Arena, MobileHapticFeedbackKind.Success));
+        Assert.Equal(1, haptics.TriggerCount);
+    }
+
+    [Fact]
+    public async Task Mob08c_DeepLinkNormalizerRouterDispatchStateRestorationAndFileShareDi_WorkEndToEnd()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // 1. MobileDeepLinkNormalizer handles custom schemes, https App/Universal Links, and plain route paths.
+        Assert.Equal("/detail/impeller?tab=1", MobileDeepLinkNormalizer.NormalizeToRoutePath("wowui://detail/impeller?tab=1"));
+        Assert.Equal("/charts?mode=trend", MobileDeepLinkNormalizer.NormalizeToRoutePath("https://wowui.dev/charts?mode=trend"));
+        Assert.Equal("/device", MobileDeepLinkNormalizer.NormalizeToRoutePath("/device"));
+        Assert.Null(MobileDeepLinkNormalizer.NormalizeToRoutePath("   "));
+
+        // 2. WowUIMobileApplication registers IFileDialogService and IMobileShareService in DI and FileDialogAmbient.
+        var fileDialogs = new InMemoryFileDialogService();
+        fileDialogs.EnqueueOpenFiles(new SelectedFileInfo("/tmp/report.pdf", "report.pdf", 4096));
+        var shareService = new HeadlessMobileShareService();
+
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.Android;
+            m.FileDialogService = fileDialogs;
+            m.ShareService = shareService;
+        });
+
+        using var app = builder.Build();
+        using var session = app.CreateSession();
+        Assert.Same(fileDialogs, app.Services.GetService(typeof(IFileDialogService)));
+        Assert.Same(shareService, app.Services.GetService(typeof(IMobileShareService)));
+        Assert.Same(fileDialogs, FileDialogAmbient.TryGet(session.Arena));
+
+        var picked = await fileDialogs.ShowOpenFileDialogAsync(cancellationToken: ct);
+        Assert.Single(picked);
+        Assert.Equal("report.pdf", picked[0].Name);
+
+        var shared = await shareService.ShareAsync(new MobileShareRequest(Text: "Hello WowUI", Url: "wowui://detail/impeller"), ct);
+        Assert.True(shared);
+        Assert.Equal("Hello WowUI", shareService.LastRequest?.Text);
+
+        // 3. Decoupled Deep Link routing + route restoration snapshot via Demo.Mobile MobileShowcaseHost.
+        using var showcase = new WowUI.Demo.Mobile.MobileShowcaseHost(TargetPlatformKind.Android);
+        Assert.Equal("/home", showcase.Session.CaptureRestorationRoutePath());
+        Assert.True(showcase.Session.HandleDeepLink("wowui://detail/vulkan"));
+        _ = showcase.RenderFrame(forceRender: true);
+        Assert.True(showcase.App.IsDetailRoute.Value);
+        Assert.Equal("vulkan", showcase.App.DetailTopic.Value);
+        Assert.Equal("/detail/vulkan", showcase.Session.CaptureRestorationRoutePath());
+
+        // Simulating Android OnSaveInstanceState -> OnCreate restoration navigates directly to the saved route.
+        var savedRoute = showcase.Session.CaptureRestorationRoutePath();
+        Assert.True(showcase.HandleBackNavigation());
+        Assert.Equal("/home", showcase.Session.CaptureRestorationRoutePath());
+        Assert.True(showcase.Session.HandleDeepLink(savedRoute));
+        Assert.Equal("/detail/vulkan", showcase.Session.CaptureRestorationRoutePath());
+    }
+
+    [Fact]
+    public void Mob08d_MobileTalkBackAndVoiceOverBridges_ProjectSemanticsZeroCostWhenInactiveAndHandleActions()
+    {
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "A11yRoot");
+        var btn = arena.CreateNode(ElementTag.Button, "ActionBtn");
+        arena.AppendChild(root, btn);
+        arena.GetBoxModel(root).BorderBox = new LayoutRect(0, 0, 390, 844);
+        arena.GetBoxModel(btn).BorderBox = new LayoutRect(16, 80, 200, 48);
+        SemanticsTree.SetSemantics(arena, btn, role: SemanticsRole.Button, name: "Share Report", isEnabled: true);
+
+        var clicked = 0;
+        arena.AddEventListener(btn, EventKind.Click, _ => clicked++);
+
+        // 1. Android TalkBack bridge: zero snapshot builds while inactive; projects virtual view + executes Click action when active.
+        using var androidBridge = new AndroidAccessibilityBridge(() => 3f);
+        androidBridge.Attach(arena, root);
+        androidBridge.NotifyTreeChanged();
+        Assert.Equal(0, androidBridge.SnapshotBuildCount);
+
+        androidBridge.SetClientActive(true);
+        var btnVid = AndroidAccessibilityBridge.ToVirtualViewId(btn);
+        Assert.True(androidBridge.TryCreateAccessibilityNodeInfo(btnVid, out var nodeInfo));
+        Assert.Equal("android.widget.Button", nodeInfo.ClassName);
+        Assert.Equal("Share Report", nodeInfo.ContentDescription ?? nodeInfo.Text);
+        Assert.True(nodeInfo.IsClickable);
+        Assert.Equal(48f, nodeInfo.BoundsInScreenPx.X, precision: 1); // 16dp * 3x
+        Assert.True(androidBridge.PerformAction(btnVid, AndroidAccessibilityAction.Click));
+        Assert.Equal(1, clicked);
+
+        // 2. iOS VoiceOver bridge: zero snapshot builds while inactive; projects UIAccessibilityElement + executes AccessibilityActivate when active.
+        using var iosBridge = new IosAccessibilityBridge();
+        iosBridge.Attach(arena, root);
+        iosBridge.NotifyTreeChanged();
+        Assert.Equal(0, iosBridge.SnapshotBuildCount);
+
+        iosBridge.SetClientActive(true);
+        var elements = iosBridge.BuildAccessibilityElements();
+        var btnEl = Assert.Single(elements, e => e.NodeId == btn);
+        Assert.Equal("Share Report", btnEl.AccessibilityLabel);
+        Assert.True((btnEl.Traits & IosAccessibilityTraits.Button) != 0);
+        Assert.True(btnEl.IsAccessibilityElement);
+        Assert.True(iosBridge.AccessibilityActivate(btn));
+        Assert.Equal(2, clicked);
+
+        // 3. Static source contracts verify native OS TalkBack AccessibilityNodeProvider & VoiceOver UIAccessibilityElement wiring.
+        var repoRoot = FindRepoRoot();
+        var androidViewSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "Android", "WowUiAndroidSurfaceView.cs"));
+        Assert.Contains("override AccessibilityNodeProvider?", androidViewSrc, StringComparison.Ordinal);
+        Assert.Contains("WowUiAccessibilityNodeProvider", androidViewSrc, StringComparison.Ordinal);
+
+        var iosViewSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "Ios", "WowUiIosMetalView.cs"));
+        Assert.Contains("SyncAccessibilityElementsIfActive()", iosViewSrc, StringComparison.Ordinal);
+        Assert.Contains("UIAccessibility.IsVoiceOverRunning", iosViewSrc, StringComparison.Ordinal);
+        Assert.Contains("UIAccessibilityElement", iosViewSrc, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Mob08e_MobileDeveloperTools_StartsRemoteServerOnEphemeralPortAndTrimsWhenUnsupported()
+    {
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m => m.Platform = TargetPlatformKind.Android);
+        builder.UseDeveloperTools(opts => opts.RemoteServerPort = 0);
+
+        using var app = builder.Build();
+        using var session = app.CreateSession<TallScrollableRoot>();
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        session.Platform.OnSurfaceCreated(0xF805, 800, 600, 2f);
+        _ = session.RenderFrame(forceRender: true);
+
+        if (WowUI.DevTools.DevToolsFeature.IsSupported)
+        {
+            Assert.True(session.DeveloperTools.IsDevToolsEnabled);
+            Assert.NotNull(session.TryGetDevToolsAgent());
+            Assert.False(string.IsNullOrWhiteSpace(session.DeveloperTools.RemoteEndpointUrl));
+            Assert.StartsWith("http://127.0.0.1:", session.DeveloperTools.RemoteEndpointUrl, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.False(session.DeveloperTools.IsDevToolsEnabled);
+            Assert.Null(session.TryGetDevToolsAgent());
+            Assert.Null(session.DeveloperTools.RemoteEndpointUrl);
+        }
+    }
+
     private static NodeId FindNodeByText(NodeArena arena, NodeId current, string expectedText)
     {
         if (current.IsNone || !arena.IsAlive(current))

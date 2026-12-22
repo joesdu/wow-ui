@@ -69,6 +69,12 @@ public sealed class RoutedEvent
     /// <summary>Vertical scroll delta (for <see cref="EventKind.Scroll"/>).</summary>
     public float DeltaY { get; set; }
 
+    /// <summary>Incremental two-finger pinch scale multiplier (for <see cref="EventKind.PinchZoom"/>; 1.0 = no change).</summary>
+    public float ScaleDelta { get; set; } = 1f;
+
+    /// <summary>Cumulative two-finger pinch scale since gesture start (for <see cref="EventKind.PinchZoom"/>).</summary>
+    public float CumulativeScale { get; set; } = 1f;
+
     /// <summary>Pointer button index (0 = primary/left, 1 = auxiliary/middle, 2 = secondary/right).</summary>
     public int PointerButton { get; set; }
 
@@ -142,6 +148,8 @@ public sealed class RoutedEvent
         ClickCount = 0;
         DeltaX = 0f;
         DeltaY = 0f;
+        ScaleDelta = 1f;
+        CumulativeScale = 1f;
         KeyCode = 0;
         Modifiers = KeyModifiers.None;
         Text = null;

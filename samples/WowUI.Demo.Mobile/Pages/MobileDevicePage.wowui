@@ -199,6 +199,72 @@
         </div>
       </AdmCard>
 
+      <AdmCard Title="Tactile Haptics (Vibration / Taptic)">
+        <div class="card-stack">
+          <text class="telemetry-text">{Host.HapticsStatusText.Value}</text>
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Light"
+                Color={AdmButtonColor.Default}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleHapticLight}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="Medium"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleHapticMedium}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="Success"
+                Color={AdmButtonColor.Success}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleHapticSuccess}
+              />
+            </div>
+          </div>
+        </div>
+      </AdmCard>
+
+      <AdmCard Title="Native File Picker & Share">
+        <div class="card-stack">
+          <text class="telemetry-text">{Host.ShareFileStatusText.Value}</text>
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Pick File"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandlePickFile}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="Share Sheet"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleShareSummary}
+              />
+            </div>
+          </div>
+        </div>
+      </AdmCard>
+
       <AdmCard Title="Dynamic App Launcher Icon">
         <div class="card-stack">
           <text class="telemetry-text">{Host.LauncherIconStatusText.Value}</text>

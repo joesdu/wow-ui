@@ -68,6 +68,15 @@ public sealed class AndroidSurfaceHostOptions
 
     /// <summary>Optional mobile device feature service (defaults to <see cref="HeadlessMobileDeviceFeatureService"/> when omitted).</summary>
     public IMobileDeviceFeatureService? DeviceService { get; init; }
+
+    /// <summary>Optional mobile haptic feedback service (defaults to <see cref="HeadlessMobileHapticsService"/> when omitted).</summary>
+    public IMobileHapticsService? HapticsService { get; init; }
+
+    /// <summary>Optional mobile file/folder dialog service (defaults to <see cref="UnsupportedFileDialogService.Instance"/> when omitted).</summary>
+    public IFileDialogService? FileDialogService { get; init; }
+
+    /// <summary>Optional mobile OS share sheet service (defaults to <see cref="HeadlessMobileShareService"/> when omitted).</summary>
+    public IMobileShareService? ShareService { get; init; }
 }
 
 /// <summary>
@@ -329,6 +338,9 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         Permissions = _options.PermissionService ?? new HeadlessMobilePermissionService();
         _ownsDeviceFeatures = _options.DeviceService is null;
         DeviceFeatures = _options.DeviceService ?? new HeadlessMobileDeviceFeatureService(Notifications);
+        Haptics = _options.HapticsService ?? new HeadlessMobileHapticsService();
+        FileDialogs = _options.FileDialogService ?? UnsupportedFileDialogService.Instance;
+        Share = _options.ShareService ?? new HeadlessMobileShareService();
     }
 
     /// <summary>Android <c>AChoreographer</c> VSync frame pacer.</summary>
@@ -351,6 +363,15 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>Android mobile device feature service (native <c>AndroidMobileDeviceService</c> on Android, or headless fallback).</summary>
     public IMobileDeviceFeatureService DeviceFeatures { get; }
+
+    /// <summary>Android tactile haptic feedback service (native <c>AndroidMobileHapticsService</c> on Android, or headless fallback).</summary>
+    public IMobileHapticsService Haptics { get; }
+
+    /// <summary>Android Storage Access Framework file/folder picker service.</summary>
+    public IFileDialogService FileDialogs { get; }
+
+    /// <summary>Android native share sheet service (<c>Intent.ActionSend</c>).</summary>
+    public IMobileShareService Share { get; }
 
     /// <summary>Active GPU backend selected for this Android host.</summary>
     public AndroidGraphicsBackendKind ActiveBackendKind { get; private set; }

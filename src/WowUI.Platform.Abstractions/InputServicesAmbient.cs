@@ -12,6 +12,7 @@ internal sealed class ArenaPlatformAmbientSlot
 {
     public IFileDialogService? FileDialogs;
     public AmbientInputServices? InputServices;
+    public IMobileHapticsService? Haptics;
 }
 
 internal static class ArenaPlatformAmbientTable

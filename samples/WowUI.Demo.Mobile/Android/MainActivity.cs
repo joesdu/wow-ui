@@ -1,5 +1,6 @@
 #if ANDROID
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.Util;
 using WowUI.Mobile;
@@ -22,7 +23,12 @@ namespace WowUI.Demo.Mobile.Android;
     Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     MainLauncher = false,
     Exported = true,
+    LaunchMode = LaunchMode.SingleTask,
     ConfigurationChanges = DefaultConfigurationChanges)]
+[IntentFilter(
+    [Intent.ActionView],
+    Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable],
+    DataScheme = "wowui")]
 public sealed class MainActivity : WowUiAndroidActivity
 {
     private const string LogTag = "WowUI";

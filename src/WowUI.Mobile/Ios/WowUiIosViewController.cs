@@ -1,5 +1,6 @@
 #if IOS
 #pragma warning disable CA1422 // Compatibility across iOS 15..27 SDKs (TraitCollectionDidChange)
+using System.Diagnostics.CodeAnalysis;
 using CoreGraphics;
 using Foundation;
 using UIKit;
@@ -16,6 +17,7 @@ namespace WowUI.Mobile.Ios;
 /// safe-area and net virtual-keyboard inset tracking, orientation and Retina scale updates, status bar contrast,
 /// memory-warning cache trimming, batched multi-touch routing, left-edge back swipe, and coalesced main-thread rendering.
 /// </summary>
+[SuppressMessage("Design", "CA1010:Generic interface should also be implemented", Justification = "UIViewController inherits non-generic IEnumerable in .NET iOS SDK.")]
 public sealed class WowUiIosViewController : UIViewController
 {
     private readonly MobilePlatformHost _platformHost;
@@ -88,7 +90,8 @@ public sealed class WowUiIosViewController : UIViewController
             _iosHost.ImeBridge,
             onTouches: OnTouchesReceived,
             onInputDelivered: OnInputDelivered,
-            onBackSwipe: OnBackSwipe)
+            onBackSwipe: OnBackSwipe,
+            accessibilityBridge: _iosHost.AccessibilityBridge)
         {
             ContentScaleFactor = _initialScale,
             IsBackSwipeEnabled = _session.CanHandleBack
@@ -198,8 +201,9 @@ public sealed class WowUiIosViewController : UIViewController
         UpdateOrientationForTargetSize(toSize);
         _ = coordinator?.AnimateAlongsideTransition(
             static _ => { },
-            _ =>
+            transitionContext =>
             {
+                _ = transitionContext;
                 if (_disposed)
                 {
                     return;
@@ -340,6 +344,7 @@ public sealed class WowUiIosViewController : UIViewController
                     _session.Backend.Flush();
                 }
 
+                _metalView?.SyncAccessibilityElementsIfActive();
                 _onFrameRendered?.Invoke(reason, frame);
             }
             return frame;

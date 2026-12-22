@@ -29,6 +29,7 @@ namespace WowUI.Mobile.Android;
 public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, View.IOnApplyWindowInsetsListener
 {
     private const string LogTag = "WowUI";
+    private const string SavedRouteStateKey = "wowui.saved_route_path";
 
     /// <summary>
     /// Recommended <see cref="ConfigChanges"/> bitmask for <see cref="ActivityAttribute.ConfigurationChanges"/> so
@@ -133,6 +134,28 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     /// <summary>Creates the live Android clipboard adapter injected into <see cref="AndroidSurfaceHost"/>.</summary>
     protected virtual IAndroidClipboardAdapter CreateClipboardAdapter()
         => new AndroidPlatformClipboardAdapter(this);
+
+    /// <summary>Creates the live Android haptic feedback service injected into <see cref="AndroidSurfaceHost"/>.</summary>
+    protected virtual IMobileHapticsService CreateHapticsService()
+        => new AndroidMobileHapticsService(this);
+
+    /// <summary>Creates the live Android Storage Access Framework file/folder picker service injected into <see cref="AndroidSurfaceHost"/>.</summary>
+    protected virtual IFileDialogService CreateFileDialogService()
+        => new AndroidFileDialogService(this);
+
+    /// <summary>Creates the live Android share sheet service injected into <see cref="AndroidSurfaceHost"/>.</summary>
+    protected virtual IMobileShareService CreateShareService()
+        => new AndroidMobileShareService(this);
+
+    /// <summary>Optional hook allowing subclasses to persist additional state during <see cref="OnSaveInstanceState(Bundle)"/>.</summary>
+    protected virtual void OnSaveCustomInstanceState(Bundle outState)
+    {
+    }
+
+    /// <summary>Optional hook allowing subclasses to restore additional state during <see cref="OnCreate(Bundle?)"/>.</summary>
+    protected virtual void OnRestoreCustomInstanceState(Bundle savedInstanceState)
+    {
+    }
 
     /// <summary>Creates the live Android runtime permission service injected into <see cref="AndroidSurfaceHost"/>.</summary>
     protected virtual AndroidMobilePermissionService CreatePermissionService()
@@ -256,6 +279,11 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
                     _session.Backend.Flush();
                 }
 
+                if (_androidHost is { AccessibilityBridge.IsClientActive: true } activeA11yHost)
+                {
+                    activeA11yHost.AccessibilityBridge.NotifyTreeChanged();
+                }
+
                 OnFrameRendered(reason, frame);
             }
         }
@@ -306,6 +334,9 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         _permissionService = CreatePermissionService();
         var notificationAdapter = CreateNotificationAdapter();
         var clipboardAdapter = CreateClipboardAdapter();
+        var hapticsService = CreateHapticsService();
+        var fileDialogService = CreateFileDialogService();
+        var shareService = CreateShareService();
         var deferredNotifications = new DeferredNotificationCenter();
         _deferredNotifications = deferredNotifications;
         _ownedDeviceService = CreateDeviceService(deferredNotifications, _permissionService);
@@ -318,7 +349,10 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
             NotificationAdapter = notificationAdapter,
             ClipboardAdapter = clipboardAdapter,
             PermissionService = _permissionService,
-            DeviceService = _ownedDeviceService
+            DeviceService = _ownedDeviceService,
+            HapticsService = hapticsService,
+            FileDialogService = fileDialogService,
+            ShareService = shareService
         });
         deferredNotifications.Attach(_androidHost.Notifications);
 
@@ -331,11 +365,29 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         _session.RenderRequested += OnSessionRenderRequested;
         OnSessionCreated(_session);
 
+        // Dispatch incoming deep link URI (highest priority), otherwise restore route saved across process death.
+        var launchDeepLink = Intent?.DataString;
+        if (!string.IsNullOrWhiteSpace(launchDeepLink))
+        {
+            _ = _session.HandleDeepLink(launchDeepLink);
+        }
+        else if (savedInstanceState is not null)
+        {
+            var restoredRoute = savedInstanceState.GetString(SavedRouteStateKey);
+            if (!string.IsNullOrWhiteSpace(restoredRoute))
+            {
+                _ = _session.HandleDeepLink(restoredRoute);
+            }
+
+            OnRestoreCustomInstanceState(savedInstanceState);
+        }
+
         _surfaceView = new WowUiAndroidSurfaceView(
             this,
             _androidHost.ImeBridge,
             onInputDelivered: OnImeInputDelivered,
-            density: _density);
+            density: _density,
+            accessibilityBridge: _androidHost.AccessibilityBridge);
         _surfaceView.Holder?.AddCallback(this);
         _surfaceView.SetOnApplyWindowInsetsListener(this);
         SetContentView(_surfaceView);
@@ -525,6 +577,51 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     }
 
     /// <inheritdoc />
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        Intent = intent;
+        var deepLink = intent?.DataString;
+        if (_destroying || _session is null || string.IsNullOrWhiteSpace(deepLink))
+        {
+            return;
+        }
+
+        bool handled;
+        _suppressCoalescedSchedule = true;
+        try
+        {
+            handled = _session.HandleDeepLink(deepLink);
+        }
+        finally
+        {
+            _suppressCoalescedSchedule = false;
+        }
+
+        SyncBackCallbackRegistration(_session.CanHandleBack);
+        if (handled && _surfaceAttached)
+        {
+            RenderAndFlush("DeepLink", forceRender: true);
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void OnSaveInstanceState(Bundle outState)
+    {
+        base.OnSaveInstanceState(outState);
+        if (_session is not null && !_destroying)
+        {
+            var route = _session.CaptureRestorationRoutePath();
+            if (!string.IsNullOrWhiteSpace(route))
+            {
+                outState.PutString(SavedRouteStateKey, route);
+            }
+        }
+
+        OnSaveCustomInstanceState(outState);
+    }
+
+    /// <inheritdoc />
     protected override void OnActivityResult(int requestCode, [GeneratedEnum] Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
@@ -539,6 +636,11 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         {
             if (_androidHost?.DeviceFeatures is AndroidMobileDeviceService deviceService
                 && deviceService.HandleActivityResult(requestCode, resultCode, data))
+            {
+                handled = true;
+            }
+            else if (_androidHost?.FileDialogs is AndroidFileDialogService fileDialogService
+                && fileDialogService.HandleActivityResult(requestCode, resultCode, data))
             {
                 handled = true;
             }

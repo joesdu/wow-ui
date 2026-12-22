@@ -1918,6 +1918,44 @@ public sealed class AntdChartsTests
         DrainScheduler(scheduler);
     }
 
+    [Fact]
+    public void ChartCanvasBase_PinchZoom_ScalesCompositorTransformWhenEnabledAndResetsOnDoubleClick()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var styleCache = new StyleSheetCache();
+        var layout = new FlexLayoutEngine();
+        var root = CreateRootNode(arena, 440f, 320f);
+
+        using var area = new AreaChart
+        {
+            Width = 380f,
+            Height = 200f,
+            Data = SampleCategoryData,
+            EnablePinchZoom = true
+        };
+        area.Mount(arena, root);
+        area.ApplyTheme(arena, in LightTheme, styleCache);
+        DrainScheduler(scheduler);
+        layout.ComputeLayout(arena, root, 440f, 320f);
+
+        Assert.Equal(1f, area.ZoomScale.Value, precision: 3);
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.PinchZoom, area.CanvasNode) { ScaleDelta = 1.6f, CumulativeScale = 1.6f });
+        DrainScheduler(scheduler);
+        Assert.Equal(1.6f, area.ZoomScale.Value, precision: 2);
+        Assert.True(StyleResolver.TryGetCompositorTransform(arena, area.CanvasNode, out var tr));
+        Assert.Equal(1.6f, tr.ScaleX, precision: 2);
+        Assert.Equal(1.6f, tr.ScaleY, precision: 2);
+
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.DoubleClick, area.CanvasNode) { ClickCount = 2 });
+        DrainScheduler(scheduler);
+        Assert.Equal(1f, area.ZoomScale.Value, precision: 3);
+
+        area.Unmount(arena);
+        DrainScheduler(scheduler);
+    }
+
     private sealed class ChartCardHost(
         ChartCanvasBase chart,
         string title,

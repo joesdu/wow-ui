@@ -12,6 +12,14 @@ public enum TouchGestureState : byte
     Pinching = 3
 }
 
+/// <summary>Dominant pan axis locked once a single-finger drag exceeds <see cref="TouchInputRouter.TouchSlopLogicalPx"/>.</summary>
+public enum TouchPanAxisLock : byte
+{
+    None = 0,
+    Horizontal = 1,
+    Vertical = 2
+}
+
 /// <summary>
 /// Translates single- and multi-touch <see cref="TouchPoint"/> streams from Android (<c>MotionEvent</c>)
 /// and iOS (<c>UITouch</c>) into WowUI <see cref="NodeArena"/> pointer/click/scroll routed events,
@@ -37,6 +45,7 @@ public sealed class TouchInputRouter
         public double LastTimeMs;
         public NodeId DownTarget;
         public bool ExceededTapSlop;
+        public TouchPanAxisLock LockedAxis;
     }
 
     private readonly NodeArena _arena;
@@ -78,6 +87,15 @@ public sealed class TouchInputRouter
 
     /// <summary>Minimum release speed (logical px/s) to emit a fling <see cref="TouchScrollImpulse"/>.</summary>
     public float MinFlingVelocityPxPerSec { get; set; } = 120f;
+
+    /// <summary>
+    /// Locks pan scroll deltas and fling momentum to the dominant horizontal or vertical axis once touch slop is exceeded,
+    /// eliminating diagonal cross-axis drift between horizontal swipers/sliders and vertical scroll views (default <see langword="true"/>).
+    /// </summary>
+    public bool EnablePanAxisLock { get; set; } = true;
+
+    /// <summary>Current locked pan axis for the active single-finger pan gesture.</summary>
+    public TouchPanAxisLock ActivePanAxis { get; private set; } = TouchPanAxisLock.None;
 
     /// <summary>Current number of live touch contacts being tracked.</summary>
     public int ActiveTouchCount => _activeCount;
@@ -163,6 +181,7 @@ public sealed class TouchInputRouter
         _initialPinchDistance = 0f;
         _lastPinchDistance = 0f;
         GestureState = TouchGestureState.Idle;
+        ActivePanAxis = TouchPanAxisLock.None;
 
         if (hadAny)
         {
@@ -197,7 +216,8 @@ public sealed class TouchInputRouter
             StartTimeMs = nowMs,
             LastTimeMs = nowMs,
             DownTarget = hit,
-            ExceededTapSlop = false
+            ExceededTapSlop = false,
+            LockedAxis = TouchPanAxisLock.None
         };
 
         if (!hit.IsNone && _arena.IsAlive(hit))
@@ -209,6 +229,7 @@ public sealed class TouchInputRouter
         if (_activeCount == 1)
         {
             GestureState = TouchGestureState.PendingTap;
+            ActivePanAxis = TouchPanAxisLock.None;
             _initialPinchDistance = 0f;
             _lastPinchDistance = 0f;
         }
@@ -239,10 +260,19 @@ public sealed class TouchInputRouter
         slot.LastY = touch.LogicalY;
         slot.LastTimeMs = nowMs;
 
-        var totalDist = float.Hypot(touch.LogicalX - slot.StartX, touch.LogicalY - slot.StartY);
+        var totalDx = touch.LogicalX - slot.StartX;
+        var totalDy = touch.LogicalY - slot.StartY;
+        var totalDist = float.Hypot(totalDx, totalDy);
         if (!slot.ExceededTapSlop && totalDist >= TouchSlopLogicalPx)
         {
             slot.ExceededTapSlop = true;
+            if (EnablePanAxisLock)
+            {
+                slot.LockedAxis = MathF.Abs(totalDx) >= MathF.Abs(totalDy) * 1.15f
+                    ? TouchPanAxisLock.Horizontal
+                    : TouchPanAxisLock.Vertical;
+                ActivePanAxis = slot.LockedAxis;
+            }
             if (!slot.DownTarget.IsNone && _arena.IsAlive(slot.DownTarget))
             {
                 _arena.SetStateFlag(slot.DownTarget, ElementStateFlags.Active, false);
@@ -264,10 +294,15 @@ public sealed class TouchInputRouter
             return;
         }
 
-        if (slot.ExceededTapSlop && (MathF.Abs(dx) > 0.0001f || MathF.Abs(dy) > 0.0001f))
+        var panDx = EnablePanAxisLock && slot.LockedAxis == TouchPanAxisLock.Vertical ? 0f : dx;
+        var panDy = EnablePanAxisLock && slot.LockedAxis == TouchPanAxisLock.Horizontal ? 0f : dy;
+        var panVelX = EnablePanAxisLock && slot.LockedAxis == TouchPanAxisLock.Vertical ? 0f : slot.VelocityX;
+        var panVelY = EnablePanAxisLock && slot.LockedAxis == TouchPanAxisLock.Horizontal ? 0f : slot.VelocityY;
+
+        if (slot.ExceededTapSlop && (MathF.Abs(panDx) > 0.0001f || MathF.Abs(panDy) > 0.0001f))
         {
             GestureState = TouchGestureState.Panning;
-            EmitPanScroll(target, touch.PointerId, touch.LogicalX, touch.LogicalY, dx, dy, slot.VelocityX, slot.VelocityY);
+            EmitPanScroll(target, touch.PointerId, touch.LogicalX, touch.LogicalY, panDx, panDy, panVelX, panVelY);
         }
     }
 
@@ -335,7 +370,9 @@ public sealed class TouchInputRouter
         }
         else if (wasPanning && _activeCount == 0)
         {
-            var speed = float.Hypot(slot.VelocityX, slot.VelocityY);
+            var flingVelX = EnablePanAxisLock && slot.LockedAxis == TouchPanAxisLock.Vertical ? 0f : slot.VelocityX;
+            var flingVelY = EnablePanAxisLock && slot.LockedAxis == TouchPanAxisLock.Horizontal ? 0f : slot.VelocityY;
+            var speed = float.Hypot(flingVelX, flingVelY);
             if (speed >= MinFlingVelocityPxPerSec)
             {
                 ScrollImpulseGenerated?.Invoke(new TouchScrollImpulse(
@@ -343,8 +380,8 @@ public sealed class TouchInputRouter
                     touch.LogicalY,
                     DeltaX: 0f,
                     DeltaY: 0f,
-                    VelocityX: slot.VelocityX,
-                    VelocityY: slot.VelocityY,
+                    VelocityX: flingVelX,
+                    VelocityY: flingVelY,
                     IsFling: true));
             }
         }
@@ -360,6 +397,7 @@ public sealed class TouchInputRouter
         if (_activeCount == 0)
         {
             GestureState = TouchGestureState.Idle;
+            ActivePanAxis = TouchPanAxisLock.None;
             _initialPinchDistance = 0f;
             _lastPinchDistance = 0f;
         }
@@ -395,6 +433,7 @@ public sealed class TouchInputRouter
         if (_activeCount == 0)
         {
             GestureState = TouchGestureState.Idle;
+            ActivePanAxis = TouchPanAxisLock.None;
         }
 
         GestureCancelled?.Invoke();
@@ -408,8 +447,11 @@ public sealed class TouchInputRouter
         }
 
         GestureState = TouchGestureState.Pinching;
+        ActivePanAxis = TouchPanAxisLock.None;
         _slots[firstIdx].ExceededTapSlop = true;
         _slots[secondIdx].ExceededTapSlop = true;
+        _slots[firstIdx].LockedAxis = TouchPanAxisLock.None;
+        _slots[secondIdx].LockedAxis = TouchPanAxisLock.None;
 
         ClearActiveFlag(_slots[firstIdx].DownTarget);
         ClearActiveFlag(_slots[secondIdx].DownTarget);
@@ -456,6 +498,17 @@ public sealed class TouchInputRouter
         var centerX = (x0 + x1) * 0.5f;
         var centerY = (y0 + y1) * 0.5f;
         PinchZoomChanged?.Invoke(new PinchGestureDelta(centerX, centerY, scaleDelta, cumulativeScale, dist));
+
+        var pinchTarget = HitTestOrRoot(centerX, centerY);
+        if (!pinchTarget.IsNone && _arena.IsAlive(pinchTarget))
+        {
+            _reusableEvent.Reset(EventKind.PinchZoom, pinchTarget, bubbles: true, cancelable: true);
+            _reusableEvent.PointerX = centerX;
+            _reusableEvent.PointerY = centerY;
+            _reusableEvent.ScaleDelta = scaleDelta;
+            _reusableEvent.CumulativeScale = cumulativeScale;
+            _ = _arena.DispatchEvent(_reusableEvent);
+        }
     }
 
     private void EmitPanScroll(

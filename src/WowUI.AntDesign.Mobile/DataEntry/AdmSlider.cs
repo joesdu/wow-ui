@@ -2,6 +2,7 @@ using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -157,6 +158,7 @@ public sealed class AdmSlider : AdmComponentBase
         var snapped = Snap(nextValue);
         if (MathF.Abs(Value - snapped) < 0.0001f) return;
         Value = snapped;
+        _ = MobileHapticsAmbient.Trigger(MountedArena, MobileHapticFeedbackKind.Selection);
         OnChange?.Invoke(snapped);
     }
 
@@ -174,6 +176,7 @@ public sealed class AdmSlider : AdmComponentBase
         }
 
         RangeValue = ordered;
+        _ = MobileHapticsAmbient.Trigger(MountedArena, MobileHapticFeedbackKind.Selection);
         OnRangeChange?.Invoke(ordered);
     }
 

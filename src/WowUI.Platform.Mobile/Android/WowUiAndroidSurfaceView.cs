@@ -6,9 +6,12 @@ using Android.OS;
 using Android.Runtime;
 using Android.Text;
 using Android.Views;
+using Android.Views.Accessibility;
 using Android.Views.InputMethods;
 using Java.Lang;
 using WowUI.Core;
+using Action = System.Action;
+using AndroidA11yAction = Android.Views.Accessibility.Action;
 
 namespace WowUI.Platform.Mobile.Android;
 
@@ -20,33 +23,55 @@ namespace WowUI.Platform.Mobile.Android;
 public sealed class WowUiAndroidSurfaceView : SurfaceView, IAndroidImePlatformAdapter
 {
     private readonly AndroidImeBridge _imeBridge;
+    private readonly AndroidAccessibilityBridge? _accessibilityBridge;
     private readonly Action? _onInputDelivered;
     private readonly InputMethodManager? _imm;
+    private WowUiAccessibilityNodeProvider? _accessibilityProvider;
     private LayoutRect _caretRect;
     private float _density = 1f;
     private bool _disposed;
 
     /// <summary>
-    /// Creates an IME-enabled WowUI Android <see cref="SurfaceView"/> and attaches it to <paramref name="imeBridge"/>.
+    /// Creates an IME- and TalkBack-enabled WowUI Android <see cref="SurfaceView"/> attached to
+    /// <paramref name="imeBridge"/> and optional <paramref name="accessibilityBridge"/>.
     /// </summary>
     public WowUiAndroidSurfaceView(
         Context context,
         AndroidImeBridge imeBridge,
         Action? onInputDelivered = null,
-        float density = 1f)
+        float density = 1f,
+        AndroidAccessibilityBridge? accessibilityBridge = null)
         : base(context)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(imeBridge);
 
         _imeBridge = imeBridge;
+        _accessibilityBridge = accessibilityBridge;
         _onInputDelivered = onInputDelivered;
         _density = MathF.Max(1f, density);
         _imm = context.GetSystemService(Context.InputMethodService) as InputMethodManager;
 
         Focusable = true;
         FocusableInTouchMode = true;
+        ImportantForAccessibility = ImportantForAccessibility.Yes;
         _imeBridge.AttachPlatformAdapter(this);
+    }
+
+    /// <inheritdoc />
+    public override AccessibilityNodeProvider? AccessibilityNodeProvider
+    {
+        get
+        {
+            if (_disposed || _accessibilityBridge is null)
+            {
+                return base.AccessibilityNodeProvider;
+            }
+
+            // Lazy-create virtual TalkBack provider only when an Android accessibility service queries the view (0 cost when inactive).
+            _accessibilityBridge.SetClientActive(true);
+            return _accessibilityProvider ??= new WowUiAccessibilityNodeProvider(this, _accessibilityBridge, _onInputDelivered);
+        }
     }
 
     /// <summary>Updates the display density factor used to project logical caret coordinates into physical pixels.</summary>
@@ -243,6 +268,8 @@ public sealed class WowUiAndroidSurfaceView : SurfaceView, IAndroidImePlatformAd
             if (disposing)
             {
                 _imeBridge.AttachPlatformAdapter(null);
+                _accessibilityProvider?.Dispose();
+                _accessibilityProvider = null;
             }
         }
 
@@ -331,6 +358,127 @@ public sealed class WowUiAndroidSurfaceView : SurfaceView, IAndroidImePlatformAd
             }
 
             return base.PerformEditorAction(actionCode);
+        }
+    }
+
+    private sealed class WowUiAccessibilityNodeProvider(
+        WowUiAndroidSurfaceView hostView,
+        AndroidAccessibilityBridge bridge,
+        Action? onActionPerformed) : AccessibilityNodeProvider
+    {
+        private readonly int[] _screenLocation = new int[2];
+
+        public override AccessibilityNodeInfo? CreateAccessibilityNodeInfo(int virtualViewId)
+        {
+            if (hostView._disposed || !bridge.TryCreateAccessibilityNodeInfo(virtualViewId, out var projected))
+            {
+                return null;
+            }
+
+            var info = virtualViewId == AndroidAccessibilityBridge.HostVirtualViewId
+                ? AccessibilityNodeInfo.Obtain(hostView)
+                : AccessibilityNodeInfo.Obtain(hostView, virtualViewId);
+            if (info is null)
+            {
+                return null;
+            }
+
+            info.PackageName = hostView.Context?.PackageName;
+            info.ClassName = projected.ClassName;
+            info.Enabled = projected.IsEnabled;
+            info.Focusable = projected.IsFocusable;
+            info.Focused = projected.IsFocused;
+            info.Clickable = projected.IsClickable;
+            info.Checkable = projected.IsCheckable;
+            info.Checked = projected.IsChecked;
+            info.VisibleToUser = true;
+            info.AccessibilityFocused = bridge.AccessibilityFocusedVirtualViewId == projected.VirtualViewId;
+
+            if (!string.IsNullOrEmpty(projected.Text))
+            {
+                info.Text = projected.Text;
+            }
+
+            if (!string.IsNullOrEmpty(projected.ContentDescription))
+            {
+                info.ContentDescription = projected.ContentDescription;
+            }
+
+            hostView.GetLocationOnScreen(_screenLocation);
+            var left = _screenLocation[0] + (int)MathF.Round(projected.BoundsInScreenPx.X);
+            var top = _screenLocation[1] + (int)MathF.Round(projected.BoundsInScreenPx.Y);
+            var right = _screenLocation[0] + (int)MathF.Round(projected.BoundsInScreenPx.Right);
+            var bottom = _screenLocation[1] + (int)MathF.Round(projected.BoundsInScreenPx.Bottom);
+            using var rect = new Rect(left, top, System.Math.Max(left, right), System.Math.Max(top, bottom));
+            info.SetBoundsInScreen(rect);
+
+            if (virtualViewId != AndroidAccessibilityBridge.HostVirtualViewId)
+            {
+                if (projected.ParentVirtualViewId == AndroidAccessibilityBridge.HostVirtualViewId)
+                {
+                    info.SetParent(hostView);
+                }
+                else
+                {
+                    info.SetParent(hostView, projected.ParentVirtualViewId);
+                }
+            }
+
+            var children = projected.ChildVirtualViewIds;
+            for (var i = 0; i < children.Length; i++)
+            {
+                info.AddChild(hostView, children[i]);
+            }
+
+            if (projected.IsClickable)
+            {
+                info.AddAction(AccessibilityNodeInfo.AccessibilityAction.ActionClick);
+            }
+
+            if (projected.IsFocusable)
+            {
+                info.AddAction(projected.IsFocused
+                    ? AccessibilityNodeInfo.AccessibilityAction.ActionClearFocus
+                    : AccessibilityNodeInfo.AccessibilityAction.ActionFocus);
+            }
+
+            info.AddAction(info.AccessibilityFocused
+                ? AccessibilityNodeInfo.AccessibilityAction.ActionClearAccessibilityFocus
+                : AccessibilityNodeInfo.AccessibilityAction.ActionAccessibilityFocus);
+
+            return info;
+        }
+
+        public override bool PerformAction(int virtualViewId, [GeneratedEnum] AndroidA11yAction action, Bundle? arguments)
+        {
+            _ = arguments;
+            if (hostView._disposed)
+            {
+                return false;
+            }
+
+            AndroidAccessibilityAction? mapped = action switch
+            {
+                AndroidA11yAction.Click => AndroidAccessibilityAction.Click,
+                AndroidA11yAction.Focus => AndroidAccessibilityAction.Focus,
+                AndroidA11yAction.ClearFocus => AndroidAccessibilityAction.ClearFocus,
+                AndroidA11yAction.AccessibilityFocus => AndroidAccessibilityAction.AccessibilityFocus,
+                AndroidA11yAction.ClearAccessibilityFocus => AndroidAccessibilityAction.ClearAccessibilityFocus,
+                _ => null
+            };
+
+            if (!mapped.HasValue)
+            {
+                return false;
+            }
+
+            var ok = bridge.PerformAction(virtualViewId, mapped.Value);
+            if (ok)
+            {
+                onActionPerformed?.Invoke();
+            }
+
+            return ok;
         }
     }
 }

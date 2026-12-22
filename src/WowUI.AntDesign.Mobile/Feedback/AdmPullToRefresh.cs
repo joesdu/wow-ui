@@ -1,6 +1,7 @@
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -153,8 +154,14 @@ public sealed class AdmPullToRefresh : AdmComponentBase
     public void PullBy(float distance)
     {
         if (Disabled || Status == AdmPullStatus.Refreshing) return;
+        var prevStatus = Status;
         PullDistance = distance;
-        Status = PullDistance >= MathF.Max(1f, Threshold) ? AdmPullStatus.CanRelease : AdmPullStatus.Pulling;
+        var nextStatus = PullDistance >= MathF.Max(1f, Threshold) ? AdmPullStatus.CanRelease : AdmPullStatus.Pulling;
+        Status = nextStatus;
+        if (prevStatus != AdmPullStatus.CanRelease && nextStatus == AdmPullStatus.CanRelease)
+        {
+            _ = MobileHapticsAmbient.Trigger(MountedArena, MobileHapticFeedbackKind.MediumImpact);
+        }
     }
 
     /// <summary>Releases an active pull gesture, triggering refresh if <see cref="Status"/> is <see cref="AdmPullStatus.CanRelease"/>.</summary>
@@ -190,6 +197,7 @@ public sealed class AdmPullToRefresh : AdmComponentBase
             if (!ct.IsCancellationRequested)
             {
                 Status = AdmPullStatus.Complete;
+                _ = MobileHapticsAmbient.Trigger(MountedArena, MobileHapticFeedbackKind.Success);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

@@ -28,6 +28,15 @@ public sealed class WowUIMobileOptions
     /// <summary>Optional mobile device feature service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
     public IMobileDeviceFeatureService? DeviceService { get; set; }
 
+    /// <summary>Optional mobile tactile haptic feedback service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
+    public IMobileHapticsService? HapticsService { get; set; }
+
+    /// <summary>Optional mobile file/folder picker service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
+    public IFileDialogService? FileDialogService { get; set; }
+
+    /// <summary>Optional mobile share sheet service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
+    public IMobileShareService? ShareService { get; set; }
+
     /// <summary>When <see langword="true"/> (default), disposing the session also disposes <see cref="ExistingPlatformHost"/>.</summary>
     public bool OwnsPlatformHost { get; set; } = true;
 
@@ -45,4 +54,7 @@ public sealed class WowUIMobileOptions
 
     /// <summary>Enables exponential-decay touch fling momentum scrolling after pan release. Default <see langword="true"/>.</summary>
     public bool EnableFlingMomentum { get; set; } = true;
+
+    /// <summary>Enables rubber-band edge overscroll damping and VSync spring-back on scrollable containers. Default <see langword="true"/>.</summary>
+    public bool EnableOverscrollBounce { get; set; } = true;
 }

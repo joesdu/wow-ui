@@ -1,5 +1,6 @@
 #if IOS
 #pragma warning disable CA1422 // Compatibility across iOS 15..27 SDKs
+using System.Diagnostics.CodeAnalysis;
 using CoreAnimation;
 using CoreGraphics;
 using Foundation;
@@ -20,12 +21,15 @@ public delegate void IosTouchBatchHandler(ReadOnlySpan<TouchPoint> touches, doub
 /// <see cref="IIosTextInputResponderAdapter"/>, batched multi-touch routing with a stable pointer-ID table,
 /// hardware keyboard <see cref="UIPress"/> dispatch, and left-edge swipe-back gesture recognition.
 /// </summary>
+[SuppressMessage("Design", "CA1010:Generic interface should also be implemented", Justification = "UIView inherits non-generic IEnumerable in .NET iOS SDK.")]
 public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputResponderAdapter
 {
     private readonly IosImeBridge _imeBridge;
+    private readonly IosAccessibilityBridge? _accessibilityBridge;
     private readonly UIScreenEdgePanGestureRecognizer _backSwipeRecognizer;
     private readonly Dictionary<nint, int> _pointerIds = new(capacity: 16);
     private TouchPoint[] _touchBuffer = new TouchPoint[16];
+    private NSArray? _cachedVoiceOverElements;
     private IosTouchBatchHandler? _onTouches;
     private Action? _onInputDelivered;
     private Func<bool>? _onBackSwipe;
@@ -34,17 +38,20 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
     private bool _disposed;
 
     /// <summary>
-    /// Creates a <see cref="CAMetalLayer"/>-backed iOS view connected to <paramref name="imeBridge"/>.
+    /// Creates a <see cref="CAMetalLayer"/>-backed iOS view connected to <paramref name="imeBridge"/>
+    /// and optional <paramref name="accessibilityBridge"/> for VoiceOver support.
     /// </summary>
     public WowUiIosMetalView(
         IosImeBridge imeBridge,
         IosTouchBatchHandler? onTouches = null,
         Action? onInputDelivered = null,
-        Func<bool>? onBackSwipe = null)
+        Func<bool>? onBackSwipe = null,
+        IosAccessibilityBridge? accessibilityBridge = null)
     {
         ArgumentNullException.ThrowIfNull(imeBridge);
 
         _imeBridge = imeBridge;
+        _accessibilityBridge = accessibilityBridge;
         _onTouches = onTouches;
         _onInputDelivered = onInputDelivered;
         _onBackSwipe = onBackSwipe;
@@ -52,6 +59,7 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
         MultipleTouchEnabled = true;
         UserInteractionEnabled = true;
         ExclusiveTouch = false;
+        IsAccessibilityElement = false;
 
         _backSwipeRecognizer = new UIScreenEdgePanGestureRecognizer(OnBackSwipeGesture)
         {
@@ -419,6 +427,97 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
         return result;
     }
 
+    /// <summary>Objective-C <c>UIAccessibilityContainer.accessibilityElements</c> projection for VoiceOver.</summary>
+    [Export("accessibilityElements")]
+    public NSArray? GetNativeAccessibilityElements() => _cachedVoiceOverElements;
+
+    /// <summary>
+    /// Synchronizes UIKit VoiceOver <see cref="UIAccessibilityElement"/> projections from
+    /// <see cref="IosAccessibilityBridge"/> ONLY when VoiceOver is running (zero hot-path cost when inactive).
+    /// </summary>
+    public void SyncAccessibilityElementsIfActive()
+    {
+        if (_disposed || _accessibilityBridge is null)
+        {
+            return;
+        }
+
+        var voiceOverRunning = UIAccessibility.IsVoiceOverRunning;
+        if (!voiceOverRunning && !_accessibilityBridge.IsClientActive)
+        {
+            return;
+        }
+
+        _accessibilityBridge.SetClientActive(voiceOverRunning);
+        if (!voiceOverRunning)
+        {
+            ClearCachedVoiceOverElements();
+            return;
+        }
+
+        _accessibilityBridge.NotifyTreeChanged();
+        var projected = _accessibilityBridge.BuildAccessibilityElements();
+        if (projected.Count == 0)
+        {
+            ClearCachedVoiceOverElements();
+            return;
+        }
+
+        var nativeElements = new List<NSObject>(projected.Count);
+        for (var i = 0; i < projected.Count; i++)
+        {
+            var item = projected[i];
+            if (!item.IsAccessibilityElement)
+            {
+                continue;
+            }
+
+            var localFrame = new CGRect(
+                item.AccessibilityFramePoints.X,
+                item.AccessibilityFramePoints.Y,
+                item.AccessibilityFramePoints.Width,
+                item.AccessibilityFramePoints.Height);
+            var screenFrame = UIAccessibility.ConvertFrameToScreenCoordinates(localFrame, this);
+
+            var element = new WowUiVoiceOverElement(this, _accessibilityBridge, item.NodeId, _onInputDelivered)
+            {
+                IsAccessibilityElement = true,
+                AccessibilityIdentifier = item.AccessibilityIdentifier,
+                AccessibilityLabel = item.AccessibilityLabel,
+                AccessibilityValue = item.AccessibilityValue,
+                AccessibilityHint = item.AccessibilityHint,
+                AccessibilityTraits = MapNativeTraits(item.Traits),
+                AccessibilityFrame = screenFrame
+            };
+            nativeElements.Add(element);
+        }
+
+        ClearCachedVoiceOverElements();
+        if (nativeElements.Count > 0)
+        {
+            _cachedVoiceOverElements = NSArray.FromNSObjects([.. nativeElements]);
+        }
+    }
+
+    private void ClearCachedVoiceOverElements()
+    {
+        _cachedVoiceOverElements?.Dispose();
+        _cachedVoiceOverElements = null;
+    }
+
+    private static UIAccessibilityTrait MapNativeTraits(IosAccessibilityTraits traits)
+    {
+        var result = UIAccessibilityTrait.None;
+        if ((traits & IosAccessibilityTraits.Button) != 0) result |= UIAccessibilityTrait.Button;
+        if ((traits & IosAccessibilityTraits.StaticText) != 0) result |= UIAccessibilityTrait.StaticText;
+        if ((traits & IosAccessibilityTraits.Selected) != 0) result |= UIAccessibilityTrait.Selected;
+        if ((traits & IosAccessibilityTraits.NotEnabled) != 0) result |= UIAccessibilityTrait.NotEnabled;
+        if ((traits & IosAccessibilityTraits.Header) != 0) result |= UIAccessibilityTrait.Header;
+        if ((traits & IosAccessibilityTraits.TabBar) != 0) result |= UIAccessibilityTrait.TabBar;
+        if ((traits & IosAccessibilityTraits.AllowsDirectInteraction) != 0) result |= UIAccessibilityTrait.AllowsDirectInteraction;
+        return result;
+    }
+
     /// <inheritdoc />
     protected override void Dispose(bool disposing)
     {
@@ -427,6 +526,7 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
             _disposed = true;
             if (disposing)
             {
+                ClearCachedVoiceOverElements();
                 _imeBridge.AttachResponderAdapter(null);
                 RemoveGestureRecognizer(_backSwipeRecognizer);
                 _backSwipeRecognizer.Dispose();
@@ -438,6 +538,24 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
         }
 
         base.Dispose(disposing);
+    }
+
+    private sealed class WowUiVoiceOverElement(
+        UIView container,
+        IosAccessibilityBridge bridge,
+        NodeId nodeId,
+        Action? onActivated) : UIAccessibilityElement(container)
+    {
+        public override bool AccessibilityActivate()
+        {
+            var ok = bridge.AccessibilityActivate(nodeId);
+            if (ok)
+            {
+                onActivated?.Invoke();
+            }
+
+            return ok;
+        }
     }
 }
 #pragma warning restore CA1422

@@ -188,6 +188,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     private long _lastScrollIndicatorTimestamp;
     private bool _hasScrollIndicatorTimestamp;
 
+    // Zero-allocation single active scroll container overscroll bounce visual offset (mobile rubber-band)
+    private NodeId _overscrollNode = NodeId.None;
+    private float _overscrollOffsetX;
+    private float _overscrollOffsetY;
+
     public FrameMetricsRingBuffer MetricsHistory { get; } = new(240);
 
     /// <summary>Thread-safe decoded image source registry shared with frame <see cref="DisplayList"/> snapshots.</summary>
@@ -834,6 +839,60 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 transform.OriginXRatio,
                 transform.OriginYRatio);
         }
+    }
+
+    /// <summary>
+    /// Sets a compositor-only visual rubber-band overscroll offset for <paramref name="scrollNode"/>
+    /// (applied inside the scroll container's overflow clip with physical-pixel snapping and zero layout cost).
+    /// </summary>
+    public void SetScrollOverscrollOffset(NodeId scrollNode, float offsetX, float offsetY)
+    {
+        var ox = float.IsFinite(offsetX) ? offsetX : 0f;
+        var oy = float.IsFinite(offsetY) ? offsetY : 0f;
+        if (scrollNode.IsNone || !_arena.IsAlive(scrollNode) || (MathF.Abs(ox) <= 0.001f && MathF.Abs(oy) <= 0.001f))
+        {
+            ClearScrollOverscrollOffset();
+            return;
+        }
+
+        if (_overscrollNode == scrollNode
+            && MathF.Abs(_overscrollOffsetX - ox) <= 0.001f
+            && MathF.Abs(_overscrollOffsetY - oy) <= 0.001f)
+        {
+            return;
+        }
+
+        var prev = _overscrollNode;
+        _overscrollNode = scrollNode;
+        _overscrollOffsetX = ox;
+        _overscrollOffsetY = oy;
+        if (!prev.IsNone && prev != scrollNode && _arena.IsAlive(prev))
+        {
+            _arena.MarkDirty(prev, DirtyFlags.Paint);
+        }
+
+        _arena.MarkDirty(scrollNode, DirtyFlags.Paint);
+        RequestFrame();
+    }
+
+    /// <summary>Clears any active visual rubber-band overscroll offset.</summary>
+    public void ClearScrollOverscrollOffset()
+    {
+        if (_overscrollNode.IsNone && _overscrollOffsetX == 0f && _overscrollOffsetY == 0f)
+        {
+            return;
+        }
+
+        var prev = _overscrollNode;
+        _overscrollNode = NodeId.None;
+        _overscrollOffsetX = 0f;
+        _overscrollOffsetY = 0f;
+        if (!prev.IsNone && _arena.IsAlive(prev))
+        {
+            _arena.MarkDirty(prev, DirtyFlags.Paint);
+        }
+
+        RequestFrame();
     }
 
     /// <summary>Requests a frame render on the next tick (thread-safe). Used for overlay changes, repaint events, or explicit invalidation.</summary>
@@ -1923,13 +1982,17 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             isScrollableY = overflowY == OverflowMode.Scroll;
             childOverflowClipDepth++;
 
-            if (scrollX != 0f || scrollY != 0f)
+            var overscrollX = node == _overscrollNode ? _overscrollOffsetX : 0f;
+            var overscrollY = node == _overscrollNode ? _overscrollOffsetY : 0f;
+            var netTranslateX = -scrollX + overscrollX;
+            var netTranslateY = -scrollY + overscrollY;
+            if (netTranslateX != 0f || netTranslateY != 0f)
             {
-                var snappedScrollX = SnapScrollOffsetToPhysicalPixel(scrollX, _currentScaleFactor);
-                var snappedScrollY = SnapScrollOffsetToPhysicalPixel(scrollY, _currentScaleFactor);
-                if (snappedScrollX != 0f || snappedScrollY != 0f)
+                var snappedTx = SnapScrollOffsetToPhysicalPixel(netTranslateX, _currentScaleFactor);
+                var snappedTy = SnapScrollOffsetToPhysicalPixel(netTranslateY, _currentScaleFactor);
+                if (snappedTx != 0f || snappedTy != 0f)
                 {
-                    target.PushTransform(-snappedScrollX, -snappedScrollY);
+                    target.PushTransform(snappedTx, snappedTy);
                     pushedScrollTransform = true;
                 }
             }

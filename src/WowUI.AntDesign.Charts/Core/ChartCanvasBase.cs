@@ -375,6 +375,9 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
     private readonly Signal<bool> _yAxisIsCategoricalSig = new(false);
     private readonly Signal<bool> _suppressSummarySig = new(false);
     private readonly Signal<string?> _summaryTextSig = new(null);
+    private bool _enablePinchZoom;
+    private float _minZoomScale = 1f;
+    private float _maxZoomScale = 2.5f;
 
     private readonly HashSet<string> _hiddenSeries = new(StringComparer.Ordinal);
     private readonly NodeRef _stageRef = new();
@@ -575,6 +578,85 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
             _hiddenSeries.Clear();
             _hiddenSeriesVersionSig.Value++;
         }
+    }
+
+    /// <summary>Enables two-finger <see cref="EventKind.PinchZoom"/> compositor zoom (and double-tap reset) on the chart canvas. Default <see langword="false"/>.</summary>
+    public bool EnablePinchZoom
+    {
+        get => _enablePinchZoom;
+        set => _enablePinchZoom = value;
+    }
+
+    /// <summary>Minimum pinch-zoom scale when <see cref="EnablePinchZoom"/> is enabled (default <c>1.0</c>).</summary>
+    public float MinZoomScale
+    {
+        get => _minZoomScale;
+        set => _minZoomScale = MathF.Max(0.5f, value);
+    }
+
+    /// <summary>Maximum pinch-zoom scale when <see cref="EnablePinchZoom"/> is enabled (default <c>2.5</c>).</summary>
+    public float MaxZoomScale
+    {
+        get => _maxZoomScale;
+        set => _maxZoomScale = MathF.Max(_minZoomScale, value);
+    }
+
+    /// <summary>Current compositor zoom scale applied to the chart canvas (<c>1.0</c> = unzoomed).</summary>
+    public Signal<float> ZoomScale { get; } = new(1f);
+
+    /// <summary>Raised when <see cref="ZoomScale"/> changes via two-finger pinch zoom or <see cref="ResetZoom"/>.</summary>
+    public Action<float>? OnZoomChange { get; set; }
+
+    /// <summary>Applies an incremental pinch scale factor to <see cref="ZoomScale"/> when <see cref="EnablePinchZoom"/> is enabled.</summary>
+    public float ApplyPinchZoom(float scaleDelta)
+    {
+        if (!_enablePinchZoom || !float.IsFinite(scaleDelta) || scaleDelta <= 0f)
+        {
+            return ZoomScale.Peek();
+        }
+
+        var prev = ZoomScale.Peek();
+        var next = Math.Clamp(prev * scaleDelta, _minZoomScale, MathF.Max(_minZoomScale, _maxZoomScale));
+        if (MathF.Abs(next - prev) > 0.001f)
+        {
+            ZoomScale.Value = next;
+            ApplyCanvasZoomTransform(next);
+            OnZoomChange?.Invoke(next);
+        }
+
+        return next;
+    }
+
+    /// <summary>Resets <see cref="ZoomScale"/> back to <c>1.0</c>.</summary>
+    public void ResetZoom()
+    {
+        if (MathF.Abs(ZoomScale.Peek() - 1f) > 0.001f)
+        {
+            ZoomScale.Value = 1f;
+            ApplyCanvasZoomTransform(1f);
+            OnZoomChange?.Invoke(1f);
+        }
+    }
+
+    private void ApplyCanvasZoomTransform(float zoom)
+    {
+        var arena = _canvasArena;
+        if (arena is null || _canvasNode.IsNone || !arena.IsAlive(_canvasNode))
+        {
+            return;
+        }
+
+        var stage = _stageRef.Current;
+        if (!stage.IsNone && arena.IsAlive(stage) && zoom > 1.01f)
+        {
+            LayoutStyleTable.Edit(arena, stage).SetOverflow(OverflowMode.Hidden);
+        }
+
+        var transform = MathF.Abs(zoom - 1f) <= 0.001f
+            ? NodeCompositorTransform.Identity
+            : new NodeCompositorTransform(zoom, zoom, 0f, 0.5f, 0.5f);
+        StyleResolver.SetCompositorTransform(arena, _canvasNode, in transform);
+        arena.MarkDirty(_canvasNode, DirtyFlags.Compositor | DirtyFlags.Paint);
     }
 
     /// <summary>Hover snapping strategy used by <see cref="HandlePointerMove"/> when the pointer is near plot elements.</summary>
@@ -1170,6 +1252,25 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
             {
                 var (lx, ly) = ToLocalCoords(arena, node, owner.Width, owner.Height, e.PointerX, e.PointerY);
                 owner.HandleCanvasClick(lx, ly);
+            });
+
+            arena.AddEventListener(node, EventKind.PinchZoom, e =>
+            {
+                if (!owner.EnablePinchZoom)
+                {
+                    return;
+                }
+
+                _ = owner.ApplyPinchZoom(e.ScaleDelta);
+                e.PreventDefault();
+            });
+
+            arena.AddEventListener(node, EventKind.DoubleClick, _ =>
+            {
+                if (owner.EnablePinchZoom && owner.ZoomScale.Peek() > 1.01f)
+                {
+                    owner.ResetZoom();
+                }
             });
 
             return node;

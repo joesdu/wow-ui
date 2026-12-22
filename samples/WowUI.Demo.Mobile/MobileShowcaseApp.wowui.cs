@@ -117,6 +117,8 @@ public partial class MobileShowcaseApp : IThemeableComponent
     public Signal<string> CameraStatusText { get; } = new("Tap Open Camera to capture photo");
     public Signal<string> CapturedPhotoPath { get; } = new(string.Empty);
     public Signal<string> ClipboardStatusText { get; } = new("Ready • Native OS Clipboard");
+    public Signal<string> HapticsStatusText { get; } = new("Ready • Native Tactile Feedback");
+    public Signal<string> ShareFileStatusText { get; } = new("Ready • Native File Picker & Share");
     public Signal<MobileLauncherIconPreset> ActiveLauncherIcon { get; } = new(MobileLauncherIconPreset.Blue);
     public Signal<string> LauncherIconStatusText { get; } = new("Tap an icon to switch Home Screen alias");
 
@@ -148,6 +150,15 @@ public partial class MobileShowcaseApp : IThemeableComponent
 
     /// <summary>Platform clipboard wired to native Android <c>ClipboardManager</c> / iOS <c>UIPasteboard</c> or headless fallback.</summary>
     public IClipboard? Clipboard { get; set; }
+
+    /// <summary>Platform tactile haptics service wired to native Android <c>VibrationEffect</c> / iOS Taptic Engine or headless fallback.</summary>
+    public IMobileHapticsService? Haptics { get; set; }
+
+    /// <summary>Platform file picker service wired to native Android SAF / iOS <c>UIDocumentPickerViewController</c>.</summary>
+    public IFileDialogService? FileDialogs { get; set; }
+
+    /// <summary>Platform share sheet service wired to native Android <c>Intent.ActionSend</c> / iOS <c>UIActivityViewController</c>.</summary>
+    public IMobileShareService? ShareService { get; set; }
 
     /// <summary>Binds <paramref name="router"/> so bottom tabs, detail push/pop, and header navigation stay synchronized with the router history stack.</summary>
     public void AttachRouter(WowRouter router)
@@ -292,6 +303,76 @@ public partial class MobileShowcaseApp : IThemeableComponent
         {
             ClipboardStatusText.Value = "Clipboard is empty";
         }
+    }
+
+    /// <summary>Triggers native haptic feedback of the requested <paramref name="kind"/> and updates <see cref="HapticsStatusText"/>.</summary>
+    public void TriggerHaptic(MobileHapticFeedbackKind kind)
+    {
+        var fired = Haptics?.Trigger(kind) ?? false;
+        HapticsStatusText.Value = fired
+            ? $"Triggered {kind} haptic"
+            : $"Haptics unavailable ({kind})";
+    }
+
+    /// <summary>Opens the native OS file picker and records the chosen document name in <see cref="ShareFileStatusText"/>.</summary>
+    public void PickDocumentFile()
+    {
+        if (FileDialogs is null || !FileDialogs.IsSupported)
+        {
+            ShareFileStatusText.Value = "File picker unavailable in headless mode";
+            return;
+        }
+
+        ShareFileStatusText.Value = "Opening native file picker...";
+        _ = RunPickDocumentAsync();
+    }
+
+    /// <summary>Launches the native OS share sheet with a WowUI showcase summary and deep link.</summary>
+    public void ShareShowcaseSummary()
+    {
+        if (ShareService is null || !ShareService.IsSupported)
+        {
+            ShareFileStatusText.Value = "Share sheet unavailable";
+            return;
+        }
+
+        var req = new MobileShareRequest(
+            Text: $"WowUI Mobile • {TelemetryLine.Value} • Route {CurrentRoutePath.Value}",
+            Title: "WowUI Mobile Showcase",
+            Url: "wowui://detail/impeller");
+        _ = RunShareAsync(req);
+    }
+
+    private async Task RunPickDocumentAsync()
+    {
+        try
+        {
+            var files = await FileDialogs!.ShowOpenFileDialogAsync(new OpenFileDialogOptions { Title = "Select Document" }).ConfigureAwait(false);
+            ShareFileStatusText.Value = files.Count > 0
+                ? $"Picked: {files[0].Name} ({files[0].SizeBytes} B)"
+                : "File picker canceled";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShareFileStatusText.Value = $"File picker error: {ex.Message}";
+        }
+
+        OnRequestRender?.Invoke();
+    }
+
+    private async Task RunShareAsync(MobileShareRequest request)
+    {
+        try
+        {
+            var ok = await ShareService!.ShareAsync(request).ConfigureAwait(false);
+            ShareFileStatusText.Value = ok ? "Opened native OS share sheet" : "Share canceled or unavailable";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShareFileStatusText.Value = $"Share error: {ex.Message}";
+        }
+
+        OnRequestRender?.Invoke();
     }
 
     /// <summary>Increments <see cref="ClickCount"/> by one.</summary>

@@ -122,7 +122,10 @@ public sealed class WowUIMobileApplication : IDisposable
 
     private MobilePlatformHost CreateDefaultPlatformHost()
     {
-        if (Options.DeviceService is null)
+        if (Options.DeviceService is null
+            && Options.HapticsService is null
+            && Options.FileDialogService is null
+            && Options.ShareService is null)
         {
             return new MobilePlatformHost(Options.Platform, Options.InitialSafeArea, Options.PermissionService);
         }
@@ -133,7 +136,10 @@ public sealed class WowUIMobileApplication : IDisposable
             {
                 InitialSafeArea = Options.InitialSafeArea ?? IosSafeAreaObserver.DynamicIslandPortrait,
                 PermissionService = Options.PermissionService,
-                DeviceService = Options.DeviceService
+                DeviceService = Options.DeviceService,
+                HapticsService = Options.HapticsService,
+                FileDialogService = Options.FileDialogService,
+                ShareService = Options.ShareService
             });
             return new MobilePlatformHost(iosHost);
         }
@@ -144,7 +150,10 @@ public sealed class WowUIMobileApplication : IDisposable
             {
                 InitialSafeArea = Options.InitialSafeArea ?? new SafeAreaInsets(Top: 28f, Right: 0f, Bottom: 24f, Left: 0f),
                 PermissionService = Options.PermissionService,
-                DeviceService = Options.DeviceService
+                DeviceService = Options.DeviceService,
+                HapticsService = Options.HapticsService,
+                FileDialogService = Options.FileDialogService,
+                ShareService = Options.ShareService
             });
             return new MobilePlatformHost(androidHost);
         }
@@ -190,6 +199,9 @@ public sealed class WowUIMobileApplicationBuilder : IWowUIBuilder, IHostApplicat
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Notifications);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Permissions);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().DeviceFeatures);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Haptics);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().FileDialogs);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Share);
     }
 
     /// <summary>Mobile platform host and viewport options.</summary>

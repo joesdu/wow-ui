@@ -108,7 +108,8 @@ public enum EventKind : byte
     DragOver = 23,
     DragLeave = 24,
     Drop = 25,
-    DragEnd = 26
+    DragEnd = 26,
+    PinchZoom = 27
 }
 
 /// <summary>Phase of a 3-phase routed event dispatch (Capture -> Target -> Bubble).</summary>

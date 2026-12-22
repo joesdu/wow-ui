@@ -29,6 +29,7 @@
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" />
     <ProjectReference Include="..\WowUI.Platform.Mobile\WowUI.Platform.Mobile.csproj" />
+    <ProjectReference Include="..\WowUI.DevTools\WowUI.DevTools.csproj" />
     <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
                       Private="false"
                       PrivateAssets="none" />

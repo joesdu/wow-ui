@@ -44,6 +44,9 @@ public sealed class IosSurfaceHostOptions
     /// <summary>Optional iOS notification adapter overriding native <c>UNUserNotificationCenter</c>.</summary>
     public IIosNotificationAdapter? NotificationAdapter { get; init; }
 
+    /// <summary>Optional iOS clipboard adapter overriding <see cref="IosClipboard"/>'s default ObjC <c>UIPasteboard</c> bridge.</summary>
+    public IIosClipboardAdapter? ClipboardAdapter { get; init; }
+
     /// <summary>Optional UIKit responder adapter connecting <see cref="IosImeBridge"/> to <c>UIResponder</c> first-responder soft keyboard control.</summary>
     public IIosTextInputResponderAdapter? TextInputResponderAdapter { get; init; }
 
@@ -52,6 +55,15 @@ public sealed class IosSurfaceHostOptions
 
     /// <summary>Optional mobile device feature service overriding <see cref="HeadlessMobileDeviceFeatureService"/>.</summary>
     public IMobileDeviceFeatureService? DeviceService { get; init; }
+
+    /// <summary>Optional mobile haptic feedback service overriding <see cref="HeadlessMobileHapticsService"/>.</summary>
+    public IMobileHapticsService? HapticsService { get; init; }
+
+    /// <summary>Optional mobile file/folder dialog service overriding <see cref="UnsupportedFileDialogService.Instance"/>.</summary>
+    public IFileDialogService? FileDialogService { get; init; }
+
+    /// <summary>Optional mobile OS share sheet service overriding <see cref="HeadlessMobileShareService"/>.</summary>
+    public IMobileShareService? ShareService { get; init; }
 }
 
 /// <summary>
@@ -198,12 +210,15 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         SafeAreaObserver = new IosSafeAreaObserver(_options.InitialSafeArea);
         DisplayLink = new IosDisplayLinkPacer(_options.EnableProMotion, _options.TimeProvider);
         ImeBridge = new IosImeBridge(SafeAreaObserver, _options.TextInputResponderAdapter);
-        Clipboard = new IosClipboard();
+        Clipboard = new IosClipboard(_options.ClipboardAdapter);
         AccessibilityBridge = new IosAccessibilityBridge();
         Notifications = new IosNotificationCenter(_options.NotificationAdapter);
         Permissions = _options.PermissionService ?? new HeadlessMobilePermissionService();
         _ownsDeviceFeatures = _options.DeviceService is null;
         DeviceFeatures = _options.DeviceService ?? new HeadlessMobileDeviceFeatureService(Notifications);
+        Haptics = _options.HapticsService ?? new HeadlessMobileHapticsService();
+        FileDialogs = _options.FileDialogService ?? UnsupportedFileDialogService.Instance;
+        Share = _options.ShareService ?? new HeadlessMobileShareService();
 
         var scale = MathF.Max(1f, _options.InitialScaleFactor);
         _physicalWidth = Math.Max(1, (int)MathF.Round(_options.InitialLogicalWidth * scale));
@@ -240,6 +255,15 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>Mobile device feature service (native iOS device capabilities or headless fallback).</summary>
     public IMobileDeviceFeatureService DeviceFeatures { get; }
+
+    /// <summary>iOS tactile haptic feedback service (native Taptic Engine generators or headless fallback).</summary>
+    public IMobileHapticsService Haptics { get; }
+
+    /// <summary>iOS native document/folder picker service (<c>UIDocumentPickerViewController</c>).</summary>
+    public IFileDialogService FileDialogs { get; }
+
+    /// <summary>iOS native share sheet service (<c>UIActivityViewController</c>).</summary>
+    public IMobileShareService Share { get; }
 
     /// <summary>Bound <c>UIView</c> native pointer (optional diagnostic handle).</summary>
     public nint ViewHandle => _viewHandle;

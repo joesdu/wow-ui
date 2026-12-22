@@ -26,6 +26,8 @@ public sealed class AdmImageViewer : AdmComponentBase
     private int _defaultIndex;
     private int _currentIndex;
     private Signal<int>? _currentIndexSig;
+    private float _zoomScale = 1f;
+    private Signal<float>? _zoomScaleSig;
     private readonly NodeRef _overlayRef = new();
 
     /// <inheritdoc />
@@ -82,11 +84,60 @@ public sealed class AdmImageViewer : AdmComponentBase
         }
     }
 
+    /// <summary>Minimum pinch-zoom scale (default <c>1.0</c>).</summary>
+    public float MinZoomScale { get; set; } = 1f;
+
+    /// <summary>Maximum pinch-zoom scale (default <c>4.0</c>).</summary>
+    public float MaxZoomScale { get; set; } = 4f;
+
+    /// <summary>Current pinch-zoom scale factor clamped to [<see cref="MinZoomScale"/>, <see cref="MaxZoomScale"/>].</summary>
+    public float ZoomScale
+    {
+        get => _zoomScaleSig is not null ? _zoomScaleSig.Value : _zoomScale;
+        set
+        {
+            var min = MathF.Max(0.5f, MinZoomScale);
+            var max = MathF.Max(min, MaxZoomScale);
+            var clamped = float.IsFinite(value) ? Math.Clamp(value, min, max) : 1f;
+            if (_zoomScaleSig is not null) _zoomScaleSig.Value = clamped;
+            _zoomScale = clamped;
+        }
+    }
+
     /// <summary>Raised when the viewer is dismissed.</summary>
     public Action? OnClose { get; set; }
 
     /// <summary>Raised whenever <see cref="CurrentIndex"/> changes.</summary>
     public Action<int>? OnIndexChange { get; set; }
+
+    /// <summary>Raised whenever <see cref="ZoomScale"/> changes via pinch or double-tap zoom.</summary>
+    public Action<float>? OnZoomChange { get; set; }
+
+    /// <summary>Applies an incremental pinch scale multiplier and invokes <see cref="OnZoomChange"/>.</summary>
+    public void ApplyPinchZoom(float scaleDelta)
+    {
+        if (!float.IsFinite(scaleDelta) || scaleDelta <= 0f)
+        {
+            return;
+        }
+
+        var prev = ZoomScale;
+        ZoomScale = prev * scaleDelta;
+        if (MathF.Abs(ZoomScale - prev) > 0.001f)
+        {
+            OnZoomChange?.Invoke(ZoomScale);
+        }
+    }
+
+    /// <summary>Resets <see cref="ZoomScale"/> back to <c>1.0</c>.</summary>
+    public void ResetZoom()
+    {
+        if (MathF.Abs(ZoomScale - 1f) > 0.001f)
+        {
+            ZoomScale = 1f;
+            OnZoomChange?.Invoke(1f);
+        }
+    }
 
     /// <summary>Navigates to the previous image if available.</summary>
     public void Prev()
@@ -98,6 +149,7 @@ public sealed class AdmImageViewer : AdmComponentBase
 
         var next = CurrentIndex - 1;
         CurrentIndex = next;
+        ResetZoom();
         OnIndexChange?.Invoke(next);
     }
 
@@ -111,6 +163,7 @@ public sealed class AdmImageViewer : AdmComponentBase
 
         var next = CurrentIndex + 1;
         CurrentIndex = next;
+        ResetZoom();
         OnIndexChange?.Invoke(next);
     }
 
@@ -122,6 +175,7 @@ public sealed class AdmImageViewer : AdmComponentBase
             return;
         }
 
+        ResetZoom();
         Visible = false;
         OnClose?.Invoke();
     }
@@ -186,6 +240,7 @@ public sealed class AdmImageViewer : AdmComponentBase
         _imagesSig = new Signal<IReadOnlyList<string>>(_images, scheduler);
         _visibleSig = new Signal<bool>(_visible, scheduler);
         _currentIndexSig = new Signal<int>(_currentIndex, scheduler);
+        _zoomScaleSig = new Signal<float>(_zoomScale, scheduler);
 
         var root = Ui.Div("adm-image-viewer-host", b =>
         {
@@ -196,9 +251,15 @@ public sealed class AdmImageViewer : AdmComponentBase
                     top.Text(() =>
                     {
                         var count = Images.Count;
-                        return count > 0
-                            ? string.Create(CultureInfo.InvariantCulture, $"{CurrentIndex + 1} / {count}")
-                            : "0 / 0";
+                        var zoom = ZoomScale;
+                        if (count <= 0)
+                        {
+                            return "0 / 0";
+                        }
+
+                        return zoom > 1.02f
+                            ? string.Create(CultureInfo.InvariantCulture, $"{CurrentIndex + 1} / {count} • {zoom:F1}x")
+                            : string.Create(CultureInfo.InvariantCulture, $"{CurrentIndex + 1} / {count}");
                     }).Class("adm-image-viewer-counter");
 
                     top.Button()
@@ -220,6 +281,9 @@ public sealed class AdmImageViewer : AdmComponentBase
                          {
                              var list = Images;
                              var idx = CurrentIndex;
+                             var zoom = ZoomScale;
+                             img.Width = 300f * zoom;
+                             img.Height = 300f * zoom;
                              img.Src = (uint)idx < (uint)list.Count ? list[idx] : null;
                          });
 
@@ -229,7 +293,25 @@ public sealed class AdmImageViewer : AdmComponentBase
                         .OnClick(Next)
                         .Child(Ui.Component(() => new AdmIcon { Name = AdmIconName.RightOutline, Size = 20f, Color = ColorRgba.FromHex("#FFFFFF") })));
                 });
-            }).Ref(_overlayRef));
+            })
+            .On(EventKind.PinchZoom, evt =>
+            {
+                ApplyPinchZoom(evt.ScaleDelta);
+                evt.PreventDefault();
+            })
+            .On(EventKind.DoubleClick, _ =>
+            {
+                if (ZoomScale > 1.05f)
+                {
+                    ResetZoom();
+                }
+                else
+                {
+                    ZoomScale = MathF.Min(MaxZoomScale, 2f);
+                    OnZoomChange?.Invoke(ZoomScale);
+                }
+            })
+            .Ref(_overlayRef));
         });
 
         return ConfigureRoot(
@@ -263,5 +345,6 @@ public sealed class AdmImageViewer : AdmComponentBase
         _imagesSig = null;
         _visibleSig = null;
         _currentIndexSig = null;
+        _zoomScaleSig = null;
     }
 }

@@ -119,9 +119,9 @@ public sealed class IosPlatformNotificationAdapter : NSObject, IIosNotificationA
             {
                 content.InterruptionLevel = request.Urgency switch
                 {
-                    NotificationUrgency.Low => UNNotificationInterruptionLevel.Passive,
-                    NotificationUrgency.Critical => UNNotificationInterruptionLevel.TimeSensitive,
-                    _ => UNNotificationInterruptionLevel.Active
+                    NotificationUrgency.Low => UNNotificationInterruptionLevel.Passive2,
+                    NotificationUrgency.Critical => UNNotificationInterruptionLevel.TimeSensitive2,
+                    _ => UNNotificationInterruptionLevel.Active2
                 };
             }
 

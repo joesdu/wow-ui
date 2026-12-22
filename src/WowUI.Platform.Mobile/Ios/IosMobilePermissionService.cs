@@ -307,11 +307,6 @@ public sealed class IosMobilePermissionService : IMobilePermissionService, IDisp
     private static bool OpenAppSettingsOnMainThread()
     {
         using var url = new NSUrl(UIApplication.OpenSettingsUrlString);
-        if (!UIApplication.SharedApplication.CanOpenUrl(url))
-        {
-            return false;
-        }
-
         using var options = new NSDictionary();
         UIApplication.SharedApplication.OpenUrl(url, options, static _ => { });
         return true;
@@ -375,7 +370,7 @@ public sealed class IosMobilePermissionService : IMobilePermissionService, IDisp
         _pendingLocationCallbacks.Clear();
         if (_locationManager is not null)
         {
-            _locationManager.Delegate = null;
+            _locationManager.WeakDelegate = null;
             _locationManager.Dispose();
             _locationManager = null;
         }

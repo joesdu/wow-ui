@@ -99,18 +99,18 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet build WowUI.slnx -c Debug --no-incremental -warnaserror -nologo
+          dotnet build WowUI.slnx -c Debug --no-incremental -warnaserror -p:EnableAndroidTarget=false -nologo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet build WowUI.slnx -c Release --no-incremental -warnaserror -nologo
+          dotnet build WowUI.slnx -c Release --no-incremental -warnaserror -p:EnableAndroidTarget=false -nologo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run unit tests (Debug) and ZeroAlloc regression suite (Release)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet test --solution WowUI.slnx -c Debug --no-build --results-directory artifacts/test-results/debug --results-directory-layout per-module -- --report-xunit-trx
+          dotnet test --solution WowUI.slnx -c Debug --no-build -p:EnableAndroidTarget=false --results-directory artifacts/test-results/debug --results-directory-layout per-module -- --report-xunit-trx
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet test --project tests/WowUI.Tests/WowUI.Tests.csproj -c Release --no-build -- --filter "FullyQualifiedName~ZeroAlloc"
+          dotnet test --project tests/WowUI.Tests/WowUI.Tests.csproj -c Release --no-build -p:EnableAndroidTarget=false -- --filter "FullyQualifiedName~ZeroAlloc"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run headless demos
@@ -123,7 +123,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet run --project samples/WowUI.Demo.HotReload -c Debug --no-build -- --headless
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet run --project samples/WowUI.Demo.Mobile -c Debug --no-build
+          dotnet run --project samples/WowUI.Demo.Mobile -c Debug --no-build -f net11.0 -p:EnableAndroidTarget=false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet run --project samples/WowUI.Demo.Browser -c Debug --no-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -216,14 +216,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dotnet build WowUI.slnx -c Release --no-incremental -warnaserror -nologo
+          dotnet build WowUI.slnx -c Release --no-incremental -warnaserror -p:EnableAndroidTarget=false -nologo
 
       - name: Run cross-platform unit tests (full suite + explicit M9 platform suites)
         shell: bash
         run: |
           set -euo pipefail
-          dotnet test --solution WowUI.slnx -c Release --no-build
-          dotnet test --project tests/WowUI.Tests/WowUI.Tests.csproj -c Release --no-build -- --filter "FullyQualifiedName~CrossPlatformDesktopTests|FullyQualifiedName~MobilePlatformTests|FullyQualifiedName~SkiaWasmBackendTests"
+          dotnet test --solution WowUI.slnx -c Release --no-build -p:EnableAndroidTarget=false
+          dotnet test --project tests/WowUI.Tests/WowUI.Tests.csproj -c Release --no-build -p:EnableAndroidTarget=false -- --filter "FullyQualifiedName~CrossPlatformDesktopTests|FullyQualifiedName~MobilePlatformTests|FullyQualifiedName~SkiaWasmBackendTests"
 
       - name: Verify headless demos on non-Windows platform
         shell: bash
@@ -231,7 +231,7 @@ jobs:
           set -euo pipefail
           dotnet run --project samples/WowUI.Demo.Desktop -c Release --no-build -- --headless
           dotnet run --project samples/WowUI.Demo.Gallery -c Release --no-build -- --headless
-          dotnet run --project samples/WowUI.Demo.Mobile -c Release --no-build
+          dotnet run --project samples/WowUI.Demo.Mobile -c Release --no-build -f net11.0 -p:EnableAndroidTarget=false
           dotnet run --project samples/WowUI.Demo.Browser -c Release --no-build
 
       - name: Publish Native AOT wowui-lsp (${{ matrix.rid }}) and verify stdio round-trip

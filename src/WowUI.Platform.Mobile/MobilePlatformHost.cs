@@ -52,6 +52,9 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
             Notifications = _iosHost.Notifications;
             Permissions = _iosHost.Permissions;
             DeviceFeatures = _iosHost.DeviceFeatures;
+            Haptics = _iosHost.Haptics;
+            FileDialogs = _iosHost.FileDialogs;
+            Share = _iosHost.Share;
 
             _iosHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
             _iosHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -72,6 +75,9 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
             Notifications = _androidHost.Notifications;
             Permissions = _androidHost.Permissions;
             DeviceFeatures = _androidHost.DeviceFeatures;
+            Haptics = _androidHost.Haptics;
+            FileDialogs = _androidHost.FileDialogs;
+            Share = _androidHost.Share;
 
             _androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
             _androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -96,6 +102,9 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         Notifications = androidHost.Notifications;
         Permissions = androidHost.Permissions;
         DeviceFeatures = androidHost.DeviceFeatures;
+        Haptics = androidHost.Haptics;
+        FileDialogs = androidHost.FileDialogs;
+        Share = androidHost.Share;
 
         androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
         androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -118,6 +127,9 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         Notifications = iosHost.Notifications;
         Permissions = iosHost.Permissions;
         DeviceFeatures = iosHost.DeviceFeatures;
+        Haptics = iosHost.Haptics;
+        FileDialogs = iosHost.FileDialogs;
+        Share = iosHost.Share;
 
         iosHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
         iosHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -165,6 +177,15 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
 
     /// <summary>Active mobile device feature service (native Android/iOS implementation or <see cref="HeadlessMobileDeviceFeatureService"/>).</summary>
     public IMobileDeviceFeatureService DeviceFeatures { get; }
+
+    /// <summary>Active mobile tactile haptic feedback service (native Android/iOS implementation or <see cref="HeadlessMobileHapticsService"/>).</summary>
+    public IMobileHapticsService Haptics { get; }
+
+    /// <inheritdoc />
+    public IFileDialogService FileDialogs { get; }
+
+    /// <summary>Active mobile system share sheet service (native Android/iOS implementation or <see cref="HeadlessMobileShareService"/>).</summary>
+    public IMobileShareService Share { get; }
 
     /// <inheritdoc />
     public SurfaceState SurfaceState => _lifecycleHost.SurfaceState;

@@ -55,6 +55,11 @@ public partial class MobileDevicePage : IThemeableComponent
     private void HandleClearPhoto() => Host.ClearCapturedPhoto();
     private void HandleCopyClipboard() => Host.CopyTelemetryToClipboard();
     private void HandlePasteClipboard() => Host.PasteFromClipboard();
+    private void HandleHapticLight() => Host.TriggerHaptic(MobileHapticFeedbackKind.LightImpact);
+    private void HandleHapticMedium() => Host.TriggerHaptic(MobileHapticFeedbackKind.MediumImpact);
+    private void HandleHapticSuccess() => Host.TriggerHaptic(MobileHapticFeedbackKind.Success);
+    private void HandlePickFile() => Host.PickDocumentFile();
+    private void HandleShareSummary() => Host.ShareShowcaseSummary();
     private void HandleSelectIconBlue() => Host.SwitchLauncherIcon(MobileLauncherIconPreset.Blue);
     private void HandleSelectIconDark() => Host.SwitchLauncherIcon(MobileLauncherIconPreset.Dark);
     private void HandleSelectIconEmerald() => Host.SwitchLauncherIcon(MobileLauncherIconPreset.Emerald);

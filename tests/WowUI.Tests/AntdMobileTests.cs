@@ -2474,6 +2474,58 @@ public sealed class AntdMobileTests
         root.Dispose();
     }
 
+    [Fact]
+    public void Mob08b_AdmControls_TriggerAmbientHaptics_AndAdmImageViewerSupportsPinchZoom()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Mob08bControlsRoot");
+        var haptics = new HeadlessMobileHapticsService();
+        using var hapticsReg = MobileHapticsAmbient.Register(arena, haptics);
+
+        using var sw = new AdmSwitch();
+        sw.Mount(arena, root);
+        scheduler.FlushFrame();
+        sw.Toggle();
+        Assert.Equal(MobileHapticFeedbackKind.Selection, haptics.LastKind);
+
+        using var stepper = new AdmStepper { Min = 0, Max = 10, Value = 2 };
+        stepper.Mount(arena, root);
+        scheduler.FlushFrame();
+        stepper.Increment();
+        Assert.Equal(2, haptics.TriggerCount);
+
+        using var slider = new AdmSlider { Min = 0f, Max = 100f, Step = 10f, Value = 20f };
+        slider.Mount(arena, root);
+        scheduler.FlushFrame();
+        slider.SetValue(50f);
+        Assert.Equal(3, haptics.TriggerCount);
+
+        using var ptr = new AdmPullToRefresh { Threshold = 50f };
+        ptr.Mount(arena, root);
+        scheduler.FlushFrame();
+        ptr.PullBy(60f);
+        Assert.Equal(MobileHapticFeedbackKind.MediumImpact, haptics.LastKind);
+        Assert.Equal(4, haptics.TriggerCount);
+
+        using var viewer = new AdmImageViewer { Images = ["https://example.test/1.png", "https://example.test/2.png"], Visible = true };
+        viewer.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.Equal(1f, viewer.ZoomScale, precision: 3);
+        viewer.ApplyPinchZoom(2.2f);
+        Assert.Equal(2.2f, viewer.ZoomScale, precision: 2);
+        viewer.Next();
+        Assert.Equal(1f, viewer.ZoomScale, precision: 3);
+
+        viewer.Unmount(arena);
+        ptr.Unmount(arena);
+        slider.Unmount(arena);
+        stepper.Unmount(arena);
+        sw.Unmount(arena);
+        scheduler.FlushFrame();
+    }
+
     // =========================================================================
     // 10. MOB-07b / MOB-07c Demo.Mobile Router Push/Pop Detail Page & Clipboard
     // =========================================================================

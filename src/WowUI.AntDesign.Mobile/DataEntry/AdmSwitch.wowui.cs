@@ -1,4 +1,5 @@
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Mobile;
@@ -22,6 +23,7 @@ public partial class AdmSwitch
 
         var next = !Checked;
         Checked = next;
+        _ = MobileHapticsAmbient.Trigger(MountedArena, MobileHapticFeedbackKind.Selection);
         OnChange?.Invoke(next);
     }
 

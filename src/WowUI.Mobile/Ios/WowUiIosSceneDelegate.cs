@@ -1,6 +1,7 @@
 #if IOS
 #pragma warning disable CA1422 // Compatibility across iOS 15..27 SDKs
 #pragma warning disable CA1711 // Standard UIKit UISceneDelegate naming convention
+using Foundation;
 using UIKit;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
@@ -70,6 +71,22 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
     /// <summary>Creates the iOS notification adapter for <see cref="IosSurfaceHostOptions.NotificationAdapter"/>.</summary>
     protected virtual IIosNotificationAdapter CreateNotificationAdapter()
         => new IosPlatformNotificationAdapter();
+
+    /// <summary>Creates the iOS clipboard adapter for <see cref="IosSurfaceHostOptions.ClipboardAdapter"/>.</summary>
+    protected virtual IIosClipboardAdapter? CreateClipboardAdapter()
+        => new IosPlatformClipboardAdapter();
+
+    /// <summary>Creates the live iOS Taptic Engine haptics service for <see cref="IosSurfaceHostOptions.HapticsService"/>.</summary>
+    protected virtual IMobileHapticsService CreateHapticsService()
+        => new IosMobileHapticsService();
+
+    /// <summary>Creates the live iOS <c>UIDocumentPickerViewController</c> file dialog service.</summary>
+    protected virtual IFileDialogService CreateFileDialogService()
+        => new IosFileDialogService();
+
+    /// <summary>Creates the live iOS <c>UIActivityViewController</c> share sheet service.</summary>
+    protected virtual IMobileShareService CreateShareService()
+        => new IosMobileShareService();
 
     /// <summary>Creates the native iOS permission service for <see cref="IosSurfaceHostOptions.PermissionService"/>.</summary>
     protected virtual IosMobilePermissionService CreatePermissionService()
@@ -147,6 +164,10 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
         DisplayScale = scale;
 
         var notificationAdapter = CreateNotificationAdapter();
+        var clipboardAdapter = CreateClipboardAdapter();
+        var hapticsService = CreateHapticsService();
+        var fileDialogService = CreateFileDialogService();
+        var shareService = CreateShareService();
         var permissionService = CreatePermissionService();
         var deferredNotifications = new DeferredNotificationCenter();
         var deviceService = CreateDeviceService(deferredNotifications, permissionService);
@@ -162,8 +183,12 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
             InitialScaleFactor = scale,
             EnableProMotion = EnableProMotion,
             NotificationAdapter = notificationAdapter,
+            ClipboardAdapter = clipboardAdapter,
             PermissionService = permissionService,
-            DeviceService = deviceService
+            DeviceService = deviceService,
+            HapticsService = hapticsService,
+            FileDialogService = fileDialogService,
+            ShareService = shareService
         });
         deferredNotifications.Attach(iosHost.Notifications);
         DeviceService = iosHost.DeviceFeatures;
@@ -189,6 +214,26 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
             OnFrameRendered,
             OnViewDidAppear);
         RootController = controller;
+
+        if (deviceService is IosMobileDeviceService iosDeviceService)
+        {
+            iosDeviceService.AttachPresenter(() => RootController);
+        }
+
+        if (fileDialogService is IosFileDialogService iosFileDialogs)
+        {
+            iosFileDialogs.AttachPresenter(() => RootController);
+        }
+
+        if (shareService is IosMobileShareService iosShareService)
+        {
+            iosShareService.AttachPresenter(() => RootController);
+        }
+
+        if (connectionOptions?.UrlContexts is { Count: > 0 } launchUrls)
+        {
+            DispatchUrlContexts(launchUrls, renderImmediately: false);
+        }
 
         platformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Started);
 
@@ -230,10 +275,57 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
         => PlatformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Stopped);
 
     /// <inheritdoc />
+    public override void OpenUrlContexts(UIScene scene, NSSet<UIOpenUrlContext> urlContexts)
+    {
+        if (urlContexts is { Count: > 0 })
+        {
+            DispatchUrlContexts(urlContexts, renderImmediately: IsSurfaceAttached);
+        }
+    }
+
+    private void DispatchUrlContexts(NSSet<UIOpenUrlContext> urlContexts, bool renderImmediately)
+    {
+        if (Session is not { } activeSession)
+        {
+            return;
+        }
+
+        var handledAny = false;
+        foreach (var ctx in urlContexts)
+        {
+            var raw = ctx.Url?.AbsoluteString;
+            if (!string.IsNullOrWhiteSpace(raw) && activeSession.HandleDeepLink(raw))
+            {
+                handledAny = true;
+            }
+        }
+
+        if (handledAny && renderImmediately)
+        {
+            _ = RenderAndFlush("DeepLink", forceRender: true);
+        }
+    }
+
+    /// <inheritdoc />
     public override void DidDisconnect(UIScene scene)
     {
         PlatformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Destroyed);
         IosHost?.DisplayLink.StopNativeDisplayLink();
+
+        if (_ownedDeviceService is IosMobileDeviceService iosDeviceService)
+        {
+            iosDeviceService.AttachPresenter(null);
+        }
+
+        if (IosHost?.FileDialogs is IosFileDialogService iosFileDialogs)
+        {
+            iosFileDialogs.AttachPresenter(null);
+        }
+
+        if (IosHost?.Share is IosMobileShareService iosShareService)
+        {
+            iosShareService.AttachPresenter(null);
+        }
 
         RootController?.Dispose();
         RootController = null;

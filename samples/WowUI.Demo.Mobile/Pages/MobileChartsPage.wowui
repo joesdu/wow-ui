@@ -49,6 +49,7 @@
               Smooth={true}
               ShowPoints={true}
               ShowLegend={true}
+              EnablePinchZoom={true}
             />
           </div>
         </AdmCard>

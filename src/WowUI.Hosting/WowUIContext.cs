@@ -14,6 +14,7 @@ public sealed class WowUIContext
 {
     private readonly Action _requestFrame;
     private List<BackNavigationRegistration>? _backHandlers;
+    private List<DeepLinkRegistration>? _deepLinkHandlers;
     private List<FrameDriverRegistration>? _frameDrivers;
     private bool _themeInvalidated;
 
@@ -103,6 +104,15 @@ public sealed class WowUIContext
 
     /// <summary>Native or host-provided file/folder dialog service for this window.</summary>
     public IFileDialogService FileDialogs { get; set; } = UnsupportedFileDialogService.Instance;
+
+    /// <summary>
+    /// Optional provider returning the active route path (wired automatically by <c>WowUI.Router</c>)
+    /// so mobile hosts can persist and restore navigation state across OS process death without coupling to the router package.
+    /// </summary>
+    public Func<string?>? CurrentRoutePathProvider { get; set; }
+
+    /// <summary>Returns the current active route path reported by <see cref="CurrentRoutePathProvider"/>, or <see langword="null"/>.</summary>
+    public string? GetCurrentRoutePath() => CurrentRoutePathProvider?.Invoke();
 
     /// <summary>True when a theme re-application is pending.</summary>
     public bool IsThemeInvalidated => _themeInvalidated;
@@ -304,6 +314,58 @@ public sealed class WowUIContext
     /// <summary>Notifies listeners (such as mobile platform hosts) that <see cref="CanHandleContextBack"/> may have changed.</summary>
     public void NotifyBackNavigationStateChanged() => BackNavigationStateChanged?.Invoke();
 
+    /// <summary>
+    /// Registers a decoupled LIFO deep-link handler (such as <c>WowUI.Router</c>) invoked when an OS deep link,
+    /// App Link, Universal Link, or restored route path arrives.
+    /// </summary>
+    public IDisposable RegisterDeepLinkHandler(Func<string, bool> handleDeepLink)
+    {
+        ArgumentNullException.ThrowIfNull(handleDeepLink);
+        var registration = new DeepLinkRegistration(this, handleDeepLink);
+        (_deepLinkHandlers ??= new List<DeepLinkRegistration>(2)).Add(registration);
+        return registration;
+    }
+
+    /// <summary>
+    /// Walks registered deep-link handlers in LIFO order and returns <see langword="true"/> on the first handler
+    /// that consumes <paramref name="rawUri"/>.
+    /// </summary>
+    public bool TryHandleDeepLink(string rawUri)
+    {
+        if (string.IsNullOrWhiteSpace(rawUri))
+        {
+            return false;
+        }
+
+        var handlers = _deepLinkHandlers;
+        if (handlers is null || handlers.Count == 0)
+        {
+            return false;
+        }
+
+        if (handlers.Count == 1)
+        {
+            return !handlers[0].IsDisposed && handlers[0].HandleDeepLink(rawUri);
+        }
+
+        var snapshot = handlers.ToArray();
+        for (var i = snapshot.Length - 1; i >= 0; i--)
+        {
+            var entry = snapshot[i];
+            if (!entry.IsDisposed && entry.HandleDeepLink(rawUri))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void UnregisterDeepLinkHandler(DeepLinkRegistration registration)
+    {
+        _deepLinkHandlers?.Remove(registration);
+    }
+
     private void UnregisterBackNavigationHandler(BackNavigationRegistration registration)
     {
         if (_backHandlers is not null && _backHandlers.Remove(registration))
@@ -360,6 +422,27 @@ public sealed class WowUIContext
 
             _disposed = true;
             owner.UnregisterBackNavigationHandler(this);
+        }
+    }
+
+    private sealed class DeepLinkRegistration(
+        WowUIContext owner,
+        Func<string, bool> handleDeepLink) : IDisposable
+    {
+        private bool _disposed;
+
+        public Func<string, bool> HandleDeepLink { get; } = handleDeepLink;
+        public bool IsDisposed => _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            owner.UnregisterDeepLinkHandler(this);
         }
     }
 }

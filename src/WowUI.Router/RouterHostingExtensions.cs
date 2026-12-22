@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Hosting;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 
 namespace WowUI.Router;
@@ -108,11 +109,23 @@ public sealed class RouterDesignSystem : IWowUIDesignSystem
                 ? () => canGoBackSignal.Peek()
                 : () => _router.History.CanGoBack,
             handleBack: () => HandleContextBack(state));
+        var deepLinkScope = context.RegisterDeepLinkHandler(rawUri => HandleContextDeepLink(rawUri, state));
+        var previousRouteProvider = context.CurrentRoutePathProvider;
+        var currentLocSignal = _router.CurrentLocation as Signal<RouteLocation>;
+        Func<string?> routeProvider = () => currentLocSignal is not null
+            ? currentLocSignal.Peek().FullPath
+            : ReactiveScheduler.RunUntracked(() => _router.CurrentLocation.Value.FullPath);
+        context.CurrentRoutePathProvider = routeProvider;
 
         return new ActionDisposable(() =>
         {
             Volatile.Write(ref state.Detached, true);
+            if (ReferenceEquals(context.CurrentRoutePathProvider, routeProvider))
+            {
+                context.CurrentRoutePathProvider = previousRouteProvider;
+            }
             afterEachScope.Dispose();
+            deepLinkScope.Dispose();
             backHandlerScope.Dispose();
             subtreeScope.Dispose();
             mountScope.Dispose();
@@ -145,6 +158,60 @@ public sealed class RouterDesignSystem : IWowUIDesignSystem
 
         // An async navigation guard suspended BackAsync(); observe completion without blocking the UI thread.
         ObserveAsyncBackNavigation(backTask.AsTask(), state);
+        return true;
+    }
+
+    private bool HandleContextDeepLink(string rawUri, BackAttachmentState state)
+    {
+        if (Volatile.Read(ref state.Detached))
+        {
+            return false;
+        }
+
+        var normalized = MobileDeepLinkNormalizer.NormalizeToRoutePath(rawUri);
+        if (string.IsNullOrEmpty(normalized))
+        {
+            return false;
+        }
+
+        var navTask = _router.NavigateAsync(normalized);
+        if (navTask.IsCompleted)
+        {
+            return navTask.GetAwaiter().GetResult().IsSuccess;
+        }
+
+        _ = navTask.AsTask().ContinueWith(
+            static (completed, rawState) =>
+            {
+                _ = completed.Exception;
+                var attachment = (BackAttachmentState)rawState!;
+                if (Volatile.Read(ref attachment.Detached))
+                {
+                    return;
+                }
+
+                var ctx = attachment.Context;
+                if (ctx.Scheduler.CheckAccess())
+                {
+                    ctx.NotifyBackNavigationStateChanged();
+                    ctx.RequestFrame();
+                }
+                else
+                {
+                    ctx.Scheduler.PostToFrame(() =>
+                    {
+                        if (!Volatile.Read(ref attachment.Detached))
+                        {
+                            ctx.NotifyBackNavigationStateChanged();
+                            ctx.RequestFrame();
+                        }
+                    });
+                }
+            },
+            state,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
         return true;
     }
 

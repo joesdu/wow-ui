@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -154,6 +155,7 @@ public sealed class AdmStepper : AdmComponentBase
         var next = ClampAndRound(nextValue);
         if (Math.Abs(next - Value) < 1e-12) return;
         Value = next;
+        _ = MobileHapticsAmbient.Trigger(MountedArena, MobileHapticFeedbackKind.Selection);
         OnChange?.Invoke(next);
     }
 

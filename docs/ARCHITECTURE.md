@@ -609,15 +609,15 @@ WowUI.Desktop / WowUI.Mobile ── Microsoft.Extensions.Hosting（DI / Configur
 
 移动端沿用与 `WowUI.Desktop` 对称的通用主机与解耦扩展架构（遵循 `D-11` / `D-12`：`WowUI.Mobile` 不直接依赖具体 UI 库或路由包）：
 
-- **移动通用主机与 DI（`WowUIMobileApplication`）**：通过 `CreateBuilder` / `IWowUIBuilder` 统一组合设计系统、路由与业务服务，并将 `IMobilePermissionService`、`IMobileDeviceFeatureService`、`INotificationCenter`、`IClipboard` 与 `IImeBridge` 自动注册到 DI 容器，页面组件按接口直接注入而无需平台条件编译。
+- **移动通用主机与 DI（`WowUIMobileApplication`）**：通过 `CreateBuilder` / `IWowUIBuilder` 统一组合设计系统、路由、Debug 远程 DevTools（`.UseDeveloperTools()`，Release 经 `DevToolsFeature.IsSupported` 零字节裁剪）与业务服务，并将 `IMobilePermissionService`、`IMobileDeviceFeatureService`、`IMobileHapticsService`、`IFileDialogService`、`IMobileShareService`、`INotificationCenter`、`IClipboard` 与 `IImeBridge` 自动注册到 DI 容器，页面组件按接口直接注入而无需平台条件编译。
 - **移动端运行时会话（`WowUIMobileSession`）**：
-  - **触控聚焦 IME**：点击输入控件自动唤起原生软键盘（`IImeBridge`）并同步光标与选区，点击空白或非输入节点自动收起软键盘；
-  - **惯性滚动与自动淡出滚动条**：消费 `TouchInputRouter` 甩动冲量执行指数衰减惯性滚动（`EnableFlingMomentum`，触屏即停，驱动原生 VSync 帧泵并在静止后自动休眠），配合 `RenderFramePipeline` 零分配自动淡出悬浮滚动条（`EnableAutoFadingScrollbars`）；
+  - **触控聚焦 IME 与手势仲裁**：点击输入控件自动唤起原生软键盘（`IImeBridge`）并同步光标与选区；`TouchInputRouter` 支持轴向方向锁定（`TouchPanAxisLock`）与冒泡 `EventKind.PinchZoom` 双指缩放（接入 `AdmImageViewer` 与 `ChartCanvasBase`）；
+  - **120Hz VSync 惯性滚动、橡皮筋过滚回弹与自动淡出滚动条**：`TouchMove` 按 `AChoreographer` / `CADisplayLink` VSync 合并以非阻塞双线程模式提交，消费甩动冲量执行指数衰减惯性滚动（`EnableFlingMomentum`）与边缘橡皮筋过滚回弹（`EnableOverscrollBounce` + 物理像素对齐 `PushTransform`），配合 `RenderFramePipeline` 零分配自动淡出悬浮滚动条（`EnableAutoFadingScrollbars`，保持期跳过冗余绘制、淡出后休眠零帧）；
   - **后台 Metal 帧跳过**：在 `Paused` / `Stopped` / `Destroyed` 状态下自动跳过 Metal 帧渲染与提交，避免 iOS 后台 GPU 操作触发系统强杀；
-  - **解耦返回导航通道**：订阅 `WowUIContext` 的 LIFO 返回通道（`RegisterBackNavigationHandler` / `BackNavigationStateChanged`），统一编排弹层轻关闭、焦点退出与上游路由返回。
+  - **解耦返回、Deep Link 与状态恢复通道**：订阅 `WowUIContext` 的 LIFO 返回通道（`RegisterBackNavigationHandler`）、Deep Link 通道（`RegisterDeepLinkHandler`）与 `CurrentRoutePathProvider`，统一编排弹层轻关闭、路由返回、外部 URI 直达与 Android `OnSaveInstanceState` 路由恢复。
 - **对称双端框架基类宿主**：
-  - **Android（`WowUiAndroidActivity`）**：封装 Edge-to-Edge 系统栏与主题图标对比度同步、自适应 `WindowInsets`（状态栏/挖孔/导航栏/软键盘）、`WowUiAndroidSurfaceView` 与 `ANativeWindow` 生命周期恢复、`AndroidChoreographerPacer` 连续 VSync 帧泵、Android 13+ Predictive Back（`OnBackInvokedCallback` 及旧版 `OnBackPressed` 回退）以及权限 / 通知 / 剪贴板 / `AndroidMobileDeviceService` 挂接；
-  - **iOS（`WowUiIosApplicationDelegate` / `WowUiIosSceneDelegate` / `WowUiIosViewController`）**：适配现代 `UIScene` 生命周期、前后台 Metal 暂停恢复、`0×0` 保护 `CAMetalLayer` 附加、安全区与键盘监听、左边缘右滑返回及 `IosDisplayLinkPacer` VSync 帧泵，并向应用提供与 `WowUiAndroidActivity` 对称的虚拟钩子。
+  - **Android（`WowUiAndroidActivity`）**：封装 Edge-to-Edge 系统栏与主题图标对比度同步、自适应 `WindowInsets`（状态栏/挖孔/导航栏/软键盘）、`WowUiAndroidSurfaceView`（IME + 惰性 TalkBack `AccessibilityNodeProvider`）与 `ANativeWindow` 生命周期恢复、`AndroidChoreographerPacer` 连续 VSync 帧泵、Android 13+ Predictive Back、Deep Link（`OnCreate`/`OnNewIntent`）与 `OnSaveInstanceState` 路由恢复，以及权限 / 通知 / 剪贴板 / 触觉（`AndroidMobileHapticsService`）/ SAF 文件选择（`AndroidFileDialogService`）/ 分享（`AndroidMobileShareService`）/ `AndroidMobileDeviceService` 挂接；支持 `.NET 11` Android NativeAOT（`-p:WowUIAndroidAot=true`）产出纯原生 `arm64-v8a` APK；
+  - **iOS（`WowUiIosApplicationDelegate` / `WowUiIosSceneDelegate` / `WowUiIosViewController`）**：适配现代 `UIScene` 生命周期、前后台 Metal 暂停恢复、`0×0` 保护 `CAMetalLayer` 附加、`WowUiIosMetalView`（IME + 惰性 VoiceOver `[Export("accessibilityElements")]` `UIAccessibilityElement` 投影 + 左侧滑返回）、安全区与键盘监听、Deep Link（`WillConnect`/`OpenUrlContexts`）、`IosDisplayLinkPacer` VSync 帧泵，以及 `IosPlatformClipboardAdapter` / `IosMobileHapticsService` / `IosFileDialogService` / `IosMobileShareService` / `IosMobileDeviceService`（`AVAudioEngine` 合成音频 + `UIImagePickerController` 拍照）。
 - **移动设计系统自动联动（`WowUI.AntDesign.Mobile`）**：
   - `UseAntDesignMobile()` 注册 `AdmConfigContext` 并订阅 `WowUIContext` 安全区变化，自动同步硬件 `SafeArea`、`KeyboardHeight` 与 `IsKeyboardVisible`；
   - `AdmTabBar` 默认 `HideOnKeyboard = true`，软键盘弹起时自动隐藏并归零占位，收起后无缝恢复；
