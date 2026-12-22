@@ -53,6 +53,9 @@ public partial class MobileShowcaseApp : IThemeableComponent
     /// <summary>Reactive indicator tracking whether the OS bottom navigation bar is currently visible.</summary>
     public Signal<bool> IsNavBarVisible { get; } = new(false);
 
+    /// <summary>Reactive indicator tracking whether the OS soft keyboard (IME) is currently visible.</summary>
+    public Signal<bool> IsKeyboardVisible { get; } = new(false);
+
     /// <summary>Human-readable label describing the detected OS bottom navigation bar state.</summary>
     public Signal<string> NavBarStatusText { get; } = new("Hidden (0dp)");
 

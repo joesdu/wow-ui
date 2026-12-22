@@ -245,6 +245,7 @@ public sealed class MobileShowcaseHost : IDisposable
     {
         var bottomVisible = sa.Bottom > 0.5f;
         App.IsNavBarVisible.Value = bottomVisible;
+        App.IsKeyboardVisible.Value = sa.KeyboardHeight > 0.5f;
         App.NavBarStatusText.Value = bottomVisible
             ? $"Visible ({sa.Bottom:F0}dp)"
             : "Hidden (0dp)";

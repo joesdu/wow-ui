@@ -29,12 +29,14 @@
         }
       </div>
 
-      <AdmTabBar
-        ActiveKey={ActiveTab.Value}
-        Items={TabItems}
-        SafeArea={false}
-        OnChange={HandleTabChange}
-      />
+      @if (!IsKeyboardVisible.Value) {
+        <AdmTabBar
+          ActiveKey={ActiveTab.Value}
+          Items={TabItems}
+          SafeArea={false}
+          OnChange={HandleTabChange}
+        />
+      }
 
       <AdmToast
         Visible={ToastVisible.Value}

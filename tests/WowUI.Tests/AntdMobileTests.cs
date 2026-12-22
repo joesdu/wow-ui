@@ -9,6 +9,7 @@ using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Platform.Mobile.Android;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 using Xunit;
 
@@ -255,6 +256,9 @@ public sealed class AntdMobileTests
             var focusedInput = androidHost.Session.Context.Focus.FocusedNode;
             Assert.False(focusedInput.IsNone);
             Assert.Equal(ElementTag.Input, androidHost.Arena.GetTag(focusedInput));
+            var focusedInputExt = LayoutStyleTable.GetStyle(androidHost.Arena, focusedInput);
+            Assert.Equal(FlexDirection.Row, focusedInputExt.FlexDirection);
+            Assert.Equal(AlignItems.Center, focusedInputExt.AlignItems);
 
             androidIme.SetComposingText("nihao", newCursorPosition: 1);
             _ = androidHost.RenderFrame(forceRender: true);
@@ -262,9 +266,51 @@ public sealed class AntdMobileTests
             Assert.True(FindNodeByText(androidHost.Arena, androidHost.RootNode, "Tap to type (English / 中文拼音)...").IsNone);
 
             androidIme.CommitText("你好", newCursorPosition: 1);
-            _ = androidHost.RenderFrame(forceRender: true);
+            TextBaselineAlignment? committedBaseline = null;
+            LayoutRect? renderedCaretRect = null;
+            var focusedBox = androidHost.Arena.GetBoxModel(focusedInput).ContentBox;
+            void CaptureDisplayList(DisplayList dl)
+            {
+                var cmds = dl.Commands;
+                for (var i = 0; i < cmds.Count; i++)
+                {
+                    var cmd = cmds[i];
+                    if (cmd.Kind == DisplayListCommandKind.DrawText && string.Equals(cmd.Text, "你好", StringComparison.Ordinal))
+                    {
+                        committedBaseline = cmd.TextStyle?.BaselineAlignment;
+                    }
+                    else if (cmd.Kind == DisplayListCommandKind.DrawRect
+                        && cmd.Rect.Width is >= 1f and <= 2.5f
+                        && cmd.Rect.Height >= 14f
+                        && cmd.Rect.X >= focusedBox.X - 2f
+                        && cmd.Rect.X <= focusedBox.Right + 2f
+                        && cmd.Rect.Y >= focusedBox.Y - 2f
+                        && cmd.Rect.Bottom <= focusedBox.Bottom + 2f)
+                    {
+                        renderedCaretRect = cmd.Rect;
+                    }
+                }
+            }
+
+            androidHost.Backend.RasterFrameExecuting += CaptureDisplayList;
+            try
+            {
+                _ = androidHost.RenderFrame(forceRender: true);
+                androidHost.Backend.Flush();
+            }
+            finally
+            {
+                androidHost.Backend.RasterFrameExecuting -= CaptureDisplayList;
+            }
             Assert.Equal("你好", androidHost.App.ImeInputText.Value);
             Assert.Equal("你好", androidHost.Arena.GetText(focusedInput));
+            Assert.Equal(TextBaselineAlignment.Middle, committedBaseline);
+            Assert.True(renderedCaretRect.HasValue, "Expected rendered caret DrawRect inside focused AdmInput.");
+            var inputCenterY = focusedBox.Y + (focusedBox.Height * 0.5f);
+            var caretCenterY = renderedCaretRect!.Value.Y + (renderedCaretRect.Value.Height * 0.5f);
+            Assert.True(
+                MathF.Abs(caretCenterY - inputCenterY) <= 0.5f,
+                $"Expected caret vertical center ({caretCenterY:F2}) to match input box center ({inputCenterY:F2}).");
 
             androidIme.DeleteSurroundingText(beforeLength: 1, afterLength: 0);
             _ = androidHost.RenderFrame(forceRender: true);
@@ -278,6 +324,22 @@ public sealed class AntdMobileTests
             _ = androidHost.RenderFrame(forceRender: true);
             Assert.False(androidHost.App.ToastVisible.Value);
             Assert.Equal("components", androidHost.App.ActiveTab.Value);
+            // When the OS soft keyboard appears (IME inset > 0), bottom AdmTabBar hides instead of floating above the keyboard,
+            // and restores cleanly at its fixed 50dp height when the keyboard closes.
+            androidIme.OnWindowInsetsKeyboardHeightChanged(347f);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.True(androidHost.App.IsKeyboardVisible.Value);
+            Assert.True(FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("adm-tab-bar")).IsNone);
+
+            androidIme.OnWindowInsetsKeyboardHeightChanged(0f);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.False(androidHost.App.IsKeyboardVisible.Value);
+            tabBarWrapNode = FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("adm-tab-bar-wrap"));
+            tabBarInnerNode = FindNodeByClass(androidHost.Arena, androidHost.RootNode, CssAtomRegistry.Intern("adm-tab-bar"));
+            Assert.False(tabBarWrapNode.IsNone);
+            Assert.False(tabBarInnerNode.IsNone);
+            Assert.Equal(baselineTabBarWrapHeight, androidHost.Arena.GetBoxModel(tabBarWrapNode).BorderBox.Height, precision: 2);
+            Assert.Equal(baselineTabBarInnerHeight, androidHost.Arena.GetBoxModel(tabBarInnerNode).BorderBox.Height, precision: 2);
             androidIme.EndTextInput();
 
             // Shrink height so Controls tab overflows and verify upward finger pan scrolls the scroll container.
