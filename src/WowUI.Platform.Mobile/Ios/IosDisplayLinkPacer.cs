@@ -1,3 +1,7 @@
+#if IOS
+using CoreAnimation;
+using Foundation;
+#endif
 using WowUI.Platform.Abstractions;
 
 namespace WowUI.Platform.Mobile.Ios;
@@ -15,6 +19,9 @@ public sealed class IosDisplayLinkPacer : IDisposable
     private SurfaceState _surfaceState = SurfaceState.None;
     private bool _manualPause;
     private bool _disposed;
+#if IOS
+    private CADisplayLink? _nativeDisplayLink;
+#endif
 
     public IosDisplayLinkPacer(bool enableProMotion = true, TimeProvider? timeProvider = null)
     {
@@ -55,6 +62,62 @@ public sealed class IosDisplayLinkPacer : IDisposable
     /// <summary>Number of callbacks currently awaiting the next active tick.</summary>
     public int PendingCallbackCount => _pendingCallbacks.Count;
 
+#if IOS
+    /// <summary>True when a native QuartzCore <see cref="CADisplayLink"/> is attached to the main run loop.</summary>
+    public bool IsNativeDisplayLinkActive => _nativeDisplayLink is not null && !_disposed;
+
+    /// <summary>
+    /// Creates and attaches a native QuartzCore <see cref="CADisplayLink"/> on <see cref="NSRunLoop.Main"/>
+    /// configured with <see cref="FrameRateRange"/> (60Hz / 120Hz ProMotion on iOS 15+) and automatic pause
+    /// whenever the app is backgrounded, surface is lost, or no callbacks are pending.
+    /// </summary>
+    public void StartNativeDisplayLink()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_nativeDisplayLink is not null)
+        {
+            SyncNativeDisplayLinkState();
+            return;
+        }
+
+        if (NSThread.IsMain)
+        {
+            CreateNativeDisplayLinkOnMainThread();
+        }
+        else
+        {
+            NSRunLoop.Main.BeginInvokeOnMainThread(CreateNativeDisplayLinkOnMainThread);
+        }
+    }
+
+    /// <summary>Invalidates and disposes the native QuartzCore <see cref="CADisplayLink"/> if active.</summary>
+    public void StopNativeDisplayLink()
+    {
+        var link = _nativeDisplayLink;
+        _nativeDisplayLink = null;
+        if (link is null)
+        {
+            return;
+        }
+
+        if (NSThread.IsMain)
+        {
+            link.Paused = true;
+            link.Invalidate();
+            link.Dispose();
+        }
+        else
+        {
+            NSRunLoop.Main.BeginInvokeOnMainThread(() =>
+            {
+                link.Paused = true;
+                link.Invalidate();
+                link.Dispose();
+            });
+        }
+    }
+#endif
+
     /// <summary>Configures <c>preferredFrameRateRange</c> (e.g. 60Hz battery saver vs 120Hz ProMotion).</summary>
     public void SetPreferredFrameRateRange(float minimumHz, float maximumHz, float preferredHz)
     {
@@ -63,6 +126,9 @@ public sealed class IosDisplayLinkPacer : IDisposable
         var max = MathF.Max(min, maximumHz);
         var pref = Math.Clamp(preferredHz, min, max);
         FrameRateRange = new IosCaFrameRateRange(min, max, pref);
+#if IOS
+        ApplyNativeFrameRateRange();
+#endif
     }
 
     /// <summary>Updates app lifecycle state, automatically pausing in background to avoid iOS Metal termination.</summary>
@@ -71,6 +137,9 @@ public sealed class IosDisplayLinkPacer : IDisposable
         if (!_disposed)
         {
             _lifecycleState = state;
+#if IOS
+            SyncNativeDisplayLinkState();
+#endif
         }
     }
 
@@ -80,11 +149,20 @@ public sealed class IosDisplayLinkPacer : IDisposable
         if (!_disposed)
         {
             _surfaceState = state;
+#if IOS
+            SyncNativeDisplayLinkState();
+#endif
         }
     }
 
     /// <summary>Explicitly pauses display link delivery.</summary>
-    public void Pause() => _manualPause = true;
+    public void Pause()
+    {
+        _manualPause = true;
+#if IOS
+        SyncNativeDisplayLinkState();
+#endif
+    }
 
     /// <summary>Clears manual pause (resumes delivery when app is foregrounded and surface is active).</summary>
     public void Resume()
@@ -92,6 +170,9 @@ public sealed class IosDisplayLinkPacer : IDisposable
         if (!_disposed)
         {
             _manualPause = false;
+#if IOS
+            SyncNativeDisplayLinkState();
+#endif
         }
     }
 
@@ -103,6 +184,9 @@ public sealed class IosDisplayLinkPacer : IDisposable
 
         _pendingCallbacks.Enqueue(onDisplayLink);
         ScheduledCallbackCount++;
+#if IOS
+        SyncNativeDisplayLinkState();
+#endif
     }
 
     /// <summary>Schedules a parameterless callback to run on the next active <c>CADisplayLink</c> tick.</summary>
@@ -158,8 +242,102 @@ public sealed class IosDisplayLinkPacer : IDisposable
             DeliveredFrameCount++;
         }
 
+#if IOS
+        SyncNativeDisplayLinkState();
+#endif
         return executed;
     }
+
+#if IOS
+    private bool ShouldPauseNativeDisplayLink => IsPaused || _pendingCallbacks.Count == 0;
+
+    private void CreateNativeDisplayLinkOnMainThread()
+    {
+        if (_disposed || _nativeDisplayLink is not null)
+        {
+            return;
+        }
+
+        var link = CADisplayLink.Create(OnNativeDisplayLinkFired);
+        if (OperatingSystem.IsIOSVersionAtLeast(15))
+        {
+            link.PreferredFrameRateRange = CAFrameRateRange.Create(
+                FrameRateRange.Minimum,
+                FrameRateRange.Maximum,
+                FrameRateRange.Preferred);
+        }
+
+        link.Paused = ShouldPauseNativeDisplayLink;
+        link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
+        _nativeDisplayLink = link;
+    }
+
+    private void OnNativeDisplayLinkFired()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var link = _nativeDisplayLink;
+        _ = OnDisplayLinkTick(link?.Timestamp, link?.TargetTimestamp);
+        SyncNativeDisplayLinkState();
+    }
+
+    private void ApplyNativeFrameRateRange()
+    {
+        if (_disposed || _nativeDisplayLink is null || !OperatingSystem.IsIOSVersionAtLeast(15))
+        {
+            return;
+        }
+
+        var range = FrameRateRange;
+        if (NSThread.IsMain)
+        {
+            if (_nativeDisplayLink is { } link)
+            {
+                link.PreferredFrameRateRange = CAFrameRateRange.Create(range.Minimum, range.Maximum, range.Preferred);
+            }
+        }
+        else
+        {
+            NSRunLoop.Main.BeginInvokeOnMainThread(() =>
+            {
+                if (!_disposed && _nativeDisplayLink is { } link && OperatingSystem.IsIOSVersionAtLeast(15))
+                {
+                    link.PreferredFrameRateRange = CAFrameRateRange.Create(range.Minimum, range.Maximum, range.Preferred);
+                }
+            });
+        }
+    }
+
+    private void SyncNativeDisplayLinkState()
+    {
+        if (_nativeDisplayLink is null)
+        {
+            return;
+        }
+
+        var shouldPause = ShouldPauseNativeDisplayLink;
+        if (NSThread.IsMain)
+        {
+            if (_nativeDisplayLink is { } link)
+            {
+                link.Paused = shouldPause;
+            }
+        }
+        else
+        {
+            NSRunLoop.Main.BeginInvokeOnMainThread(() =>
+            {
+                if (_nativeDisplayLink is { } link)
+                {
+                    link.Paused = ShouldPauseNativeDisplayLink;
+                }
+            });
+        }
+    }
+#endif
 
     private static bool IsLifecycleActive(MobileAppLifecycleState state)
         => state is MobileAppLifecycleState.Created
@@ -175,5 +353,8 @@ public sealed class IosDisplayLinkPacer : IDisposable
 
         _disposed = true;
         _pendingCallbacks.Clear();
+#if IOS
+        StopNativeDisplayLink();
+#endif
     }
 }

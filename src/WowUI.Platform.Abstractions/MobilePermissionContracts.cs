@@ -1,29 +1,40 @@
-namespace WowUI.Demo.Mobile;
+namespace WowUI.Platform.Abstractions;
 
-/// <summary>Common mobile permission categories demonstrated by <see cref="MobileShowcaseApp"/>.</summary>
+/// <summary>Common mobile runtime permission categories normalized across Android, iOS, and headless hosts.</summary>
 public enum MobilePermissionKind : byte
 {
+    /// <summary>Network connectivity access.</summary>
     Network = 0,
+    /// <summary>Local and push notification posting authorization.</summary>
     Notifications = 1,
+    /// <summary>Device location (coarse or fine) authorization.</summary>
     Location = 2,
+    /// <summary>Photo library / media file read access.</summary>
     MediaFiles = 3,
+    /// <summary>Device camera capture access.</summary>
     Camera = 4
 }
 
 /// <summary>Normalized runtime authorization state across Android, iOS, and headless hosts.</summary>
 public enum MobilePermissionStatus : byte
 {
+    /// <summary>The permission has not yet been requested from the user.</summary>
     NotRequested = 0,
+    /// <summary>The permission has been granted by the user or OS.</summary>
     Granted = 1,
+    /// <summary>The permission has been granted with limited scope (for example iOS selected photos).</summary>
     Limited = 2,
+    /// <summary>The permission was denied and may be requested again.</summary>
     Denied = 3,
+    /// <summary>The permission was denied permanently; the user must enable it in OS settings.</summary>
     PermanentlyDenied = 4,
+    /// <summary>The permission category is not supported by the current host or platform.</summary>
     Unsupported = 5
 }
 
 /// <summary>
-/// Platform-agnostic permission bridge injected into <see cref="MobileShowcaseHost"/> so the UI
-/// can inspect and request real OS runtime permissions without direct platform dependencies.
+/// Platform-agnostic mobile permission service so applications and UI components can inspect
+/// and request OS runtime permissions without direct platform SDK dependencies.
 /// </summary>
 public interface IMobilePermissionService
 {

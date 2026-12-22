@@ -85,7 +85,7 @@ public sealed class WowUIMobileApplication : IDisposable
     private WowUIMobileSession CreateSessionCore(Action<WowUIMobileSession, IServiceProvider>? mount)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var platform = Options.ExistingPlatformHost ?? new MobilePlatformHost(Options.Platform, Options.InitialSafeArea);
+        var platform = Options.ExistingPlatformHost ?? new MobilePlatformHost(Options.Platform, Options.InitialSafeArea, Options.PermissionService);
         var ownsPlatform = Options.ExistingPlatformHost is null || Options.OwnsPlatformHost;
         WowUIMobileSession? session = null;
         try
@@ -150,6 +150,8 @@ public sealed class WowUIMobileApplicationBuilder : IWowUIBuilder, IHostApplicat
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().TouchRouter);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Clipboard);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Dispatcher);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Notifications);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Permissions);
     }
 
     /// <summary>Mobile platform host and viewport options.</summary>

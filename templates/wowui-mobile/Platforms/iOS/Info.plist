@@ -42,11 +42,26 @@
 			</array>
 		</dict>
 	</dict>
+	<!-- Uncomment privacy usage descriptions for any protected iOS capabilities used by your app:
+	<key>NSCameraUsageDescription</key>
+	<string>This app uses the camera to capture photos and video.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>This app uses your location while in use.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>This app accesses your photo library to pick and save images.</string>
+	-->
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>

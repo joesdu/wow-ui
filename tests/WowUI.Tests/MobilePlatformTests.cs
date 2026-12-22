@@ -2,8 +2,10 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
 using Avalonia.NImpeller;
+using WowUI.AntDesign.Mobile;
 using WowUI.Core;
 using WowUI.Demo.Mobile;
+using WowUI.Mobile;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Platform.Mobile.Android;
@@ -11,6 +13,7 @@ using WowUI.Platform.Mobile.Ios;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
+using WowUI.Style;
 using Xunit;
 
 namespace WowUI.Tests;
@@ -259,19 +262,113 @@ public sealed class MobilePlatformTests
         public void Dispose() { }
     }
 
-    private static string FindRepoRoot()
+    private static string FindRepoRoot() => LocateRepositoryRoot();
+
+    private static string LocateRepositoryRoot()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
+        string[] probeRoots = [AppContext.BaseDirectory, Directory.GetCurrentDirectory()];
+        for (var i = 0; i < probeRoots.Length; i++)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "WowUI.slnx")))
+            var dir = new DirectoryInfo(probeRoots[i]);
+            while (dir is not null)
             {
-                return dir.FullName;
+                if (File.Exists(Path.Combine(dir.FullName, "WowUI.slnx")))
+                {
+                    return dir.FullName;
+                }
+                dir = dir.Parent;
             }
-            dir = dir.Parent;
         }
 
-        throw new InvalidOperationException("Could not locate WowUI.slnx above AppContext.BaseDirectory.");
+        throw new InvalidOperationException("Could not locate WowUI.slnx above AppContext.BaseDirectory or working directory.");
+    }
+
+    private sealed class FakeIosTextInputResponderAdapter : IIosTextInputResponderAdapter
+    {
+        public int BecomeCount { get; private set; }
+        public int ResignCount { get; private set; }
+        public int CaretNotifyCount { get; private set; }
+        public IosCgRect LastCaretRect { get; private set; }
+
+        public void BecomeFirstResponder() => BecomeCount++;
+        public void ResignFirstResponder() => ResignCount++;
+
+        public void NotifyCaretRectChanged(IosCgRect caretRect)
+        {
+            CaretNotifyCount++;
+            LastCaretRect = caretRect;
+        }
+    }
+
+    private sealed class FailingIosBackendBridge : IIosSurfaceBackendBridge
+    {
+        public bool IsMetalAttached { get; private set; }
+        public int MetalAttachCount { get; private set; }
+        public int SurfaceDetachCount { get; private set; }
+        public IosMetalDrawableSource? CapturedDrawableSource { get; private set; }
+
+        public void AttachMetal(
+            ImpellerRenderBackend backend,
+            IosMetalDrawableSource drawableSource,
+            int physicalWidth,
+            int physicalHeight,
+            float scaleFactor)
+        {
+            CapturedDrawableSource = drawableSource;
+            throw new InvalidOperationException("Simulated Metal surface attach failure.");
+        }
+
+        public void DetachSurfaceKeepContext(ImpellerRenderBackend backend)
+        {
+            IsMetalAttached = false;
+            SurfaceDetachCount++;
+        }
+
+        public void OnSurfaceChanged(ImpellerRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
+            => backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
+
+        public void Dispose() { }
+    }
+
+    private sealed class StubMobilePermissionService : IMobilePermissionService
+    {
+        public bool IsNativeRuntime => true;
+        public string RuntimeLabel => "Stub Native Runtime";
+
+        public MobilePermissionStatus CheckStatus(MobilePermissionKind permission)
+            => MobilePermissionStatus.Granted;
+
+        public void RequestPermission(MobilePermissionKind permission, Action<MobilePermissionKind, MobilePermissionStatus> onCompleted)
+            => onCompleted(permission, MobilePermissionStatus.Granted);
+
+        public bool OpenAppSettings() => true;
+    }
+
+    private sealed class IosImeInputRoot : WowComponent
+    {
+        public int EnterPressCount { get; private set; }
+        public AdmInput Input { get; }
+
+        public IosImeInputRoot()
+        {
+            Input = new AdmInput
+            {
+                Placeholder = "Type on iOS...",
+                OnEnterPress = () => EnterPressCount++
+            };
+        }
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var root = ctx.CreateElement(ElementTag.Div, "ios-ime-root");
+            StyleResolver.SetInlineStyle(ctx.Arena, root, new StyleDeclaration
+            {
+                Width = 320f,
+                Height = 120f
+            });
+            ctx.MountChild(Input, root, ref disposables);
+            return root;
+        }
     }
 
     // =========================================================================
@@ -1667,6 +1764,419 @@ public sealed class MobilePlatformTests
         finally
         {
             AndroidVulkanSurfaceExtentPatcher.UnregisterSurface(surfHandle);
+        }
+    }
+
+    // =========================================================================
+    // 12. iOS Parity Fixes: IME Session Flow, SafeArea Net Keyboard, Surface Guards & Contracts
+    // =========================================================================
+
+    [Fact]
+    public void IosImeBridge_WithWowUIMobileSession_HandlesMarkedTextInsertBackspaceEnterResponderAndEndTextInput()
+    {
+        var responder = new FakeIosTextInputResponderAdapter();
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.IOS;
+            m.InitialSafeArea = IosSafeAreaObserver.DynamicIslandPortrait;
+        });
+        builder.UseAntDesignMobile(opts => opts.Locale = AdmLocale.EnUS);
+
+        using var app = builder.Build();
+        using var session = app.CreateSession<IosImeInputRoot>();
+
+        var root = Assert.IsType<IosImeInputRoot>(session.RootComponent);
+        var iosIme = Assert.IsType<IosImeBridge>(session.Platform.ImeBridge);
+        iosIme.AttachResponderAdapter(responder);
+
+        var specialKeys = new List<(VirtualKey Key, KeyModifiers Modifiers)>();
+        iosIme.SpecialKeyPressed += (key, mods) => specialKeys.Add((key, mods));
+
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        session.Platform.OnSurfaceCreated(0xF101, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+        _ = session.RenderFrame(forceRender: true);
+
+        // Focus <AdmInput> via touch -> activates IosImeBridge and forwards BecomeFirstResponder + caret rect.
+        var inputNode = root.Input.InputNode;
+        Assert.False(inputNode.IsNone);
+        var inputBox = session.Arena.GetBoxModel(inputNode).BorderBox;
+        Assert.True(inputBox.Width > 0f && inputBox.Height > 0f);
+        var tapX = inputBox.X + 12f;
+        var tapY = inputBox.Y + (inputBox.Height * 0.5f);
+
+        session.DispatchTouch(new TouchPoint(1, tapX, tapY, 1f, TouchPhase.Began), timestampMs: 100);
+        session.DispatchTouch(new TouchPoint(1, tapX, tapY, 1f, TouchPhase.Ended), timestampMs: 130);
+        _ = session.RenderFrame(forceRender: true);
+
+        Assert.Equal(inputNode, session.Context.Focus.FocusedNode);
+        Assert.True(iosIme.IsTextInputActive);
+        Assert.Equal(1, responder.BecomeCount);
+        Assert.Equal(0, responder.ResignCount);
+        Assert.True(responder.CaretNotifyCount >= 1);
+
+        // SetMarkedText -> live preedit preview in session and <input>.
+        iosIme.SetMarkedText("nihao", selectedLocation: 5);
+        _ = session.RenderFrame(forceRender: true);
+        Assert.True(iosIme.IsComposing);
+        Assert.Equal("nihao", session.ActiveCompositionText);
+        Assert.Equal("nihao", root.Input.ComposingPreview.Value);
+        Assert.Equal("nihao", session.Arena.GetText(inputNode));
+
+        // InsertText commits final CJK text and clears live preedit.
+        iosIme.InsertText("你好");
+        _ = session.RenderFrame(forceRender: true);
+        Assert.False(iosIme.IsComposing);
+        Assert.Equal(string.Empty, session.ActiveCompositionText);
+        Assert.Equal(string.Empty, root.Input.ComposingPreview.Value);
+        Assert.Equal("你好", root.Input.Value);
+        Assert.Equal("你好", session.Arena.GetText(inputNode));
+
+        // DeleteBackward dispatches VirtualKey.Backspace ("你好" -> "你").
+        iosIme.DeleteBackward();
+        _ = session.RenderFrame(forceRender: true);
+        Assert.Equal("你", root.Input.Value);
+        Assert.Equal("你", session.Arena.GetText(inputNode));
+
+        // InsertText("\n") dispatches VirtualKey.Enter -> OnEnterPress fires, NO raw newline inserted.
+        iosIme.InsertText("\n");
+        _ = session.RenderFrame(forceRender: true);
+        Assert.Equal(1, root.EnterPressCount);
+        Assert.Equal("你", root.Input.Value);
+        Assert.DoesNotContain("\n", root.Input.Value, StringComparison.Ordinal);
+        Assert.Single(specialKeys);
+        Assert.Equal(VirtualKey.Enter, specialKeys[0].Key);
+
+        // Active marked text + InsertText("\r\n") unmarks first, then dispatches Enter.
+        iosIme.SetMarkedText("ok", selectedLocation: 2);
+        iosIme.InsertText("\r\n");
+        _ = session.RenderFrame(forceRender: true);
+        Assert.Equal(2, root.EnterPressCount);
+        Assert.Equal("你ok", root.Input.Value);
+        Assert.DoesNotContain("\r", root.Input.Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", root.Input.Value, StringComparison.Ordinal);
+
+        // EndTextInput forwards ResignFirstResponder and hides the virtual keyboard inset.
+        session.Platform.IosHost!.SafeAreaObserver.OnKeyboardWillShow(336f, subtractBottomSafeArea: true);
+        Assert.True(iosIme.IsKeyboardVisible);
+        Assert.Equal(302f, iosIme.KeyboardHeight, precision: 2);
+
+        iosIme.EndTextInput();
+        Assert.False(iosIme.IsTextInputActive);
+        Assert.False(iosIme.IsKeyboardVisible);
+        Assert.Equal(0f, iosIme.KeyboardHeight, precision: 2);
+        Assert.Equal(1, responder.ResignCount);
+    }
+
+    [Fact]
+    public void IosSafeAreaObserver_SubtractedKeyboardAvoidsDoublePadding_AndUpdateHardwareSafeAreaFiresKeyboardInsetChanged()
+    {
+        // DynamicIslandPortrait has Bottom = 34pt; 336pt keyboard minus 34pt home indicator = 302pt net KeyboardHeight.
+        var observer = new IosSafeAreaObserver(IosSafeAreaObserver.DynamicIslandPortrait);
+        var keyboardEvents = new List<float>();
+        observer.KeyboardInsetChanged += keyboardEvents.Add;
+
+        const double windowHeight = 852.0;
+        var keyboardEndFrame = new IosCgRect(x: 0.0, y: windowHeight - 336.0, width: 393.0, height: 336.0);
+        observer.OnKeyboardWillChangeFrame(keyboardEndFrame, windowHeight, animationDurationMs: 250.0, subtractBottomSafeArea: true);
+
+        Assert.Equal(34f, observer.CurrentSafeArea.Bottom, precision: 2);
+        Assert.Equal(302f, observer.KeyboardHeight, precision: 2);
+        Assert.Equal(302f, observer.CurrentSafeArea.KeyboardHeight, precision: 2);
+        Assert.Equal(336f, observer.CurrentSafeArea.Bottom + observer.CurrentSafeArea.KeyboardHeight, precision: 2);
+        Assert.Equal([302f], keyboardEvents);
+
+        // Verify zero double-padding end-to-end inside WowUIMobileSession (RootPadding.Bottom == 336pt, not 370pt).
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.IOS;
+            m.InitialSafeArea = IosSafeAreaObserver.DynamicIslandPortrait;
+        });
+        using (var app = builder.Build())
+        using (var session = app.CreateSession())
+        {
+            session.Platform.IosHost!.SafeAreaObserver.OnKeyboardWillChangeFrame(
+                keyboardEndFrame,
+                windowHeight,
+                animationDurationMs: 250.0,
+                subtractBottomSafeArea: true);
+
+            Assert.Equal(34f, session.SafeArea.Bottom, precision: 2);
+            Assert.Equal(302f, session.SafeArea.KeyboardHeight, precision: 2);
+            Assert.Equal(336f, session.RootPadding.Bottom, precision: 2);
+            Assert.True(session.IsKeyboardVisible);
+        }
+
+        // UpdateHardwareSafeArea with explicit KeyboardHeight > 0 must raise KeyboardInsetChanged accurately.
+        var hardwareObserver = new IosSafeAreaObserver(IosSafeAreaObserver.DynamicIslandPortrait);
+        var hwKeyboardEvents = new List<float>();
+        hardwareObserver.KeyboardInsetChanged += hwKeyboardEvents.Add;
+
+        hardwareObserver.UpdateHardwareSafeArea(new SafeAreaInsets(Top: 59f, Right: 0f, Bottom: 34f, Left: 0f, KeyboardHeight: 280f));
+        Assert.Equal(280f, hardwareObserver.KeyboardHeight, precision: 2);
+        Assert.True(hardwareObserver.IsKeyboardVisible);
+        Assert.Equal([280f], hwKeyboardEvents);
+
+        // Re-applying same KeyboardHeight with different Top must not emit a duplicate KeyboardInsetChanged.
+        hardwareObserver.UpdateHardwareSafeArea(new SafeAreaInsets(Top: 47f, Right: 0f, Bottom: 34f, Left: 0f, KeyboardHeight: 280f));
+        Assert.Single(hwKeyboardEvents);
+
+        // Updating KeyboardHeight to a new value fires KeyboardInsetChanged again.
+        hardwareObserver.UpdateHardwareSafeArea(new SafeAreaInsets(Top: 47f, Right: 0f, Bottom: 34f, Left: 0f, KeyboardHeight: 300f));
+        Assert.Equal([280f, 300f], hwKeyboardEvents);
+    }
+
+    [Fact]
+    public void IosSurfaceHost_ZeroDimensionGuards_AttachFailureRollback_AndMobilePlatformHostParity()
+    {
+        // 1. AttachMetalView and OnSurfaceChanged with 0x0 / <= 0 defer cleanly without 1x1 collapse or minimize cache trim.
+        var metalDriver = new FakeIosMetalLayerDriver();
+        using (var host = new IosSurfaceHost(new IosSurfaceHostOptions
+        {
+            InitialLogicalWidth = 393f,
+            InitialLogicalHeight = 852f,
+            InitialScaleFactor = 3f,
+            MetalLayerDriver = metalDriver
+        }))
+        using (var backend = host.CreateRenderBackend())
+        {
+            host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+
+            host.AttachMetalView(0xD101, 0xD102, logicalWidth: 0f, logicalHeight: 0f, contentScaleFactor: 3f);
+            host.AttachMetalView(0xD101, 0xD102, logicalWidth: -10f, logicalHeight: 852f, contentScaleFactor: 3f);
+            host.AttachMetalView(0xD101, 0xD102, logicalWidth: 393f, logicalHeight: 0f, contentScaleFactor: 3f);
+            host.AttachMetalView(0xD101, 0xD102, logicalWidth: float.NaN, logicalHeight: 852f, contentScaleFactor: 3f);
+            host.OnSurfaceCreated(0xD102, physicalWidth: 0, physicalHeight: 0, scaleFactor: 3f);
+
+            Assert.Equal(SurfaceState.None, host.SurfaceState);
+            Assert.Null(host.DrawableSource);
+            Assert.Equal((nint)0, host.MetalLayerHandle);
+            Assert.Equal(0, host.SurfaceCreationCount);
+            Assert.Equal(0, metalDriver.ConfigureCalls);
+
+            // Attach with valid dimensions -> activates 1179x2556.
+            host.AttachMetalView(0xD101, 0xD102, logicalWidth: 393f, logicalHeight: 852f, contentScaleFactor: 3f);
+            Assert.Equal(SurfaceState.Active, host.SurfaceState);
+            Assert.Equal(1179, host.PhysicalWidth);
+            Assert.Equal(2556, host.PhysicalHeight);
+            Assert.Equal(1, metalDriver.ConfigureCalls);
+            Assert.False(backend.IsSurfaceMinimized);
+
+            // OnSurfaceChanged with 0x0 / <= 0 defers cleanly: no 1x1 collapse and no minimize cache trim.
+            host.OnSurfaceChanged(0, 0, 3f);
+            host.OnSurfaceChanged(-1, 2556, 3f);
+            host.OnSurfaceChanged(1179, 0, 3f);
+
+            Assert.Equal(SurfaceState.Active, host.SurfaceState);
+            Assert.Equal(1179, host.PhysicalWidth);
+            Assert.Equal(2556, host.PhysicalHeight);
+            Assert.Equal(1179, backend.SurfacePhysicalWidth);
+            Assert.Equal(2556, backend.SurfacePhysicalHeight);
+            Assert.Equal(0, metalDriver.ResizeCalls);
+            Assert.False(backend.IsSurfaceMinimized);
+        }
+
+        // 2. OnSurfaceCreated attach failure rolls back cleanly: SurfaceState.Lost, zero leaked _drawableSource.
+        var failingBridge = new FailingIosBackendBridge();
+        var failingDriver = new FakeIosMetalLayerDriver();
+        using (var failingHost = new IosSurfaceHost(new IosSurfaceHostOptions
+        {
+            MetalLayerDriver = failingDriver,
+            BackendBridge = failingBridge
+        }))
+        using (var backend = failingHost.CreateRenderBackend())
+        {
+            failingHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+            Assert.Throws<InvalidOperationException>(() =>
+                failingHost.OnSurfaceCreated(0xE201, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f));
+
+            Assert.Equal(SurfaceState.Lost, failingHost.SurfaceState);
+            Assert.Null(failingHost.DrawableSource);
+            Assert.Equal((nint)0, failingHost.MetalLayerHandle);
+            Assert.Equal(0, failingHost.SurfaceCreationCount);
+            Assert.Equal(1, failingBridge.SurfaceDetachCount);
+            Assert.True(failingHost.DisplayLink.IsPaused);
+
+            Assert.NotNull(failingBridge.CapturedDrawableSource);
+            Assert.True(failingBridge.CapturedDrawableSource!.IsBackgroundSuspended);
+            Assert.False(failingBridge.CapturedDrawableSource.TryAcquireNextDrawable(out _, out _, out _));
+        }
+
+        // 3. MobilePlatformHost forwards iOS SurfaceDestroyed and SurfaceRecreated events (parity with Android).
+        using (var iosPlatform = new MobilePlatformHost(TargetPlatformKind.IOS))
+        {
+            var destroyed = 0;
+            var recreated = 0;
+            iosPlatform.SurfaceDestroyed += () => destroyed++;
+            iosPlatform.SurfaceRecreated += () => recreated++;
+
+            iosPlatform.OnSurfaceCreated(0xF301, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+            Assert.Equal(0, destroyed);
+            Assert.Equal(1, recreated);
+            Assert.Equal(SurfaceState.Active, iosPlatform.SurfaceState);
+
+            iosPlatform.OnSurfaceDestroyed();
+            Assert.Equal(1, destroyed);
+            Assert.Equal(1, recreated);
+            Assert.Equal(SurfaceState.Lost, iosPlatform.SurfaceState);
+
+            iosPlatform.OnSurfaceCreated(0xF302, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+            Assert.Equal(1, destroyed);
+            Assert.Equal(2, recreated);
+            Assert.Equal(SurfaceState.Active, iosPlatform.SurfaceState);
+            Assert.Equal(2, iosPlatform.IosHost!.SurfaceCreationCount);
+            Assert.Equal(1, iosPlatform.IosHost.SurfaceRecreationCount);
+            Assert.Equal(1, iosPlatform.IosHost.SurfaceDestructionCount);
+        }
+
+        // Also verify MobilePlatformHost(IosSurfaceHost) overload forwards iOS surface lifecycle events.
+        using (var wrappedIosHost = new IosSurfaceHost())
+        using (var wrappedPlatform = new MobilePlatformHost(wrappedIosHost))
+        {
+            var destroyed = 0;
+            var recreated = 0;
+            wrappedPlatform.SurfaceDestroyed += () => destroyed++;
+            wrappedPlatform.SurfaceRecreated += () => recreated++;
+
+            wrappedPlatform.OnSurfaceCreated(0xF311, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+            wrappedPlatform.OnSurfaceDestroyed();
+            wrappedPlatform.OnSurfaceCreated(0xF312, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+
+            Assert.Equal(1, destroyed);
+            Assert.Equal(2, recreated);
+        }
+
+        // 4. MobilePlatformHost.Permissions defaults to HeadlessMobilePermissionService and exposes injected service.
+        using (var defaultIos = new MobilePlatformHost(TargetPlatformKind.IOS))
+        using (var defaultAndroid = new MobilePlatformHost(TargetPlatformKind.Android))
+        {
+            Assert.IsType<HeadlessMobilePermissionService>(defaultIos.Permissions);
+            Assert.Same(defaultIos.IosHost!.Permissions, defaultIos.Permissions);
+            Assert.IsType<HeadlessMobilePermissionService>(defaultAndroid.Permissions);
+            Assert.Same(defaultAndroid.AndroidHost!.Permissions, defaultAndroid.Permissions);
+        }
+
+        var injectedPermissions = new StubMobilePermissionService();
+        using (var customIos = new MobilePlatformHost(TargetPlatformKind.IOS, safeArea: null, permissionService: injectedPermissions))
+        using (var customAndroid = new MobilePlatformHost(TargetPlatformKind.Android, safeArea: null, permissionService: injectedPermissions))
+        {
+            Assert.Same(injectedPermissions, customIos.Permissions);
+            Assert.Same(injectedPermissions, customIos.IosHost!.Permissions);
+            Assert.Same(injectedPermissions, customAndroid.Permissions);
+            Assert.Same(injectedPermissions, customAndroid.AndroidHost!.Permissions);
+        }
+    }
+
+    [Fact]
+    public void WowUIMobileSession_RenderFrame_SkipsWhenPausedStoppedOrDestroyed_AndResumesOnResumed()
+    {
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.IOS;
+            m.InitialSafeArea = IosSafeAreaObserver.DynamicIslandPortrait;
+        });
+        builder.UseAntDesignMobile(opts => opts.Locale = AdmLocale.EnUS);
+
+        using var app = builder.Build();
+        using var session = app.CreateSession<IosImeInputRoot>();
+
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        session.Platform.OnSurfaceCreated(0xF401, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+
+        var initialFrame = session.RenderFrame(forceRender: true);
+        Assert.False(initialFrame.Skipped);
+        Assert.True(initialFrame.DrawCommands > 0);
+        Assert.Equal(1, session.RenderedFrames);
+
+        // On iOS, SurfaceState remains Active when entering background/paused states; RenderFrame must skip cleanly.
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Paused);
+        Assert.Equal(SurfaceState.Active, session.Platform.SurfaceState);
+        Assert.Equal(default(FrameMetrics), session.RenderFrame(forceRender: true));
+        Assert.Equal(1, session.RenderedFrames);
+
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Stopped);
+        Assert.Equal(SurfaceState.Active, session.Platform.SurfaceState);
+        Assert.Equal(default(FrameMetrics), session.RenderFrame(forceRender: true));
+        Assert.Equal(1, session.RenderedFrames);
+
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Destroyed);
+        Assert.Equal(default(FrameMetrics), session.RenderFrame(forceRender: true));
+        Assert.Equal(1, session.RenderedFrames);
+
+        // Returning to Resumed restores normal frame rendering.
+        session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        var resumedFrame = session.RenderFrame(forceRender: true);
+        Assert.False(resumedFrame.Skipped);
+        Assert.True(resumedFrame.DrawCommands > 0);
+        Assert.Equal(2, session.RenderedFrames);
+    }
+
+    [Fact]
+    public void IosDeploymentContracts_InfoPlistPrivacyKeysAndMetalAutoreleasePool_ArePresent()
+    {
+        var repoRoot = LocateRepositoryRoot();
+
+        // 1. samples/WowUI.Demo.Mobile/Platforms/iOS/Info.plist declares required privacy keys & iPad orientations.
+        var plistPath = Path.Combine(repoRoot, "samples", "WowUI.Demo.Mobile", "Platforms", "iOS", "Info.plist");
+        Assert.True(File.Exists(plistPath), $"Expected iOS Info.plist at '{plistPath}'.");
+        var plistDoc = XDocument.Load(plistPath);
+        var dict = plistDoc.Root?.Element("dict");
+        Assert.NotNull(dict);
+
+        static XElement? FindPlistValue(XElement dictElement, string keyName)
+        {
+            var children = dictElement.Elements().ToList();
+            for (var i = 0; i < children.Count - 1; i++)
+            {
+                if (children[i].Name.LocalName == "key"
+                    && string.Equals(children[i].Value.Trim(), keyName, StringComparison.Ordinal))
+                {
+                    return children[i + 1];
+                }
+            }
+            return null;
+        }
+
+        string[] requiredUsageKeys =
+        [
+            "NSCameraUsageDescription",
+            "NSLocationWhenInUseUsageDescription",
+            "NSPhotoLibraryUsageDescription"
+        ];
+        foreach (var key in requiredUsageKeys)
+        {
+            var valueElem = FindPlistValue(dict!, key);
+            Assert.NotNull(valueElem);
+            Assert.Equal("string", valueElem!.Name.LocalName);
+            Assert.False(string.IsNullOrWhiteSpace(valueElem.Value), $"Expected non-empty usage description for '{key}'.");
+        }
+
+        var ipadOrientations = FindPlistValue(dict!, "UISupportedInterfaceOrientations~ipad");
+        Assert.NotNull(ipadOrientations);
+        Assert.Equal("array", ipadOrientations!.Name.LocalName);
+        Assert.True(ipadOrientations.Elements("string").Any(), "Expected at least one iPad orientation in UISupportedInterfaceOrientations~ipad.");
+
+        // 2. ImpellerRenderBackend wraps Metal frame & attach paths with AppleAutoreleasePoolScope.
+        var backendPath = Path.Combine(repoRoot, "src", "WowUI.Rendering.Impeller", "ImpellerRenderBackend.cs");
+        var backendSource = File.ReadAllText(backendPath);
+        Assert.Contains("AppleAutoreleasePoolScope", backendSource, StringComparison.Ordinal);
+        Assert.Contains("objc_autoreleasePoolPush", backendSource, StringComparison.Ordinal);
+        Assert.Contains("objc_autoreleasePoolPop", backendSource, StringComparison.Ordinal);
+
+        string[] metalCoreMethods =
+        [
+            "private void AttachMetalDrawableSourceCore(",
+            "private void ReattachMetalDrawableSourceCore(",
+            "private void ExecuteMetalFrameCore("
+        ];
+        foreach (var signature in metalCoreMethods)
+        {
+            var idx = backendSource.IndexOf(signature, StringComparison.Ordinal);
+            Assert.True(idx >= 0, $"Expected method signature '{signature}' in ImpellerRenderBackend.cs.");
+            var window = backendSource.Substring(idx, Math.Min(600, backendSource.Length - idx));
+            Assert.Contains("AppleAutoreleasePoolScope.Enter()", window, StringComparison.Ordinal);
         }
     }
 

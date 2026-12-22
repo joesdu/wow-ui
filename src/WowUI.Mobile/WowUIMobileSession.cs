@@ -5,6 +5,7 @@ using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Platform.Mobile.Android;
+using WowUI.Platform.Mobile.Ios;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
@@ -28,8 +29,11 @@ public sealed class WowUIMobileSession : IDisposable
     private readonly ResolvedTheme _defaultTheme = ThemeEngine.Resolve();
     private readonly bool _ownsPlatformHost;
     private readonly AndroidImeBridge? _androidIme;
+    private readonly IosImeBridge? _iosIme;
     private float _lastContentWidth;
     private float _lastContentHeight;
+    private bool _lastIsDarkTheme;
+    private bool _lastCanHandleBack;
     private bool _ownsRootComponent;
     private bool _disposed;
 
@@ -54,6 +58,7 @@ public sealed class WowUIMobileSession : IDisposable
 
         Layout = new FlexLayoutEngine(Backend.TextMeasurer);
         Pipeline = new RenderFramePipeline(Arena, Scheduler, Layout, Backend);
+        NodeImageBinding.AttachPipeline(Arena, Pipeline);
         _inputServicesAmbientHandle = InputServicesAmbient.Register(
             Arena,
             clipboard: platform.Clipboard,
@@ -68,15 +73,18 @@ public sealed class WowUIMobileSession : IDisposable
         var focus = new FocusManager(Arena);
         var overlays = PortalOverlayManager.Create(Arena, root, focus);
 
-        Context = new WowUIContext(Arena, root, Scheduler, Layout, focus, overlays, animations, services, Pipeline.RequestFrame)
+        Context = new WowUIContext(Arena, root, Scheduler, Layout, focus, overlays, animations, services, RequestRender)
         {
             FileDialogs = fileDialogs
         };
 
         var metrics = platform.CurrentMetrics;
+        SafeAreaSignal = new Signal<SafeAreaInsets>(metrics.SafeArea);
+        IsKeyboardVisibleSignal = new Signal<bool>(metrics.SafeArea.KeyboardHeight > 0.5f);
         var initialW = metrics.LogicalWidth > 0f ? metrics.LogicalWidth : 393f;
         var initialH = metrics.LogicalHeight > 0f ? metrics.LogicalHeight : 852f;
         Context.SetViewport(initialW, initialH, metrics.ScaleFactor);
+        Context.SetSafeArea(metrics.SafeArea);
         SyncSafeAreaViewport(metrics, resolveSubtree: false);
 
         foreach (var designSystem in _designSystems)
@@ -87,7 +95,11 @@ public sealed class WowUIMobileSession : IDisposable
             }
         }
 
-        TouchRouter = new TouchInputRouter(Arena, root, options.TimeProvider);
+        TouchRouter = new TouchInputRouter(
+            Arena,
+            root,
+            options.TimeProvider,
+            hitTester: (x, y) => Layout.HitTest(Arena, root, x, y));
         Arena.AddEventListener(root, EventKind.PointerDown, OnRootPointerDown, useCapture: true);
         Arena.AddEventListener(root, EventKind.Scroll, OnRootTouchScroll);
         platform.AttachTouchRouter(TouchRouter);
@@ -99,7 +111,13 @@ public sealed class WowUIMobileSession : IDisposable
         {
             _androidIme = androidIme;
             androidIme.SurroundingTextDeleteRequested += OnAndroidSurroundingTextDelete;
-            androidIme.SpecialKeyPressed += OnAndroidSpecialKeyPressed;
+            androidIme.SpecialKeyPressed += OnPlatformSpecialKeyPressed;
+        }
+        else if (platform.ImeBridge is IosImeBridge iosIme)
+        {
+            _iosIme = iosIme;
+            iosIme.BackwardDeleteRequested += OnIosBackwardDelete;
+            iosIme.SpecialKeyPressed += OnPlatformSpecialKeyPressed;
         }
         if (options.AttachAccessibility)
         {
@@ -118,6 +136,7 @@ public sealed class WowUIMobileSession : IDisposable
         {
             Context.ActiveTheme = _defaultTheme;
             Context.ActiveStyleCache = _defaultStyleCache;
+            _lastIsDarkTheme = IsDarkTheme;
             ThemeAmbient.Publish(Arena, in _defaultTheme, _defaultStyleCache);
         }
     }
@@ -134,6 +153,15 @@ public sealed class WowUIMobileSession : IDisposable
     /// <summary>Raised whenever the active IME composing (preedit) string changes (empty when composition ends).</summary>
     public event Action<string>? ImeCompositionChanged;
 
+    /// <summary>Raised whenever <see cref="IsDarkTheme"/> flips between light and dark palettes during <see cref="ApplyTheme"/>.</summary>
+    public event Action<bool>? DarkThemeChanged;
+
+    /// <summary>Raised whenever <see cref="CanHandleBack"/> changes (used by Android predictive back and iOS swipe-back hosts).</summary>
+    public event Action<bool>? BackStateChanged;
+
+    /// <summary>Raised whenever <see cref="RequestRender"/> marks the pipeline dirty so native hosts can schedule a frame.</summary>
+    public event Action? RenderRequested;
+
     /// <summary>Optional application-level back navigation handler invoked when no overlay consumes system back.</summary>
     public Func<bool>? OnBackRequested { get; set; }
 
@@ -142,6 +170,21 @@ public sealed class WowUIMobileSession : IDisposable
 
     /// <summary>True when either an overlay or the application can consume a system back gesture instead of exiting.</summary>
     public bool CanHandleBack => !_disposed && (Context.Overlays.HasOpenOverlays || (CanHandleAppBack?.Invoke() ?? false));
+
+    /// <summary>Reactive signal carrying the latest hardware safe-area and virtual-keyboard insets.</summary>
+    public Signal<SafeAreaInsets> SafeAreaSignal { get; }
+
+    /// <summary>Latest hardware safe-area and virtual-keyboard insets.</summary>
+    public SafeAreaInsets SafeArea => ReadSignalSafe(SafeAreaSignal);
+
+    /// <summary>Reactive signal reporting whether the virtual soft keyboard is currently visible.</summary>
+    public Signal<bool> IsKeyboardVisibleSignal { get; }
+
+    /// <summary>True while the virtual soft keyboard is visible.</summary>
+    public bool IsKeyboardVisible => ReadSignalSafe(IsKeyboardVisibleSignal);
+
+    /// <summary>True when the active design-system theme uses a dark palette.</summary>
+    public bool IsDarkTheme => Context.ActiveTheme?.Alias.Map.IsDark ?? false;
 
     /// <summary>Current active IME preedit (composing) text, or empty string when idle.</summary>
     public string ActiveCompositionText { get; private set; } = string.Empty;
@@ -183,6 +226,30 @@ public sealed class WowUIMobileSession : IDisposable
         _ownsRootComponent = ownsComponent;
         component.Mount(Arena, Context.Root);
         ApplyTheme();
+        NotifyBackStateChanged();
+    }
+
+    /// <summary>Evaluates <see cref="CanHandleBack"/> and raises <see cref="BackStateChanged"/> when its value changes.</summary>
+    public void NotifyBackStateChanged()
+    {
+        var canHandle = CanHandleBack;
+        if (canHandle != _lastCanHandleBack)
+        {
+            _lastCanHandleBack = canHandle;
+            BackStateChanged?.Invoke(canHandle);
+        }
+    }
+
+    /// <summary>Marks the render pipeline dirty and notifies the host platform via <see cref="RenderRequested"/>.</summary>
+    public void RequestRender()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Pipeline.RequestFrame();
+        RenderRequested?.Invoke();
     }
 
     /// <summary>Re-applies all registered design systems (or the default theme) while preserving safe-area root padding.</summary>
@@ -234,6 +301,13 @@ public sealed class WowUIMobileSession : IDisposable
         }
         Arena.MarkDirty(Context.Root, DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint);
         Pipeline.RequestFrame();
+
+        var isDark = IsDarkTheme;
+        if (isDark != _lastIsDarkTheme)
+        {
+            _lastIsDarkTheme = isDark;
+            DarkThemeChanged?.Invoke(isDark);
+        }
     }
 
     /// <summary>Forwards a single touch sample to <see cref="TouchRouter"/>.</summary>
@@ -241,7 +315,8 @@ public sealed class WowUIMobileSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         TouchRouter.ProcessTouch(in touch, timestampMs);
-        Pipeline.RequestFrame();
+        NotifyBackStateChanged();
+        RequestRender();
     }
 
     /// <summary>Forwards a multi-touch batch to <see cref="TouchRouter"/>.</summary>
@@ -249,7 +324,8 @@ public sealed class WowUIMobileSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         TouchRouter.ProcessTouches(touches, timestampMs);
-        Pipeline.RequestFrame();
+        NotifyBackStateChanged();
+        RequestRender();
     }
 
     /// <summary>Dispatches committed text input to the currently focused node (typically an <c>&lt;input&gt;</c>).</summary>
@@ -275,7 +351,7 @@ public sealed class WowUIMobileSession : IDisposable
         });
         Platform.ImeBridge.UpdateCaretRect(Arena.GetBoxModel(focused).BorderBox);
         StyleResolver.ResolveDirtyTree(Arena, Context.Root);
-        Pipeline.RequestFrame();
+        RequestRender();
     }
 
     /// <summary>Dispatches a virtual key press (such as Backspace or Enter from IME/hardware keyboard) to the currently focused node.</summary>
@@ -295,7 +371,7 @@ public sealed class WowUIMobileSession : IDisposable
             Modifiers = modifiers
         });
         StyleResolver.ResolveDirtyTree(Arena, Context.Root);
-        Pipeline.RequestFrame();
+        RequestRender();
     }
 
     /// <summary>
@@ -309,32 +385,42 @@ public sealed class WowUIMobileSession : IDisposable
             return false;
         }
 
-        using var scope = Scheduler.EnterScope();
-        if (Context.Overlays.HandleKeyDown(VirtualKey.Escape, KeyModifiers.None))
+        var handled = false;
+        using (Scheduler.EnterScope())
         {
-            StyleResolver.ResolveDirtyTree(Arena, Context.Root);
-            Pipeline.RequestFrame();
-            return true;
+            if (Context.Overlays.HandleKeyDown(VirtualKey.Escape, KeyModifiers.None))
+            {
+                StyleResolver.ResolveDirtyTree(Arena, Context.Root);
+                handled = true;
+            }
+            else if (OnBackRequested?.Invoke() == true)
+            {
+                StyleResolver.ResolveDirtyTree(Arena, Context.Root);
+                handled = true;
+            }
         }
 
-        if (OnBackRequested?.Invoke() == true)
+        NotifyBackStateChanged();
+        if (handled)
         {
-            StyleResolver.ResolveDirtyTree(Arena, Context.Root);
-            Pipeline.RequestFrame();
-            return true;
+            RequestRender();
         }
-
-        return false;
+        return handled;
     }
 
     /// <summary>
     /// Executes one frame of the WowUI pipeline using <see cref="MobilePlatformHost.CurrentMetrics"/>.
-    /// Skips cleanly while <see cref="SurfaceState.Lost"/> is active or viewport dimensions are zero.
+    /// Skips cleanly while <see cref="SurfaceState.Lost"/> is active, while the app is backgrounded
+    /// (<see cref="MobileAppLifecycleState.Paused"/>, <see cref="MobileAppLifecycleState.Stopped"/>,
+    /// or <see cref="MobileAppLifecycleState.Destroyed"/>), or when viewport dimensions are zero.
     /// </summary>
     public FrameMetrics RenderFrame(bool forceRender = false, double deltaMs = 16.0)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (Platform.SurfaceState == SurfaceState.Lost)
+        if (Platform.SurfaceState == SurfaceState.Lost
+            || Platform.AppLifecycleState is MobileAppLifecycleState.Paused
+                or MobileAppLifecycleState.Stopped
+                or MobileAppLifecycleState.Destroyed)
         {
             return default;
         }
@@ -366,6 +452,7 @@ public sealed class WowUIMobileSession : IDisposable
             RenderedFrames++;
             FrameRendered?.Invoke(frame);
         }
+        NotifyBackStateChanged();
         return frame;
     }
 
@@ -384,7 +471,12 @@ public sealed class WowUIMobileSession : IDisposable
         if (_androidIme is not null)
         {
             _androidIme.SurroundingTextDeleteRequested -= OnAndroidSurroundingTextDelete;
-            _androidIme.SpecialKeyPressed -= OnAndroidSpecialKeyPressed;
+            _androidIme.SpecialKeyPressed -= OnPlatformSpecialKeyPressed;
+        }
+        if (_iosIme is not null)
+        {
+            _iosIme.BackwardDeleteRequested -= OnIosBackwardDelete;
+            _iosIme.SpecialKeyPressed -= OnPlatformSpecialKeyPressed;
         }
         if (Arena.IsAlive(Context.Root))
         {
@@ -482,7 +574,7 @@ public sealed class WowUIMobileSession : IDisposable
 
         ActiveCompositionText = update.Text ?? string.Empty;
         ImeCompositionChanged?.Invoke(ActiveCompositionText);
-        Pipeline.RequestFrame();
+        RequestRender();
     }
 
     private void OnImeCompositionCommitted(string text)
@@ -510,7 +602,7 @@ public sealed class WowUIMobileSession : IDisposable
 
         ActiveCompositionText = string.Empty;
         ImeCompositionChanged?.Invoke(string.Empty);
-        Pipeline.RequestFrame();
+        RequestRender();
     }
 
     private void OnAndroidSurroundingTextDelete(int beforeLength, int afterLength)
@@ -527,7 +619,17 @@ public sealed class WowUIMobileSession : IDisposable
         }
     }
 
-    private void OnAndroidSpecialKeyPressed(VirtualKey key, KeyModifiers modifiers)
+    private void OnIosBackwardDelete()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        DispatchKeyDown(VirtualKey.Backspace);
+    }
+
+    private void OnPlatformSpecialKeyPressed(VirtualKey key, KeyModifiers modifiers)
     {
         if (_disposed)
         {
@@ -536,6 +638,9 @@ public sealed class WowUIMobileSession : IDisposable
 
         DispatchKeyDown(key, modifiers);
     }
+
+    private static T ReadSignalSafe<T>(Signal<T> signal)
+        => ReferenceEquals(signal.Scheduler, ReactiveScheduler.Current) ? signal.Value : signal.Peek();
 
     private NodeId FindNearestFocusable(NodeId node)
     {
@@ -630,10 +735,16 @@ public sealed class WowUIMobileSession : IDisposable
     private void OnSafeAreaChanged(SafeAreaInsets safeArea)
     {
         if (_disposed) return;
+        using (Scheduler.EnterScope())
+        {
+            SafeAreaSignal.Value = safeArea;
+            IsKeyboardVisibleSignal.Value = safeArea.KeyboardHeight > 0.5f;
+            Context.SetSafeArea(safeArea);
+        }
         ApplySafeAreaPadding(safeArea);
         SyncSafeAreaViewport(Platform.CurrentMetrics, resolveSubtree: true);
         SafeAreaUpdated?.Invoke(safeArea);
-        Pipeline.RequestFrame();
+        RequestRender();
     }
 
     private void OnSurfaceStateChanged(SurfaceState state)
@@ -641,7 +752,7 @@ public sealed class WowUIMobileSession : IDisposable
         if (!_disposed && state == SurfaceState.Active)
         {
             Arena.MarkDirty(Context.Root, DirtyFlags.Layout | DirtyFlags.Paint);
-            Pipeline.RequestFrame();
+            RequestRender();
         }
     }
 

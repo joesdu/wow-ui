@@ -7,42 +7,45 @@
   string ActiveKey = "",
   IReadOnlyList<AdmTabBarItem>? Items = null,
   bool SafeArea = false,
-  Action<string>? OnChange = null
+  Action<string>? OnChange = null,
+  bool HideOnKeyboard = true
 ) {
   return (
-    <div class="adm-tab-bar-wrap">
-      <div class="adm-tab-bar">
-        @for (var item in GetItems(); key: item.Key) {
-          <button
-            class="adm-tab-bar-item"
-            class:adm-tab-bar-item-active={string.Equals(ActiveKey, item.Key, StringComparison.Ordinal)}
-            onClick={() => SelectItem(item.Key)}
-          >
-            <div class="adm-tab-bar-icon-box">
-              @if (item.Icon.HasValue) {
-                <AdmIcon Name={item.Icon} Size={22f} />
+    <div class="adm-tab-bar-wrap" class:adm-tab-bar-hidden={ShouldHideForKeyboard()}>
+      @if (!ShouldHideForKeyboard()) {
+        <div class="adm-tab-bar">
+          @for (var item in GetItems(); key: item.Key) {
+            <button
+              class="adm-tab-bar-item"
+              class:adm-tab-bar-item-active={string.Equals(ActiveKey, item.Key, StringComparison.Ordinal)}
+              onClick={() => SelectItem(item.Key)}
+            >
+              <div class="adm-tab-bar-icon-box">
+                @if (item.Icon.HasValue) {
+                  <AdmIcon Name={item.Icon} Size={22f} />
+                }
+                @if (item.BadgeDot) {
+                  <div class="adm-tab-bar-dot" />
+                }
+                @if (!item.BadgeDot && !string.IsNullOrEmpty(item.Badge)) {
+                  <div class="adm-tab-bar-badge">
+                    <text class="adm-tab-bar-badge-text">{item.Badge}</text>
+                  </div>
+                }
+              </div>
+              @if (!string.IsNullOrEmpty(item.Title)) {
+                <text
+                  class="adm-tab-bar-title"
+                  class:adm-tab-bar-title-active={string.Equals(ActiveKey, item.Key, StringComparison.Ordinal)}
+                >{item.Title}</text>
               }
-              @if (item.BadgeDot) {
-                <div class="adm-tab-bar-dot" />
-              }
-              @if (!item.BadgeDot && !string.IsNullOrEmpty(item.Badge)) {
-                <div class="adm-tab-bar-badge">
-                  <text class="adm-tab-bar-badge-text">{item.Badge}</text>
-                </div>
-              }
-            </div>
-            @if (!string.IsNullOrEmpty(item.Title)) {
-              <text
-                class="adm-tab-bar-title"
-                class:adm-tab-bar-title-active={string.Equals(ActiveKey, item.Key, StringComparison.Ordinal)}
-              >{item.Title}</text>
-            }
-          </button>
+            </button>
+          }
+          <slot />
+        </div>
+        @if (SafeArea) {
+          <AdmSafeArea Position={AdmSafeAreaPosition.Bottom} />
         }
-        <slot />
-      </div>
-      @if (SafeArea) {
-        <AdmSafeArea Position={AdmSafeAreaPosition.Bottom} />
       }
     </div>
   );
@@ -56,6 +59,12 @@
   background: {token.ColorBackground};
   border-width: {token.HairlineWidth};
   border-color: {token.ColorBorder};
+}
+.adm-tab-bar-hidden {
+  height: 0px;
+  border-width: 0px;
+  background: transparent;
+  overflow: hidden;
 }
 .adm-tab-bar {
   flex-direction: row;

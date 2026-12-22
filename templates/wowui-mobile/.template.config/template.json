@@ -47,6 +47,14 @@
         "value": "WowUIMobileApplication"
       },
       "replaces": "__WOWUI_MOBILE_APPLICATION__"
+    },
+    "MobileApplicationBuilderType": {
+      "type": "generated",
+      "generator": "constant",
+      "parameters": {
+        "value": "WowUIMobileApplicationBuilder"
+      },
+      "replaces": "__WOWUI_MOBILE_APPLICATION_BUILDER__"
     }
   }
 }

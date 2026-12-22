@@ -22,6 +22,14 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
     public MobilePlatformHost(
         TargetPlatformKind platform = TargetPlatformKind.Android,
         SafeAreaInsets? safeArea = null)
+        : this(platform, safeArea, permissionService: null)
+    {
+    }
+
+    public MobilePlatformHost(
+        TargetPlatformKind platform,
+        SafeAreaInsets? safeArea,
+        IMobilePermissionService? permissionService)
     {
         if (platform is not (TargetPlatformKind.Android or TargetPlatformKind.IOS))
         {
@@ -33,7 +41,8 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         {
             _iosHost = new IosSurfaceHost(new IosSurfaceHostOptions
             {
-                InitialSafeArea = safeArea ?? IosSafeAreaObserver.DynamicIslandPortrait
+                InitialSafeArea = safeArea ?? IosSafeAreaObserver.DynamicIslandPortrait,
+                PermissionService = permissionService
             });
             _lifecycleHost = _iosHost;
             ImeBridge = _iosHost.ImeBridge;
@@ -41,12 +50,18 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
             Clipboard = _iosHost.Clipboard;
             AccessibilityBridge = _iosHost.AccessibilityBridge;
             Notifications = _iosHost.Notifications;
+            Permissions = _iosHost.Permissions;
+
+            _iosHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
+            _iosHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
+            _iosHost.SurfaceRecreated += () => SurfaceRecreated?.Invoke();
         }
         else
         {
             _androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
             {
-                InitialSafeArea = safeArea ?? new SafeAreaInsets(Top: 28f, Right: 0f, Bottom: 24f, Left: 0f)
+                InitialSafeArea = safeArea ?? new SafeAreaInsets(Top: 28f, Right: 0f, Bottom: 24f, Left: 0f),
+                PermissionService = permissionService
             });
             _lifecycleHost = _androidHost;
             ImeBridge = _androidHost.ImeBridge;
@@ -54,6 +69,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
             Clipboard = _androidHost.Clipboard;
             AccessibilityBridge = _androidHost.AccessibilityBridge;
             Notifications = _androidHost.Notifications;
+            Permissions = _androidHost.Permissions;
 
             _androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
             _androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -76,6 +92,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         Clipboard = androidHost.Clipboard;
         AccessibilityBridge = androidHost.AccessibilityBridge;
         Notifications = androidHost.Notifications;
+        Permissions = androidHost.Permissions;
 
         androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
         androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -96,7 +113,11 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         Clipboard = iosHost.Clipboard;
         AccessibilityBridge = iosHost.AccessibilityBridge;
         Notifications = iosHost.Notifications;
+        Permissions = iosHost.Permissions;
 
+        iosHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
+        iosHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
+        iosHost.SurfaceRecreated += () => SurfaceRecreated?.Invoke();
         iosHost.SurfaceStateChanged += state => SurfaceStateChanged?.Invoke(state);
         iosHost.AppLifecycleChanged += state => AppLifecycleChanged?.Invoke(state);
         iosHost.SafeAreaChanged += insets => SafeAreaChanged?.Invoke(insets);
@@ -135,6 +156,9 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
     /// <summary>Active mobile notification center (<see cref="AndroidNotificationCenter"/> or <see cref="IosNotificationCenter"/>).</summary>
     public INotificationCenter Notifications { get; }
 
+    /// <summary>Active mobile runtime permission service (native Android/iOS implementation or <see cref="HeadlessMobilePermissionService"/>).</summary>
+    public IMobilePermissionService Permissions { get; }
+
     /// <inheritdoc />
     public SurfaceState SurfaceState => _lifecycleHost.SurfaceState;
 
@@ -147,7 +171,7 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
     /// <inheritdoc />
     public WindowMetrics CurrentMetrics => _lifecycleHost.CurrentMetrics;
 
-    /// <summary>Raised when the underlying mobile surface is destroyed (Android <c>surfaceDestroyed</c>).</summary>
+    /// <summary>Raised when the underlying mobile surface is destroyed (Android <c>surfaceDestroyed</c> or iOS Metal surface teardown).</summary>
     public event Action? SurfaceDestroyed;
 
     /// <summary>Raised when the underlying mobile surface is created or recreated.</summary>

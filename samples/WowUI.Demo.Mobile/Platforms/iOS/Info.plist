@@ -42,11 +42,24 @@
 			</array>
 		</dict>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>WowUI Mobile Showcase uses the camera to demonstrate live photo capture and GPU image preview.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>WowUI Mobile Showcase demonstrates runtime location permission status and OS prompts.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>WowUI Mobile Showcase demonstrates media library permission status and photo access.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>

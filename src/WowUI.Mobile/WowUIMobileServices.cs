@@ -20,6 +20,7 @@ public interface IWowUIMobileServices
     IClipboard Clipboard { get; }
     IAccessibilityBridge Accessibility { get; }
     INotificationCenter Notifications { get; }
+    IMobilePermissionService Permissions { get; }
     IUiDispatcher Dispatcher { get; }
 }
 
@@ -38,6 +39,7 @@ internal sealed class WowUIMobileServices : IWowUIMobileServices
     public IClipboard Clipboard => Session.Platform.Clipboard;
     public IAccessibilityBridge Accessibility => Session.Platform.AccessibilityBridge;
     public INotificationCenter Notifications => Session.Platform.Notifications;
+    public IMobilePermissionService Permissions => Session.Platform.Permissions;
     public IUiDispatcher Dispatcher => Session.Dispatcher;
 
     internal void Attach(WowUIMobileSession session) => _session = session;

@@ -69,32 +69,53 @@ public sealed class IosSafeAreaObserver
             MathF.Max(0f, safeArea.Left),
             KeyboardHeight: 0f);
 
+        var keyboardChanged = false;
         if (safeArea.KeyboardHeight > 0f)
         {
-            _keyboardHeight = safeArea.KeyboardHeight;
+            var nextKeyboard = MathF.Max(0f, safeArea.KeyboardHeight);
+            keyboardChanged = MathF.Abs(_keyboardHeight - nextKeyboard) > 0.001f;
+            _keyboardHeight = nextKeyboard;
         }
 
-        PublishMerged(keyboardChanged: false);
+        PublishMerged(keyboardChanged: keyboardChanged);
     }
 
     /// <summary>Handles <c>UIKeyboardWillShowNotification</c> with end frame height (in UIKit logical points).</summary>
-    public void OnKeyboardWillShow(float keyboardHeightPoints, double animationDurationMs = 250.0)
+    /// <param name="keyboardHeightPoints">End-frame keyboard height in UIKit logical points.</param>
+    /// <param name="animationDurationMs">Keyboard presentation animation duration in milliseconds.</param>
+    /// <param name="subtractBottomSafeArea">When <see langword="true"/>, subtracts <see cref="HardwareSafeArea"/> bottom inset (e.g. Home Indicator) so <c>SafeArea.Bottom + SafeArea.KeyboardHeight</c> never double-counts it.</param>
+    public void OnKeyboardWillShow(
+        float keyboardHeightPoints,
+        double animationDurationMs = 250.0,
+        bool subtractBottomSafeArea = false)
     {
         LastKeyboardAnimationDurationMs = Math.Max(0.0, animationDurationMs);
-        var next = MathF.Max(0f, keyboardHeightPoints);
+        var raw = MathF.Max(0f, keyboardHeightPoints);
+        var next = subtractBottomSafeArea ? MathF.Max(0f, raw - _hardwareSafeArea.Bottom) : raw;
         var changed = MathF.Abs(_keyboardHeight - next) > 0.001f;
         _keyboardHeight = next;
         PublishMerged(keyboardChanged: changed);
     }
 
     /// <summary>Handles <c>UIKeyboardWillChangeFrameNotification</c> using the intersection of <paramref name="keyboardEndFrame"/> and window height.</summary>
-    public void OnKeyboardWillChangeFrame(IosCgRect keyboardEndFrame, double windowLogicalHeight, double animationDurationMs = 250.0)
+    /// <param name="keyboardEndFrame">Keyboard end frame converted into the host window/view coordinate space (logical points).</param>
+    /// <param name="windowLogicalHeight">Logical height of the host window/view in UIKit points.</param>
+    /// <param name="animationDurationMs">Keyboard frame-change animation duration in milliseconds.</param>
+    /// <param name="subtractBottomSafeArea">When <see langword="true"/>, subtracts <see cref="HardwareSafeArea"/> bottom inset (e.g. Home Indicator) so <c>SafeArea.Bottom + SafeArea.KeyboardHeight</c> never double-counts it.</param>
+    public void OnKeyboardWillChangeFrame(
+        IosCgRect keyboardEndFrame,
+        double windowLogicalHeight,
+        double animationDurationMs = 250.0,
+        bool subtractBottomSafeArea = false)
     {
         LastKeyboardAnimationDurationMs = Math.Max(0.0, animationDurationMs);
         var overlap = Math.Max(0.0, windowLogicalHeight - keyboardEndFrame.Origin.Y);
-        var clamped = (float)Math.Min(overlap, Math.Max(0.0, keyboardEndFrame.Size.Height));
-        var changed = MathF.Abs(_keyboardHeight - clamped) > 0.001f;
-        _keyboardHeight = clamped;
+        var overlapHeight = (float)Math.Min(overlap, Math.Max(0.0, keyboardEndFrame.Size.Height));
+        var netHeight = subtractBottomSafeArea
+            ? MathF.Max(0f, overlapHeight - _hardwareSafeArea.Bottom)
+            : overlapHeight;
+        var changed = MathF.Abs(_keyboardHeight - netHeight) > 0.001f;
+        _keyboardHeight = netHeight;
         PublishMerged(keyboardChanged: changed);
     }
 

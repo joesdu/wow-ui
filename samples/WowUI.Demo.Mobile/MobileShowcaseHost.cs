@@ -66,19 +66,11 @@ public sealed class MobileShowcaseHost : IDisposable
             m.OwnsPlatformHost = ownsPlatformHost;
             m.TimeProvider = timeProvider;
         });
-        builder.UseAntDesignMobile(opts =>
-        {
-            opts.Locale = AdmLocale.EnUS;
-            opts.SafeAreaTop = initialSafeArea.Top;
-            opts.SafeAreaBottom = initialSafeArea.Bottom + initialSafeArea.KeyboardHeight;
-            opts.SafeAreaLeft = initialSafeArea.Left;
-            opts.SafeAreaRight = initialSafeArea.Right;
-        });
+        builder.UseAntDesignMobile(opts => opts.Locale = AdmLocale.EnUS);
         builder.UseAntDesignCharts();
 
         _app = builder.Build();
         _session = _app.CreateSession<MobileShowcaseApp>();
-        NodeImageBinding.AttachPipeline(_session.Arena, _session.Pipeline);
         _configContext = _app.Services.GetRequiredService<AdmConfigContext>();
 
         _ownsDeviceService = deviceService is null;
@@ -86,15 +78,25 @@ public sealed class MobileShowcaseHost : IDisposable
 
         App = (MobileShowcaseApp)_session.RootComponent!;
         App.OnToggleTheme = ToggleTheme;
-        App.OnRequestRender = () => OnRenderRequested?.Invoke();
-        App.OnBackStateChanged = _ => OnBackStateChanged?.Invoke(CanHandleBack);
-        App.PermissionService = permissionService ?? new HeadlessMobilePermissionService();
+        App.OnRequestRender = () =>
+        {
+            _session.RequestRender();
+            OnRenderRequested?.Invoke();
+        };
+        App.OnBackStateChanged = _ =>
+        {
+            _session.NotifyBackStateChanged();
+            OnBackStateChanged?.Invoke(CanHandleBack);
+        };
+        App.PermissionService = permissionService ?? platformHost.Permissions;
         App.AttachDeviceService(_deviceService);
         App.RefreshPermissions();
         App.RefreshDeviceState();
         _session.OnBackRequested = App.HandleBackNavigation;
         _session.CanHandleAppBack = () => App.CanHandleBack;
         _session.SafeAreaUpdated += OnSafeAreaUpdated;
+        _session.FrameStarting += OnSessionFrameStarting;
+        _session.FrameRendered += OnSessionFrameRendered;
         SyncSafeAreaReadout(initialSafeArea);
         SyncChartCanvasWidth(platformHost.CurrentMetrics);
         SyncShowcaseThemePresentation();
@@ -192,19 +194,7 @@ public sealed class MobileShowcaseHost : IDisposable
     public FrameMetrics RenderFrame(bool forceRender = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var m = PlatformHost.CurrentMetrics;
-        var sa = m.SafeArea;
-        SyncSafeAreaReadout(sa);
-        SyncChartCanvasWidth(m);
-        App.TelemetryLine.Value =
-            $"Mobile ({PlatformHost.Platform}) | {Backend.BackendName} | {m.LogicalWidth:F0}x{m.LogicalHeight:F0} @{m.ScaleFactor:F1}x";
-
-        var frame = _session.RenderFrame(forceRender);
-        if (frame.DrawCommands > 0)
-        {
-            _lastDrawCommands = frame.DrawCommands;
-        }
-        return frame;
+        return _session.RenderFrame(forceRender);
     }
 
     /// <summary>Returns a compact diagnostic snapshot of the current showcase session.</summary>
@@ -221,12 +211,25 @@ public sealed class MobileShowcaseHost : IDisposable
 
     private void OnSafeAreaUpdated(SafeAreaInsets safeArea)
     {
-        _configContext.SafeAreaTop = MathF.Max(0f, safeArea.Top);
-        _configContext.SafeAreaRight = MathF.Max(0f, safeArea.Right);
-        _configContext.SafeAreaBottom = MathF.Max(0f, safeArea.Bottom + safeArea.KeyboardHeight);
-        _configContext.SafeAreaLeft = MathF.Max(0f, safeArea.Left);
         SyncSafeAreaReadout(safeArea);
         SyncChartCanvasWidth(PlatformHost.CurrentMetrics);
+    }
+
+    private void OnSessionFrameStarting(double _)
+    {
+        var m = PlatformHost.CurrentMetrics;
+        SyncSafeAreaReadout(m.SafeArea);
+        SyncChartCanvasWidth(m);
+        App.TelemetryLine.Value =
+            $"Mobile ({PlatformHost.Platform}) | {Backend.BackendName} | {m.LogicalWidth:F0}x{m.LogicalHeight:F0} @{m.ScaleFactor:F1}x";
+    }
+
+    private void OnSessionFrameRendered(FrameMetrics frame)
+    {
+        if (frame.DrawCommands > 0)
+        {
+            _lastDrawCommands = frame.DrawCommands;
+        }
     }
 
     private void SyncChartCanvasWidth(WindowMetrics metrics)
@@ -255,7 +258,6 @@ public sealed class MobileShowcaseHost : IDisposable
 
     private void SyncShowcaseThemePresentation()
     {
-        Pipeline.ClearColorRgba = _configContext.ResolvedToken.ColorBox.Packed;
         App.IsDarkTheme.Value = _isDarkTheme;
         App.LiveThemeText.Value = _isDarkTheme
             ? $"Theme: AntD Mobile Dark ({PlatformHost.Platform})"
@@ -267,6 +269,8 @@ public sealed class MobileShowcaseHost : IDisposable
         if (_disposed) return;
         _disposed = true;
         _session.SafeAreaUpdated -= OnSafeAreaUpdated;
+        _session.FrameStarting -= OnSessionFrameStarting;
+        _session.FrameRendered -= OnSessionFrameRendered;
         App.DetachDeviceService();
         if (_ownsDeviceService)
         {

@@ -59,6 +59,9 @@ public sealed class AndroidSurfaceHostOptions
 
     /// <summary>Optional Android <c>InputMethodManager</c> / <c>CursorAnchorInfo</c> adapter for live soft-keyboard IME.</summary>
     public IAndroidImePlatformAdapter? ImePlatformAdapter { get; init; }
+
+    /// <summary>Optional mobile runtime permission service (defaults to <see cref="HeadlessMobilePermissionService"/> when omitted).</summary>
+    public IMobilePermissionService? PermissionService { get; init; }
 }
 
 /// <summary>
@@ -316,6 +319,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         Clipboard = new AndroidClipboard();
         AccessibilityBridge = new AndroidAccessibilityBridge(() => CurrentMetrics.ScaleFactor);
         Notifications = new AndroidNotificationCenter(_options.NotificationAdapter);
+        Permissions = _options.PermissionService ?? new HeadlessMobilePermissionService();
     }
 
     /// <summary>Android <c>AChoreographer</c> VSync frame pacer.</summary>
@@ -332,6 +336,9 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>Android <c>NotificationManager</c> / <c>NotificationChannel</c> notification center.</summary>
     public AndroidNotificationCenter Notifications { get; }
+
+    /// <summary>Android runtime permission service (native <c>AndroidMobilePermissionService</c> on Android, or headless fallback).</summary>
+    public IMobilePermissionService Permissions { get; }
 
     /// <summary>Active GPU backend selected for this Android host.</summary>
     public AndroidGraphicsBackendKind ActiveBackendKind { get; private set; }

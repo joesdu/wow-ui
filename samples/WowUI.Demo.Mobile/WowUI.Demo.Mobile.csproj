@@ -33,7 +33,7 @@
   <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
     <ApplicationId>dev.wowui.demo.mobile</ApplicationId>
     <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion>0.1.2</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
     <DefineConstants>$(DefineConstants);IOS</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

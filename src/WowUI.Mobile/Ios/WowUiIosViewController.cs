@@ -1,0 +1,620 @@
+#if IOS
+#pragma warning disable CA1422 // Compatibility across iOS 15..27 SDKs (TraitCollectionDidChange)
+using CoreGraphics;
+using Foundation;
+using UIKit;
+using WowUI.Platform.Abstractions;
+using WowUI.Platform.Mobile;
+using WowUI.Platform.Mobile.Ios;
+using WowUI.Rendering.Abstractions;
+
+namespace WowUI.Mobile.Ios;
+
+/// <summary>
+/// Framework <see cref="UIViewController"/> hosting <see cref="WowUiIosMetalView"/>, <see cref="IosSurfaceHost"/>,
+/// and <see cref="WowUIMobileSession"/>. Manages 0x0-guarded <c>CAMetalLayer</c> attachment on first valid layout,
+/// safe-area and net virtual-keyboard inset tracking, orientation and Retina scale updates, status bar contrast,
+/// memory-warning cache trimming, batched multi-touch routing, left-edge back swipe, and coalesced main-thread rendering.
+/// </summary>
+public sealed class WowUiIosViewController : UIViewController
+{
+    private readonly MobilePlatformHost _platformHost;
+    private readonly IosSurfaceHost _iosHost;
+    private readonly WowUIMobileSession _session;
+    private readonly float _initialScale;
+    private readonly Action<string, FrameMetrics>? _onFrameRendered;
+    private readonly Action? _onViewDidAppear;
+
+    private WowUiIosMetalView? _metalView;
+    private NSObject? _keyboardChangeObserver;
+    private NSObject? _keyboardHideObserver;
+    private bool _surfaceAttached;
+    private bool _isRendering;
+    private bool _suppressRenderRequests;
+    private int _renderPending;
+    private bool _disposed;
+
+    /// <summary>
+    /// Creates a new WowUI iOS view controller bound to <paramref name="platformHost"/>,
+    /// <paramref name="iosHost"/>, and <paramref name="session"/>.
+    /// </summary>
+    public WowUiIosViewController(
+        MobilePlatformHost platformHost,
+        IosSurfaceHost iosHost,
+        WowUIMobileSession session,
+        float initialScale,
+        Action<string, FrameMetrics>? onFrameRendered = null,
+        Action? onViewDidAppear = null)
+    {
+        ArgumentNullException.ThrowIfNull(platformHost);
+        ArgumentNullException.ThrowIfNull(iosHost);
+        ArgumentNullException.ThrowIfNull(session);
+
+        _platformHost = platformHost;
+        _iosHost = iosHost;
+        _session = session;
+        _initialScale = float.IsFinite(initialScale) && initialScale > 0f ? initialScale : 3f;
+        _onFrameRendered = onFrameRendered;
+        _onViewDidAppear = onViewDidAppear;
+
+        _session.DarkThemeChanged += OnSessionDarkThemeChanged;
+        _session.BackStateChanged += OnSessionBackStateChanged;
+        _session.RenderRequested += OnSessionRenderRequested;
+    }
+
+    /// <summary>Underlying <see cref="WowUiIosMetalView"/> once <see cref="LoadView"/> has executed.</summary>
+    public WowUiIosMetalView? MetalView => _metalView;
+
+    /// <summary>True once <see cref="IosSurfaceHost.AttachMetalView"/> succeeded with non-zero view bounds.</summary>
+    public bool IsSurfaceAttached => _surfaceAttached;
+
+    private bool IsForegroundActive =>
+        !_disposed
+        && _surfaceAttached
+        && _platformHost.SurfaceState == SurfaceState.Active
+        && _platformHost.AppLifecycleState is not (MobileAppLifecycleState.Paused
+            or MobileAppLifecycleState.Stopped
+            or MobileAppLifecycleState.Destroyed);
+
+    /// <inheritdoc />
+    public override void LoadView()
+    {
+        _metalView = new WowUiIosMetalView(
+            _iosHost.ImeBridge,
+            onTouches: OnTouchesReceived,
+            onInputDelivered: OnInputDelivered,
+            onBackSwipe: OnBackSwipe)
+        {
+            ContentScaleFactor = _initialScale,
+            IsBackSwipeEnabled = _session.CanHandleBack
+        };
+        View = _metalView;
+    }
+
+    /// <inheritdoc />
+    public override void ViewDidLoad()
+    {
+        base.ViewDidLoad();
+        _keyboardChangeObserver = UIKeyboard.Notifications.ObserveWillChangeFrame(OnKeyboardWillChangeFrame);
+        _keyboardHideObserver = UIKeyboard.Notifications.ObserveWillHide(OnKeyboardWillHide);
+    }
+
+    /// <inheritdoc />
+    public override void ViewDidLayoutSubviews()
+    {
+        base.ViewDidLayoutSubviews();
+        if (_disposed || _metalView is null)
+        {
+            return;
+        }
+
+        var bounds = _metalView.Bounds;
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
+
+        var scale = ResolveEffectiveScale(_metalView);
+        if (!_surfaceAttached)
+        {
+            AttachSurfaceIfValid(_metalView, bounds, scale);
+            return;
+        }
+
+        var physW = (int)MathF.Round((float)bounds.Width * scale);
+        var physH = (int)MathF.Round((float)bounds.Height * scale);
+        if (physW <= 0 || physH <= 0)
+        {
+            return;
+        }
+
+        _platformHost.OnSurfaceChanged(physW, physH, scale);
+        UpdateSafeAreaFromView();
+        if (IsForegroundActive)
+        {
+            _ = RenderAndFlush("Layout", forceRender: true);
+        }
+    }
+
+    /// <inheritdoc />
+    public override void ViewDidAppear(bool animated)
+    {
+        base.ViewDidAppear(animated);
+        if (_disposed || _metalView is null)
+        {
+            return;
+        }
+
+        SyncThemeAppearance(_session.IsDarkTheme);
+        SyncOrientationFromScene();
+
+        var bounds = _metalView.Bounds;
+        if (!_surfaceAttached && bounds.Width > 0 && bounds.Height > 0)
+        {
+            AttachSurfaceIfValid(_metalView, bounds, ResolveEffectiveScale(_metalView));
+        }
+        else
+        {
+            UpdateSafeAreaFromView();
+            if (IsForegroundActive)
+            {
+                _ = RenderAndFlush("ViewDidAppear", forceRender: true);
+            }
+        }
+
+        _onViewDidAppear?.Invoke();
+    }
+
+    /// <inheritdoc />
+    public override void ViewSafeAreaInsetsDidChange()
+    {
+        base.ViewSafeAreaInsetsDidChange();
+        if (_disposed || _metalView is null)
+        {
+            return;
+        }
+
+        UpdateSafeAreaFromView();
+        if (IsForegroundActive)
+        {
+            _ = RenderAndFlush("SafeAreaChanged", forceRender: true);
+        }
+    }
+
+    /// <inheritdoc />
+    public override void ViewWillTransitionToSize(CGSize toSize, IUIViewControllerTransitionCoordinator coordinator)
+    {
+        base.ViewWillTransitionToSize(toSize, coordinator);
+        if (_disposed)
+        {
+            return;
+        }
+
+        UpdateOrientationForTargetSize(toSize);
+        _ = coordinator?.AnimateAlongsideTransition(
+            static _ => { },
+            _ =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                SyncOrientationFromScene();
+                UpdateSafeAreaFromView();
+                if (IsForegroundActive)
+                {
+                    _ = RenderAndFlush("OrientationChanged", forceRender: true);
+                }
+            });
+    }
+
+    /// <inheritdoc />
+    public override void TraitCollectionDidChange(UITraitCollection? previousTraitCollection)
+    {
+        base.TraitCollectionDidChange(previousTraitCollection);
+        if (_disposed)
+        {
+            return;
+        }
+
+        var currentScale = (float)TraitCollection.DisplayScale;
+        var previousScale = previousTraitCollection is not null ? (float)previousTraitCollection.DisplayScale : 0f;
+        if (currentScale > 0f && MathF.Abs(currentScale - previousScale) > 0.01f)
+        {
+            if (_metalView is not null)
+            {
+                _metalView.ContentScaleFactor = currentScale;
+            }
+
+            if (_surfaceAttached)
+            {
+                _iosHost.OnRetinaScaleChanged(currentScale);
+                if (IsForegroundActive)
+                {
+                    _ = RenderAndFlush("DisplayScaleChanged", forceRender: true);
+                }
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public override UIStatusBarStyle PreferredStatusBarStyle()
+        => _session.IsDarkTheme ? UIStatusBarStyle.LightContent : UIStatusBarStyle.DarkContent;
+
+    /// <inheritdoc />
+    public override void DidReceiveMemoryWarning()
+    {
+        base.DidReceiveMemoryWarning();
+        if (_disposed)
+        {
+            return;
+        }
+
+        _session.Backend.TrimMemory(clearDisplayListCaches: true, clearTextures: false);
+    }
+
+    /// <summary>Synchronizes the iOS status bar style and window <see cref="UIUserInterfaceStyle"/> with <paramref name="isDark"/>.</summary>
+    public void SyncThemeAppearance(bool isDark)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        void Apply()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            SetNeedsStatusBarAppearanceUpdate();
+            if (View?.Window is { } window)
+            {
+                window.OverrideUserInterfaceStyle = isDark
+                    ? UIUserInterfaceStyle.Dark
+                    : UIUserInterfaceStyle.Light;
+            }
+        }
+
+        if (NSThread.IsMain)
+        {
+            Apply();
+        }
+        else
+        {
+            NSRunLoop.Main.BeginInvokeOnMainThread(Apply);
+        }
+    }
+
+    /// <summary>Schedules at most one coalesced main-thread render pass via <see cref="NSRunLoop.Main"/>.</summary>
+    public void ScheduleCoalescedRender(string reason = "Scheduled")
+    {
+        if (_disposed || !IsForegroundActive)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _renderPending, 1) != 0)
+        {
+            return;
+        }
+
+        NSRunLoop.Main.BeginInvokeOnMainThread(() =>
+        {
+            Volatile.Write(ref _renderPending, 0);
+            if (IsForegroundActive)
+            {
+                _ = RenderAndFlush(reason, forceRender: false);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Renders one WowUI frame and flushes the Impeller Metal backend if the surface is attached and the app is foregrounded.
+    /// </summary>
+    public FrameMetrics RenderAndFlush(string reason, bool forceRender = false)
+    {
+        if (_disposed || _isRendering || !IsForegroundActive)
+        {
+            return default;
+        }
+
+        _isRendering = true;
+        try
+        {
+            var frame = _session.RenderFrame(forceRender);
+            if (!frame.Skipped)
+            {
+                _session.Backend.Flush();
+                _onFrameRendered?.Invoke(reason, frame);
+            }
+            return frame;
+        }
+        finally
+        {
+            _isRendering = false;
+        }
+    }
+
+    private void AttachSurfaceIfValid(WowUiIosMetalView metalView, CGRect bounds, float scale)
+    {
+        if (_surfaceAttached || bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
+
+        metalView.ContentScaleFactor = scale;
+        _iosHost.AttachMetalView(
+            metalView.Handle.Handle,
+            metalView.MetalLayer.Handle.Handle,
+            (float)bounds.Width,
+            (float)bounds.Height,
+            scale);
+
+        if (_iosHost.SurfaceState != SurfaceState.Active)
+        {
+            return;
+        }
+
+        _surfaceAttached = true;
+        UpdateSafeAreaFromView();
+        SyncOrientationFromScene();
+        SyncThemeAppearance(_session.IsDarkTheme);
+
+        if (IsForegroundActive)
+        {
+            _ = RenderAndFlush("AttachMetalView", forceRender: true);
+        }
+    }
+
+    private void UpdateSafeAreaFromView()
+    {
+        if (_disposed || _metalView is null)
+        {
+            return;
+        }
+
+        var insets = _metalView.SafeAreaInsets;
+        _iosHost.SafeAreaObserver.UpdateHardwareSafeArea(
+            new IosUiEdgeInsets(insets.Top, insets.Left, insets.Bottom, insets.Right));
+    }
+
+    private void SyncOrientationFromScene()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (View?.Window?.WindowScene is { } windowScene)
+        {
+            var mapped = MapInterfaceOrientation(windowScene.InterfaceOrientation);
+            if (mapped.HasValue)
+            {
+                _iosHost.SetOrientation(mapped.Value);
+                return;
+            }
+        }
+
+        if (_metalView is { Bounds: var bounds } && bounds.Width > 0 && bounds.Height > 0)
+        {
+            _iosHost.SetOrientation(bounds.Width > bounds.Height ? MobileOrientation.LandscapeLeft : MobileOrientation.Portrait);
+        }
+    }
+
+    private void UpdateOrientationForTargetSize(CGSize toSize)
+    {
+        if (toSize.Width <= 0 || toSize.Height <= 0)
+        {
+            return;
+        }
+
+        var isLandscape = toSize.Width > toSize.Height;
+        if (View?.Window?.WindowScene is { } windowScene)
+        {
+            var sceneOrientation = MapInterfaceOrientation(windowScene.InterfaceOrientation);
+            if (sceneOrientation.HasValue)
+            {
+                var sceneIsLandscape = sceneOrientation.Value is MobileOrientation.LandscapeLeft or MobileOrientation.LandscapeRight;
+                if (sceneIsLandscape == isLandscape)
+                {
+                    _iosHost.SetOrientation(sceneOrientation.Value);
+                    return;
+                }
+            }
+        }
+
+        _iosHost.SetOrientation(isLandscape ? MobileOrientation.LandscapeLeft : MobileOrientation.Portrait);
+    }
+
+    private void OnKeyboardWillChangeFrame(object? sender, UIKeyboardEventArgs args)
+    {
+        if (_disposed || View is null)
+        {
+            return;
+        }
+
+        var bounds = View.Bounds;
+        if (bounds.Height <= 0)
+        {
+            return;
+        }
+
+        var localEnd = View.ConvertRectFromView(args.FrameEnd, null);
+        var rect = new IosCgRect(localEnd.X, localEnd.Y, localEnd.Width, localEnd.Height);
+        _iosHost.SafeAreaObserver.OnKeyboardWillChangeFrame(
+            rect,
+            bounds.Height,
+            args.AnimationDuration * 1000.0,
+            subtractBottomSafeArea: true);
+
+        if (IsForegroundActive)
+        {
+            _ = RenderAndFlush("KeyboardWillChangeFrame", forceRender: true);
+        }
+    }
+
+    private void OnKeyboardWillHide(object? sender, UIKeyboardEventArgs args)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _iosHost.SafeAreaObserver.OnKeyboardWillHide(args.AnimationDuration * 1000.0);
+        if (IsForegroundActive)
+        {
+            _ = RenderAndFlush("KeyboardWillHide", forceRender: true);
+        }
+    }
+
+    private void OnTouchesReceived(ReadOnlySpan<TouchPoint> touches, double timestampMs)
+    {
+        if (_disposed || touches.IsEmpty)
+        {
+            return;
+        }
+
+        var isMoveOnly = true;
+        for (var i = 0; i < touches.Length; i++)
+        {
+            if (touches[i].Phase != TouchPhase.Moved)
+            {
+                isMoveOnly = false;
+                break;
+            }
+        }
+
+        _suppressRenderRequests = true;
+        try
+        {
+            _session.DispatchTouches(touches, timestampMs);
+        }
+        finally
+        {
+            _suppressRenderRequests = false;
+        }
+
+        if (IsForegroundActive)
+        {
+            _ = RenderAndFlush(isMoveOnly ? "TouchMove" : "Touch", forceRender: !isMoveOnly);
+        }
+    }
+
+    private void OnInputDelivered()
+    {
+        if (!_disposed)
+        {
+            ScheduleCoalescedRender("InputDelivered");
+        }
+    }
+
+    private bool OnBackSwipe()
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        var handled = _session.HandleBackNavigation();
+        if (handled && IsForegroundActive)
+        {
+            _ = RenderAndFlush("BackSwipe", forceRender: true);
+        }
+
+        return handled;
+    }
+
+    private void OnSessionDarkThemeChanged(bool isDark)
+        => SyncThemeAppearance(isDark);
+
+    private void OnSessionBackStateChanged(bool canHandleBack)
+    {
+        if (_disposed || _metalView is null)
+        {
+            return;
+        }
+
+        if (NSThread.IsMain)
+        {
+            _metalView.IsBackSwipeEnabled = canHandleBack;
+        }
+        else
+        {
+            NSRunLoop.Main.BeginInvokeOnMainThread(() =>
+            {
+                if (!_disposed && _metalView is not null)
+                {
+                    _metalView.IsBackSwipeEnabled = canHandleBack;
+                }
+            });
+        }
+    }
+
+    private void OnSessionRenderRequested()
+    {
+        if (_disposed || _isRendering || _suppressRenderRequests || !IsForegroundActive)
+        {
+            return;
+        }
+
+        ScheduleCoalescedRender("RenderRequested");
+    }
+
+    private float ResolveEffectiveScale(UIView view)
+    {
+        var scale = (float)TraitCollection.DisplayScale;
+        if (scale <= 0f)
+        {
+            scale = (float)view.ContentScaleFactor;
+        }
+        if (scale <= 0f)
+        {
+            scale = _initialScale;
+        }
+        return MathF.Max(1f, scale);
+    }
+
+    private static MobileOrientation? MapInterfaceOrientation(UIInterfaceOrientation orientation) => orientation switch
+    {
+        UIInterfaceOrientation.Portrait => MobileOrientation.Portrait,
+        UIInterfaceOrientation.PortraitUpsideDown => MobileOrientation.PortraitUpsideDown,
+        UIInterfaceOrientation.LandscapeLeft => MobileOrientation.LandscapeLeft,
+        UIInterfaceOrientation.LandscapeRight => MobileOrientation.LandscapeRight,
+        _ => null
+    };
+
+    /// <inheritdoc />
+    protected override void Dispose(bool disposing)
+    {
+        if (!_disposed)
+        {
+            _disposed = true;
+            if (disposing)
+            {
+                _session.DarkThemeChanged -= OnSessionDarkThemeChanged;
+                _session.BackStateChanged -= OnSessionBackStateChanged;
+                _session.RenderRequested -= OnSessionRenderRequested;
+
+                _keyboardChangeObserver?.Dispose();
+                _keyboardChangeObserver = null;
+                _keyboardHideObserver?.Dispose();
+                _keyboardHideObserver = null;
+
+                if (_metalView is not null)
+                {
+                    _iosHost.ImeBridge.AttachResponderAdapter(null);
+                    _metalView.SetTouchHandler(null);
+                    _metalView.SetInputDeliveredHandler(null);
+                    _metalView.SetBackSwipeHandler(null);
+                }
+            }
+        }
+
+        base.Dispose(disposing);
+    }
+}
+#pragma warning restore CA1422
+#endif

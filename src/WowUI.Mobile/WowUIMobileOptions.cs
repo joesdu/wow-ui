@@ -22,6 +22,9 @@ public sealed class WowUIMobileOptions
     /// <summary>Optional pre-constructed <see cref="MobilePlatformHost"/> (for example wrapping an Android <c>AndroidSurfaceHost</c> or iOS <c>IosSurfaceHost</c>).</summary>
     public MobilePlatformHost? ExistingPlatformHost { get; set; }
 
+    /// <summary>Optional mobile runtime permission service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
+    public IMobilePermissionService? PermissionService { get; set; }
+
     /// <summary>When <see langword="true"/> (default), disposing the session also disposes <see cref="ExistingPlatformHost"/>.</summary>
     public bool OwnsPlatformHost { get; set; } = true;
 

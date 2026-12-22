@@ -8,6 +8,7 @@ using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Platform.Mobile.Android;
+using WowUI.Platform.Mobile.Ios;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Style;
@@ -448,6 +449,28 @@ public sealed class AntdMobileTests
 
             Assert.Contains("Camera", androidHost.App.CameraHardwareText.Value, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(MobileLauncherIconPreset.Blue, androidHost.App.ActiveLauncherIcon.Value);
+
+            // Regression: scrolled hit-testing on Device tab must account for ScrollOffset so tapping 'Emerald'
+            // at its scrolled screen position switches the launcher icon instead of mis-clicking 'Open Camera' above it!
+            var deviceScrollNode = FindFirstScrollContainer(androidHost.Arena, androidHost.RootNode);
+            Assert.False(deviceScrollNode.IsNone);
+            var deviceScrollBounds = androidHost.Layout.GetScrollBounds(androidHost.Arena, deviceScrollNode);
+            Assert.True(deviceScrollBounds.MaxScrollY > 40f, $"Expected Device tab to overflow vertically (MaxScrollY={deviceScrollBounds.MaxScrollY:F1}).");
+            Assert.True(androidHost.Layout.SetScrollOffset(androidHost.Arena, deviceScrollNode, 0f, deviceScrollBounds.MaxScrollY));
+            _ = androidHost.RenderFrame(forceRender: true);
+            var scrolledOffsetY = LayoutStyleTable.GetScrollState(androidHost.Arena, deviceScrollNode).ScrollOffsetY;
+            Assert.True(scrolledOffsetY > 40f);
+            var emeraldNode = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Emerald");
+            Assert.False(emeraldNode.IsNone, "Expected 'Emerald' launcher icon option on Device tab.");
+            var emeraldBox = androidHost.Arena.GetBoxModel(emeraldNode).BorderBox;
+            var emeraldScreenX = emeraldBox.X + (emeraldBox.Width * 0.5f);
+            var emeraldScreenY = emeraldBox.Y + (emeraldBox.Height * 0.5f) - scrolledOffsetY;
+            var cameraStatusBeforeTap = androidHost.App.CameraStatusText.Value;
+            TapPoint(androidHost, pointerId: 15, emeraldScreenX, emeraldScreenY, startMs: 1750);
+            _ = androidHost.RenderFrame(forceRender: true);
+            Assert.Equal(MobileLauncherIconPreset.Emerald, androidHost.App.ActiveLauncherIcon.Value);
+            Assert.Equal(cameraStatusBeforeTap, androidHost.App.CameraStatusText.Value);
+
             var switchResult = androidHost.DeviceService.SwitchLauncherIcon(MobileLauncherIconPreset.Dark);
             Assert.Contains("Dark", switchResult, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(MobileLauncherIconPreset.Dark, androidHost.DeviceService.GetActiveLauncherIcon());
@@ -2067,6 +2090,171 @@ public sealed class AntdMobileTests
 
         scheduler.FlushFrame();
         Assert.Equal(baseline, arena.ActiveCount);
+    }
+
+    // =========================================================================
+    // 8. Framework AdmTabBar.HideOnKeyboard & MobileShowcaseApp Auto-Sync
+    // =========================================================================
+
+    [Fact]
+    public void AdmTabBar_HideOnKeyboard_ReactsToAdmConfigContextKeyboardHeight_AndRespectsOptOut()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        var layout = new FlexLayoutEngine();
+        var cache = new StyleSheetCache();
+        var root = arena.CreateNode(ElementTag.Root, "root");
+        StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 390f, Height = 780f });
+        using var scope = scheduler.EnterScope();
+
+        var ctx = new AdmConfigContext(theme: LightTheme, locale: AdmLocale.EnUS, safeAreaTop: 59f, safeAreaBottom: 34f, styleCache: cache);
+        AdmConfigContext.SetForArena(arena, ctx);
+        using var ctxScope = ctx.EnterScope();
+        var baseline = arena.ActiveCount;
+
+        var items = new[]
+        {
+            new AdmTabBarItem("home", "Home", AdmIconName.AppOutline),
+            new AdmTabBarItem("me", "Me", AdmIconName.UserOutline)
+        };
+        var tabBar = new AdmTabBar
+        {
+            ActiveKey = "home",
+            Items = items,
+            SafeArea = false
+        };
+        Assert.True(tabBar.HideOnKeyboard);
+
+        tabBar.Mount(arena, root);
+        AdmThemeRegistry.RegisterAllWowUiSheets(arena, in LightTheme, cache);
+        tabBar.ApplyTheme(arena, in LightTheme, cache);
+        scheduler.FlushFrame();
+        StyleResolver.ResolveTree(arena, root);
+        layout.ComputeLayout(arena, root, 390f, 780f);
+
+        var wrapAtom = CssAtomRegistry.Intern("adm-tab-bar-wrap");
+        var hiddenAtom = CssAtomRegistry.Intern("adm-tab-bar-hidden");
+        var barAtom = CssAtomRegistry.Intern("adm-tab-bar");
+
+        var wrapNode = FindNodeByClass(arena, tabBar.RootNode, wrapAtom);
+        var barNode = FindNodeByClass(arena, tabBar.RootNode, barAtom);
+        Assert.False(wrapNode.IsNone);
+        Assert.False(barNode.IsNone);
+        Assert.False(arena.HasClassAtom(wrapNode, hiddenAtom));
+        Assert.Equal(AdmThemeToken.DefaultLight.TabBarHeight, arena.GetBoxModel(barNode).BorderBox.Height, precision: 2);
+
+        // Keyboard opens -> AdmTabBar automatically applies adm-tab-bar-hidden, collapses wrap to 0dp, and unmounts .adm-tab-bar.
+        ctx.KeyboardHeight = 300f;
+        scheduler.FlushFrame();
+        StyleResolver.ResolveTree(arena, root);
+        layout.ComputeLayout(arena, root, 390f, 780f);
+
+        Assert.True(ctx.IsKeyboardVisible);
+        Assert.True(arena.HasClassAtom(wrapNode, hiddenAtom));
+        Assert.True(FindNodeByClass(arena, tabBar.RootNode, barAtom).IsNone);
+        Assert.Equal(0f, arena.GetBoxModel(wrapNode).BorderBox.Height, precision: 2);
+
+        // Keyboard closes -> adm-tab-bar-hidden removed and .adm-tab-bar restored at 50dp.
+        ctx.KeyboardHeight = 0f;
+        scheduler.FlushFrame();
+        StyleResolver.ResolveTree(arena, root);
+        layout.ComputeLayout(arena, root, 390f, 780f);
+
+        Assert.False(ctx.IsKeyboardVisible);
+        Assert.False(arena.HasClassAtom(wrapNode, hiddenAtom));
+        barNode = FindNodeByClass(arena, tabBar.RootNode, barAtom);
+        Assert.False(barNode.IsNone);
+        Assert.Equal(AdmThemeToken.DefaultLight.TabBarHeight, arena.GetBoxModel(barNode).BorderBox.Height, precision: 2);
+
+        // Opting out (HideOnKeyboard = false) keeps .adm-tab-bar visible even while keyboard is open.
+        tabBar.HideOnKeyboard = false;
+        ctx.KeyboardHeight = 300f;
+        scheduler.FlushFrame();
+        StyleResolver.ResolveTree(arena, root);
+        layout.ComputeLayout(arena, root, 390f, 780f);
+
+        Assert.True(ctx.IsKeyboardVisible);
+        Assert.False(arena.HasClassAtom(wrapNode, hiddenAtom));
+        barNode = FindNodeByClass(arena, tabBar.RootNode, barAtom);
+        Assert.False(barNode.IsNone);
+        Assert.Equal(AdmThemeToken.DefaultLight.TabBarHeight, arena.GetBoxModel(barNode).BorderBox.Height, precision: 2);
+
+        UnmountAndDispose(tabBar, arena);
+        for (var i = 0; i < items.Length; i++)
+        {
+            items[i].Dispose();
+        }
+        scheduler.FlushFrame();
+        Assert.Equal(baseline, arena.ActiveCount);
+    }
+
+    [Fact]
+    public void DemoMobile_MobileShowcaseApp_HidesAndRestoresAdmTabBarViaFrameworkHideOnKeyboard_AndUsesPlatformPermissions()
+    {
+        // Permission contracts must resolve cleanly from WowUI.Platform.Abstractions (no Demo.Mobile duplicate).
+        Assert.Equal("WowUI.Platform.Abstractions", typeof(MobilePermissionKind).Namespace);
+        Assert.Equal("WowUI.Platform.Abstractions", typeof(MobilePermissionStatus).Namespace);
+        Assert.Equal("WowUI.Platform.Abstractions", typeof(IMobilePermissionService).Namespace);
+        Assert.Equal("WowUI.Platform.Abstractions", typeof(HeadlessMobilePermissionService).Namespace);
+
+        // Contract check: MobileShowcaseApp.wowui delegates TabBar keyboard hiding to framework AdmTabBar.HideOnKeyboard (no manual @if).
+        var repoRoot = LocateRepositoryRoot();
+        var showcaseWowuiPath = Path.Combine(repoRoot, "samples", "WowUI.Demo.Mobile", "MobileShowcaseApp.wowui");
+        var showcaseWowui = File.ReadAllText(showcaseWowuiPath);
+        Assert.Contains("<AdmTabBar", showcaseWowui, StringComparison.Ordinal);
+        Assert.DoesNotContain("@if (!IsKeyboardVisible", showcaseWowui, StringComparison.Ordinal);
+
+        // End-to-end iOS MobileShowcaseHost verification: UseAntDesignMobile() auto-syncs AdmConfigContext.KeyboardHeight
+        // and framework AdmTabBar.HideOnKeyboard collapses/restores the bottom bar without double-padding Bottom SafeArea.
+        using var iosHost = new MobileShowcaseHost(TargetPlatformKind.IOS);
+        iosHost.PlatformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        iosHost.PlatformHost.OnSurfaceCreated(0xB303, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+        _ = iosHost.RenderFrame(forceRender: true);
+
+        var admCtx = AdmConfigContext.Resolve(arena: iosHost.Arena, node: iosHost.RootNode);
+        Assert.Equal(59f, admCtx.SafeAreaTop, precision: 2);
+        Assert.Equal(34f, admCtx.SafeAreaBottom, precision: 2);
+        Assert.Equal(0f, admCtx.KeyboardHeight, precision: 2);
+        Assert.False(admCtx.IsKeyboardVisible);
+
+        var wrapAtom = CssAtomRegistry.Intern("adm-tab-bar-wrap");
+        var hiddenAtom = CssAtomRegistry.Intern("adm-tab-bar-hidden");
+        var barAtom = CssAtomRegistry.Intern("adm-tab-bar");
+
+        var wrapNode = FindNodeByClass(iosHost.Arena, iosHost.RootNode, wrapAtom);
+        var barNode = FindNodeByClass(iosHost.Arena, iosHost.RootNode, barAtom);
+        Assert.False(wrapNode.IsNone);
+        Assert.False(barNode.IsNone);
+        Assert.Equal(AdmThemeToken.DefaultLight.TabBarHeight, iosHost.Arena.GetBoxModel(barNode).BorderBox.Height, precision: 2);
+
+        // Show 336pt iOS keyboard with Home Indicator subtraction -> net KeyboardHeight = 302pt, Bottom stays 34pt.
+        iosHost.PlatformHost.IosHost!.SafeAreaObserver.OnKeyboardWillChangeFrame(
+            new IosCgRect(0.0, 852.0 - 336.0, 393.0, 336.0),
+            windowLogicalHeight: 852.0,
+            animationDurationMs: 250.0,
+            subtractBottomSafeArea: true);
+        _ = iosHost.RenderFrame(forceRender: true);
+
+        Assert.Equal(34f, admCtx.SafeAreaBottom, precision: 2);
+        Assert.Equal(302f, admCtx.KeyboardHeight, precision: 2);
+        Assert.True(admCtx.IsKeyboardVisible);
+        Assert.Equal(336f, iosHost.RootPadding.Bottom, precision: 2);
+        Assert.True(iosHost.Arena.HasClassAtom(wrapNode, hiddenAtom));
+        Assert.Equal(0f, iosHost.Arena.GetBoxModel(wrapNode).BorderBox.Height, precision: 2);
+        Assert.True(FindNodeByClass(iosHost.Arena, iosHost.RootNode, barAtom).IsNone);
+
+        // Hide keyboard -> AdmTabBar restores cleanly at 50dp.
+        iosHost.PlatformHost.IosHost.SafeAreaObserver.OnKeyboardWillHide(animationDurationMs: 200.0);
+        _ = iosHost.RenderFrame(forceRender: true);
+
+        Assert.Equal(34f, admCtx.SafeAreaBottom, precision: 2);
+        Assert.Equal(0f, admCtx.KeyboardHeight, precision: 2);
+        Assert.False(admCtx.IsKeyboardVisible);
+        Assert.Equal(34f, iosHost.RootPadding.Bottom, precision: 2);
+        Assert.False(iosHost.Arena.HasClassAtom(wrapNode, hiddenAtom));
+        barNode = FindNodeByClass(iosHost.Arena, iosHost.RootNode, barAtom);
+        Assert.False(barNode.IsNone);
+        Assert.Equal(AdmThemeToken.DefaultLight.TabBarHeight, iosHost.Arena.GetBoxModel(barNode).BorderBox.Height, precision: 2);
     }
 
     private static NodeId FindNodeByClass(NodeArena arena, NodeId current, ushort classAtom)

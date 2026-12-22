@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using WowUI.Core;
 using WowUI.Hosting;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -100,6 +101,23 @@ public sealed class AntDesignMobileDesignSystem : IWowUIDesignSystem
         AdmConfigContext.RegisterProviderNode(context.Arena, context.Root, _config);
         var mountScope = _config.EnterScope();
 
+        void SyncSafeArea(SafeAreaInsets sa)
+        {
+            _config.SafeAreaTop = MathF.Max(0f, sa.Top);
+            _config.SafeAreaRight = MathF.Max(0f, sa.Right);
+            // Hardware bottom inset only; keep KeyboardHeight separate to avoid double-padding bottom SafeArea spacers.
+            _config.SafeAreaBottom = MathF.Max(0f, sa.Bottom);
+            _config.SafeAreaLeft = MathF.Max(0f, sa.Left);
+            _config.KeyboardHeight = MathF.Max(0f, sa.KeyboardHeight);
+        }
+
+        if (context.HasSafeArea)
+        {
+            SyncSafeArea(context.SafeArea);
+        }
+
+        context.SafeAreaChanged += SyncSafeArea;
+
         var themeScheduler = _config.ThemeSignal.Scheduler;
         var initialized = false;
         var themeEffect = new ReactiveEffect(() =>
@@ -115,6 +133,7 @@ public sealed class AntDesignMobileDesignSystem : IWowUIDesignSystem
 
         return new ActionDisposable(() =>
         {
+            context.SafeAreaChanged -= SyncSafeArea;
             themeEffect.Dispose();
             mountScope.Dispose();
             AdmConfigContext.UnregisterProviderNode(context.Arena, context.Root);
@@ -137,7 +156,7 @@ public sealed class AntDesignMobileDesignSystem : IWowUIDesignSystem
         context.ActiveTheme = theme;
         context.ActiveStyleCache = _config.StyleCache;
         context.Animations.ApplyThemeMotion(in theme);
-        context.ClearColorRgba = admToken.ColorBackground.Packed;
+        context.ClearColorRgba = admToken.ColorBox.Packed;
         context.Background = admToken.ColorBackground;
         context.Foreground = admToken.ColorText;
 

@@ -43,6 +43,12 @@ public sealed class IosSurfaceHostOptions
 
     /// <summary>Optional iOS notification adapter overriding native <c>UNUserNotificationCenter</c>.</summary>
     public IIosNotificationAdapter? NotificationAdapter { get; init; }
+
+    /// <summary>Optional UIKit responder adapter connecting <see cref="IosImeBridge"/> to <c>UIResponder</c> first-responder soft keyboard control.</summary>
+    public IIosTextInputResponderAdapter? TextInputResponderAdapter { get; init; }
+
+    /// <summary>Optional runtime permission service overriding <see cref="HeadlessMobilePermissionService"/>.</summary>
+    public IMobilePermissionService? PermissionService { get; init; }
 }
 
 /// <summary>
@@ -175,6 +181,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     private nint _metalLayerHandle;
     private int _physicalWidth;
     private int _physicalHeight;
+    private bool _hasCreatedSurfaceBefore;
     private bool _disposed;
 
     public IosSurfaceHost(IosSurfaceHostOptions? options = null)
@@ -186,10 +193,11 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
         SafeAreaObserver = new IosSafeAreaObserver(_options.InitialSafeArea);
         DisplayLink = new IosDisplayLinkPacer(_options.EnableProMotion, _options.TimeProvider);
-        ImeBridge = new IosImeBridge(SafeAreaObserver);
+        ImeBridge = new IosImeBridge(SafeAreaObserver, _options.TextInputResponderAdapter);
         Clipboard = new IosClipboard();
         AccessibilityBridge = new IosAccessibilityBridge();
         Notifications = new IosNotificationCenter(_options.NotificationAdapter);
+        Permissions = _options.PermissionService ?? new HeadlessMobilePermissionService();
 
         var scale = MathF.Max(1f, _options.InitialScaleFactor);
         _physicalWidth = Math.Max(1, (int)MathF.Round(_options.InitialLogicalWidth * scale));
@@ -221,6 +229,9 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     /// <summary>iOS <c>UNUserNotificationCenter</c> notification center.</summary>
     public IosNotificationCenter Notifications { get; }
 
+    /// <summary>Mobile runtime permission service (native iOS frameworks or headless simulator).</summary>
+    public IMobilePermissionService Permissions { get; }
+
     /// <summary>Bound <c>UIView</c> native pointer (optional diagnostic handle).</summary>
     public nint ViewHandle => _viewHandle;
 
@@ -241,6 +252,15 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>Exposes the active surface backend bridge for lifecycle diagnostics and tests.</summary>
     public IIosSurfaceBackendBridge BackendBridge => _backendBridge;
+
+    /// <summary>Total number of <see cref="OnSurfaceCreated"/> transitions observed.</summary>
+    public int SurfaceCreationCount { get; private set; }
+
+    /// <summary>Total number of <see cref="OnSurfaceDestroyed"/> transitions observed.</summary>
+    public int SurfaceDestructionCount { get; private set; }
+
+    /// <summary>Total number of surface recreations following a prior <see cref="OnSurfaceCreated"/>.</summary>
+    public int SurfaceRecreationCount { get; private set; }
 
     /// <summary>Number of redraw requests triggered by layer creation, Retina resize, or foreground resume.</summary>
     public int RedrawRequestCount { get; private set; }
@@ -265,6 +285,15 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <inheritdoc />
     public event Action<SafeAreaInsets>? SafeAreaChanged;
+
+    /// <summary>Raised when the initial <c>CAMetalLayer</c> surface becomes active.</summary>
+    public event Action? SurfaceCreated;
+
+    /// <summary>Raised when a previously created or destroyed surface is reattached with a new <c>CAMetalLayer</c>.</summary>
+    public event Action? SurfaceRecreated;
+
+    /// <summary>Raised when the active <c>CAMetalLayer</c> surface is detached or destroyed.</summary>
+    public event Action? SurfaceDestroyed;
 
     /// <summary>Raised whenever <see cref="CurrentMetrics"/> changes.</summary>
     public event Action<WindowMetrics>? MetricsChanged;
@@ -299,6 +328,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>
     /// Attaches a UIKit <c>UIView</c> and its backing <c>CAMetalLayer</c> using logical points and Retina <paramref name="contentScaleFactor"/>.
+    /// Defers cleanly without mutating <c>CAMetalLayer</c> when <paramref name="logicalWidth"/> or <paramref name="logicalHeight"/> is non-positive.
     /// </summary>
     public void AttachMetalView(
         nint uiViewHandle,
@@ -308,10 +338,20 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         float contentScaleFactor)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!float.IsFinite(logicalWidth) || !float.IsFinite(logicalHeight) || logicalWidth <= 0f || logicalHeight <= 0f)
+        {
+            return;
+        }
+
+        var scale = float.IsFinite(contentScaleFactor) ? MathF.Max(1f, contentScaleFactor) : 1f;
+        var physW = (int)MathF.Round(logicalWidth * scale);
+        var physH = (int)MathF.Round(logicalHeight * scale);
+        if (physW <= 0 || physH <= 0)
+        {
+            return;
+        }
+
         _viewHandle = uiViewHandle;
-        var scale = MathF.Max(1f, contentScaleFactor);
-        var physW = Math.Max(1, (int)MathF.Round(MathF.Max(1f, logicalWidth) * scale));
-        var physH = Math.Max(1, (int)MathF.Round(MathF.Max(1f, logicalHeight) * scale));
         OnSurfaceCreated(caMetalLayerHandle, physW, physH, scale);
     }
 
@@ -324,6 +364,11 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
             throw new ArgumentException("CAMetalLayer handle must be non-zero.", nameof(nativeSurfaceHandle));
         }
 
+        if (physicalWidth <= 0 || physicalHeight <= 0)
+        {
+            return;
+        }
+
         if (_drawableSource is not null)
         {
             _drawableSource.SetBackgroundSuspended(true);
@@ -332,29 +377,68 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
                 _backendBridge.DetachSurfaceKeepContext(existingBackend);
             }
             _drawableSource.Dispose();
+            _drawableSource = null;
         }
+
+        var isRecreation = _hasCreatedSurfaceBefore;
+        var clampedScale = float.IsFinite(scaleFactor) ? MathF.Max(1f, scaleFactor) : 1f;
         _metalLayerHandle = nativeSurfaceHandle;
 
-        var clampedScale = MathF.Max(1f, scaleFactor);
-        UpdateMetricsCore(physicalWidth, physicalHeight, clampedScale);
-
-        _drawableSource = new IosMetalDrawableSource(
-            nativeSurfaceHandle,
-            _physicalWidth,
-            _physicalHeight,
-            clampedScale,
-            _metalDriver);
-
-        var isBackground = AppLifecycleState is MobileAppLifecycleState.Paused or MobileAppLifecycleState.Stopped or MobileAppLifecycleState.Destroyed;
-        _drawableSource.SetBackgroundSuspended(isBackground);
-
-        if (_backend is { IsDisposed: false } backend)
+        try
         {
-            _backendBridge.AttachMetal(backend, _drawableSource, _physicalWidth, _physicalHeight, clampedScale);
+            UpdateMetricsCore(physicalWidth, physicalHeight, clampedScale);
+
+            _drawableSource = new IosMetalDrawableSource(
+                nativeSurfaceHandle,
+                _physicalWidth,
+                _physicalHeight,
+                clampedScale,
+                _metalDriver);
+
+            var isBackground = AppLifecycleState is MobileAppLifecycleState.Paused or MobileAppLifecycleState.Stopped or MobileAppLifecycleState.Destroyed;
+            _drawableSource.SetBackgroundSuspended(isBackground);
+
+            if (_backend is { IsDisposed: false } backend)
+            {
+                _backendBridge.AttachMetal(backend, _drawableSource, _physicalWidth, _physicalHeight, clampedScale);
+            }
+        }
+        catch
+        {
+            // Roll back partially attached Metal drawable source and backend attachment on failure.
+            if (_backend is { IsDisposed: false } failedBackend)
+            {
+                _backendBridge.DetachSurfaceKeepContext(failedBackend);
+            }
+
+            _drawableSource?.SetBackgroundSuspended(true);
+            _drawableSource?.Dispose();
+            _drawableSource = null;
+            _metalLayerHandle = 0;
+            DisplayLink.UpdateSurfaceState(SurfaceState.Lost);
+            TransitionSurfaceState(SurfaceState.Lost);
+            throw;
+        }
+
+        _hasCreatedSurfaceBefore = true;
+        SurfaceCreationCount++;
+        if (isRecreation)
+        {
+            SurfaceRecreationCount++;
         }
 
         TransitionSurfaceState(SurfaceState.Active);
         DisplayLink.UpdateSurfaceState(SurfaceState.Active);
+
+        if (isRecreation)
+        {
+            SurfaceRecreated?.Invoke();
+        }
+        else
+        {
+            SurfaceCreated?.Invoke();
+        }
+
         RequestRedraw();
     }
 
@@ -362,11 +446,32 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var clampedScale = MathF.Max(1f, scaleFactor);
+        if (physicalWidth <= 0 || physicalHeight <= 0)
+        {
+            return;
+        }
+
+        var clampedScale = float.IsFinite(scaleFactor) ? MathF.Max(1f, scaleFactor) : 1f;
+        var dimensionsOrScaleChanged =
+            physicalWidth != _physicalWidth
+            || physicalHeight != _physicalHeight
+            || MathF.Abs(clampedScale - CurrentMetrics.ScaleFactor) > 0.0001f
+            || (_drawableSource is not null && (_drawableSource.PhysicalWidth != physicalWidth || _drawableSource.PhysicalHeight != physicalHeight));
+
+        if (dimensionsOrScaleChanged && _backend is { IsDisposed: false } flushBackend)
+        {
+            // Drain in-flight DualThread Raster frames before mutating CAMetalLayer.drawableSize on the UI thread.
+            flushBackend.Flush();
+        }
+
         UpdateMetricsCore(physicalWidth, physicalHeight, clampedScale);
 
-        // Mutate CAMetalLayer contentsScale/drawableSize strictly on the UI thread before notifying Impeller.
-        _drawableSource?.ApplyLayerGeometryOnMainThread(_physicalWidth, _physicalHeight, clampedScale);
+        // Mutate CAMetalLayer contentsScale/drawableSize strictly on the UI thread after draining Raster.
+        if (dimensionsOrScaleChanged)
+        {
+            _drawableSource?.ApplyLayerGeometryOnMainThread(_physicalWidth, _physicalHeight, clampedScale);
+        }
+
         if (_backend is { IsDisposed: false } backend)
         {
             _backendBridge.OnSurfaceChanged(backend, _physicalWidth, _physicalHeight, clampedScale);
@@ -385,7 +490,12 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     public void OnRetinaScaleChanged(float newContentScaleFactor)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var clampedScale = MathF.Max(1f, newContentScaleFactor);
+        if (CurrentMetrics.LogicalWidth <= 0f || CurrentMetrics.LogicalHeight <= 0f)
+        {
+            return;
+        }
+
+        var clampedScale = float.IsFinite(newContentScaleFactor) ? MathF.Max(1f, newContentScaleFactor) : 1f;
         var physW = Math.Max(1, (int)MathF.Round(CurrentMetrics.LogicalWidth * clampedScale));
         var physH = Math.Max(1, (int)MathF.Round(CurrentMetrics.LogicalHeight * clampedScale));
         OnSurfaceChanged(physW, physH, clampedScale);
@@ -394,7 +504,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     /// <inheritdoc />
     public void OnSurfaceDestroyed()
     {
-        if (_disposed || SurfaceState == SurfaceState.Lost)
+        if (_disposed || (SurfaceState == SurfaceState.Lost && _metalLayerHandle == 0))
         {
             return;
         }
@@ -411,8 +521,10 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         _drawableSource?.Dispose();
         _drawableSource = null;
         _metalLayerHandle = 0;
+        SurfaceDestructionCount++;
 
         TransitionSurfaceState(SurfaceState.Lost);
+        SurfaceDestroyed?.Invoke();
     }
 
     /// <inheritdoc />

@@ -42,6 +42,7 @@ public sealed class TouchInputRouter
     private readonly NodeArena _arena;
     private readonly NodeId _root;
     private readonly TimeProvider _timeProvider;
+    private readonly Func<float, float, NodeId>? _hitTester;
     private readonly ActiveTouchSlot[] _slots = new ActiveTouchSlot[MaxPointers];
     private readonly RoutedEvent _reusableEvent = new(EventKind.PointerDown, NodeId.None);
 
@@ -56,12 +57,14 @@ public sealed class TouchInputRouter
     public TouchInputRouter(
         NodeArena arena,
         NodeId root,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        Func<float, float, NodeId>? hitTester = null)
     {
         ArgumentNullException.ThrowIfNull(arena);
         _arena = arena;
         _root = root;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _hitTester = hitTester;
     }
 
     /// <summary>Movement threshold (in logical pixels) before a touch transitions from tap to pan drag.</summary>
@@ -544,7 +547,7 @@ public sealed class TouchInputRouter
             return NodeId.None;
         }
 
-        return _arena.HitTest(_root, x, y);
+        return _hitTester is not null ? _hitTester(x, y) : _arena.HitTest(_root, x, y);
     }
 
     private void ClearActiveFlag(NodeId node)

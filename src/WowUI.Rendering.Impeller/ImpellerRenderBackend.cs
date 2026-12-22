@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia.NImpeller;
 using WowUI.Core;
@@ -40,8 +41,52 @@ public readonly record struct ImpellerStartupTimings(
 /// Native GPU rendering backend powered by Flutter Impeller via Avalonia.NImpeller (impeller.h).
 /// Supports both real hardware Vulkan Swapchain rendering on Win32 and headless mode for unit tests.
 /// </summary>
-public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, ITextCaretMeasurer
+public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, ITextCaretMeasurer
 {
+    /// <summary>
+    /// Native Objective-C autorelease pool bindings for Apple platforms (iOS / macOS).
+    /// Zero reflection and Native AOT compatible; every call site is guarded by
+    /// <see cref="OperatingSystem.IsIOS"/> or <see cref="OperatingSystem.IsMacOS"/>.
+    /// </summary>
+    private static partial class AppleObjcInterop
+    {
+        private const string ObjCLib = "/usr/lib/libobjc.A.dylib";
+
+        [LibraryImport(ObjCLib, EntryPoint = "objc_autoreleasePoolPush")]
+        internal static partial nint AutoreleasePoolPush();
+
+        [LibraryImport(ObjCLib, EntryPoint = "objc_autoreleasePoolPop")]
+        internal static partial void AutoreleasePoolPop(nint pool);
+    }
+
+    /// <summary>
+    /// Zero-allocation stack-only Objective-C <c>@autoreleasepool</c> scope for Metal operations executing on
+    /// <c>WowUI.RasterThread</c> (a plain .NET thread without an <c>NSRunLoop</c>). No-op on non-Apple OSes.
+    /// </summary>
+    private readonly ref struct AppleAutoreleasePoolScope
+    {
+        private readonly nint _pool;
+
+        private AppleAutoreleasePoolScope(nint pool) => _pool = pool;
+
+        public static AppleAutoreleasePoolScope Enter()
+        {
+            if (OperatingSystem.IsIOS() || OperatingSystem.IsMacOS())
+            {
+                return new AppleAutoreleasePoolScope(AppleObjcInterop.AutoreleasePoolPush());
+            }
+
+            return default;
+        }
+
+        public void Dispose()
+        {
+            if (_pool != 0 && (OperatingSystem.IsIOS() || OperatingSystem.IsMacOS()))
+            {
+                AppleObjcInterop.AutoreleasePoolPop(_pool);
+            }
+        }
+    }
     private readonly record struct ParagraphCacheKey(string Text, float FontSize, uint ColorRgba, int LayoutWidthPx);
     private readonly record struct MeasureCacheKey(string Text, float FontSize, int FontWeight, float LineHeight, string Family, int MaxWidthQuarterPx);
     private readonly record struct SingleLineParagraphKey(string Text, float FontSize, uint ColorRgba);
@@ -674,6 +719,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
 
     private void TrimMemoryCore(bool clearDisplayListCaches, bool clearTextures)
     {
+        using var _ = AppleAutoreleasePoolScope.Enter();
+
         if (clearDisplayListCaches)
         {
             ClearNativeParagraphCachesCore();
@@ -1089,6 +1136,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
 
     private void DetachSurfaceKeepContextCore()
     {
+        using var _ = AppleAutoreleasePoolScope.Enter();
+
         if (IsDisposed || !IsContextAlive || !HasAttachedSurface)
         {
             return;
@@ -1251,6 +1300,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         int physicalHeight,
         float scaleFactor)
     {
+        using var _ = AppleAutoreleasePoolScope.Enter();
+
         ReleaseGpuResourcesCore();
 
         try
@@ -1349,6 +1400,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         int physicalHeight,
         float scaleFactor)
     {
+        using var _ = AppleAutoreleasePoolScope.Enter();
+
         if (!IsContextAlive || ActiveSurfaceKind != ImpellerSurfaceKind.Metal)
         {
             throw new InvalidOperationException("No live Metal ImpellerContext is available to reattach. Call AttachMetalDrawableSource first.");
@@ -2025,6 +2078,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
         float clampedScale,
         long startTimestamp)
     {
+        using var _ = AppleAutoreleasePoolScope.Enter();
+
         var source = _metalDrawableSource;
         if (_context is null || source is null)
         {
@@ -5046,6 +5101,8 @@ public sealed class ImpellerRenderBackend : IRenderBackend, IRichTextMeasurer, I
 
     private void ReleaseGpuResourcesCore()
     {
+        using var _ = AppleAutoreleasePoolScope.Enter();
+
         foreach (var layer in _nativeLayerCache.Values) layer.DisplayList.Dispose();
         _nativeLayerCache.Clear();
 

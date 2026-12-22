@@ -103,6 +103,157 @@ public sealed class MobileAndBrowserHostingTests
     }
 
     [Fact]
+    public void MobileHost_DiPermissionsAndNotifications_AdmConfigAutoSync_AndSessionEvents_WorkEndToEnd()
+    {
+        // 1. Default DI resolves HeadlessMobilePermissionService and INotificationCenter once session starts.
+        var defaultBuilder = WowUIMobileApplication.CreateBuilder();
+        defaultBuilder.Logging.ClearProviders();
+        defaultBuilder.ConfigureMobile(m => m.Platform = TargetPlatformKind.Android);
+        using (var defaultApp = defaultBuilder.Build())
+        {
+            Assert.Throws<InvalidOperationException>(() => defaultApp.Services.GetRequiredService<IMobilePermissionService>());
+            Assert.Throws<InvalidOperationException>(() => defaultApp.Services.GetRequiredService<INotificationCenter>());
+
+            using var defaultSession = defaultApp.CreateSession();
+            var resolvedPerms = defaultApp.Services.GetRequiredService<IMobilePermissionService>();
+            var resolvedNotifs = defaultApp.Services.GetRequiredService<INotificationCenter>();
+            Assert.IsType<HeadlessMobilePermissionService>(resolvedPerms);
+            Assert.Same(defaultSession.Platform.Permissions, resolvedPerms);
+            Assert.Same(defaultSession.Platform.Notifications, resolvedNotifs);
+        }
+
+        // 2. Custom injected PermissionService + UseAntDesignMobile() SafeArea/Keyboard auto-sync + session events.
+        var customPermissions = new TestMobilePermissionService();
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.IOS;
+            m.InitialSafeArea = new SafeAreaInsets(Top: 59f, Right: 0f, Bottom: 34f, Left: 0f, KeyboardHeight: 0f);
+            m.PermissionService = customPermissions;
+        });
+        // Intentionally omit SafeArea overrides on AntDesignMobileOptions to prove auto-sync from WowUIContext.SafeArea.
+        builder.UseAntDesignMobile(opts => opts.Locale = AdmLocale.EnUS);
+
+        using var app = builder.Build();
+        var mobileServices = app.Services.GetRequiredService<IWowUIMobileServices>();
+
+        var darkThemeEvents = new List<bool>();
+        var backStateEvents = new List<bool>();
+        var renderRequests = 0;
+
+        using (var session = app.CreateSession<MobileServicesDiRoot>())
+        {
+            var root = Assert.IsType<MobileServicesDiRoot>(session.RootComponent);
+            var admConfig = app.Services.GetRequiredService<AdmConfigContext>();
+
+            // DI resolves custom IMobilePermissionService and INotificationCenter identically via container & constructor injection.
+            Assert.Same(customPermissions, app.Services.GetRequiredService<IMobilePermissionService>());
+            Assert.Same(customPermissions, mobileServices.Permissions);
+            Assert.Same(customPermissions, session.Platform.Permissions);
+            Assert.Same(customPermissions, root.Permissions);
+            Assert.Same(session.Platform.Notifications, app.Services.GetRequiredService<INotificationCenter>());
+            Assert.Same(session.Platform.Notifications, mobileServices.Notifications);
+            Assert.Same(session.Platform.Notifications, root.Notifications);
+            Assert.Same(admConfig, root.AdmConfig);
+
+            // Initial attach auto-syncs hardware SafeArea + KeyboardHeight into AdmConfigContext.
+            Assert.True(session.Context.HasSafeArea);
+            Assert.Equal(59f, admConfig.SafeAreaTop, 0.01f);
+            Assert.Equal(0f, admConfig.SafeAreaRight, 0.01f);
+            Assert.Equal(34f, admConfig.SafeAreaBottom, 0.01f);
+            Assert.Equal(0f, admConfig.SafeAreaLeft, 0.01f);
+            Assert.Equal(0f, admConfig.KeyboardHeight, 0.01f);
+            Assert.False(admConfig.IsKeyboardVisible);
+            Assert.False(session.IsKeyboardVisible);
+            Assert.Equal(new SafeAreaInsets(59f, 0f, 34f, 0f, 0f), session.SafeArea);
+
+            session.DarkThemeChanged += darkThemeEvents.Add;
+            session.BackStateChanged += backStateEvents.Add;
+            session.RenderRequested += () => renderRequests++;
+
+            session.Platform.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+            session.Platform.OnSurfaceCreated(0x2101, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+            _ = session.RenderFrame(forceRender: true);
+
+            // Live OnSafeAreaChanged updates hardware SafeArea separately from KeyboardHeight and raises RenderRequested.
+            var rendersBeforeSafeArea = renderRequests;
+            session.Platform.OnSafeAreaChanged(new SafeAreaInsets(Top: 47f, Right: 12f, Bottom: 34f, Left: 12f, KeyboardHeight: 302f));
+            session.Scheduler.FlushFrame();
+
+            Assert.Equal(47f, admConfig.SafeAreaTop, 0.01f);
+            Assert.Equal(12f, admConfig.SafeAreaRight, 0.01f);
+            Assert.Equal(34f, admConfig.SafeAreaBottom, 0.01f); // hardware-only, NOT 34 + 302!
+            Assert.Equal(12f, admConfig.SafeAreaLeft, 0.01f);
+            Assert.Equal(302f, admConfig.KeyboardHeight, 0.01f);
+            Assert.True(admConfig.IsKeyboardVisible);
+            Assert.True(session.IsKeyboardVisible);
+            Assert.Equal(302f, session.SafeArea.KeyboardHeight, 0.01f);
+            Assert.Equal(336f, session.RootPadding.Bottom, 0.01f);
+            Assert.True(renderRequests > rendersBeforeSafeArea);
+
+            // Keyboard dismiss clears KeyboardHeight and IsKeyboardVisible while preserving hardware SafeAreaBottom.
+            session.Platform.IosHost!.SafeAreaObserver.OnKeyboardWillHide();
+            session.Scheduler.FlushFrame();
+            Assert.Equal(34f, admConfig.SafeAreaBottom, 0.01f);
+            Assert.Equal(0f, admConfig.KeyboardHeight, 0.01f);
+            Assert.False(admConfig.IsKeyboardVisible);
+            Assert.False(session.IsKeyboardVisible);
+            Assert.Equal(34f, session.RootPadding.Bottom, 0.01f);
+
+            // DarkThemeChanged fires strictly on Light <-> Dark transitions.
+            Assert.False(session.IsDarkTheme);
+            admConfig.UpdateTheme(AdmThemeRegistry.CreateDarkConfig());
+            session.Scheduler.FlushFrame();
+            _ = session.RenderFrame(forceRender: true);
+            Assert.True(session.IsDarkTheme);
+            Assert.Equal([true], darkThemeEvents);
+
+            session.ApplyTheme(); // same dark palette -> no duplicate notification
+            Assert.Equal([true], darkThemeEvents);
+
+            admConfig.UpdateTheme(AdmThemeRegistry.CreateLightConfig());
+            session.Scheduler.FlushFrame();
+            _ = session.RenderFrame(forceRender: true);
+            Assert.False(session.IsDarkTheme);
+            Assert.Equal([true, false], darkThemeEvents);
+
+            // BackStateChanged fires when CanHandleBack transitions true <-> false.
+            var hasAppBack = false;
+            session.CanHandleAppBack = () => hasAppBack;
+            session.OnBackRequested = () =>
+            {
+                if (!hasAppBack) return false;
+                hasAppBack = false;
+                return true;
+            };
+            Assert.False(session.CanHandleBack);
+
+            hasAppBack = true;
+            session.NotifyBackStateChanged();
+            Assert.True(session.CanHandleBack);
+            Assert.Equal([true], backStateEvents);
+
+            session.NotifyBackStateChanged(); // unchanged -> no duplicate notification
+            Assert.Equal([true], backStateEvents);
+
+            Assert.True(session.HandleBackNavigation());
+            Assert.False(session.CanHandleBack);
+            Assert.Equal([true, false], backStateEvents);
+
+            // RenderRequested fires on explicit RequestRender() and touch dispatch.
+            var rendersBeforeManual = renderRequests;
+            session.RequestRender();
+            Assert.Equal(rendersBeforeManual + 1, renderRequests);
+
+            session.DispatchTouch(new TouchPoint(1, 50f, 50f, 1f, TouchPhase.Began), timestampMs: 10);
+            Assert.True(renderRequests >= rendersBeforeManual + 2);
+        }
+
+        Assert.False(mobileServices.IsRunning);
+    }
+
+    [Fact]
     public async Task BrowserHost_UnifiedBuilder_SupportsDiAntDesignRouterFileDialogsAriaAndRafLoop()
     {
         var jsHost = new InMemoryBrowserJsHost { AutoFlushAnimationFrames = false };
@@ -248,6 +399,39 @@ public sealed class MobileAndBrowserHostingTests
         {
             var root = ctx.CreateElement(ElementTag.Text, "mobile-page");
             ctx.Arena.SetText(root, title);
+            return root;
+        }
+    }
+
+    private sealed class TestMobilePermissionService : IMobilePermissionService
+    {
+        public bool IsNativeRuntime => true;
+        public string RuntimeLabel => "Test Injected Permissions";
+
+        public MobilePermissionStatus CheckStatus(MobilePermissionKind permission)
+            => MobilePermissionStatus.Granted;
+
+        public void RequestPermission(MobilePermissionKind permission, Action<MobilePermissionKind, MobilePermissionStatus> onCompleted)
+            => onCompleted(permission, MobilePermissionStatus.Granted);
+
+        public bool OpenAppSettings() => true;
+    }
+
+    public sealed class MobileServicesDiRoot(
+        IMobilePermissionService permissions,
+        INotificationCenter notifications,
+        AdmConfigContext admConfig) : WowComponent
+    {
+        public IMobilePermissionService Permissions { get; } = permissions;
+        public INotificationCenter Notifications { get; } = notifications;
+        public AdmConfigContext AdmConfig { get; } = admConfig;
+
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var root = ctx.CreateElement(ElementTag.Div, "mobile-services-root");
+            var label = ctx.CreateElement(ElementTag.Text, "mobile-services-label");
+            ctx.Arena.SetText(label, Permissions.RuntimeLabel);
+            ctx.AttachChild(root, label);
             return root;
         }
     }

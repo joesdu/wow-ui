@@ -139,6 +139,7 @@ public sealed class AdmConfigContext
     private readonly Signal<float> _safeAreaBottom;
     private readonly Signal<float> _safeAreaLeft;
     private readonly Signal<float> _safeAreaRight;
+    private readonly Signal<float> _keyboardHeight;
     private readonly Signal<PortalOverlayManager?> _portalManager;
 
     /// <summary>Creates a new <see cref="AdmConfigContext"/> with optional parent inheritance and overrides.</summary>
@@ -152,7 +153,8 @@ public sealed class AdmConfigContext
         float safeAreaRight = 0f,
         PortalOverlayManager? portalManager = null,
         StyleSheetCache? styleCache = null,
-        AdmConfigContext? parent = null)
+        AdmConfigContext? parent = null,
+        float keyboardHeight = 0f)
     {
         Parent = parent;
         StyleCache = styleCache ?? parent?.StyleCache ?? new StyleSheetCache();
@@ -163,6 +165,7 @@ public sealed class AdmConfigContext
         _safeAreaBottom = new Signal<float>(SanitizeInset(safeAreaBottom));
         _safeAreaLeft = new Signal<float>(SanitizeInset(safeAreaLeft));
         _safeAreaRight = new Signal<float>(SanitizeInset(safeAreaRight));
+        _keyboardHeight = new Signal<float>(SanitizeInset(keyboardHeight));
         _portalManager = new Signal<PortalOverlayManager?>(portalManager ?? parent?.PortalManager);
     }
 
@@ -192,6 +195,9 @@ public sealed class AdmConfigContext
 
     /// <summary>Reactive right safe-area inset signal in logical pixels.</summary>
     public Signal<float> SafeAreaRightSignal => _safeAreaRight;
+
+    /// <summary>Reactive virtual soft keyboard height signal in logical pixels (0 when hidden).</summary>
+    public Signal<float> KeyboardHeightSignal => _keyboardHeight;
 
     /// <summary>Reactive <see cref="PortalOverlayManager"/> signal for overlays mounted in this scope.</summary>
     public Signal<PortalOverlayManager?> PortalManagerSignal => _portalManager;
@@ -261,6 +267,16 @@ public sealed class AdmConfigContext
         get => ReadSignalSafe(_safeAreaRight);
         set => _safeAreaRight.Value = SanitizeInset(value);
     }
+
+    /// <summary>Visible virtual soft keyboard height in logical pixels (0 when hidden).</summary>
+    public float KeyboardHeight
+    {
+        get => ReadSignalSafe(_keyboardHeight);
+        set => _keyboardHeight.Value = SanitizeInset(value);
+    }
+
+    /// <summary>Reactive flag indicating whether a virtual soft keyboard is currently visible.</summary>
+    public bool IsKeyboardVisible => ReadSignalSafe(_keyboardHeight) > 0.5f;
 
     /// <summary>Optional <see cref="PortalOverlayManager"/> hosting popups, modals, action sheets, and toasts.</summary>
     public PortalOverlayManager? PortalManager

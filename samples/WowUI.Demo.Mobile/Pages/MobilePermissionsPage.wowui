@@ -2,6 +2,7 @@
 @using System;
 @using WowUI.AntDesign.Mobile;
 @using WowUI.Demo.Mobile;
+@using WowUI.Platform.Abstractions;
 
 @component MobilePermissionsPage(MobileShowcaseApp? App = null) {
   return (

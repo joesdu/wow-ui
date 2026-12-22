@@ -131,6 +131,8 @@ public partial class AdmTabBar
 
     private IReadOnlyList<AdmTabBarItem> GetItems() => Items ?? EmptyItems;
 
+    private bool ShouldHideForKeyboard() => HideOnKeyboard && ResolvedConfig.IsKeyboardVisible;
+
     /// <summary>Selects the tab identified by <paramref name="key"/> and invokes <see cref="OnChange"/>.</summary>
     public void SelectItem(string key)
     {
@@ -162,6 +164,11 @@ public partial class AdmTabBar
         }
     }
 
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        CaptureBuildContext(ctx.Arena);
+    }
+
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
         var arena = ctx.Arena;
@@ -170,18 +177,20 @@ public partial class AdmTabBar
             rootNode,
             ref disposables,
             defaultRole: SemanticsRole.Tab,
-            defaultNameGetter: () => "TabBar");
+            defaultNameGetter: () => "TabBar",
+            hiddenGetter: () => ShouldHideForKeyboard());
 
         disposables.Add(new ReactiveEffect(() =>
         {
+            var isHidden = ShouldHideForKeyboard();
             var items = GetItems();
             var activeKey = ActiveKey;
-            if (!arena.IsAlive(rootNode) || items.Count == 0)
+            if (isHidden || !arena.IsAlive(rootNode) || items.Count == 0)
             {
                 return;
             }
 
-            var barNode = arena.GetTopology(rootNode).FirstChild;
+            var barNode = FindTabBarContainer(arena, rootNode);
             if (barNode.IsNone || !arena.IsAlive(barNode))
             {
                 return;
@@ -211,5 +220,20 @@ public partial class AdmTabBar
                 child = arena.GetTopology(child).NextSibling;
             }
         }, ReactiveScheduler.Current));
+    }
+
+    private static NodeId FindTabBarContainer(NodeArena arena, NodeId rootNode)
+    {
+        var barClassAtom = CssAtomRegistry.Intern("adm-tab-bar");
+        var child = arena.GetTopology(rootNode).FirstChild;
+        while (!child.IsNone)
+        {
+            if (arena.IsAlive(child) && arena.HasClassAtom(child, barClassAtom))
+            {
+                return child;
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
     }
 }

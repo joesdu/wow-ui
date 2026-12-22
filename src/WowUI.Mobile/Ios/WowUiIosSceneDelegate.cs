@@ -1,0 +1,254 @@
+#if IOS
+#pragma warning disable CA1422 // Compatibility across iOS 15..27 SDKs
+#pragma warning disable CA1711 // Standard UIKit UISceneDelegate naming convention
+using UIKit;
+using WowUI.Platform.Abstractions;
+using WowUI.Platform.Mobile;
+using WowUI.Platform.Mobile.Ios;
+using WowUI.Rendering.Abstractions;
+
+namespace WowUI.Mobile.Ios;
+
+/// <summary>
+/// Non-generic base <see cref="UIWindowSceneDelegate"/> for WowUI iOS applications. Encapsulates
+/// <see cref="IosSurfaceHost"/>, <see cref="IosPlatformNotificationAdapter"/>, <see cref="IosMobilePermissionService"/>,
+/// <see cref="MobilePlatformHost"/>, <see cref="UIWindow"/>, <see cref="WowUiIosViewController"/>,
+/// <see cref="IosDisplayLinkPacer"/> native <c>CADisplayLink</c> startup, and foreground/background Metal suspension.
+/// Provides virtual hooks symmetric with <c>WowUiAndroidActivity</c>.
+/// </summary>
+public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
+{
+    /// <inheritdoc />
+    public override UIWindow? Window { get; set; }
+
+    /// <summary>Root <see cref="WowUiIosViewController"/> hosting the <see cref="WowUiIosMetalView"/>.</summary>
+    protected WowUiIosViewController? RootController { get; private set; }
+
+    /// <summary>Active <see cref="WowUiIosMetalView"/> once loaded by <see cref="RootController"/>.</summary>
+    protected WowUiIosMetalView? MetalView => RootController?.MetalView;
+
+    /// <summary>Active iOS <c>CAMetalLayer</c> surface host.</summary>
+    protected IosSurfaceHost? IosHost { get; private set; }
+
+    /// <summary>Unified mobile platform host wrapping <see cref="IosHost"/>.</summary>
+    protected MobilePlatformHost? PlatformHost { get; private set; }
+
+    /// <summary>Built <see cref="WowUIMobileApplication"/> when using the default <see cref="CreateCustomSession"/> pipeline.</summary>
+    protected WowUIMobileApplication? MobileApplication { get; private set; }
+
+    /// <summary>Active <see cref="WowUIMobileSession"/> running in this scene.</summary>
+    protected WowUIMobileSession? Session { get; private set; }
+
+    /// <summary>Active iOS notification adapter connected to <see cref="IosSurfaceHost.Notifications"/>.</summary>
+    protected IIosNotificationAdapter? NotificationAdapter { get; private set; }
+
+    /// <summary>Active native iOS runtime permission service.</summary>
+    protected IosMobilePermissionService? PermissionService { get; private set; }
+
+    /// <summary>Initial Retina display scale resolved for this <see cref="UIWindowScene"/>.</summary>
+    protected float DisplayScale { get; private set; } = 3f;
+
+    /// <summary>True once <see cref="RootController"/> has attached the Metal layer with non-zero bounds.</summary>
+    protected bool IsSurfaceAttached => RootController?.IsSurfaceAttached ?? false;
+
+    /// <summary>Controls whether 120Hz ProMotion frame pacing is enabled on <see cref="IosDisplayLinkPacer"/> (default <see langword="true"/>).</summary>
+    protected virtual bool EnableProMotion => true;
+
+    /// <summary>
+    /// When <see langword="true"/> (default), <see cref="DidDisconnect"/> disposes <see cref="Session"/>
+    /// (which also disposes <see cref="PlatformHost"/>). Override to <see langword="false"/> when a subclass
+    /// wraps and owns the session lifecycle externally.
+    /// </summary>
+    protected virtual bool OwnsSession => true;
+
+    /// <summary>Creates the iOS notification adapter for <see cref="IosSurfaceHostOptions.NotificationAdapter"/>.</summary>
+    protected virtual IIosNotificationAdapter CreateNotificationAdapter()
+        => new IosPlatformNotificationAdapter();
+
+    /// <summary>Creates the native iOS permission service for <see cref="IosSurfaceHostOptions.PermissionService"/>.</summary>
+    protected virtual IosMobilePermissionService CreatePermissionService()
+        => new IosMobilePermissionService();
+
+    /// <summary>Configures DI services, design systems (e.g. <c>UseAntDesignMobile</c>), and mobile options on <paramref name="builder"/>.</summary>
+    protected virtual void ConfigureApplication(WowUIMobileApplicationBuilder builder) { }
+
+    /// <summary>Creates the <see cref="WowUIMobileSession"/> from the built <paramref name="app"/> (typically <c>app.CreateSession&lt;TView&gt;()</c>).</summary>
+    protected virtual WowUIMobileSession CreateSession(WowUIMobileApplication app)
+        => throw new NotImplementedException(
+            "Override CreateSession(WowUIMobileApplication) or CreateCustomSession(MobilePlatformHost, IosMobilePermissionService).");
+
+    /// <summary>
+    /// Creates the <see cref="WowUIMobileSession"/> bound to <paramref name="platformHost"/> and <paramref name="permissions"/>.
+    /// The default implementation builds a <see cref="WowUIMobileApplication"/> via <see cref="ConfigureApplication"/> and invokes <see cref="CreateSession"/>.
+    /// </summary>
+    protected virtual WowUIMobileSession CreateCustomSession(
+        MobilePlatformHost platformHost,
+        IosMobilePermissionService permissions)
+    {
+        ArgumentNullException.ThrowIfNull(platformHost);
+        ArgumentNullException.ThrowIfNull(permissions);
+
+        var builder = WowUIMobileApplication.CreateBuilder();
+        builder.ConfigureMobile(m =>
+        {
+            m.Platform = TargetPlatformKind.IOS;
+            m.ExistingPlatformHost = platformHost;
+            m.OwnsPlatformHost = true;
+            m.PermissionService = permissions;
+        });
+        ConfigureApplication(builder);
+        MobileApplication = builder.Build();
+        return CreateSession(MobileApplication);
+    }
+
+    /// <summary>Invoked immediately after <see cref="Session"/> is created and before the window is presented.</summary>
+    protected virtual void OnSessionCreated(WowUIMobileSession session) { }
+
+    /// <summary>Invoked when <see cref="RootController"/> completes <c>ViewDidAppear</c> (after surface attachment when bounds are valid).</summary>
+    protected virtual void OnViewDidAppear() { }
+
+    /// <summary>Invoked after each non-skipped frame rendered and flushed by <see cref="RootController"/>.</summary>
+    protected virtual void OnFrameRendered(string reason, FrameMetrics frame) { }
+
+    /// <summary>Renders one WowUI frame and flushes the Impeller Metal backend if the surface is attached and foregrounded.</summary>
+    protected FrameMetrics RenderAndFlush(string reason, bool forceRender = false)
+        => RootController is { } controller
+            ? controller.RenderAndFlush(reason, forceRender)
+            : default;
+
+    /// <inheritdoc />
+    public override void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
+    {
+        if (scene is not UIWindowScene windowScene)
+        {
+            return;
+        }
+
+        var bounds = windowScene.CoordinateSpace.Bounds;
+        var scale = ResolveWindowSceneScale(windowScene);
+        DisplayScale = scale;
+
+        var notificationAdapter = CreateNotificationAdapter();
+        var permissionService = CreatePermissionService();
+        NotificationAdapter = notificationAdapter;
+        PermissionService = permissionService;
+
+        var iosHost = new IosSurfaceHost(new IosSurfaceHostOptions
+        {
+            InitialLogicalWidth = bounds.Width > 0 ? (float)bounds.Width : 393f,
+            InitialLogicalHeight = bounds.Height > 0 ? (float)bounds.Height : 852f,
+            InitialScaleFactor = scale,
+            EnableProMotion = EnableProMotion,
+            NotificationAdapter = notificationAdapter,
+            PermissionService = permissionService
+        });
+
+        if (notificationAdapter is IosPlatformNotificationAdapter platformNotifications)
+        {
+            platformNotifications.AttachNotificationCenter(iosHost.Notifications);
+        }
+
+        var platformHost = new MobilePlatformHost(iosHost);
+        IosHost = iosHost;
+        PlatformHost = platformHost;
+
+        var mobileSession = CreateCustomSession(platformHost, permissionService);
+        Session = mobileSession;
+        OnSessionCreated(mobileSession);
+
+        var controller = new WowUiIosViewController(
+            platformHost,
+            iosHost,
+            mobileSession,
+            scale,
+            OnFrameRendered,
+            OnViewDidAppear);
+        RootController = controller;
+
+        platformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Started);
+
+        Window = new UIWindow(windowScene)
+        {
+            RootViewController = controller
+        };
+        Window.MakeKeyAndVisible();
+
+        if (controller.MetalView is { } metalView)
+        {
+            iosHost.ImeBridge.AttachResponderAdapter(metalView);
+        }
+
+        iosHost.DisplayLink.StartNativeDisplayLink();
+    }
+
+    /// <inheritdoc />
+    public override void WillEnterForeground(UIScene scene)
+        => PlatformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Started);
+
+    /// <inheritdoc />
+    public override void DidBecomeActive(UIScene scene)
+    {
+        PermissionService?.RefreshNotificationStatus();
+        PlatformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        if (IsSurfaceAttached)
+        {
+            _ = RenderAndFlush("DidBecomeActive", forceRender: true);
+        }
+    }
+
+    /// <inheritdoc />
+    public override void WillResignActive(UIScene scene)
+        => PlatformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Paused);
+
+    /// <inheritdoc />
+    public override void DidEnterBackground(UIScene scene)
+        => PlatformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Stopped);
+
+    /// <inheritdoc />
+    public override void DidDisconnect(UIScene scene)
+    {
+        PlatformHost?.OnAppLifecycleChanged(MobileAppLifecycleState.Destroyed);
+        IosHost?.DisplayLink.StopNativeDisplayLink();
+
+        RootController?.Dispose();
+        RootController = null;
+
+        if (OwnsSession)
+        {
+            Session?.Dispose();
+        }
+        Session = null;
+
+        MobileApplication?.Dispose();
+        MobileApplication = null;
+
+        PlatformHost = null;
+        IosHost = null;
+
+        if (NotificationAdapter is IDisposable disposableNotifications)
+        {
+            disposableNotifications.Dispose();
+        }
+        NotificationAdapter = null;
+
+        PermissionService?.Dispose();
+        PermissionService = null;
+
+        Window?.Dispose();
+        Window = null;
+    }
+
+    private static float ResolveWindowSceneScale(UIWindowScene windowScene)
+    {
+        var scale = (float)windowScene.TraitCollection.DisplayScale;
+        if (scale <= 0f)
+        {
+            scale = (float)windowScene.Screen.Scale;
+        }
+
+        return scale > 0f ? scale : 3f;
+    }
+}
+#pragma warning restore CA1711
+#pragma warning restore CA1422
+#endif

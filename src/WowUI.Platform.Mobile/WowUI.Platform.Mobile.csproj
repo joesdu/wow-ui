@@ -31,7 +31,7 @@
     <DefineConstants>$(DefineConstants);IOS</DefineConstants>
     <WowUiIosImpellerRid Condition="'$(RuntimeIdentifier)' == 'iossimulator-arm64' or '$(RuntimeIdentifier)' == 'iossimulator-x64'">iossimulator</WowUiIosImpellerRid>
     <WowUiIosImpellerRid Condition="'$(WowUiIosImpellerRid)' == ''">ios</WowUiIosImpellerRid>
-    <MtouchExtraArgs>$(MtouchExtraArgs) --gcc_flags="-framework Metal -framework QuartzCore -framework UIKit -framework CoreGraphics -framework CoreText"</MtouchExtraArgs>
+    <MtouchExtraArgs>$(MtouchExtraArgs) --gcc_flags="-framework Metal -framework QuartzCore -framework UIKit -framework CoreGraphics -framework CoreText -framework UserNotifications -framework AVFoundation -framework Photos -framework CoreLocation"</MtouchExtraArgs>
   </PropertyGroup>
 
   <!-- Avalonia.NImpeller.Native.ios automatically supplies runtimes/{ios,iossimulator}/native/impeller.framework

@@ -396,6 +396,17 @@ public abstract class AdmWowComponentBase : WowComponent, IAdmComponent
     public abstract void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache);
 
     /// <summary>
+    /// Captures the mounting <see cref="NodeArena"/> and resolves <see cref="ResolvedConfig"/> during
+    /// <c>OnBuilding</c> before template <c>@if</c>/<c>@for</c> branches and reactive bindings evaluate.
+    /// </summary>
+    protected void CaptureBuildContext(NodeArena arena)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        _mountedArena = arena;
+        _resolvedConfig = AdmConfigContext.Resolve(Config, arena);
+    }
+
+    /// <summary>
     /// Captures mount context, appends optional <see cref="ClassName"/> classes, installs root <see cref="SemanticsTree"/>
     /// metadata, and subscribes to ambient theme updates with automatic disposal on unmount.
     /// </summary>

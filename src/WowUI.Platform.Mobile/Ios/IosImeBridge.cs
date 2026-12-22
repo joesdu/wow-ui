@@ -22,7 +22,7 @@ public interface IIosTextInputResponderAdapter
 public sealed class IosImeBridge : IImeBridge, IVirtualKeyboardController, IDisposable
 {
     private readonly IosSafeAreaObserver? _safeAreaObserver;
-    private readonly IIosTextInputResponderAdapter? _responderAdapter;
+    private IIosTextInputResponderAdapter? _responderAdapter;
     private string _markedText = string.Empty;
     private bool _disposed;
 
@@ -36,6 +36,17 @@ public sealed class IosImeBridge : IImeBridge, IVirtualKeyboardController, IDisp
         {
             _safeAreaObserver.KeyboardInsetChanged += OnObserverKeyboardInsetChanged;
         }
+    }
+
+    /// <summary>Attaches or replaces the native UIKit <see cref="IIosTextInputResponderAdapter"/> (e.g. a <c>UIView</c> hosting <c>UIKeyInput</c>).</summary>
+    public void AttachResponderAdapter(IIosTextInputResponderAdapter? adapter)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _responderAdapter = adapter;
     }
 
     /// <inheritdoc />
@@ -85,6 +96,9 @@ public sealed class IosImeBridge : IImeBridge, IVirtualKeyboardController, IDisp
 
     /// <summary>Raised when UIKit <c>UIKeyInput.deleteBackward</c> is invoked.</summary>
     public event Action? BackwardDeleteRequested;
+
+    /// <summary>Raised when UIKit <c>UIKeyInput</c> return/done or hardware keyboard <c>UIPress</c> dispatches a special key (e.g. Enter, Backspace, Escape).</summary>
+    public event Action<VirtualKey, KeyModifiers>? SpecialKeyPressed;
 
     private bool _fallbackKeyboardVisible;
     private float _fallbackKeyboardHeight;
@@ -205,6 +219,15 @@ public sealed class IosImeBridge : IImeBridge, IVirtualKeyboardController, IDisp
             return;
         }
 
+        if (text is "\n" or "\r" or "\r\n")
+        {
+            // UIKit soft keyboards deliver the Return/Done key via insertText:"\n".
+            // Finalize any active marked text and dispatch Enter rather than inserting a raw newline.
+            UnmarkText();
+            DispatchSpecialKey(VirtualKey.Enter);
+            return;
+        }
+
         _markedText = string.Empty;
         MarkedSelectionLocation = 0;
         MarkedSelectionLength = 0;
@@ -263,6 +286,17 @@ public sealed class IosImeBridge : IImeBridge, IVirtualKeyboardController, IDisp
         }
     }
 
+    /// <summary>Dispatches a non-text key press (such as <see cref="VirtualKey.Enter"/>, <see cref="VirtualKey.Backspace"/>, or <see cref="VirtualKey.Escape"/>) from UIKit soft or hardware keyboards.</summary>
+    public void DispatchSpecialKey(VirtualKey key, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        SpecialKeyPressed?.Invoke(key, modifiers);
+    }
+
     private void OnObserverKeyboardInsetChanged(float height)
     {
         if (!_disposed)
@@ -279,6 +313,7 @@ public sealed class IosImeBridge : IImeBridge, IVirtualKeyboardController, IDisp
         }
 
         _disposed = true;
+        _responderAdapter = null;
         if (_safeAreaObserver is not null)
         {
             _safeAreaObserver.KeyboardInsetChanged -= OnObserverKeyboardInsetChanged;
