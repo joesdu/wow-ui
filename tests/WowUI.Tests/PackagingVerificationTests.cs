@@ -635,14 +635,25 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("concurrency", topLevelKeys);
         Assert.Contains("jobs", topLevelKeys);
 
-        // Required jobs from M10-05 & M26-02 (full 6-platform coverage)
+        // Required jobs from M10-05 & M26-02 (full 6-platform coverage, with Linux decoupled from macOS queue)
         Assert.Contains("commit-attribution-guard", jobKeys);
         Assert.Contains("windows-x64", jobKeys);
-        Assert.Contains("cross-platform", jobKeys);
+        Assert.Contains("linux-x64", jobKeys);
+        Assert.Contains("macos-arm64", jobKeys);
         Assert.Contains("vscode-extension", jobKeys);
         Assert.Contains("ios-simulator", jobKeys);
         Assert.Contains("android-apk", jobKeys);
         Assert.Contains("wasm-publish", jobKeys);
+
+        // Verify vscode-extension depends only on commit-attribution-guard + linux-x64 (never blocked by macos-arm64 queue)
+        var vsCodeSectionStart = content.IndexOf("\n  vscode-extension:\n", StringComparison.Ordinal);
+        Assert.True(vsCodeSectionStart >= 0, "Expected vscode-extension job section in ci.yml.");
+        var vsCodeStepsStart = content.IndexOf("\n    steps:\n", vsCodeSectionStart, StringComparison.Ordinal);
+        Assert.True(vsCodeStepsStart > vsCodeSectionStart, "Expected steps section in vscode-extension job.");
+        var vsCodeHeader = content[vsCodeSectionStart..vsCodeStepsStart];
+        Assert.Contains("- linux-x64", vsCodeHeader, StringComparison.Ordinal);
+        Assert.DoesNotContain("- macos-arm64", vsCodeHeader, StringComparison.Ordinal);
+        Assert.DoesNotContain("- cross-platform", vsCodeHeader, StringComparison.Ordinal);
 
         // Verify key job commands and platform matrix coverage
         Assert.Contains(".githooks/commit-msg", content, StringComparison.Ordinal);
