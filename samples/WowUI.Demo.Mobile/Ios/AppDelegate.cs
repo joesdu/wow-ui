@@ -59,9 +59,9 @@ public sealed class SceneDelegate : WowUiIosSceneDelegate
         try
         {
             base.WillConnect(scene, session, connectionOptions);
-            if (scene is UIWindowScene windowScene)
+            if (Window is { } window)
             {
-                var bounds = windowScene.CoordinateSpace.Bounds;
+                var bounds = window.Bounds;
                 Console.WriteLine(
                     $"[WowUI.iOS] SceneDelegate.WillConnect | Bounds={bounds.Width:F0}x{bounds.Height:F0} @{DisplayScale:F1}x | Smoke={_runSmoke}");
             }
