@@ -401,7 +401,7 @@ public sealed class IosMobileDeviceService : IMobileDeviceFeatureService
 
             var seq = Interlocked.Increment(ref _captureSeq);
             var filePath = IosIoPath.Combine(IosIoPath.GetTempPath(), string.Create(CultureInfo.InvariantCulture, $"{_photoFilePrefix}{seq}.png"));
-            if (!pngData.Save(filePath, atomically: true, out var saveError))
+            if (!pngData.Save(filePath, auxiliaryFile: true, out var saveError))
             {
                 var errMsg = saveError?.LocalizedDescription ?? "Unknown file write error";
                 CameraCaptureCompleted?.Invoke(new MobileCameraCaptureResult(false, null, 0, 0, $"Photo save failed: {errMsg}"));

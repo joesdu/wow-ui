@@ -505,16 +505,16 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
         _cachedVoiceOverElements = null;
     }
 
-    private static UIAccessibilityTrait MapNativeTraits(IosAccessibilityTraits traits)
+    private static ulong MapNativeTraits(IosAccessibilityTraits traits)
     {
-        var result = UIAccessibilityTrait.None;
-        if ((traits & IosAccessibilityTraits.Button) != 0) result |= UIAccessibilityTrait.Button;
-        if ((traits & IosAccessibilityTraits.StaticText) != 0) result |= UIAccessibilityTrait.StaticText;
-        if ((traits & IosAccessibilityTraits.Selected) != 0) result |= UIAccessibilityTrait.Selected;
-        if ((traits & IosAccessibilityTraits.NotEnabled) != 0) result |= UIAccessibilityTrait.NotEnabled;
-        if ((traits & IosAccessibilityTraits.Header) != 0) result |= UIAccessibilityTrait.Header;
-        if ((traits & IosAccessibilityTraits.TabBar) != 0) result |= UIAccessibilityTrait.TabBar;
-        if ((traits & IosAccessibilityTraits.AllowsDirectInteraction) != 0) result |= UIAccessibilityTrait.AllowsDirectInteraction;
+        var result = (ulong)UIAccessibilityTrait.None;
+        if ((traits & IosAccessibilityTraits.Button) != 0) result |= (ulong)UIAccessibilityTrait.Button;
+        if ((traits & IosAccessibilityTraits.StaticText) != 0) result |= (ulong)UIAccessibilityTrait.StaticText;
+        if ((traits & IosAccessibilityTraits.Selected) != 0) result |= (ulong)UIAccessibilityTrait.Selected;
+        if ((traits & IosAccessibilityTraits.NotEnabled) != 0) result |= (ulong)UIAccessibilityTrait.NotEnabled;
+        if ((traits & IosAccessibilityTraits.Header) != 0) result |= (ulong)UIAccessibilityTrait.Header;
+        if ((traits & IosAccessibilityTraits.TabBar) != 0) result |= (ulong)IosAccessibilityTraits.TabBar;
+        if ((traits & IosAccessibilityTraits.AllowsDirectInteraction) != 0) result |= (ulong)UIAccessibilityTrait.AllowsDirectInteraction;
         return result;
     }
 

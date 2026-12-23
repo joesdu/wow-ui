@@ -509,7 +509,7 @@ describe('Live Native AOT wowui-lsp.exe --stdio E2E Checklist', () => {
     expect(openDiag.params.diagnostics).toEqual([]);
 
     // 3. Incremental ranged didChange introducing unsupported CSS property -> WOW011 warning
-    // Line 20: "  color: {token.PrimaryColor};" -> replace "color: {token.PrimaryColor}" with "cursor: pointer"
+    // Line 20: "  color: {token.PrimaryColor};" -> replace "color: {token.PrimaryColor}" with "columns: 3 auto"
     const warnDiagPromise = client.waitForNotification(
       (m) => m.method === 'textDocument/publishDiagnostics' && m.params.version === 2
     );
@@ -518,7 +518,7 @@ describe('Live Native AOT wowui-lsp.exe --stdio E2E Checklist', () => {
       contentChanges: [
         {
           range: { start: { line: 20, character: 2 }, end: { line: 20, character: 29 } },
-          text: 'cursor: pointer'
+          text: 'columns: 3 auto'
         }
       ]
     });
@@ -798,7 +798,7 @@ describe('Live Native AOT wowui-lsp.exe --stdio E2E Checklist', () => {
       mockDoc.version = 2;
       handlers.change({
         document: mockDoc,
-        contentChanges: [{ range: new MockRange(5, 5, 5, 32), text: 'cursor: pointer' }]
+        contentChanges: [{ range: new MockRange(5, 5, 5, 32), text: 'columns: 3 auto' }]
       });
       const warnDiags = await warnDiagPromise;
       expect(warnDiags.length).toBe(1);
@@ -1059,7 +1059,7 @@ describe('Live Native AOT wowui-lsp.exe --stdio E2E Checklist', () => {
       );
       client.notify('textDocument/didChange', {
         textDocument: { uri: fieldsCssUri, version: 2 },
-        contentChanges: [{ text: '.note {\n    cursor: pointer;\n    height: 40px;\n}' }]
+        contentChanges: [{ text: '.note {\n    columns: 3 auto;\n    height: 40px;\n}' }]
       });
       const cssWarn = await cssWarnPromise;
       expect(cssWarn.params.diagnostics.some((d) => d.code === 'WOW011')).toBe(true);

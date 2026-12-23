@@ -1,4 +1,5 @@
 #if IOS
+#pragma warning disable CA1422 // UIImpactFeedbackGenerator(style) remains supported on iOS 15.0+ when no UIView handle is held.
 using Foundation;
 using UIKit;
 using WowUI.Platform.Abstractions;
@@ -107,4 +108,5 @@ public sealed class IosMobileHapticsService : IMobileHapticsService
         }
     }
 }
+#pragma warning restore CA1422
 #endif
