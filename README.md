@@ -3,7 +3,7 @@
 **简体中文** | [English](README.en.md)
 
 [![.NET 11](https://img.shields.io/badge/.NET-11%20%7C%20C%23%2015-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-[![Version](https://img.shields.io/badge/version-0.1.6-1677FF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.7-1677FF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
 [![Online Playground](https://img.shields.io/badge/Playground-Skwasm%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
@@ -98,7 +98,7 @@ code --install-extension wowui-vscode-win32-x64-0.3.2.vsix
 安装官方脚手架包 `WowUI.Templates`（内置 5 套项目模板）：
 
 ```powershell
-# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.1.6）
+# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.1.7）
 dotnet new install WowUI.Templates
 
 # 查看已安装的 WowUI 模板
@@ -131,7 +131,7 @@ dotnet run
 ```xml
 <!-- 方式 A：附加式 SDK（保留 Microsoft.NET.Sdk） -->
 <Project Sdk="Microsoft.NET.Sdk">
-  <Sdk Name="WowUI.Sdk" Version="0.1.6" />
+  <Sdk Name="WowUI.Sdk" Version="0.1.7" />
   <PropertyGroup>
     <!-- 发布正式桌面应用可改为 WinExe 以隐藏控制台窗口 -->
     <OutputType>Exe</OutputType>
@@ -144,7 +144,7 @@ dotnet run
 
 ```xml
 <!-- 方式 B：根式 SDK（单行替代 Microsoft.NET.Sdk） -->
-<Project Sdk="WowUI.Sdk/0.1.6">
+<Project Sdk="WowUI.Sdk/0.1.7">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
@@ -153,7 +153,7 @@ dotnet run
 </Project>
 ```
 
-> **多项目 + CPM（`Directory.Packages.props`）仓库**：在仓库根目录 `global.json` 配置 `"msbuild-sdks": { "WowUI.Sdk": "0.1.6" }` 并在 `Directory.Build.props` 写入 `<Sdk Name="WowUI.Sdk" />`，`WowUI.Sdk` 会自动为全部 `WowUI.*` 包注入锁步 `<PackageVersion>`（保留用户在 `Directory.Packages.props` 中的显式覆写），无需重复维护十几行版本号；UI 控件库可设 `<WowUIPlatform>Library</WowUIPlatform>`，插件项目可设 `<WowUIAutoReferences>false</WowUIAutoReferences>`，非 UI 普通类库与测试项目不受任何额外依赖污染。
+> **多项目 + CPM（`Directory.Packages.props`）仓库**：在仓库根目录 `global.json` 配置 `"msbuild-sdks": { "WowUI.Sdk": "0.1.7" }` 并在 `Directory.Build.props` 写入 `<Sdk Name="WowUI.Sdk" />`，`WowUI.Sdk` 会自动为全部 `WowUI.*` 包注入锁步 `<PackageVersion>`（保留用户在 `Directory.Packages.props` 中的显式覆写），无需重复维护十几行版本号；UI 控件库可设 `<WowUIPlatform>Library</WowUIPlatform>`，插件项目可设 `<WowUIAutoReferences>false</WowUIAutoReferences>`，非 UI 普通类库与测试项目不受任何额外依赖污染。
 
 如需手动引用 NuGet 包（不使用 `WowUI.Sdk`）：
 
@@ -168,11 +168,11 @@ dotnet run
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.1.6" />
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.6" Condition="'$(Configuration)' != 'Release'" />
+    <PackageReference Include="WowUI.Desktop" Version="0.1.7" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.7" Condition="'$(Configuration)' != 'Release'" />
     <!-- 按需选择 UI 组件库与可选能力 -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.6" />
-    <PackageReference Include="WowUI.Router" Version="0.1.6" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.7" />
+    <PackageReference Include="WowUI.Router" Version="0.1.7" />
   </ItemGroup>
 </Project>
 ```

@@ -16,7 +16,6 @@
     <IsAotCompatible>false</IsAotCompatible>
     <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
-    <_GeneratedSdkVersionProps>$(IntermediateOutputPath)Sdk.Version.props</_GeneratedSdkVersionProps>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,9 +24,10 @@
     <None Include="Sdk\WowUI.Sdk.Core.targets" Pack="true" PackagePath="Sdk\WowUI.Sdk.Core.targets" />
   </ItemGroup>
 
-  <!-- Stamp the exact packed $(PackageVersion) into Sdk/Sdk.Version.props so the SDK never drifts from its .nupkg version. -->
+  <!-- Stamp the exact packed $(PackageVersion) into Sdk/Sdk.Version.props inside obj/ so the SDK never drifts from its .nupkg version or dirties source control. -->
   <Target Name="_GenerateWowUiSdkVersionProps" BeforeTargets="GenerateNuspec;_GetPackageFiles">
     <PropertyGroup>
+      <_GeneratedSdkVersionProps>$(IntermediateOutputPath)Sdk.Version.props</_GeneratedSdkVersionProps>
       <_SdkVersionPropsContent><![CDATA[<Project>
   <PropertyGroup>
     <WowUISdkVersion Condition="'$(WowUISdkVersion)' == ''">$(PackageVersion)</WowUISdkVersion>

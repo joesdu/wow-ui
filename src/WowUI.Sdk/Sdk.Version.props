@@ -1,5 +1,0 @@
-﻿<Project>
-  <PropertyGroup>
-    <WowUISdkVersion Condition="'' == ''">0.1.6</WowUISdkVersion>
-  </PropertyGroup>
-</Project>

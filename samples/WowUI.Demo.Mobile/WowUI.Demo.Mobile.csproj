@@ -20,7 +20,7 @@
     <AndroidApplication>true</AndroidApplication>
     <ApplicationId>dev.wowui.demo.mobile</ApplicationId>
     <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>0.1.6</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion>0.1.7</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
     <AndroidManifest>Platforms\Android\AndroidManifest.xml</AndroidManifest>
     <DefineConstants>$(DefineConstants);ANDROID</DefineConstants>
@@ -34,7 +34,7 @@
   <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
     <ApplicationId>dev.wowui.demo.mobile</ApplicationId>
     <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>0.1.6</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion>0.1.7</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
     <DefineConstants>$(DefineConstants);IOS</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

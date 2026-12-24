@@ -5,6 +5,33 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.7] - 2026-12-24
+
+Developer-experience and ArcDesign menu release introducing the dual-mode `WowUI.Sdk` MSBuild Project SDK, physically decoupling development-only DevTools/HotReload assemblies from runtime hosts (`WowUI.Desktop` / `WowUI.Mobile`), and resolving GitHub Issues #13 and #14 (`ArcContextMenu` cascading submenus, leading color swatches, checkmarks, and automatic icon-column alignment).
+
+### Added
+
+- **Dual-Mode MSBuild Project SDK `WowUI.Sdk` (`SDK-01`)**:
+  - Added the `WowUI.Sdk` NuGet MSBuild SDK (`<PackageType>MSBuildSdk</PackageType>`) supporting **additive mode** (`<Project Sdk="Microsoft.NET.Sdk">` + `<Sdk Name="WowUI.Sdk" Version="0.1.7" />`), **root mode** (`<Project Sdk="WowUI.Sdk/0.1.7">`), and **repo-wide `global.json` + `Directory.Build.props`**.
+  - Native Central Package Management (CPM) support: automatically supplies lockstep `<PackageVersion>` entries for all 35 `WowUI.*` packages when `ManagePackageVersionsCentrally=true` while honoring explicit user overrides in `Directory.Packages.props` with zero `NU1008`/`NU1009` conflicts.
+  - Declarative opt-in composition via `WowUIPlatform` (`Desktop` / `Mobile` / `Browser` / `Library` / `None`), `WowUIDesignSystem` (`ArcDesign`, `AntDesign`, `AntDesign.Charts`, `AntDesign.Mobile`, `AntDesign.X`, `AntDesign.Web3`), and `WowUIFeatures` (`Mvvm`, `Router`, `R3`, `Rx`, `Icons`, `LiveMarkdown`, `WebRendering`), while keeping non-UI libraries and test projects free of unwanted references.
+  - Strict compile-time & Debug-only isolation: injects `WowUI.Compiler` with `PrivateAssets="all"` and includes `WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools` only in non-Release builds (or when explicitly opted in via `WowUIEnableDevTools` / `WowUIEnableHotReload`).
+- **Physical Decoupling of Development-Only Host Packages (`SDK-01`)**:
+  - Added `WowUI.Desktop.DevTools` and `WowUI.Mobile.DevTools` with zero-reflection `buildTransitive` `[ModuleInitializer]` bootstrap hooks; removed `WowUI.DevTools`, `WowUI.DevTools.Protocol`, `WowUI.HotReload`, and `WowUI.Compiler.Core` from the runtime dependency graphs of `WowUI.Desktop` and `WowUI.Mobile`.
+  - Retained zero-dependency `builder.UseDeveloperTools(...)` entry points on `WowUI.Desktop` and `WowUI.Mobile` so applications compile cleanly in Debug and Release without `#if DEBUG` while shipping **0 dev-only DLLs** in Release JIT, ReadyToRun, TrimmedJit, and Native AOT outputs.
+- **`ArcContextMenu` Cascading Submenus, Leading Color Swatches & Checkmarks (`FIX-14`, #13)**:
+  - Extended `ArcMenuItem` with optional `Children`, `LeadingColor`, `LeadingContent` (`WowSlot`), `Checked`, `HasChildren`, and `ArcMenuItem.Submenu(...)`; updated `ArcMenuNavigationHelper.PopulateMenuRows` to render leading slots/10×10 color swatches/icons/checkmarks (falling back to trailing checkmarks when leading slot is occupied and syncing `SemanticsTree.IsChecked`) plus submenu `ChevronRight` indicators.
+  - Upgraded `ArcContextMenu` with multi-level `MenuLevelState` stack inside a single `OverlayEntry` (hover opening with gap tolerance, `.arc-context-menu-item-open` parent state, full cross-level keyboard navigation, `RightTop↔LeftTop` viewport edge flipping, low-viewport height clamping/scrolling, and single-click/`Esc` atomic teardown with zero node/vector leaks).
+
+### Fixed
+
+- **Mixed Icon / Plain Menu Item Label Alignment Across `ArcContextMenu`, `ArcDropdownMenu`, and `ArcUserMenu` (`FIX-15`, #14)**:
+  - Added automatic per-level leading-column detection (`ArcMenuNavigationHelper.HasAnyLeadingVisual`) and optional `ReserveIconColumn` (`null` auto / `true` force / `false` disable) across `ArcContextMenu`, `ArcDropdownMenu`, and `ArcUserMenu`, inserting a hidden-semantics, hit-test-transparent `15×15` spacer slot on plain rows when mixed with icon/swatch/checkmark rows while keeping plain-only menus compact.
+
+### Changed
+
+- Upgraded the three desktop `dotnet new` templates (`wowui-desktop`, `wowui-antd`, `wowui-arc`) to use `WowUI.Sdk`; expanded `build/pack.ps1` with a 6th `SDK smoke test` step covering root, additive, and 4-project CPM solutions; synchronized all 37 NuGet packages, all 5 templates, bilingual READMEs, mobile manifests, `WowUI.Demo.Browser` version banner, and `.github/workflows/release.yml` to `0.1.7` (`REL-07`).
+
 ## [0.1.6] - 2026-12-24
 
 Maintenance and desktop interaction release resolving GitHub Issues #10, #11, and #12: non-breaking cross-platform desktop clipboard image read/write with paste fallback, overflow-aware `ArcScrollArea` scrollbar auto-hiding with pointer-captured thumb dragging, and `ArcContextMenu` pointer-anchor preservation with accurate menu height clamping and scrolling.
