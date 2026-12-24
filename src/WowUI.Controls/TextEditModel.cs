@@ -6,6 +6,22 @@ using WowUI.Platform.Abstractions;
 
 namespace WowUI.Controls;
 
+/// <summary>Outcome of an explicit clipboard paste operation on <see cref="TextEditModel"/>.</summary>
+public enum ClipboardPasteOutcome : byte
+{
+    /// <summary>Nothing was pasted (read-only model, empty clipboard, or no usable content).</summary>
+    None = 0,
+
+    /// <summary>Plain Unicode text from the clipboard was inserted into the buffer.</summary>
+    TextInserted = 1,
+
+    /// <summary>An image payload from the clipboard was consumed by the image paste handler without inserting text.</summary>
+    ImageHandled = 2,
+
+    /// <summary>The paste operation was cancelled before completing.</summary>
+    Cancelled = 3
+}
+
 /// <summary>
 /// Pure C# text editing state machine supporting grapheme-cluster-safe navigation and deletion
 /// (UTF-16 surrogate pairs, combining marks, ZWJ sequences via <see cref="StringInfo"/>),
@@ -447,7 +463,33 @@ public sealed class TextEditModel
         return DeleteRange(SelectionStart, SelectionEnd);
     }
 
-    /// <summary>Pastes plain Unicode text from <paramref name="clipboard"/> at the caret (replacing any selection).</summary>
+    private Func<ClipboardImage, bool>? _onPasteImage;
+    private Func<IClipboard, Func<ClipboardImage, bool>, byte>? _pasteImageDispatcher;
+
+    /// <summary>
+    /// Optional callback invoked ONLY during an explicit user paste (<see cref="Paste"/>, <see cref="PasteAsync(IClipboard, Func{ClipboardImage, ValueTask{bool}}?, CancellationToken)"/>,
+    /// or Ctrl+V / Cmd+V) when the clipboard reports <see cref="IClipboard.IsImageSupported"/>.
+    /// Return <see langword="true"/> when the image was consumed (e.g. attached as a chat image) to prevent duplicate text pasting;
+    /// return <see langword="false"/> to fall back to pasting plain text. Never polled in the background.
+    /// </summary>
+    public Func<ClipboardImage, bool>? OnPasteImage
+    {
+        get => _onPasteImage;
+        set
+        {
+            _onPasteImage = value;
+            // Pay-for-play dispatch: Native AOT trims clipboard image codecs in apps that never wire OnPasteImage.
+            _pasteImageDispatcher = value is null ? null : TryDispatchPasteImage;
+        }
+    }
+
+    /// <summary>
+    /// Pastes from <paramref name="clipboard"/> on explicit user action.
+    /// When <see cref="OnPasteImage"/> is set and the clipboard supports images, tries reading an image first;
+    /// if the callback returns <see langword="true"/>, text paste is skipped to prevent duplicate pasting.
+    /// If no image is present, reading fails, image support is unavailable, or the callback returns <see langword="false"/>,
+    /// falls back cleanly to pasting plain Unicode text at the caret (replacing any selection).
+    /// </summary>
     public bool Paste(IClipboard clipboard)
     {
         ArgumentNullException.ThrowIfNull(clipboard);
@@ -456,12 +498,157 @@ public sealed class TextEditModel
             return false;
         }
 
+        if (_onPasteImage is { } imageHandler && _pasteImageDispatcher is { } dispatcher)
+        {
+            var outcome = dispatcher(clipboard, imageHandler);
+            if (outcome == 1)
+            {
+                return true;
+            }
+            if (outcome == 2)
+            {
+                return false;
+            }
+        }
+
         if (!clipboard.TryGetText(out var clipText) || string.IsNullOrEmpty(clipText))
         {
             return false;
         }
 
         return InsertText(clipText);
+    }
+
+    // Returns 0 = fallback to text, 1 = image handled (skip text), 2 = cancelled (do not fallback).
+    private static byte TryDispatchPasteImage(IClipboard clipboard, Func<ClipboardImage, bool> imageHandler)
+    {
+        if (!clipboard.IsImageSupported)
+        {
+            return 0;
+        }
+
+        ClipboardImageReadResult imgResult;
+        try
+        {
+            var task = clipboard.GetImageAsync();
+            imgResult = task.IsCompletedSuccessfully
+                ? task.Result
+                : task.AsTask().GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
+        {
+            return 2;
+        }
+        catch
+        {
+            imgResult = ClipboardImageReadResult.Failed();
+        }
+
+        if (imgResult.IsCancelled)
+        {
+            return 2;
+        }
+
+        if (imgResult.IsSuccess && imgResult.Image is not null && imageHandler(imgResult.Image))
+        {
+            return 1;
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// Asynchronously pastes from <paramref name="clipboard"/> using a synchronous image handler, falling back to plain text
+    /// when no image is present, image reading fails or is unsupported, or <paramref name="onImagePasted"/> returns <see langword="false"/>.
+    /// </summary>
+    public ValueTask<ClipboardPasteOutcome> PasteAsync(
+        IClipboard clipboard,
+        Func<ClipboardImage, bool> onImagePasted,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(onImagePasted);
+        return PasteAsync(clipboard, img => ValueTask.FromResult(onImagePasted(img)), cancellationToken);
+    }
+
+    /// <summary>
+    /// Asynchronously pastes from <paramref name="clipboard"/> on explicit user action.
+    /// Tries <paramref name="onImagePastedAsync"/> (or <see cref="OnPasteImage"/> when omitted) first when the clipboard
+    /// supports images; skips text insertion when the image is consumed to avoid duplicate pasting, and falls back cleanly
+    /// to text paste on <see cref="ClipboardImageStatus.NoImage"/>, <see cref="ClipboardImageStatus.Unsupported"/>,
+    /// <see cref="ClipboardImageStatus.Failed"/>, or a <see langword="false"/> return from the image handler.
+    /// </summary>
+    public async ValueTask<ClipboardPasteOutcome> PasteAsync(
+        IClipboard clipboard,
+        Func<ClipboardImage, ValueTask<bool>>? onImagePastedAsync = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(clipboard);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ClipboardPasteOutcome.Cancelled;
+        }
+
+        if (IsReadOnly)
+        {
+            return ClipboardPasteOutcome.None;
+        }
+
+        var syncHandler = onImagePastedAsync is null ? OnPasteImage : null;
+        if ((onImagePastedAsync is not null || syncHandler is not null) && clipboard.IsImageSupported)
+        {
+            ClipboardImageReadResult imgResult;
+            try
+            {
+                imgResult = await clipboard.GetImageAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return ClipboardPasteOutcome.Cancelled;
+            }
+            catch
+            {
+                imgResult = ClipboardImageReadResult.Failed();
+            }
+
+            if (imgResult.IsCancelled)
+            {
+                return ClipboardPasteOutcome.Cancelled;
+            }
+
+            if (imgResult.IsSuccess && imgResult.Image is not null)
+            {
+                var handled = onImagePastedAsync is not null
+                    ? await onImagePastedAsync(imgResult.Image).ConfigureAwait(false)
+                    : syncHandler!(imgResult.Image);
+                if (handled)
+                {
+                    return ClipboardPasteOutcome.ImageHandled;
+                }
+            }
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ClipboardPasteOutcome.Cancelled;
+        }
+
+        string? clipText;
+        try
+        {
+            clipText = await clipboard.GetTextAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return ClipboardPasteOutcome.Cancelled;
+        }
+        catch
+        {
+            return ClipboardPasteOutcome.None;
+        }
+
+        return !string.IsNullOrEmpty(clipText) && InsertText(clipText)
+            ? ClipboardPasteOutcome.TextInserted
+            : ClipboardPasteOutcome.None;
     }
 
     /// <summary>Handles a text input string delivered from <c>WM_CHAR</c> or platform text events.</summary>
@@ -646,10 +833,12 @@ public sealed class TextEditModel
         });
     }
 
-    /// <summary>Processes standard keyboard editing and clipboard shortcuts.</summary>
+    /// <summary>Processes standard keyboard editing and clipboard shortcuts (Ctrl on Windows/Linux and Cmd/Meta on macOS).</summary>
     public bool HandleKeyDown(VirtualKey key, KeyModifiers modifiers = KeyModifiers.None, IClipboard? clipboard = null)
     {
         var ctrl = (modifiers & KeyModifiers.Control) != 0;
+        var meta = (modifiers & KeyModifiers.Meta) != 0;
+        var primaryAccel = ctrl || meta;
         var shift = (modifiers & KeyModifiers.Shift) != 0;
         var alt = (modifiers & KeyModifiers.Alt) != 0;
 
@@ -658,7 +847,7 @@ public sealed class TextEditModel
             return false;
         }
 
-        if (ctrl)
+        if (primaryAccel)
         {
             switch (key)
             {
@@ -681,11 +870,17 @@ public sealed class TextEditModel
                 case VirtualKey.Y when !shift:
                     _ = Redo();
                     return true;
-                case VirtualKey.Left:
+                case VirtualKey.Left when ctrl:
                     MoveWordLeft(extendSelection: shift);
                     return true;
-                case VirtualKey.Right:
+                case VirtualKey.Right when ctrl:
                     MoveWordRight(extendSelection: shift);
+                    return true;
+                case VirtualKey.Left when meta:
+                    MoveHome(extendSelection: shift);
+                    return true;
+                case VirtualKey.Right when meta:
+                    MoveEnd(extendSelection: shift);
                     return true;
                 case VirtualKey.Home:
                     UpdateSelection(shift ? _selectionAnchor : 0, 0);

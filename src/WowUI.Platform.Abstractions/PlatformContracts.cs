@@ -153,7 +153,7 @@ public sealed class InMemoryImeBridge : IImeBridge
     }
 }
 
-/// <summary>Platform-neutral plain Unicode text clipboard contract (async-first and Native AOT safe).</summary>
+/// <summary>Platform-neutral clipboard contract supporting plain Unicode text and optional async image payloads (Native AOT safe).</summary>
 public interface IClipboard
 {
     /// <summary>Attempts to read plain Unicode text synchronously from the clipboard.</summary>
@@ -186,18 +186,102 @@ public interface IClipboard
         cancellationToken.ThrowIfCancellationRequested();
         return ValueTask.FromResult(Clear());
     }
+
+    /// <summary>
+    /// True when this clipboard implementation supports reading and writing image payloads on the active platform/backend.
+    /// Defaults to <see langword="false"/> so text-only and legacy <see cref="IClipboard"/> implementations degrade gracefully.
+    /// </summary>
+    bool IsImageSupported => false;
+
+    /// <summary>
+    /// Asynchronously queries whether the clipboard currently holds an image payload readable via <see cref="GetImageAsync"/>.
+    /// Returns <see langword="false"/> when image support is unavailable or when the clipboard holds only text/empty content.
+    /// </summary>
+    ValueTask<bool> HasImageAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(false);
+    }
+
+    /// <summary>
+    /// Asynchronously reads an image payload (prioritizing PNG) from the clipboard.
+    /// Distinguish <see cref="ClipboardImageStatus.Success"/>, <see cref="ClipboardImageStatus.NoImage"/>,
+    /// <see cref="ClipboardImageStatus.Unsupported"/>, <see cref="ClipboardImageStatus.Cancelled"/>, and
+    /// <see cref="ClipboardImageStatus.Failed"/> via the returned <see cref="ClipboardImageReadResult"/>.
+    /// </summary>
+    ValueTask<ClipboardImageReadResult> GetImageAsync(CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromResult(ClipboardImageReadResult.Cancelled());
+        }
+
+        return ValueTask.FromResult(
+            ClipboardImageReadResult.Unsupported("This clipboard implementation does not support image reading."));
+    }
+
+    /// <summary>
+    /// Asynchronously writes an image payload to the clipboard, replacing existing clipboard contents.
+    /// Distinguish <see cref="ClipboardImageStatus.Success"/>, <see cref="ClipboardImageStatus.Unsupported"/>,
+    /// <see cref="ClipboardImageStatus.Cancelled"/>, and <see cref="ClipboardImageStatus.Failed"/> via the returned
+    /// <see cref="ClipboardImageWriteResult"/>.
+    /// </summary>
+    ValueTask<ClipboardImageWriteResult> SetImageAsync(ClipboardImage image, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromResult(ClipboardImageWriteResult.Cancelled());
+        }
+
+        return ValueTask.FromResult(
+            ClipboardImageWriteResult.Unsupported("This clipboard implementation does not support image writing."));
+    }
 }
 
-/// <summary>Deterministic in-memory <see cref="IClipboard"/> for headless execution and unit tests.</summary>
+/// <summary>Deterministic in-memory <see cref="IClipboard"/> supporting text, images, mutual exclusion, and fault injection for headless tests.</summary>
 public sealed class InMemoryClipboard : IClipboard
 {
-    private string? _text;
+    // Text and image are mutually exclusive; a single atomic reference holds string, ClipboardImage, or null.
+    private object? _content;
+    private volatile bool _isImageSupported = true;
+    private volatile string? _simulatedImageReadFailure;
+    private volatile string? _simulatedImageWriteFailure;
+    private int _imageReadCount;
+    private int _imageWriteCount;
+
+    /// <summary>Controls whether image operations are reported as supported (defaults to <see langword="true"/>).</summary>
+    public bool IsImageSupported
+    {
+        get => _isImageSupported;
+        set => _isImageSupported = value;
+    }
+
+    /// <summary>When non-null, <see cref="GetImageAsync"/> returns <see cref="ClipboardImageStatus.Failed"/> with this message.</summary>
+    public string? SimulatedImageReadFailure
+    {
+        get => _simulatedImageReadFailure;
+        set => _simulatedImageReadFailure = value;
+    }
+
+    /// <summary>When non-null, <see cref="SetImageAsync"/> returns <see cref="ClipboardImageStatus.Failed"/> with this message.</summary>
+    public string? SimulatedImageWriteFailure
+    {
+        get => _simulatedImageWriteFailure;
+        set => _simulatedImageWriteFailure = value;
+    }
+
+    /// <summary>Number of non-cancelled <see cref="GetImageAsync"/> calls observed by this instance.</summary>
+    public int ImageReadCount => Volatile.Read(ref _imageReadCount);
+
+    /// <summary>Number of non-cancelled <see cref="SetImageAsync"/> calls observed by this instance.</summary>
+    public int ImageWriteCount => Volatile.Read(ref _imageWriteCount);
 
     public bool TryGetText(out string text)
     {
-        if (_text is not null)
+        if (Volatile.Read(ref _content) is string currentText)
         {
-            text = _text;
+            text = currentText;
             return true;
         }
 
@@ -208,14 +292,73 @@ public sealed class InMemoryClipboard : IClipboard
     public bool SetText(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        _text = text;
+        Volatile.Write(ref _content, text);
         return true;
     }
 
     public bool Clear()
     {
-        _text = null;
+        Volatile.Write(ref _content, null);
         return true;
+    }
+
+    public ValueTask<bool> HasImageAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(_isImageSupported && Volatile.Read(ref _content) is ClipboardImage);
+    }
+
+    public ValueTask<ClipboardImageReadResult> GetImageAsync(CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromResult(ClipboardImageReadResult.Cancelled());
+        }
+
+        Interlocked.Increment(ref _imageReadCount);
+        if (!_isImageSupported)
+        {
+            return ValueTask.FromResult(
+                ClipboardImageReadResult.Unsupported("Image operations are disabled on this InMemoryClipboard."));
+        }
+
+        var failure = _simulatedImageReadFailure;
+        if (failure is not null)
+        {
+            return ValueTask.FromResult(ClipboardImageReadResult.Failed(failure));
+        }
+
+        if (Volatile.Read(ref _content) is not ClipboardImage image)
+        {
+            return ValueTask.FromResult(ClipboardImageReadResult.NoImage());
+        }
+
+        return ValueTask.FromResult(ClipboardImageReadResult.Ok(image));
+    }
+
+    public ValueTask<ClipboardImageWriteResult> SetImageAsync(ClipboardImage image, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return ValueTask.FromResult(ClipboardImageWriteResult.Cancelled());
+        }
+
+        Interlocked.Increment(ref _imageWriteCount);
+        if (!_isImageSupported)
+        {
+            return ValueTask.FromResult(
+                ClipboardImageWriteResult.Unsupported("Image operations are disabled on this InMemoryClipboard."));
+        }
+
+        var failure = _simulatedImageWriteFailure;
+        if (failure is not null)
+        {
+            return ValueTask.FromResult(ClipboardImageWriteResult.Failed(failure));
+        }
+
+        Volatile.Write(ref _content, image);
+        return ValueTask.FromResult(ClipboardImageWriteResult.Ok());
     }
 }
 

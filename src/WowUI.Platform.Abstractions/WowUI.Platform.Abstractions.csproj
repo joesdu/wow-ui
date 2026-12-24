@@ -6,6 +6,9 @@
     <PackageTags>wowui;platform;windowing;ime;clipboard;accessibility;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="WowUI.Platform.Desktop" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" />
     <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
   </ItemGroup>

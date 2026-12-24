@@ -31,6 +31,16 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
     /// <summary>Underlying multiline text editing model.</summary>
     public TextEditModel EditModel => _editModel;
 
+    /// <summary>
+    /// Optional callback invoked on explicit paste (Ctrl+V / Cmd+V) when the clipboard holds an image.
+    /// Return <see langword="true"/> to consume the pasted image and suppress duplicate text paste; return <see langword="false"/> to fall back to text.
+    /// </summary>
+    public Func<ClipboardImage, bool>? OnPasteImage
+    {
+        get => _editModel.OnPasteImage;
+        set => _editModel.OnPasteImage = value;
+    }
+
     /// <summary>Clipboard integration used for Copy/Cut/Paste shortcuts (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
@@ -322,7 +332,7 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
 
     private void HandleKeyDown(RoutedEvent evt)
     {
-        if (Disabled) return;
+        if (Disabled || evt.IsDefaultPrevented) return;
         SyncModelFromValue();
         var key = (VirtualKey)evt.KeyCode;
         if (_editModel.HandleKeyDown(key, evt.Modifiers, Clipboard))

@@ -417,6 +417,16 @@ public sealed partial class AntInput : IAntFormStatusTarget
     /// <summary>Callback invoked when cleared via the clear button or <see cref="Clear"/>.</summary>
     public Action? OnClear { get; set; }
 
+    /// <summary>
+    /// Optional callback invoked on explicit paste (Ctrl+V / Cmd+V) when the clipboard holds an image.
+    /// Return <see langword="true"/> to consume the pasted image and suppress duplicate text paste; return <see langword="false"/> to fall back to text.
+    /// </summary>
+    public Func<ClipboardImage, bool>? OnPasteImage
+    {
+        get => _editModel.OnPasteImage;
+        set => _editModel.OnPasteImage = value;
+    }
+
     /// <summary>Clears the input text if enabled and editable, invoking <see cref="OnClear"/> and <see cref="ValueChanged"/>.</summary>
     public bool Clear()
     {
@@ -607,7 +617,7 @@ public sealed partial class AntInput : IAntFormStatusTarget
 
         void HandleKeyDown(RoutedEvent evt)
         {
-            if (_disabled) return;
+            if (_disabled || evt.IsDefaultPrevented) return;
             var key = (VirtualKey)evt.KeyCode;
             if (key == VirtualKey.Enter && (evt.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) == 0)
             {
