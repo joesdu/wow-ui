@@ -40,6 +40,8 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     private nint _contentView;
     private nint _metalLayer;
     private nint _metalDevice;
+    private MacOsMetalDrawableSource? _attachedDrawableSource;
+    private bool _framebufferReadbackEnabled;
     private MacOsDragDropBridge? _dragDropBridge;
     private readonly WindowChromeMode _chromeMode;
     private readonly bool _usesNativeTrafficLights;
@@ -250,16 +252,29 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     public MacOsMetalDrawableSource CreateMetalDrawableSource()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return new MacOsMetalDrawableSource(_metalLayer, PhysicalWidth, PhysicalHeight, ScaleFactor, retainLayer: true);
+        var source = new MacOsMetalDrawableSource(_metalLayer, PhysicalWidth, PhysicalHeight, ScaleFactor, retainLayer: true);
+        if (_framebufferReadbackEnabled)
+        {
+            source.SetFramebufferReadbackPinned(true);
+        }
+        _attachedDrawableSource = source;
+        return source;
     }
 
     /// <summary>
     /// Configures <c>CAMetalLayer.framebufferOnly</c> (<c>NO</c> when <paramref name="enabled"/> is true) so
-    /// GPU-rendered Metal drawables can be read back via <see cref="MacOsMetalDrawableSource.RequestNextFrameCapture"/>
-    /// for screenshot verification. Must be enabled before acquiring the drawable to capture.
+    /// GPU-rendered Metal drawables can be read back continuously without per-frame toggling.
+    /// Single-frame captures via <see cref="MacOsMetalDrawableSource.RequestNextFrameCapture"/> also toggle this automatically.
     /// </summary>
     public void SetFramebufferReadbackEnabled(bool enabled)
     {
+        _framebufferReadbackEnabled = enabled;
+        if (_attachedDrawableSource is { IsDisposed: false } attached)
+        {
+            attached.SetFramebufferReadbackPinned(enabled);
+            return;
+        }
+
         if (_disposed || _metalLayer == 0 || !OperatingSystem.IsMacOS()) return;
 
         var pool = ObjCRuntime.PushAutoreleasePool();

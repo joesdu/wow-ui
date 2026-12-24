@@ -168,6 +168,9 @@ public static class WindowOpacityMath
         var clamped = float.IsFinite(opacity) ? Math.Clamp((double)opacity, 0.0, 1.0) : 1.0;
         return (uint)Math.Clamp(Math.Round(clamped * uint.MaxValue), 0.0, uint.MaxValue);
     }
+
+    /// <summary>Converts a normalized <c>[0.0, 1.0]</c> opacity to a 32-bit Wayland <c>wp_alpha_modifier_surface_v1.set_multiplier</c> factor.</summary>
+    public static uint ToWaylandAlphaMultiplier(float opacity) => ToX11Cardinal(opacity);
 }
 
 /// <summary>

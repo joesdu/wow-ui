@@ -64,6 +64,14 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private const uint XdgToplevelUnsetMaximizedOpcode = 10u;
     private const uint XdgToplevelSetMinimizedOpcode = 13u;
 
+    // Wayland staging alpha-modifier-v1 protocol (supported by KWin 6.1+, Mutter 47+, wlroots 0.18+/Sway, Hyprland)
+    public const string WpAlphaModifierInterfaceName = "wp_alpha_modifier_v1";
+    public const string WpAlphaModifierSurfaceInterfaceName = "wp_alpha_modifier_surface_v1";
+    public const uint WpAlphaModifierDestroyOpcode = 0u;
+    public const uint WpAlphaModifierGetSurfaceOpcode = 1u;
+    public const uint WpAlphaModifierSurfaceDestroyOpcode = 0u;
+    public const uint WpAlphaModifierSurfaceSetMultiplierOpcode = 1u;
+
     // wl_seat capability bitmasks (wayland-client-protocol.h)
     public const uint WlSeatCapabilityPointer = 1u;
     public const uint WlSeatCapabilityKeyboard = 2u;
@@ -88,6 +96,8 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private static nint s_xdgWmBaseInterface;
     private static nint s_xdgSurfaceInterface;
     private static nint s_xdgToplevelInterface;
+    private static nint s_wpAlphaModifierInterface;
+    private static nint s_wpAlphaModifierSurfaceInterface;
     private static long s_nextToken;
 
     private readonly nint _waylandLib;
@@ -109,6 +119,8 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private nint _wlSurface;
     private nint _xdgSurface;
     private nint _xdgToplevel;
+    private nint _wpAlphaModifier;
+    private nint _wpAlphaModifierSurface;
 
     private nint _registryListener;
     private nint _seatListener;
@@ -130,6 +142,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
 
     private readonly WindowChromeMode _chromeMode;
     private WindowVisualState _windowState = WindowVisualState.Normal;
+    private float _windowOpacity = 1f;
     private uint _lastPointerSerial;
     private int _logicalWidth;
     private int _logicalHeight;
@@ -148,8 +161,8 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     public WindowChromeMode ChromeMode => _chromeMode;
     public WindowVisualState WindowState => _windowState;
     public bool IsMaximized => _windowState == WindowVisualState.Maximized;
-    public bool SupportsWindowOpacity => false;
-    public float WindowOpacity => 1f;
+    public bool SupportsWindowOpacity => OperatingSystem.IsLinux() && !_disposed && _wpAlphaModifierSurface != 0;
+    public float WindowOpacity => _windowOpacity;
     public bool UsesNativeTrafficLights => false;
     public float NativeTitleBarHeight => 0f;
     public nint NativeWindowHandle => _wlSurface;
@@ -176,7 +189,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     public event Action<WindowClosingEventArgs>? Closing;
     public event Action? Destroying;
     public event Action<WindowVisualState>? WindowStateChanged;
-    public event Action<float>? WindowOpacityChanged { add { } remove { } }
+    public event Action<float>? WindowOpacityChanged;
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
     public event Action<bool>? MaximizeButtonNcHoverChanged;
     public event Action<int, int, float>? Resized;
@@ -270,6 +283,20 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
                 throw new InvalidOperationException("Failed to create wl_surface.");
             }
 
+            if (_wpAlphaModifier != 0)
+            {
+                var alphaArgs = stackalloc WlArgument[2];
+                alphaArgs[0] = default;
+                alphaArgs[1] = new WlArgument { Handle = _wlSurface };
+                _wpAlphaModifierSurface = wl_proxy_marshal_array_flags(
+                    _wpAlphaModifier,
+                    WpAlphaModifierGetSurfaceOpcode,
+                    s_wpAlphaModifierSurfaceInterface,
+                    1u,
+                    0,
+                    alphaArgs);
+            }
+
             var xdgSurfArgs = stackalloc WlArgument[2];
             xdgSurfArgs[0] = default;
             xdgSurfArgs[1] = new WlArgument { Handle = _wlSurface };
@@ -303,6 +330,12 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
                 minArgs[0] = new WlArgument { IntValue = Math.Max(0, (int)MathF.Round(options?.MinLogicalWidth ?? 0f)) };
                 minArgs[1] = new WlArgument { IntValue = Math.Max(0, (int)MathF.Round(options?.MinLogicalHeight ?? 0f)) };
                 _ = wl_proxy_marshal_array_flags(_xdgToplevel, XdgToplevelSetMinSizeOpcode, 0, 1, 0, minArgs);
+            }
+            if (options is not null
+                && WindowOpacityMath.TryNormalize(options.Opacity, out var initialOpacity)
+                && initialOpacity < 1f)
+            {
+                _ = TrySetWindowOpacity(initialOpacity);
             }
             CommitSurface();
             _ = wl_display_flush(_wlDisplay);
@@ -394,7 +427,31 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         _ = wl_display_flush(_wlDisplay);
     }
 
-    public bool TrySetWindowOpacity(float opacity) => false;
+    public bool TrySetWindowOpacity(float opacity)
+    {
+        if (IsClosing || !SupportsWindowOpacity || !WindowOpacityMath.TryNormalize(opacity, out var normalized))
+        {
+            return false;
+        }
+
+        var args = stackalloc WlArgument[1];
+        args[0] = new WlArgument { UIntValue = WindowOpacityMath.ToWaylandAlphaMultiplier(normalized) };
+        _ = wl_proxy_marshal_array_flags(_wpAlphaModifierSurface, WpAlphaModifierSurfaceSetMultiplierOpcode, 0, 1u, 0, args);
+        CommitSurface();
+        _ = wl_display_flush(_wlDisplay);
+
+        if (MathF.Abs(_windowOpacity - normalized) > 1e-6f)
+        {
+            _windowOpacity = normalized;
+            WindowOpacityChanged?.Invoke(normalized);
+        }
+        else
+        {
+            _windowOpacity = normalized;
+        }
+
+        return true;
+    }
 
     public void SetCursor(CursorKind cursor)
     {
@@ -715,6 +772,10 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
                 TryBindDataDevice();
             }
         }
+        else if (iface == WpAlphaModifierInterfaceName && _wpAlphaModifier == 0)
+        {
+            _wpAlphaModifier = BindRegistryGlobal(name, WpAlphaModifierInterfaceName, 1u, s_wpAlphaModifierInterface);
+        }
         else if (iface == "wl_output" && _wlOutput == 0)
         {
             var outputIface = GetRequiredWaylandInterface("wl_output_interface");
@@ -870,7 +931,54 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
                 EventCount = 2,
                 Events = topEvents
             };
+
+            // Minimal unmanaged wl_interface descriptors for Wayland staging alpha-modifier-v1 protocol.
+            s_wpAlphaModifierInterface = (nint)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlInterface));
+            s_wpAlphaModifierSurfaceInterface = (nint)NativeMemory.AllocZeroed(1, (nuint)sizeof(WlInterface));
+
+            var alphaSurfaceMethods = (WlMessage*)NativeMemory.AllocZeroed(2, (nuint)sizeof(WlMessage));
+            alphaSurfaceMethods[0] = MakeMessage("destroy", "", nullTypes1);
+            alphaSurfaceMethods[1] = MakeMessage("set_multiplier", "u", nullTypes1);
+            *(WlInterface*)s_wpAlphaModifierSurfaceInterface = new WlInterface
+            {
+                Name = AllocUtf8(WpAlphaModifierSurfaceInterfaceName),
+                Version = 1,
+                MethodCount = 2,
+                Methods = alphaSurfaceMethods,
+                EventCount = 0,
+                Events = null
+            };
+
+            var alphaManagerMethods = (WlMessage*)NativeMemory.AllocZeroed(2, (nuint)sizeof(WlMessage));
+            alphaManagerMethods[0] = MakeMessage("destroy", "", nullTypes1);
+            alphaManagerMethods[1] = MakeMessage("get_surface", "no", AllocInterfaceArray(s_wpAlphaModifierSurfaceInterface, 0));
+            *(WlInterface*)s_wpAlphaModifierInterface = new WlInterface
+            {
+                Name = AllocUtf8(WpAlphaModifierInterfaceName),
+                Version = 1,
+                MethodCount = 2,
+                Methods = alphaManagerMethods,
+                EventCount = 0,
+                Events = null
+            };
         }
+    }
+
+    internal static (string ManagerName, int ManagerMethods, int ManagerEvents, string GetSurfaceSig, string SurfaceName, int SurfaceMethods, int SurfaceEvents, string SetMultiplierSig)
+        InspectAlphaModifierDescriptorsForTest()
+    {
+        EnsureXdgInterfacesInitialized();
+        var mgr = *(WlInterface*)s_wpAlphaModifierInterface;
+        var surf = *(WlInterface*)s_wpAlphaModifierSurfaceInterface;
+        return (
+            Marshal.PtrToStringUTF8((nint)mgr.Name) ?? string.Empty,
+            mgr.MethodCount,
+            mgr.EventCount,
+            Marshal.PtrToStringUTF8((nint)mgr.Methods[WpAlphaModifierGetSurfaceOpcode].Signature) ?? string.Empty,
+            Marshal.PtrToStringUTF8((nint)surf.Name) ?? string.Empty,
+            surf.MethodCount,
+            surf.EventCount,
+            Marshal.PtrToStringUTF8((nint)surf.Methods[WpAlphaModifierSurfaceSetMultiplierOpcode].Signature) ?? string.Empty);
     }
 
     private static WlMessage MakeMessage(string name, string signature, nint* types) => new()
@@ -1639,6 +1747,11 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
                 _ = wl_proxy_marshal_array_flags(_xdgSurface, XdgSurfaceDestroyOpcode, 0, 1, WlMarshalFlagDestroy, null);
                 _xdgSurface = 0;
             }
+            if (_wpAlphaModifierSurface != 0)
+            {
+                _ = wl_proxy_marshal_array_flags(_wpAlphaModifierSurface, WpAlphaModifierSurfaceDestroyOpcode, 0, 1, WlMarshalFlagDestroy, null);
+                _wpAlphaModifierSurface = 0;
+            }
             if (_wlSurface != 0)
             {
                 _ = wl_proxy_marshal_array_flags(_wlSurface, WlSurfaceDestroyOpcode, 0, 1, WlMarshalFlagDestroy, null);
@@ -1674,6 +1787,11 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
             {
                 _ = wl_proxy_marshal_array_flags(_xdgWmBase, XdgWmBaseDestroyOpcode, 0, 1, WlMarshalFlagDestroy, null);
                 _xdgWmBase = 0;
+            }
+            if (_wpAlphaModifier != 0)
+            {
+                _ = wl_proxy_marshal_array_flags(_wpAlphaModifier, WpAlphaModifierDestroyOpcode, 0, 1, WlMarshalFlagDestroy, null);
+                _wpAlphaModifier = 0;
             }
             if (_wlCompositor != 0) { wl_proxy_destroy(_wlCompositor); _wlCompositor = 0; }
             if (_wlRegistry != 0) { wl_proxy_destroy(_wlRegistry); _wlRegistry = 0; }

@@ -15,6 +15,8 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
     private readonly Func<nint>? _acquireDrawableOverride;
     private readonly Action<nint>? _releaseDrawableOverride;
     private readonly Action<int, int, float>? _resizeOverride;
+    private readonly Action<bool>? _setFramebufferOnlyOverride;
+    private readonly Func<nint, (bool Succeeded, byte[] Pixels, int Width, int Height, string? FailureReason)>? _captureDrawableOverride;
     private readonly Lock _captureLock = new();
     private int _physicalWidth;
     private int _physicalHeight;
@@ -24,9 +26,12 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
     private int _nullDrawableCount;
     private int _resizeCount;
     private int _captureNextFrame;
+    private bool _framebufferReadbackPinned;
+    private bool _autoRelaxedFramebufferOnly;
     private byte[]? _capturedBgra;
     private int _capturedWidth;
     private int _capturedHeight;
+    private string? _lastCaptureFailureReason;
     private bool _disposed;
 
     /// <summary>Creates a drawable source bound to a live native <c>CAMetalLayer</c> pointer.</summary>
@@ -53,12 +58,16 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
         Action<int, int, float>? onResize = null,
         int initialPhysicalWidth = 960,
         int initialPhysicalHeight = 640,
-        float initialScaleFactor = 2f)
+        float initialScaleFactor = 2f,
+        Action<bool>? setFramebufferOnly = null,
+        Func<nint, (bool Succeeded, byte[] Pixels, int Width, int Height, string? FailureReason)>? captureDrawable = null)
     {
         ArgumentNullException.ThrowIfNull(acquireDrawable);
         _acquireDrawableOverride = acquireDrawable;
         _releaseDrawableOverride = releaseDrawable;
         _resizeOverride = onResize;
+        _setFramebufferOnlyOverride = setFramebufferOnly;
+        _captureDrawableOverride = captureDrawable;
         _physicalWidth = Math.Max(0, initialPhysicalWidth);
         _physicalHeight = Math.Max(0, initialPhysicalHeight);
         _scaleFactor = MathF.Max(0.5f, initialScaleFactor);
@@ -75,16 +84,58 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
     public int NullDrawableCount => Volatile.Read(ref _nullDrawableCount);
     public int ResizeCount => Volatile.Read(ref _resizeCount);
     public bool IsDisposed => _disposed;
-    public bool SupportsFrameCapture => !_disposed && OperatingSystem.IsMacOS() && _metalLayer != 0;
+    public bool SupportsFrameCapture => !_disposed && (_captureDrawableOverride is not null || (OperatingSystem.IsMacOS() && _metalLayer != 0));
     public bool IsFrameCapturePending => Volatile.Read(ref _captureNextFrame) != 0;
+    public bool IsFramebufferReadbackPinned { get { lock (_captureLock) return _framebufferReadbackPinned; } }
+    public string? LastCaptureFailureReason { get { lock (_captureLock) return _lastCaptureFailureReason; } }
+
+    /// <summary>
+    /// Pins <c>CAMetalLayer.framebufferOnly</c> (<c>NO</c> when <paramref name="enabled"/> is true) so consecutive
+    /// frame captures do not toggle layer readback mode per frame.
+    /// </summary>
+    public void SetFramebufferReadbackPinned(bool enabled)
+    {
+        if (_disposed) return;
+
+        lock (_captureLock)
+        {
+            _framebufferReadbackPinned = enabled;
+            if (enabled)
+            {
+                _autoRelaxedFramebufferOnly = false;
+                ApplyLayerFramebufferOnlyLocked(framebufferOnly: false);
+            }
+            else if (Volatile.Read(ref _captureNextFrame) == 0)
+            {
+                _autoRelaxedFramebufferOnly = false;
+                ApplyLayerFramebufferOnlyLocked(framebufferOnly: true);
+            }
+        }
+    }
 
     /// <summary>
     /// Arms a one-shot Metal GPU texture readback on the next presented frame's <see cref="ReleaseDrawable"/> call.
-    /// Requires <see cref="MacOsNativeWindow.SetFramebufferReadbackEnabled"/> to be enabled before the drawable is acquired.
+    /// Automatically relaxes <c>CAMetalLayer.framebufferOnly</c> to <c>NO</c> for the next acquired drawable and
+    /// restores <c>YES</c> afterward unless <see cref="SetFramebufferReadbackPinned"/> is enabled.
     /// </summary>
     public void RequestNextFrameCapture()
     {
         if (_disposed) return;
+
+        lock (_captureLock)
+        {
+            _capturedBgra = null;
+            _capturedWidth = 0;
+            _capturedHeight = 0;
+            _lastCaptureFailureReason = null;
+
+            if (!_framebufferReadbackPinned && !_autoRelaxedFramebufferOnly)
+            {
+                ApplyLayerFramebufferOnlyLocked(framebufferOnly: false);
+                _autoRelaxedFramebufferOnly = true;
+            }
+        }
+
         Volatile.Write(ref _captureNextFrame, 1);
     }
 
@@ -186,6 +237,40 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
         if (metalDrawable == 0) return;
 
         Interlocked.Increment(ref _releasedCount);
+        if (_captureDrawableOverride is not null)
+        {
+            if (Interlocked.Exchange(ref _captureNextFrame, 0) != 0)
+            {
+                try
+                {
+                    var outcome = _captureDrawableOverride(metalDrawable);
+                    lock (_captureLock)
+                    {
+                        if (outcome.Succeeded && outcome.Pixels is not null && outcome.Width > 0 && outcome.Height > 0)
+                        {
+                            _capturedBgra = outcome.Pixels;
+                            _capturedWidth = outcome.Width;
+                            _capturedHeight = outcome.Height;
+                            _lastCaptureFailureReason = null;
+                        }
+                        else
+                        {
+                            _capturedBgra = null;
+                            _capturedWidth = 0;
+                            _capturedHeight = 0;
+                            _lastCaptureFailureReason = outcome.FailureReason ?? "Metal drawable readback failed.";
+                        }
+                    }
+                }
+                finally
+                {
+                    RestoreAutoRelaxedFramebufferOnly();
+                }
+            }
+            _releaseDrawableOverride?.Invoke(metalDrawable);
+            return;
+        }
+
         if (_releaseDrawableOverride is not null)
         {
             _releaseDrawableOverride(metalDrawable);
@@ -196,10 +281,50 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
         {
             if (Interlocked.Exchange(ref _captureNextFrame, 0) != 0)
             {
-                CaptureDrawablePixelsCore(metalDrawable);
+                try
+                {
+                    CaptureDrawablePixelsCore(metalDrawable);
+                }
+                finally
+                {
+                    RestoreAutoRelaxedFramebufferOnly();
+                }
             }
 
             ObjCRuntime.Release(metalDrawable);
+        }
+    }
+
+    private void ApplyLayerFramebufferOnlyLocked(bool framebufferOnly)
+    {
+        if (_setFramebufferOnlyOverride is not null)
+        {
+            _setFramebufferOnlyOverride(framebufferOnly);
+            return;
+        }
+
+        if (!OperatingSystem.IsMacOS() || _metalLayer == 0) return;
+
+        var pool = ObjCRuntime.PushAutoreleasePool();
+        try
+        {
+            ObjCRuntime.SendVoid(_metalLayer, ObjCRuntime.Sel("setFramebufferOnly:"), framebufferOnly ? (byte)1 : (byte)0);
+        }
+        finally
+        {
+            ObjCRuntime.PopAutoreleasePool(pool);
+        }
+    }
+
+    private void RestoreAutoRelaxedFramebufferOnly()
+    {
+        lock (_captureLock)
+        {
+            if (_autoRelaxedFramebufferOnly && !_framebufferReadbackPinned && Volatile.Read(ref _captureNextFrame) == 0)
+            {
+                ApplyLayerFramebufferOnlyLocked(framebufferOnly: true);
+                _autoRelaxedFramebufferOnly = false;
+            }
         }
     }
 
@@ -214,30 +339,64 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
         try
         {
             var texture = ObjCRuntime.SendIntPtr(metalDrawable, ObjCRuntime.Sel("texture"));
-            if (texture == 0) return;
+            if (texture == 0)
+            {
+                SetCaptureFailure("CAMetalDrawable.texture returned nil.");
+                return;
+            }
+
+            if (ObjCRuntime.SendBool(texture, ObjCRuntime.Sel("isFramebufferOnly")) != 0)
+            {
+                SetCaptureFailure("CAMetalDrawable texture is framebufferOnly; retry capture on the next frame or call SetFramebufferReadbackEnabled(true).");
+                return;
+            }
 
             var device = ObjCRuntime.SendIntPtr(texture, ObjCRuntime.Sel("device"));
-            if (device == 0) return;
+            if (device == 0)
+            {
+                SetCaptureFailure("MTLTexture.device returned nil.");
+                return;
+            }
 
             var width = (int)ObjCRuntime.SendNUInt(texture, ObjCRuntime.Sel("width"));
             var height = (int)ObjCRuntime.SendNUInt(texture, ObjCRuntime.Sel("height"));
-            if (width <= 0 || height <= 0) return;
+            if (width <= 0 || height <= 0)
+            {
+                SetCaptureFailure("MTLTexture reported zero width or height.");
+                return;
+            }
 
             var bytesPerRow = (nuint)width * 4u;
             var totalBytes = bytesPerRow * (nuint)height;
 
             queue = ObjCRuntime.SendIntPtr(device, ObjCRuntime.Sel("newCommandQueue"));
-            if (queue == 0) return;
+            if (queue == 0)
+            {
+                SetCaptureFailure("MTLDevice.newCommandQueue returned nil.");
+                return;
+            }
 
             // MTLResourceStorageModeShared = 0
             stagingBuf = ObjCRuntime.SendIntPtr(device, ObjCRuntime.Sel("newBufferWithLength:options:"), totalBytes, 0u);
-            if (stagingBuf == 0) return;
+            if (stagingBuf == 0)
+            {
+                SetCaptureFailure("MTLDevice.newBufferWithLength:options: returned nil.");
+                return;
+            }
 
             var cmdBuf = ObjCRuntime.SendIntPtr(queue, ObjCRuntime.Sel("commandBuffer"));
-            if (cmdBuf == 0) return;
+            if (cmdBuf == 0)
+            {
+                SetCaptureFailure("MTLCommandQueue.commandBuffer returned nil.");
+                return;
+            }
 
             var blit = ObjCRuntime.SendIntPtr(cmdBuf, ObjCRuntime.Sel("blitCommandEncoder"));
-            if (blit == 0) return;
+            if (blit == 0)
+            {
+                SetCaptureFailure("MTLCommandBuffer.blitCommandEncoder returned nil.");
+                return;
+            }
 
             ObjCRuntime.SendVoidMetalBlitCopy(
                 blit,
@@ -257,7 +416,11 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
             ObjCRuntime.SendVoid(cmdBuf, ObjCRuntime.Sel("waitUntilCompleted"));
 
             var contentsPtr = ObjCRuntime.SendIntPtr(stagingBuf, ObjCRuntime.Sel("contents"));
-            if (contentsPtr == 0) return;
+            if (contentsPtr == 0)
+            {
+                SetCaptureFailure("MTLBuffer.contents returned nil.");
+                return;
+            }
 
             var pixels = new byte[checked((int)totalBytes)];
             Marshal.Copy(contentsPtr, pixels, 0, pixels.Length);
@@ -267,13 +430,29 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
                 _capturedBgra = pixels;
                 _capturedWidth = width;
                 _capturedHeight = height;
+                _lastCaptureFailureReason = null;
             }
+        }
+        catch (Exception ex)
+        {
+            SetCaptureFailure($"Metal GPU framebuffer readback failed: {ex.Message}");
         }
         finally
         {
             if (stagingBuf != 0) ObjCRuntime.Release(stagingBuf);
             if (queue != 0) ObjCRuntime.Release(queue);
             ObjCRuntime.PopAutoreleasePool(pool);
+        }
+    }
+
+    private void SetCaptureFailure(string reason)
+    {
+        lock (_captureLock)
+        {
+            _capturedBgra = null;
+            _capturedWidth = 0;
+            _capturedHeight = 0;
+            _lastCaptureFailureReason = reason;
         }
     }
 

@@ -161,6 +161,7 @@ if (OperatingSystem.IsLinux())
         smokeTestFrames > 0 ? smokeTestFrames : 30,
         linuxThemeDark,
         holdMs,
+        screenshotPath,
         mainEntryTimestamp));
 }
 
@@ -4381,6 +4382,7 @@ static int RunNativeLinuxImpellerDemo(
     int smokeTestFrames,
     bool startDark,
     int holdMs,
+    string? screenshotPath,
     long mainEntryTimestamp)
 {
     static double ElapsedMs(long start, long end) => (end - start) * 1000.0 / Stopwatch.Frequency;
@@ -4450,6 +4452,15 @@ static int RunNativeLinuxImpellerDemo(
 
     backend.Flush();
 
+    var screenshotOk = true;
+    if (!string.IsNullOrWhiteSpace(screenshotPath))
+    {
+        screenshotOk = desktop.TryCaptureRenderedFrameBmp(screenshotPath, out var captureErr);
+        Console.WriteLine(screenshotOk
+            ? $"[LinuxScreenshot] Saved Linux Vulkan GPU frame to {screenshotPath}"
+            : $"[LinuxScreenshot] Capture failed: {captureErr}");
+    }
+
     if (holdMs > 0)
     {
         var holdSw = Stopwatch.StartNew();
@@ -4461,10 +4472,10 @@ static int RunNativeLinuxImpellerDemo(
     }
 
     var presented = backend.GpuPresentedFrames;
-    var ok = backend.IsNativeGpuActive && presented >= smokeTestFrames;
+    var ok = backend.IsNativeGpuActive && presented >= smokeTestFrames && screenshotOk;
     var themeTag = isDark ? "Dark" : "Light";
     Console.WriteLine(
-        $"[LinuxSmoke] {(ok ? "PASS" : "FAIL")} | DisplayServer={session.Backend} | NativeGpu={backend.IsNativeGpuActive} | Backend={backend.BackendName} | Presented={presented}/{smokeTestFrames} | FirstFrameMs={firstFrameMs:F1} | Fonts={backend.RegisteredFontCount} | Clicks={app.ClickCount.Peek()} | Theme={themeTag}");
+        $"[LinuxSmoke] {(ok ? "PASS" : "FAIL")} | DisplayServer={session.Backend} | NativeGpu={backend.IsNativeGpuActive} | Backend={backend.BackendName} | Presented={presented}/{smokeTestFrames} | FirstFrameMs={firstFrameMs:F1} | Fonts={backend.RegisteredFontCount} | Clicks={app.ClickCount.Peek()} | Theme={themeTag} | OpacitySupported={window.SupportsWindowOpacity}");
     window.RequestClose();
     return ok ? 0 : 1;
 }
@@ -4596,15 +4607,22 @@ static int RunNativeMacOsImpellerDemo(
         }
     }
 
+    var opacityOk = window.SupportsWindowOpacity
+        && window.TrySetWindowOpacity(0.6f)
+        && MathF.Abs(window.WindowOpacity - 0.6f) < 1e-4f
+        && window.TrySetWindowOpacity(1.0f)
+        && MathF.Abs(window.WindowOpacity - 1.0f) < 1e-4f;
+
     var presented = backend.GpuPresentedFrames;
     var screenshotOk = string.IsNullOrWhiteSpace(screenshotPath) || (capturedFinal && (!captureLightFrame || capturedLight));
     var ok = backend.IsNativeGpuActive
         && backend.RegisteredFontCount > 0
         && presented >= smokeTestFrames
-        && screenshotOk;
+        && screenshotOk
+        && opacityOk;
     var themeTag = isDark ? "Dark" : "Light";
     Console.WriteLine(
-        $"[MacOsSmoke] {(ok ? "PASS" : "FAIL")} | DisplayServer=Cocoa/CAMetalLayer | NativeGpu={backend.IsNativeGpuActive} | Backend={backend.BackendName} | Presented={presented}/{smokeTestFrames} | FirstFrameMs={firstFrameMs:F1} | Fonts={backend.RegisteredFontCount} | Clicks={app.ClickCount.Peek()} | Theme={themeTag} | Screenshot={finalCaptureWidth}x{finalCaptureHeight}(DistinctColors={finalDistinctSamples},Ok={screenshotOk})");
+        $"[MacOsSmoke] {(ok ? "PASS" : "FAIL")} | DisplayServer=Cocoa/CAMetalLayer | NativeGpu={backend.IsNativeGpuActive} | Backend={backend.BackendName} | Presented={presented}/{smokeTestFrames} | FirstFrameMs={firstFrameMs:F1} | Fonts={backend.RegisteredFontCount} | Clicks={app.ClickCount.Peek()} | Theme={themeTag} | OpacityOk={opacityOk} | Screenshot={finalCaptureWidth}x{finalCaptureHeight}(DistinctColors={finalDistinctSamples},Ok={screenshotOk})");
     window.RequestClose();
     return ok ? 0 : 1;
 }

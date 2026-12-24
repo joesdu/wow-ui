@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Avalonia.NImpeller;
+using WowUI.Rendering.Abstractions;
 
 [assembly: InternalsVisibleTo("WowUI.Tests")]
 
@@ -38,6 +39,31 @@ public interface IVulkanSurfaceProvider : IDisposable
 }
 
 /// <summary>
+/// Optional capability implemented by Vulkan surface providers (such as <c>LinuxVulkanSurfaceProvider</c>)
+/// supporting direct GPU swapchain readback via <c>VK_IMAGE_USAGE_TRANSFER_SRC_BIT</c> and <c>vkQueuePresentKHR</c>.
+/// </summary>
+public interface IVulkanSwapchainCaptureHost
+{
+    /// <summary>Registers the active Vulkan device handles returned by <c>ImpellerContext.GetVulkanInfo()</c>.</summary>
+    void RegisterDeviceInfo(nint vkInstance, nint physicalDevice, nint logicalDevice, uint graphicsQueueFamilyIndex);
+
+    /// <summary>True when the active swapchain bound to <paramref name="vkSurface"/> supports direct GPU framebuffer readback.</summary>
+    bool IsSurfaceCaptureSupported(ulong vkSurface);
+
+    /// <summary>Arms a one-shot direct GPU swapchain readback on the next <c>vkQueuePresentKHR</c> for <paramref name="vkSurface"/>.</summary>
+    void ArmSurfaceCapture(ulong vkSurface, int visibleWidth, int visibleHeight);
+
+    /// <summary>Cancels any pending one-shot capture for <paramref name="vkSurface"/>.</summary>
+    void CancelSurfaceCapture(ulong vkSurface);
+
+    /// <summary>Retrieves and clears the most recently completed capture for <paramref name="vkSurface"/>.</summary>
+    bool TryConsumeSurfaceCapture(ulong vkSurface, out FrameCaptureResult result);
+
+    /// <summary>Drops cached swapchain metadata for <paramref name="vkSurface"/> right before <c>ImpellerVulkanSwapchain.Dispose()</c>.</summary>
+    void ForgetSurface(ulong vkSurface);
+}
+
+/// <summary>
 /// Platform-neutral, Native-AOT-safe Metal drawable provider backed by a <c>CAMetalLayer</c> on macOS and iOS.
 /// </summary>
 public interface IMetalDrawableSource : IDisposable
@@ -68,6 +94,9 @@ public interface IMetalDrawableSource : IDisposable
         height = 0;
         return false;
     }
+
+    /// <summary>Diagnostic reason from the most recent failed GPU capture attempt, if any.</summary>
+    string? LastCaptureFailureReason => null;
 }
 
 /// <summary>

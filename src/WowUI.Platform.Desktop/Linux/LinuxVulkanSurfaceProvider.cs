@@ -1,12 +1,14 @@
+using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
 
 namespace WowUI.Platform.Desktop.Linux;
 
 /// <summary>
 /// Linux <see cref="IVulkanSurfaceProvider"/> supporting both Wayland (<c>vkCreateWaylandSurfaceKHR</c>)
-/// and X11/Xlib (<c>vkCreateXlibSurfaceKHR</c>) via <see cref="UnixVulkanLoader"/>.
+/// and X11/Xlib (<c>vkCreateXlibSurfaceKHR</c>) via <see cref="UnixVulkanLoader"/>, including direct GPU
+/// swapchain framebuffer readback (<see cref="IVulkanSwapchainCaptureHost"/>).
 /// </summary>
-public sealed class LinuxVulkanSurfaceProvider : IVulkanSurfaceProvider
+public sealed class LinuxVulkanSurfaceProvider : IVulkanSurfaceProvider, IVulkanSwapchainCaptureHost
 {
     private readonly UnixVulkanLoader _loader;
     private readonly bool _ownsLoader;
@@ -49,7 +51,7 @@ public sealed class LinuxVulkanSurfaceProvider : IVulkanSurfaceProvider
         if (wlDisplay == 0) throw new ArgumentException("wl_display handle cannot be zero.", nameof(wlDisplay));
         if (wlSurface == 0) throw new ArgumentException("wl_surface handle cannot be zero.", nameof(wlSurface));
 
-        var resolvedLoader = loader ?? new UnixVulkanLoader();
+        var resolvedLoader = loader ?? new UnixVulkanLoader { EnableSwapchainCapture = true };
         return new LinuxVulkanSurfaceProvider(
             LinuxDisplayServer.Wayland,
             wlDisplay,
@@ -69,7 +71,7 @@ public sealed class LinuxVulkanSurfaceProvider : IVulkanSurfaceProvider
         if (xDisplay == 0) throw new ArgumentException("X11 Display handle cannot be zero.", nameof(xDisplay));
         if (xWindow == 0) throw new ArgumentException("X11 Window handle cannot be zero.", nameof(xWindow));
 
-        var resolvedLoader = loader ?? new UnixVulkanLoader();
+        var resolvedLoader = loader ?? new UnixVulkanLoader { EnableSwapchainCapture = true };
         return new LinuxVulkanSurfaceProvider(
             LinuxDisplayServer.X11,
             waylandDisplay: 0,
@@ -115,6 +117,24 @@ public sealed class LinuxVulkanSurfaceProvider : IVulkanSurfaceProvider
             ? _loader.CreateWaylandSurface(vkInstance, WaylandDisplay, WaylandSurface)
             : _loader.CreateXlibSurface(vkInstance, X11Display, X11Window);
     }
+
+    public void RegisterDeviceInfo(nint vkInstance, nint physicalDevice, nint logicalDevice, uint graphicsQueueFamilyIndex)
+        => _loader.RegisterDeviceInfo(vkInstance, physicalDevice, logicalDevice, graphicsQueueFamilyIndex);
+
+    public bool IsSurfaceCaptureSupported(ulong vkSurface)
+        => _loader.IsSurfaceCaptureSupported(vkSurface);
+
+    public void ArmSurfaceCapture(ulong vkSurface, int visibleWidth, int visibleHeight)
+        => _loader.ArmSurfaceCapture(vkSurface, visibleWidth, visibleHeight);
+
+    public void CancelSurfaceCapture(ulong vkSurface)
+        => _loader.CancelSurfaceCapture(vkSurface);
+
+    public bool TryConsumeSurfaceCapture(ulong vkSurface, out FrameCaptureResult result)
+        => _loader.TryConsumeSurfaceCapture(vkSurface, out result);
+
+    public void ForgetSurface(ulong vkSurface)
+        => _loader.ForgetSurface(vkSurface);
 
     public void Dispose()
     {
