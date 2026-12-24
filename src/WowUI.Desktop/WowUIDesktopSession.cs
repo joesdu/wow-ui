@@ -118,6 +118,13 @@ public sealed partial class WowUIDesktopSession : IDisposable
         {
             FileDialogs = FileDialogs
         };
+        Pipeline.AfterReactiveFlushHook = () =>
+        {
+            if (Context.IsThemeInvalidated)
+            {
+                ApplyTheme();
+            }
+        };
         Pipeline.FrameActivePredicate = () => Context.HasActiveFrameDrivers;
         Context.SetViewport(window.LogicalWidth, window.LogicalHeight, window.ScaleFactor);
 
@@ -388,14 +395,9 @@ public sealed partial class WowUIDesktopSession : IDisposable
         }
         FrameStarting?.Invoke(deltaMs);
         Context.AdvanceFrameDrivers(deltaMs);
-        if (Context.IsThemeInvalidated)
-        {
-            ApplyTheme();
-        }
 
         var width = Window.LogicalWidth;
         var height = Window.LogicalHeight;
-        StyleResolver.ResolveDirtyTree(Arena, Context.Root);
         var metrics = Pipeline.TickFrame(Context.Root, width, height, Window.ScaleFactor, deltaMs);
         if (Context.IsThemeInvalidated)
         {
@@ -506,7 +508,8 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
             var primaryNeedsFrame = primaryVisible
                 && (autoExit > 0 || Pipeline.NeedsFrame(Context.Root, Window.LogicalWidth, Window.LogicalHeight, Window.ScaleFactor));
-            var secondaryNeedsFrame = hasSecondary && _windowManager!.AnySecondaryNeedsFrame();
+            var secondaryNeedsFrame = hasSecondary
+                && (_windowManager!.AnySecondaryNeedsFrame() || (!primaryVisible && Scheduler.HasPendingWork));
 
             if (!primaryNeedsFrame && !secondaryNeedsFrame && !secondaryBusy)
             {

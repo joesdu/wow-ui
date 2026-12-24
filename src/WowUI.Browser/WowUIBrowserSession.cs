@@ -71,6 +71,13 @@ public sealed class WowUIBrowserSession : IDisposable
         {
             FileDialogs = platform.FileDialogs
         };
+        Pipeline.AfterReactiveFlushHook = () =>
+        {
+            if (Context.IsThemeInvalidated)
+            {
+                ApplyTheme();
+            }
+        };
         Pipeline.FrameActivePredicate = () => Context.HasActiveFrameDrivers;
         var metrics = platform.CurrentMetrics;
         Context.SetViewport(metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor);
@@ -215,10 +222,6 @@ public sealed class WowUIBrowserSession : IDisposable
         using var scope = Scheduler.EnterScope();
         FrameStarting?.Invoke(deltaMs);
         Context.AdvanceFrameDrivers(deltaMs);
-        if (Context.IsThemeInvalidated)
-        {
-            ApplyTheme();
-        }
 
         if (forceRender)
         {
@@ -226,8 +229,12 @@ public sealed class WowUIBrowserSession : IDisposable
         }
 
         var metrics = Platform.CurrentMetrics;
-        StyleResolver.ResolveDirtyTree(Arena, Context.Root);
         var frame = Pipeline.TickFrame(Context.Root, metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor, deltaMs);
+        if (Context.IsThemeInvalidated)
+        {
+            ApplyTheme();
+            Pipeline.RequestFrame();
+        }
         if (!frame.Skipped)
         {
             RenderedFrames++;

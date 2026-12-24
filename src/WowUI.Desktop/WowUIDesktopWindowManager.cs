@@ -203,6 +203,17 @@ internal sealed class WowUIDesktopWindowManager : IWowUIWindowManager
     {
         if (_openWindows.Count == 0) return 0;
 
+        // If the primary window's scheduler holds un-flushed work (for example when a secondary window is ticked
+        // before the primary window, or while the primary window is minimized), flush it first so shared design-system
+        // provider notifications propagate to secondary windows on the very same tick while preserving scheduler isolation.
+        if (_mainWindow is { IsDisposed: false } mainWin
+            && mainWin.Scheduler.CheckAccess()
+            && mainWin.Scheduler.HasPendingWork)
+        {
+            using var mainScope = mainWin.EnterSchedulerScope();
+            mainWin.Scheduler.FlushFrame();
+        }
+
         var activity = 0;
         // Snapshot so closing or opening windows during callbacks never mutates the iterated list.
         var snapshot = _openWindows.ToArray();

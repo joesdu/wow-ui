@@ -98,6 +98,13 @@ public sealed class WowUIMobileSession : IDisposable
         {
             FileDialogs = fileDialogs
         };
+        Pipeline.AfterReactiveFlushHook = () =>
+        {
+            if (Context.IsThemeInvalidated)
+            {
+                ApplyTheme();
+            }
+        };
         Context.BackNavigationStateChanged += NotifyBackStateChanged;
         Pipeline.AnimationActivePredicate = () => _isFlingActive || _isOverscrollRebounding;
         Pipeline.FrameActivePredicate = () => Context.HasActiveFrameDrivers;
@@ -567,10 +574,6 @@ public sealed class WowUIMobileSession : IDisposable
         using var frameScope = Scheduler.EnterScope();
         FrameStarting?.Invoke(driverDeltaMs);
         Context.AdvanceFrameDrivers(driverDeltaMs);
-        if (Context.IsThemeInvalidated)
-        {
-            ApplyTheme();
-        }
 
         Context.SetViewport(metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor);
         SyncSafeAreaViewport(metrics, resolveSubtree: true);
@@ -585,10 +588,14 @@ public sealed class WowUIMobileSession : IDisposable
             Pipeline.RequestFrame();
         }
 
-        StyleResolver.ResolveDirtyTree(Arena, Context.Root);
         var frame = explicitDeltaMs >= 0.0
             ? Pipeline.TickFrame(Context.Root, metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor, explicitDeltaMs)
             : Pipeline.TickFrame(Context.Root, metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor);
+        if (Context.IsThemeInvalidated)
+        {
+            ApplyTheme();
+            Pipeline.RequestFrame();
+        }
         if (!frame.Skipped)
         {
             RenderedFrames++;

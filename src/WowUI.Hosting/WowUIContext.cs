@@ -16,7 +16,7 @@ public sealed class WowUIContext
     private List<BackNavigationRegistration>? _backHandlers;
     private List<DeepLinkRegistration>? _deepLinkHandlers;
     private List<FrameDriverRegistration>? _frameDrivers;
-    private bool _themeInvalidated;
+    private int _themeInvalidated;
 
     public WowUIContext(
         NodeArena arena,
@@ -115,7 +115,7 @@ public sealed class WowUIContext
     public string? GetCurrentRoutePath() => CurrentRoutePathProvider?.Invoke();
 
     /// <summary>True when a theme re-application is pending.</summary>
-    public bool IsThemeInvalidated => _themeInvalidated;
+    public bool IsThemeInvalidated => Volatile.Read(ref _themeInvalidated) != 0;
 
     /// <summary>True when at least one registered frame driver (such as <c>WowUI.Reactive.R3</c>) has active work requiring frame ticks.</summary>
     public bool HasActiveFrameDrivers
@@ -198,17 +198,13 @@ public sealed class WowUIContext
     /// <summary>Schedules a theme re-application (for example after a design system's theme signal changed) on the next frame.</summary>
     public void InvalidateTheme()
     {
-        _themeInvalidated = true;
+        Volatile.Write(ref _themeInvalidated, 1);
         _requestFrame();
     }
 
     /// <summary>Returns and clears the pending theme invalidation flag. Called by the platform host.</summary>
     public bool ConsumeThemeInvalidation()
-    {
-        var pending = _themeInvalidated;
-        _themeInvalidated = false;
-        return pending;
-    }
+        => Interlocked.Exchange(ref _themeInvalidated, 0) != 0;
 
     /// <summary>Requests a new frame from the host render loop.</summary>
     public void RequestFrame() => _requestFrame();

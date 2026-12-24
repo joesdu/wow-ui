@@ -312,6 +312,9 @@ public sealed class ReactiveScheduler
         }
     }
 
+    /// <summary>True when this scheduler has queued dirty observers or posted frame actions waiting to flush.</summary>
+    public bool HasPendingWork => _dirtyQueue.Count > 0 || HasPendingFrameActions;
+
     /// <summary>Creates an <see cref="IUiDispatcher"/> marshalling async continuations onto this scheduler's <see cref="PostToFrame"/>.</summary>
     public IUiDispatcher CreateDispatcher(Action? wakeUiLoop = null)
         => new UiDispatcher(PostToFrame, wakeUiLoop, _ownerThreadId);

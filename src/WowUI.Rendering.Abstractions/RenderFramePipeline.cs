@@ -230,6 +230,15 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         }
     }
 
+    /// <summary>
+    /// Optional callback invoked immediately after <see cref="ReactiveScheduler.FlushFrame"/> inside
+    /// <see cref="TickFrame(NodeId, float, float, float)"/> and before animations, skip-check, style recalc,
+    /// layout, and paint recording. Platform hosts use this to coalesce and apply theme invalidations raised
+    /// before or during the reactive flush so the very first submitted <see cref="DisplayList"/> has consistent
+    /// <see cref="ClearColorRgba"/>, root background, and component styles.
+    /// </summary>
+    public Action? AfterReactiveFlushHook { get; set; }
+
     public Action? StyleRecalcHook { get; set; }
 
     /// <summary>Optional frame-driven animation controller automatically advanced on every <see cref="TickFrame"/>.</summary>
@@ -1055,7 +1064,6 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         // 2. Reactive Flush (always drains queued signal effects so newly dirtied nodes are visible immediately)
         _reactive.FlushFrame();
         _lastSeenReactiveNotifications = _reactive.TotalNotifications;
-        var tReactive = Stopwatch.GetTimestamp();
 
         var rootAlive = _arena.IsAlive(root);
         if (!rootAlive || viewportWidth <= 0f || viewportHeight <= 0f)
@@ -1068,7 +1076,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 FrameNumber: _frameNumber,
                 TotalFrameMs: ElapsedMs(t0, tSkip),
                 InputMs: ElapsedMs(t0, tInput),
-                ReactiveFlushMs: ElapsedMs(tInput, tReactive),
+                ReactiveFlushMs: ElapsedMs(tInput, tSkip),
                 StyleMs: 0,
                 LayoutMs: 0,
                 PaintRecordMs: 0,
@@ -1079,6 +1087,18 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
                 ManagedAllocatedBytesDelta: Math.Max(0, allocSkip - allocBefore),
                 Skipped: true);
         }
+
+        // 2a. Post-reactive hook (coalesces theme invalidations raised before or during FlushFrame before style/layout/paint)
+        if (AfterReactiveFlushHook is { } postReactiveFlush)
+        {
+            postReactiveFlush();
+            if (_reactive.HasPendingWork || _reactive.TotalNotifications != _lastSeenReactiveNotifications)
+            {
+                _reactive.FlushFrame();
+                _lastSeenReactiveNotifications = _reactive.TotalNotifications;
+            }
+        }
+        var tReactive = Stopwatch.GetTimestamp();
 
         // 2b. Advance frame-driven transitions and @keyframes animations using explicit delta or controllable clock
         var animations = _animations;
