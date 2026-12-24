@@ -143,6 +143,24 @@ internal static class ArcMenuNavigationHelper
         return MathF.Max(48f, height);
     }
 
+    public static bool HasAnyLeadingVisual(IReadOnlyList<ArcMenuItem>? items)
+    {
+        if (items is null || items.Count == 0) return false;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (item.IsSeparator) continue;
+            if (item.LeadingContent is not null
+                || item.LeadingColor.HasValue
+                || item.Icon != ArcIconName.None
+                || item.Checked)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void PopulateMenuRows(
         NodeArena arena,
         ref ComponentMountContext c,
@@ -165,10 +183,13 @@ internal static class ArcMenuNavigationHelper
         ushort clsSwatch = 0,
         ushort clsTrailingCheck = 0,
         ushort clsChevron = 0,
-        Action<int, NodeId>? onSubmenuTriggerClick = null)
+        Action<int, NodeId>? onSubmenuTriggerClick = null,
+        bool? reserveLeadingColumn = null)
     {
         rowNodes.Clear();
         if (items is null || items.Count == 0) return;
+
+        var shouldReserveLeading = reserveLeadingColumn ?? HasAnyLeadingVisual(items);
 
         for (var i = 0; i < items.Count; i++)
         {
@@ -208,11 +229,17 @@ internal static class ArcMenuNavigationHelper
             var showLeadingCheck = !hasExplicitLeading && item.Checked;
             var showTrailingCheck = hasExplicitLeading && item.Checked;
 
-            if (hasExplicitLeading || showLeadingCheck)
+            var hasLeadingVisual = hasExplicitLeading || showLeadingCheck;
+            if (hasLeadingVisual || shouldReserveLeading)
             {
-                var iconWrap = c.CreateElement(ElementTag.Div, "arc-menu-icon");
+                var iconWrap = c.CreateElement(ElementTag.Div, hasLeadingVisual ? "arc-menu-icon" : "arc-menu-icon-spacer");
                 StyleResolver.SetNodeScope(arena, iconWrap, scopeId);
                 arena.ToggleClass(iconWrap, clsIcon, true);
+                if (!hasLeadingVisual)
+                {
+                    arena.SetBoundaries(iconWrap, arena.GetBoundaries(iconWrap) | NodeBoundaryFlags.IgnoreHitTest);
+                    SemanticsTree.SetSemantics(arena, iconWrap, isHidden: true);
+                }
                 arena.AppendChild(btn, iconWrap);
 
                 if (item.LeadingContent is not null)

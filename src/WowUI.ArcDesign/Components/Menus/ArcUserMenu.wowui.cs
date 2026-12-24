@@ -64,6 +64,16 @@ public partial class ArcUserMenu
     /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
     public LayoutRect ViewportRect { get; set; }
 
+    /// <summary>
+    /// Controls leading icon-column reservation across account menu rows: <see langword="null"/> (default) automatically
+    /// aligns labels whenever any item (or the sign-out row) displays a leading visual while keeping pure text menus
+    /// compact; <see langword="true"/> always reserves the column; <see langword="false"/> disables reservation.
+    /// </summary>
+    public bool? ReserveIconColumn { get; set; }
+
+    /// <summary>Active floating user menu panel node while open, or <see cref="NodeId.None"/>.</summary>
+    public NodeId PanelNode => _panelNode;
+
     /// <summary>Optional callback invoked when dropdown visibility changes.</summary>
     public Action<bool>? OnOpenChange { get; set; }
 
@@ -279,6 +289,7 @@ public partial class ArcUserMenu
                     arena.ToggleClass(sep, ClsSeparator, true);
                     arena.AppendChild(panel, sep);
 
+                    var reserveLeading = ReserveIconColumn ?? (showSignOut || ArcMenuNavigationHelper.HasAnyLeadingVisual(items));
                     ArcMenuNavigationHelper.PopulateMenuRows(
                         arena,
                         ref c,
@@ -297,7 +308,8 @@ public partial class ArcUserMenu
                         _rowNodes,
                         SetHighlighted,
                         SelectItem,
-                        HandleMenuKeyDown);
+                        HandleMenuKeyDown,
+                        reserveLeadingColumn: reserveLeading);
 
                     ArcMenuNavigationHelper.SyncHighlightClass(arena, _rowNodes, ClsItemHighlight, HighlightedIndex);
                 }

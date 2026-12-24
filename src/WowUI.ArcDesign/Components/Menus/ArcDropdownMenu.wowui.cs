@@ -58,6 +58,16 @@ public partial class ArcDropdownMenu
     /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
     public LayoutRect ViewportRect { get; set; }
 
+    /// <summary>
+    /// Controls leading icon-column reservation across dropdown rows: <see langword="null"/> (default) automatically
+    /// aligns labels whenever any item has a leading icon, swatch, checkmark, or custom slot while keeping pure text
+    /// menus compact; <see langword="true"/> always reserves the column; <see langword="false"/> disables reservation.
+    /// </summary>
+    public bool? ReserveIconColumn { get; set; }
+
+    /// <summary>Active floating dropdown panel node while open, or <see cref="NodeId.None"/>.</summary>
+    public NodeId PanelNode => _panelNode;
+
     /// <summary>Effective dropdown visibility state.</summary>
     public bool IsOpen => Open ?? _uncontrolledOpen.Value;
 
@@ -216,7 +226,8 @@ public partial class ArcDropdownMenu
                     _rowNodes,
                     SetHighlighted,
                     SelectItem,
-                    HandleMenuKeyDown);
+                    HandleMenuKeyDown,
+                    reserveLeadingColumn: ReserveIconColumn);
 
                 ArcMenuNavigationHelper.SyncHighlightClass(arena, _rowNodes, ClsItemHighlight, HighlightedIndex);
                 ApplyExtendedLayoutTree(arena, panel, in token);

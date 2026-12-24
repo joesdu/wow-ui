@@ -927,4 +927,247 @@ public sealed class ArcContextMenuTests
             Assert.Equal(0, overlays.Count);
         }
     }
+
+    [Fact]
+    public void MixedIconAndPlainItems_AlignLabelXAcrossContextDropdownAndUserMenus_WhilePlainOnlyStaysCompact()
+    {
+        var builder = WowUIDesktopApplication.CreateSlimBuilder(["--headless"]);
+        builder.Window.Width = 960;
+        builder.Window.Height = 600;
+        builder.UseArcDesign(o => o.Theme = ArcThemeConfig.DarkCompact);
+
+        using var app = builder.Build();
+        var exitCode = app.Run(session =>
+        {
+            var arena = session.Arena;
+            var root = session.Context.Root;
+            var window = Assert.IsType<HeadlessDesktopWindow>(session.Window);
+
+            var darkCompactGlobal = ArcThemeConfig.DarkCompact.ResolveArcToken();
+            var expectedDangerColor = ArcMenuToken.FromGlobal(in darkCompactGlobal).DangerColor.Packed;
+
+            // 1. Exact Issue #14 reproduction in DarkCompact at OpenAt(42, 32).
+            ArcMenuItem? picked = null;
+            var mixedMenu = new ArcContextMenu
+            {
+                Items =
+                [
+                    new("info", "Info", ArcIconName.Info, Shortcut: "Ctrl+I"),
+                    new("plain", "No icon", Shortcut: "Ctrl+N"),
+                    ArcMenuItem.Separator("sep-1"),
+                    new("disabled-plain", "Disabled plain", Disabled: true),
+                    new("disabled-icon", "Disabled icon", ArcIconName.Lock, Disabled: true),
+                    new("delete", "Delete", ArcIconName.Trash2, Danger: true, Shortcut: "Del")
+                ],
+                OnItemSelect = item => picked = item
+            };
+            mixedMenu.Mount(arena, root);
+            session.Context.InvalidateTheme();
+            _ = session.RenderFrame(16.0);
+            var baselineNodes = arena.ActiveCount;
+
+            mixedMenu.OpenAt(42f, 32f);
+            _ = session.RenderFrame(16.0);
+
+            var rows = CollectPanelChildren(arena, mixedMenu.PanelNode);
+            Assert.Equal(6, rows.Count);
+
+            // Separator has no icon or label; all 5 non-separator rows share the exact same label BorderBox.X (74 in DarkCompact).
+            Assert.True(FindFirstDescendantByDebugName(arena, rows[2], "arc-menu-icon").IsNone);
+            Assert.True(FindFirstDescendantByDebugName(arena, rows[2], "arc-menu-icon-spacer").IsNone);
+
+            float? expectedLabelX = null;
+            int[] itemRowIndices = [0, 1, 3, 4, 5];
+            foreach (var rowIdx in itemRowIndices)
+            {
+                var label = FindFirstDescendantByDebugName(arena, rows[rowIdx], "arc-menu-label");
+                Assert.False(label.IsNone);
+                var labelX = arena.GetBoxModel(label).BorderBox.X;
+                expectedLabelX ??= labelX;
+                Assert.Equal(expectedLabelX.Value, labelX, precision: 1);
+            }
+            Assert.Equal(74f, expectedLabelX!.Value, precision: 1);
+
+            // Plain row uses hidden empty spacer (no fake ArcIcon / extra vector layer); only 3 real icons exist.
+            var plainSpacer = FindFirstDescendantByDebugName(arena, rows[1], "arc-menu-icon-spacer");
+            Assert.False(plainSpacer.IsNone);
+            Assert.Equal(15f, arena.GetBoxModel(plainSpacer).BorderBox.Width, precision: 1);
+            Assert.True(SemanticsTree.TryGetOverride(arena, plainSpacer, out var spacerSem) && spacerSem.IsHidden == true);
+            Assert.Equal(3, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
+
+            // Danger styling preserved on Delete row.
+            Assert.Equal(expectedDangerColor, arena.GetVisualStyle(rows[5]).TextColorRgba);
+
+            // Clicking directly over the plain row's leading spacer area still clicks the plain item cleanly.
+            var spacerVp = OverlayPositioner.ComputeNodeViewportRect(arena, plainSpacer);
+            window.SimulateClick(spacerVp.X + spacerVp.Width * 0.5f, spacerVp.Y + spacerVp.Height * 0.5f);
+            _ = session.RenderFrame(16.0);
+            Assert.Equal("plain", picked?.Key);
+            Assert.False(mixedMenu.IsOpen);
+            Assert.Equal(baselineNodes, arena.ActiveCount);
+
+            // Opt-out via ReserveIconColumn = false restores tight per-row spacing.
+            mixedMenu.ReserveIconColumn = false;
+            mixedMenu.OpenAt(42f, 32f);
+            _ = session.RenderFrame(16.0);
+            var optOutRows = CollectPanelChildren(arena, mixedMenu.PanelNode);
+            var optOutInfoX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, optOutRows[0], "arc-menu-label")).BorderBox.X;
+            var optOutPlainX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, optOutRows[1], "arc-menu-label")).BorderBox.X;
+            Assert.Equal(74f, optOutInfoX, precision: 1);
+            Assert.Equal(55f, optOutPlainX, precision: 1);
+            mixedMenu.Close();
+            mixedMenu.Unmount(arena);
+            _ = session.RenderFrame(16.0);
+
+            // 2. Pure plain-text menu stays compact (no wasted 19px icon gutter), unless ReserveIconColumn = true.
+            var plainMenu = new ArcContextMenu
+            {
+                Items =
+                [
+                    new("cut", "Cut", Shortcut: "Ctrl+X"),
+                    ArcMenuItem.Separator("sep"),
+                    new("copy", "Copy", Disabled: true),
+                    new("del", "Delete", Danger: true)
+                ]
+            };
+            plainMenu.Mount(arena, root);
+            session.Context.InvalidateTheme();
+            _ = session.RenderFrame(16.0);
+
+            plainMenu.OpenAt(42f, 32f);
+            _ = session.RenderFrame(16.0);
+            var plainRows = CollectPanelChildren(arena, plainMenu.PanelNode);
+            Assert.True(FindFirstDescendantByDebugName(arena, plainRows[0], "arc-menu-icon-spacer").IsNone);
+            var compactLabelX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, plainRows[0], "arc-menu-label")).BorderBox.X;
+            Assert.Equal(55f, compactLabelX, precision: 1);
+            Assert.Equal(55f, arena.GetBoxModel(FindFirstDescendantByDebugName(arena, plainRows[2], "arc-menu-label")).BorderBox.X, precision: 1);
+            Assert.Equal(55f, arena.GetBoxModel(FindFirstDescendantByDebugName(arena, plainRows[3], "arc-menu-label")).BorderBox.X, precision: 1);
+            plainMenu.Close();
+            _ = session.RenderFrame(16.0);
+
+            // Explicit ReserveIconColumn = true reserves the 15px column even on pure text menus.
+            plainMenu.ReserveIconColumn = true;
+            plainMenu.OpenAt(42f, 32f);
+            _ = session.RenderFrame(16.0);
+            var forcedRows = CollectPanelChildren(arena, plainMenu.PanelNode);
+            Assert.Equal(74f, arena.GetBoxModel(FindFirstDescendantByDebugName(arena, forcedRows[0], "arc-menu-label")).BorderBox.X, precision: 1);
+            plainMenu.Close();
+            plainMenu.Unmount(arena);
+            _ = session.RenderFrame(16.0);
+
+            // 3. Cascading submenu with Checked item + plain siblings aligns all 4 labels cleanly.
+            var checkedSubMenu = new ArcContextMenu
+            {
+                Items =
+                [
+                    ArcMenuItem.Submenu("pos", "标签位置",
+                    [
+                        new("top", "顶部", Checked: true),
+                        new("bottom", "底部"),
+                        new("left", "左侧"),
+                        new("right", "右侧")
+                    ])
+                ]
+            };
+            checkedSubMenu.Mount(arena, root);
+            session.Context.InvalidateTheme();
+            _ = session.RenderFrame(16.0);
+            checkedSubMenu.OpenAt(42f, 32f);
+            _ = session.RenderFrame(16.0);
+            window.SimulateKeyDown(VirtualKey.Right);
+            _ = session.RenderFrame(16.0);
+
+            var subRows = CollectPanelChildren(arena, checkedSubMenu.GetPanelNode(1));
+            var topLabelX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, subRows[0], "arc-menu-label")).BorderBox.X;
+            for (var i = 1; i < subRows.Count; i++)
+            {
+                var rowLabelX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, subRows[i], "arc-menu-label")).BorderBox.X;
+                Assert.Equal(topLabelX, rowLabelX, precision: 1);
+            }
+            checkedSubMenu.Close();
+            checkedSubMenu.Unmount(arena);
+            _ = session.RenderFrame(16.0);
+
+            // 4. Shared dropdown menu (ArcDropdownMenu): mixed aligns cleanly, pure-text stays compact.
+            var dropdown = new ArcDropdownMenu
+            {
+                TriggerLabel = "Actions",
+                Items =
+                [
+                    new("info", "Info", ArcIconName.Info),
+                    new("plain", "No icon", Shortcut: "Ctrl+P"),
+                    ArcMenuItem.Separator("d-sep"),
+                    new("dis", "Disabled", Disabled: true),
+                    new("del", "Delete", ArcIconName.Trash2, Danger: true)
+                ]
+            };
+            dropdown.Mount(arena, root);
+            session.Context.InvalidateTheme();
+            _ = session.RenderFrame(16.0);
+            dropdown.SetOpen(true);
+            _ = session.RenderFrame(16.0);
+
+            var ddRows = CollectPanelChildren(arena, dropdown.PanelNode);
+            var ddInfoX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, ddRows[0], "arc-menu-label")).BorderBox.X;
+            var ddPlainX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, ddRows[1], "arc-menu-label")).BorderBox.X;
+            var ddDisX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, ddRows[3], "arc-menu-label")).BorderBox.X;
+            var ddDelX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, ddRows[4], "arc-menu-label")).BorderBox.X;
+            Assert.Equal(ddInfoX, ddPlainX, precision: 1);
+            Assert.Equal(ddInfoX, ddDisX, precision: 1);
+            Assert.Equal(ddInfoX, ddDelX, precision: 1);
+            dropdown.SetOpen(false);
+            dropdown.Unmount(arena);
+            _ = session.RenderFrame(16.0);
+
+            var plainDropdown = new ArcDropdownMenu
+            {
+                TriggerLabel = "Plain",
+                Items = [new("a", "Alpha"), new("b", "Beta")]
+            };
+            plainDropdown.Mount(arena, root);
+            session.Context.InvalidateTheme();
+            _ = session.RenderFrame(16.0);
+            plainDropdown.SetOpen(true);
+            _ = session.RenderFrame(16.0);
+
+            var pddRows = CollectPanelChildren(arena, plainDropdown.PanelNode);
+            var pddLabelX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, pddRows[0], "arc-menu-label")).BorderBox.X;
+            Assert.True(ddInfoX - pddLabelX >= 18.5f,
+                $"Pure-text ArcDropdownMenu should stay compact (mixed={ddInfoX}, plain={pddLabelX}).");
+            plainDropdown.SetOpen(false);
+            plainDropdown.Unmount(arena);
+            _ = session.RenderFrame(16.0);
+
+            // 5. Shared user menu (ArcUserMenu): plain items align with LogOut sign-out icon row.
+            var userMenu = new ArcUserMenu
+            {
+                UserName = "Alex",
+                Items = [new("profile", "Profile"), new("prefs", "Preferences")],
+                OnSignOut = () => { }
+            };
+            userMenu.Mount(arena, root);
+            session.Context.InvalidateTheme();
+            _ = session.RenderFrame(16.0);
+            userMenu.SetOpen(true);
+            _ = session.RenderFrame(16.0);
+
+            var umRows = CollectPanelChildren(arena, userMenu.PanelNode);
+            var profileNode = FindFirstDescendantByDebugName(arena, userMenu.PanelNode, "arc-menu-item-profile");
+            var signOutNode = FindFirstDescendantByDebugName(arena, userMenu.PanelNode, "arc-user-menu-signout");
+            Assert.False(profileNode.IsNone);
+            Assert.False(signOutNode.IsNone);
+            var profileLabelX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, profileNode, "arc-menu-label")).BorderBox.X;
+            var signOutLabelX = arena.GetBoxModel(FindFirstDescendantByDebugName(arena, signOutNode, "arc-user-menu-signout-label")).BorderBox.X;
+            Assert.Equal(signOutLabelX, profileLabelX, precision: 1);
+
+            userMenu.SetOpen(false);
+            userMenu.Unmount(arena);
+            session.Scheduler.FlushFrame();
+            _ = session.RenderFrame(16.0);
+            Assert.Equal(0, session.Context.Overlays.Count);
+            return 0;
+        });
+
+        Assert.Equal(0, exitCode);
+    }
 }

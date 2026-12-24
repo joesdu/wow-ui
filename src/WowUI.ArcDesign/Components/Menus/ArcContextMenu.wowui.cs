@@ -82,6 +82,13 @@ public partial class ArcContextMenu
     /// <summary>Optional explicit viewport bounds used for coordinate clamping.</summary>
     public LayoutRect ViewportRect { get; set; }
 
+    /// <summary>
+    /// Controls leading icon-column reservation across menu rows: <see langword="null"/> (default) automatically
+    /// aligns labels whenever any item in a menu level has a leading icon, swatch, checkmark, or custom slot while
+    /// keeping pure text menus compact; <see langword="true"/> always reserves the column; <see langword="false"/> disables reservation.
+    /// </summary>
+    public bool? ReserveIconColumn { get; set; }
+
     /// <summary>Context menu trigger region node.</summary>
     public NodeId RegionNode => _regionNode;
 
@@ -343,7 +350,8 @@ public partial class ArcContextMenu
                 clsSwatch: ClsSwatch,
                 clsTrailingCheck: ClsCheck,
                 clsChevron: ClsChevron,
-                onSubmenuTriggerClick: (idx, rowNode) => HandleSubmenuTriggerClick(0, idx, rowNode));
+                onSubmenuTriggerClick: (idx, rowNode) => HandleSubmenuTriggerClick(0, idx, rowNode),
+                reserveLeadingColumn: ReserveIconColumn);
 
             ArcMenuNavigationHelper.SyncHighlightClass(arena, rootLevel.RowNodes, ClsItemHighlight, rootLevel.HighlightedIndex);
             ApplyExtendedLayoutTree(arena, panel, in token);
@@ -543,7 +551,8 @@ public partial class ArcContextMenu
             clsSwatch: ClsSwatch,
             clsTrailingCheck: ClsCheck,
             clsChevron: ClsChevron,
-            onSubmenuTriggerClick: (idx, rowNode) => HandleSubmenuTriggerClick(capturedDepth, idx, rowNode));
+            onSubmenuTriggerClick: (idx, rowNode) => HandleSubmenuTriggerClick(capturedDepth, idx, rowNode),
+            reserveLeadingColumn: ReserveIconColumn);
 
         ArcMenuNavigationHelper.SyncHighlightClass(arena, subLevel.RowNodes, ClsItemHighlight, subLevel.HighlightedIndex);
         ApplyExtendedLayoutTree(arena, subPanel, in token);
