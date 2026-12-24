@@ -1,4 +1,5 @@
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Style;
 
 namespace WowUI.ArcDesign;
@@ -23,6 +24,8 @@ public sealed record ArcMenuItem(
 
 internal static class ArcMenuNavigationHelper
 {
+    public const float PanelGap = 2f;
+
     public static int FindNextEnabledIndex(IReadOnlyList<ArcMenuItem>? items, int currentIndex, int delta)
     {
         if (items is null || items.Count == 0) return -1;
@@ -62,6 +65,13 @@ internal static class ArcMenuNavigationHelper
         return -1;
     }
 
+    public static float EstimateMenuItemHeight(in ArcMenuToken token)
+    {
+        var leading = token.Global.LeadingBody > 0f ? token.Global.LeadingBody : 1.45f;
+        var textLineHeight = MathF.Ceiling(token.FontSize * leading);
+        return MathF.Max(token.ItemHeight, token.ItemPaddingY * 2f + textLineHeight);
+    }
+
     public static float EstimateMenuHeight(IReadOnlyList<ArcMenuItem>? items, float itemHeight, float extraHeaderHeight = 0f)
     {
         if (items is null || items.Count == 0) return MathF.Max(48f, extraHeaderHeight + 16f);
@@ -70,6 +80,41 @@ internal static class ArcMenuNavigationHelper
         {
             height += items[i].IsSeparator ? 9f : itemHeight;
         }
+        if (items.Count > 1)
+        {
+            height += (items.Count - 1) * PanelGap;
+        }
+        return MathF.Max(48f, height);
+    }
+
+    public static float EstimateMenuHeight(
+        IReadOnlyList<ArcMenuItem>? items,
+        in ArcMenuToken token,
+        float extraHeaderHeight = 0f,
+        int extraChildCount = 0)
+    {
+        var chrome = token.Global.Space1 * 2f + token.BorderWidth * 2f;
+        var itemCount = items?.Count ?? 0;
+        if (itemCount == 0)
+        {
+            var extraGaps = extraChildCount > 1 ? (extraChildCount - 1) * PanelGap : 0f;
+            return MathF.Max(48f, chrome + extraHeaderHeight + extraGaps);
+        }
+
+        var itemHeight = EstimateMenuItemHeight(in token);
+        var separatorHeight = token.BorderWidth + token.Global.Space1 * 2f;
+        var height = chrome + extraHeaderHeight;
+        for (var i = 0; i < itemCount; i++)
+        {
+            height += items![i].IsSeparator ? separatorHeight : itemHeight;
+        }
+
+        var totalChildren = itemCount + extraChildCount;
+        if (totalChildren > 1)
+        {
+            height += (totalChildren - 1) * PanelGap;
+        }
+
         return MathF.Max(48f, height);
     }
 
@@ -191,6 +236,60 @@ internal static class ArcMenuNavigationHelper
             {
                 arena.ToggleClass(node, clsHighlight, idx == highlightedIndex);
             }
+        }
+    }
+
+    public static void ScrollRowIntoView(
+        NodeArena arena,
+        NodeId panelNode,
+        List<(int Index, NodeId Node)> rowNodes,
+        int highlightedIndex)
+    {
+        if (highlightedIndex < 0 || panelNode.IsNone || !arena.IsAlive(panelNode))
+        {
+            return;
+        }
+
+        var bounds = LayoutStyleTable.GetScrollBounds(arena, panelNode);
+        if (bounds.MaxScrollY <= 0f)
+        {
+            return;
+        }
+
+        var targetNode = NodeId.None;
+        for (var i = 0; i < rowNodes.Count; i++)
+        {
+            if (rowNodes[i].Index == highlightedIndex)
+            {
+                targetNode = rowNodes[i].Node;
+                break;
+            }
+        }
+        if (targetNode.IsNone || !arena.IsAlive(targetNode))
+        {
+            return;
+        }
+
+        var panelBox = arena.GetBoxModel(panelNode);
+        var rowBox = arena.GetBoxModel(targetNode).BorderBox;
+        if (panelBox.BorderBox.Height <= 0f || rowBox.Height <= 0f)
+        {
+            return;
+        }
+
+        var padOriginY = panelBox.BorderBox.Y + panelBox.Border.Top;
+        var visibleTop = padOriginY + bounds.ScrollOffsetY + panelBox.Padding.Top;
+        var visibleBottom = padOriginY + bounds.ScrollOffsetY + bounds.ViewportHeight - panelBox.Padding.Bottom;
+
+        if (rowBox.Y < visibleTop)
+        {
+            var nextScrollY = rowBox.Y - (padOriginY + panelBox.Padding.Top);
+            _ = LayoutStyleTable.SetScrollOffset(arena, panelNode, bounds.ScrollOffsetX, nextScrollY);
+        }
+        else if (rowBox.Bottom > visibleBottom)
+        {
+            var nextScrollY = rowBox.Bottom - (padOriginY + bounds.ViewportHeight - panelBox.Padding.Bottom);
+            _ = LayoutStyleTable.SetScrollOffset(arena, panelNode, bounds.ScrollOffsetX, nextScrollY);
         }
     }
 }

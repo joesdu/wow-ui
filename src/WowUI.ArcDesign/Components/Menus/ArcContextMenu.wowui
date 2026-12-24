@@ -39,12 +39,15 @@
   border-radius: {token.PanelRadius};
   box-shadow: {token.FloatingShadow};
   gap: 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .arc-context-menu-item {
   display: flex;
   flex-direction: row;
   align-items: center;
+  flex-shrink: 0;
   min-height: {token.ItemHeight};
   padding: {token.ItemPaddingY} {token.ItemPaddingX};
   border-radius: {token.ItemRadius};
@@ -93,6 +96,7 @@
 }
 
 .arc-context-menu-sep {
+  flex-shrink: 0;
   height: {token.BorderWidth};
   margin: {token.Global.Space1} {token.Global.Space2};
   background: {token.SeparatorColor};

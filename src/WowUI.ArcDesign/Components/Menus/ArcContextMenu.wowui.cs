@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -21,6 +22,10 @@ public partial class ArcContextMenu
     private static readonly ushort ClsShortcut = CssAtomRegistry.Intern("arc-context-menu-shortcut");
     private static readonly ushort ClsSeparator = CssAtomRegistry.Intern("arc-context-menu-sep");
 
+    private const float DefaultMenuWidth = 208f;
+    private const float DefaultAnchorOffset = 2f;
+    private const float DefaultViewportPadding = 8f;
+
     private readonly ArcScopedState<bool> _uncontrolledOpen = new(false);
     private readonly List<(int Index, NodeId Node)> _rowNodes = new(8);
     private NodeId _regionNode = NodeId.None;
@@ -29,6 +34,7 @@ public partial class ArcContextMenu
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
     private NodeId _panelNode = NodeId.None;
+    private float _panelMaxHeight;
     private float _pointerAnchorX;
     private float _pointerAnchorY;
     private bool _hasPointerAnchor;
@@ -61,6 +67,9 @@ public partial class ArcContextMenu
     /// <summary>Context menu trigger region node.</summary>
     public NodeId RegionNode => _regionNode;
 
+    /// <summary>Active floating menu panel node while open, or <see cref="NodeId.None"/>.</summary>
+    public NodeId PanelNode => _panelNode;
+
     /// <summary>Effective visibility state.</summary>
     public bool IsOpen => Open ?? _uncontrolledOpen.Value;
 
@@ -73,10 +82,12 @@ public partial class ArcContextMenu
     /// <summary>Opens the context menu at explicit viewport coordinates <c>(x, y)</c>.</summary>
     public void OpenAt(float x, float y)
     {
-        _pointerAnchorX = x;
-        _pointerAnchorY = y;
-        _hasPointerAnchor = true;
+        // Close any existing overlay before storing the new pointer coordinates so CloseOverlayCore
+        // does not wipe the incoming anchor.
         CloseOverlayCore();
+        _pointerAnchorX = float.IsFinite(x) ? x : 0f;
+        _pointerAnchorY = float.IsFinite(y) ? y : 0f;
+        _hasPointerAnchor = true;
         SetOpen(true);
     }
 
@@ -87,9 +98,29 @@ public partial class ArcContextMenu
     public void SetOpen(bool open)
     {
         var prev = IsOpen;
-        if (!Open.HasValue) _uncontrolledOpen.Value = open;
-        SyncOverlay();
+        if (!Open.HasValue)
+        {
+            _uncontrolledOpen.Value = open;
+            SyncOverlay();
+            if (prev != open) OnOpenChange?.Invoke(open);
+            return;
+        }
+
+        if (!open)
+        {
+            _hasPointerAnchor = false;
+        }
+
         if (prev != open) OnOpenChange?.Invoke(open);
+
+        if (IsOpen)
+        {
+            OpenOverlayCore();
+        }
+        else if (_openEntry is not null)
+        {
+            CloseOverlayCore();
+        }
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
@@ -146,6 +177,10 @@ public partial class ArcContextMenu
         if (!_panelNode.IsNone && arena.IsAlive(_panelNode))
         {
             ApplyExtendedLayoutTree(arena, _panelNode, in token);
+            if (_panelMaxHeight > 0f)
+            {
+                LayoutStyleTable.Edit(arena, _panelNode).MaxHeight = LayoutLength.Px(_panelMaxHeight);
+            }
             StyleResolver.ResolveTree(arena, _panelNode);
         }
     }
@@ -180,17 +215,27 @@ public partial class ArcContextMenu
 
         var x = _hasPointerAnchor ? _pointerAnchorX : AnchorX;
         var y = _hasPointerAnchor ? _pointerAnchorY : AnchorY;
-        const float menuWidth = 208f;
-        var menuHeight = ArcMenuNavigationHelper.EstimateMenuHeight(items, token.ItemHeight);
+        if (!float.IsFinite(x)) x = 0f;
+        if (!float.IsFinite(y)) y = 0f;
+
         var viewport = ResolveViewportRect(ViewportRect);
+        var safePadY = MathF.Min(DefaultViewportPadding, MathF.Max(0f, viewport.Height * 0.5f));
+        var minY = viewport.Y + safePadY;
+        var maxY = viewport.Bottom - safePadY;
+        var maxViewportMenuHeight = MathF.Max(0f, maxY - minY);
+
+        var estimatedHeight = ArcMenuNavigationHelper.EstimateMenuHeight(items, in token);
+        var menuHeight = maxViewportMenuHeight > 0f
+            ? MathF.Min(estimatedHeight, maxViewportMenuHeight)
+            : estimatedHeight;
         var request = new OverlayPlacementRequest(
             AnchorRect: new LayoutRect(x, y, 1f, 1f),
-            PopupWidth: menuWidth,
+            PopupWidth: DefaultMenuWidth,
             PopupHeight: menuHeight,
             ViewportRect: viewport,
             Placement: OverlayPlacement.BottomLeft,
-            Offset: 2f,
-            ViewportPadding: 8f,
+            Offset: DefaultAnchorOffset,
+            ViewportPadding: DefaultViewportPadding,
             AutoFlip: true,
             AutoShift: true);
 
@@ -212,6 +257,7 @@ public partial class ArcContextMenu
                 {
                     _openEntry = null;
                     _panelNode = NodeId.None;
+                    _panelMaxHeight = 0f;
                     _rowNodes.Clear();
                     HighlightedIndex = -1;
                     _hasPointerAnchor = false;
@@ -262,9 +308,45 @@ public partial class ArcContextMenu
             d.Add(new ActionDisposable(() =>
             {
                 _panelNode = NodeId.None;
+                _panelMaxHeight = 0f;
                 _rowNodes.Clear();
             }));
         });
+
+        if (_openEntry is { } openEntry && openEntry.PlacementResult is { } placement)
+        {
+            var rect = placement.PopupRect;
+            var finalY = rect.Y;
+            if (maxViewportMenuHeight > 0f)
+            {
+                var maxTop = MathF.Max(minY, maxY - rect.Height);
+                if (finalY < minY - 0.001f || finalY + rect.Height > maxY + 0.001f)
+                {
+                    finalY = Math.Clamp(finalY, minY, maxTop);
+                    rect = rect with { Y = finalY };
+                    _activeOverlays.SetOverlayRect(openEntry, rect);
+                }
+            }
+
+            var panelMaxHeight = maxViewportMenuHeight > 0f
+                ? MathF.Max(MathF.Min(48f, maxViewportMenuHeight), maxY - finalY)
+                : 0f;
+            _panelMaxHeight = panelMaxHeight;
+
+            // Let ContentNode size to the panel's true laid-out height up to the viewport ceiling so
+            // rows never draw outside the panel background and long lists scroll cleanly in low windows.
+            ref var contentExt = ref LayoutStyleTable.Edit(arena, openEntry.ContentNode);
+            contentExt.Height = LayoutLength.Auto;
+            if (panelMaxHeight > 0f)
+            {
+                contentExt.MaxHeight = LayoutLength.Px(panelMaxHeight);
+            }
+
+            if (!_panelNode.IsNone && arena.IsAlive(_panelNode) && panelMaxHeight > 0f)
+            {
+                LayoutStyleTable.Edit(arena, _panelNode).MaxHeight = LayoutLength.Px(panelMaxHeight);
+            }
+        }
     }
 
     private void CloseOverlayCore()
@@ -283,6 +365,7 @@ public partial class ArcContextMenu
         }
         _openEntry = null;
         _panelNode = NodeId.None;
+        _panelMaxHeight = 0f;
         _rowNodes.Clear();
         HighlightedIndex = -1;
         _hasPointerAnchor = false;
@@ -294,6 +377,7 @@ public partial class ArcContextMenu
         if (MountedArena is { } arena)
         {
             ArcMenuNavigationHelper.SyncHighlightClass(arena, _rowNodes, ClsItemHighlight, HighlightedIndex);
+            ArcMenuNavigationHelper.ScrollRowIntoView(arena, _panelNode, _rowNodes, HighlightedIndex);
         }
     }
 
