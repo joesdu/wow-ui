@@ -3,7 +3,7 @@
 [简体中文](README.md) | **English**
 
 [![.NET 11](https://img.shields.io/badge/.NET-11%20%7C%20C%23%2015-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-[![Version](https://img.shields.io/badge/version-0.1.8-1677FF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.9-1677FF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
 [![Online Playground](https://img.shields.io/badge/Playground-Skwasm%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
@@ -98,7 +98,7 @@ code --install-extension wowui-vscode-win32-x64-0.3.2.vsix
 Install the official `WowUI.Templates` package (5 `dotnet new` templates):
 
 ```bash
-# Install the latest official templates (or pin a version: dotnet new install WowUI.Templates::0.1.8)
+# Install the latest official templates (or pin a version: dotnet new install WowUI.Templates::0.1.9)
 dotnet new install WowUI.Templates
 
 # List installed WowUI templates
@@ -126,34 +126,39 @@ dotnet run
 
 ### 4. Using `WowUI.Sdk` (Recommended) or Manual NuGet Packages
 
-The official MSBuild Project SDK **`WowUI.Sdk`** manages lockstep `WowUI.*` versions (including Central Package Management), opt-in design systems/features, and strict Debug-only isolation of development packages (`WowUI.Compiler` with `PrivateAssets="all"`, `WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools` omitted from Release outputs). Both **additive** and **root** SDK syntax are supported:
+The official MSBuild Project SDK **`WowUI.Sdk`** manages **core framework & development tooling** (`WowUI.Desktop`/`Mobile`/`Browser`, compile-time `WowUI.Compiler` with `PrivateAssets="all"`, and Debug-only `WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools` physically omitted from Release outputs) plus CPM lockstep versions for core/dev packages. UI component libraries, icon packs, and optional libraries (`WowUI.ArcDesign`, `WowUI.AntDesign`, `WowUI.Lucide.Icons`, `WowUI.Router`, `WowUI.Mvvm`, etc.) remain standalone NuGet packages referenced explicitly via standard `<PackageReference>`. Both **additive** and **root** syntax are supported:
 
 ```xml
 <!-- Additive SDK mode (alongside Microsoft.NET.Sdk) -->
 <Project Sdk="Microsoft.NET.Sdk">
-  <Sdk Name="WowUI.Sdk" Version="0.1.8" />
+  <Sdk Name="WowUI.Sdk" Version="0.1.9" />
   <PropertyGroup>
     <!-- Switch to WinExe for production desktop apps to hide the console window -->
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <WowUIDesignSystem>AntDesign</WowUIDesignSystem> <!-- ArcDesign | AntDesign | AntDesign.Charts | ... -->
-    <WowUIFeatures>Router</WowUIFeatures>            <!-- Mvvm;Router;R3;Rx;Icons;LiveMarkdown -->
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Reference standalone UI component, icon, and ecosystem libraries explicitly -->
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.9" />
+    <PackageReference Include="WowUI.Router" Version="0.1.9" />
+  </ItemGroup>
 </Project>
 ```
 
 ```xml
 <!-- Root SDK mode (replaces Microsoft.NET.Sdk in one line) -->
-<Project Sdk="WowUI.Sdk/0.1.8">
+<Project Sdk="WowUI.Sdk/0.1.9">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI.ArcDesign" Version="0.1.9" />
+  </ItemGroup>
 </Project>
 ```
 
-> **Multi-project CPM repositories (`Directory.Packages.props`)**: Pin `"msbuild-sdks": { "WowUI.Sdk": "0.1.8" }` once in `global.json` and declare `<Sdk Name="WowUI.Sdk" />` in `Directory.Build.props`. `WowUI.Sdk` automatically supplies lockstep `<PackageVersion>` entries for every `WowUI.*` package (honoring any explicit user overrides), adds `WowUI.Compiler` + design systems to UI libraries (`<WowUIPlatform>Library</WowUIPlatform>`), supports plugin projects via `<WowUIAutoReferences>false</WowUIAutoReferences>`, and leaves non-UI libraries and test projects untouched.
+> **Multi-project CPM repositories (`Directory.Packages.props`)**: Add `<Sdk Name="WowUI.Sdk" Version="0.1.9" />` to your WowUI projects (or pin `"msbuild-sdks": { "WowUI.Sdk": "0.1.9" }` in `global.json`). `WowUI.Sdk` automatically supplies lockstep `<PackageVersion>` entries for core framework & dev-tooling packages while letting you version standalone UI component/icon libraries independently in your own `Directory.Packages.props`.
 
 For manual NuGet installation without `WowUI.Sdk`:
 
@@ -168,11 +173,11 @@ For manual NuGet installation without `WowUI.Sdk`:
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.1.8" />
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.8" Condition="'$(Configuration)' != 'Release'" />
+    <PackageReference Include="WowUI.Desktop" Version="0.1.9" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.9" Condition="'$(Configuration)' != 'Release'" />
     <!-- Optional UI libraries & routing -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.8" />
-    <PackageReference Include="WowUI.Router" Version="0.1.8" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.9" />
+    <PackageReference Include="WowUI.Router" Version="0.1.9" />
   </ItemGroup>
 </Project>
 ```

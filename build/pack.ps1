@@ -915,12 +915,14 @@ namespace DesktopSmoke
             $env:NUGET_PACKAGES = $packagesDir
 
             $devOnlyDlls = @(
+                'WowUI.Sdk.dll',
+                'WowUI.Compiler.dll',
+                'WowUI.Compiler.Core.dll',
                 'WowUI.Desktop.DevTools.dll',
                 'WowUI.Mobile.DevTools.dll',
                 'WowUI.DevTools.dll',
                 'WowUI.DevTools.Protocol.dll',
-                'WowUI.HotReload.dll',
-                'WowUI.Compiler.Core.dll'
+                'WowUI.HotReload.dll'
             )
 
             # 1) Root SDK mode (<Project Sdk="WowUI.Sdk/$version">): verify Debug DevTools active and Release physically free of dev-only DLLs.
@@ -931,9 +933,11 @@ namespace DesktopSmoke
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI.ArcDesign" Version="$version" />
+  </ItemGroup>
 </Project>
 "@
             $rootCsprojPath = Join-Path $rootAppDir 'RootSdkApp.csproj'
@@ -998,7 +1002,7 @@ Console.WriteLine($"[RootSdkSmoke] DevToolsActive={devActive}");
                 }
             }
 
-            # 2) Additive SDK mode (<Project Sdk="Microsoft.NET.Sdk"> + <Sdk Name="WowUI.Sdk" Version="$version" />) with AntDesign + Mvvm;Icons
+            # 2) Additive SDK mode (<Project Sdk="Microsoft.NET.Sdk"> + <Sdk Name="WowUI.Sdk" Version="$version" />) with standalone AntDesign + Mvvm + Icons
             $addAppDir = Join-Path $tempRoot 'AdditiveSdkApp'
             New-Item -Path $addAppDir -ItemType Directory -Force | Out-Null
             $addCsproj = @"
@@ -1007,10 +1011,13 @@ Console.WriteLine($"[RootSdkSmoke] DevToolsActive={devActive}");
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <WowUIDesignSystem>AntDesign</WowUIDesignSystem>
-    <WowUIFeatures>Mvvm;Icons</WowUIFeatures>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI.AntDesign" Version="$version" />
+    <PackageReference Include="WowUI.Mvvm" Version="$version" />
+    <PackageReference Include="WowUI.Lucide.Icons" Version="$version" />
+  </ItemGroup>
 </Project>
 "@
             $addCsprojPath = Join-Path $addAppDir 'AdditiveSdkApp.csproj'
@@ -1097,8 +1104,12 @@ Console.WriteLine($"[AdditiveSdkSmoke] DevToolsActive={session.DeveloperTools is
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Intentionally pin ONLY one package to verify user overrides never cause NU1009, while all other WowUI.* versions come from WowUI.Sdk -->
+    <!-- Core framework & dev packages come from WowUI.Sdk (and consumer override on WowUI.Core verifies zero NU1009).
+         Standalone UI component, icon, and ecosystem libraries are versioned explicitly by the consumer. -->
     <PackageVersion Include="WowUI.Core" Version="$version" />
+    <PackageVersion Include="WowUI.ArcDesign" Version="$version" />
+    <PackageVersion Include="WowUI.Lucide.Icons" Version="$version" />
+    <PackageVersion Include="WowUI.Mvvm" Version="$version" />
   </ItemGroup>
 </Project>
 "@, [System.Text.UTF8Encoding]::new($false))
@@ -1114,15 +1125,17 @@ Console.WriteLine($"[AdditiveSdkSmoke] DevToolsActive={session.DeveloperTools is
 '@, [System.Text.UTF8Encoding]::new($false))
             [System.IO.File]::WriteAllText((Join-Path $cpmPlainDir 'Helper.cs'), 'namespace PlainLib; public static class Helper { public static string Greet() => "ok"; }', [System.Text.UTF8Encoding]::new($false))
 
-            # UI controls library: WowUIPlatform=Library + ArcDesign
+            # UI controls library: explicit ArcDesign + Compiler (core/dev versions supplied by WowUI.Sdk)
             $uiLibCsprojPath = Join-Path $cpmLibDir 'UiLib.csproj'
             [System.IO.File]::WriteAllText($uiLibCsprojPath, @'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <WowUIPlatform>Library</WowUIPlatform>
-    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI.ArcDesign" />
+    <PackageReference Include="WowUI.Compiler" PrivateAssets="all" />
+  </ItemGroup>
 </Project>
 '@, [System.Text.UTF8Encoding]::new($false))
             [System.IO.File]::WriteAllText((Join-Path $cpmLibDir 'SharedPanel.wowui'), @'
@@ -1159,16 +1172,19 @@ Console.WriteLine($"[AdditiveSdkSmoke] DevToolsActive={session.DeveloperTools is
 '@, [System.Text.UTF8Encoding]::new($false))
             [System.IO.File]::WriteAllText((Join-Path $cpmPluginDir 'PluginEntry.cs'), 'using WowUI.Core; namespace PluginLib; public static class PluginEntry { public static NodeId Empty => NodeId.None; }', [System.Text.UTF8Encoding]::new($false))
 
-            # Desktop host app referencing all 3 libraries
+            # Desktop host app referencing all 3 libraries (WowUI.Desktop + Compiler + Debug DevTools come from WowUI.Sdk)
             $cpmAppCsprojPath = Join-Path $cpmAppDir 'HostApp.csproj'
             [System.IO.File]::WriteAllText($cpmAppCsprojPath, @'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
-    <WowUIFeatures>Mvvm;Icons</WowUIFeatures>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI.ArcDesign" />
+    <PackageReference Include="WowUI.Mvvm" />
+    <PackageReference Include="WowUI.Lucide.Icons" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\UiLib\UiLib.csproj" />
     <ProjectReference Include="..\PluginLib\PluginLib.csproj" />

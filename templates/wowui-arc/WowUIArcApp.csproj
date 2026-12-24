@@ -1,10 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Sdk Name="WowUI.Sdk" Version="0.1.8" />
+  <Sdk Name="WowUI.Sdk" Version="0.1.9" />
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
     <WowUICompilationMode Condition="'$(WowUICompilationMode)' == ''">Auto</WowUICompilationMode>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WowUI.ArcDesign" Version="0.1.9" />
+  </ItemGroup>
 </Project>

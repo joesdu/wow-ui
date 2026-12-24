@@ -241,17 +241,61 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("BeforeMicrosoftNETSdkTargets", propsText, StringComparison.Ordinal);
         Assert.Contains("Sdk=\"Microsoft.NET.Sdk\"", targetsText, StringComparison.Ordinal);
 
-        // CPM lockstep table must cover every packable library/package in src/ (excluding meta-only Templates/Sdk and non-packable LanguageServer)
-        var srcDir = Path.Combine(root, "src");
-        var expectedCpmPackages = Directory.GetFiles(srcDir, "*.csproj", SearchOption.AllDirectories)
-            .Select(Path.GetFileNameWithoutExtension)
-            .Where(static id => id is not null && id is not "WowUI.LanguageServer" and not "WowUI.Templates" and not "WowUI.Sdk")
-            .OrderBy(static id => id, StringComparer.Ordinal)
-            .ToList();
+        // Core & dev-tooling scope: WowUI.Sdk must NOT manage UI component libraries, icon packs, or optional ecosystem libraries.
+        Assert.DoesNotContain("WowUIDesignSystem", coreText, StringComparison.Ordinal);
+        Assert.DoesNotContain("WowUIFeatures", coreText, StringComparison.Ordinal);
 
-        foreach (var pkgId in expectedCpmPackages)
+        string[] coreAndDevPackages =
+        [
+            "WowUI.Core",
+            "WowUI.Reactive",
+            "WowUI.Style",
+            "WowUI.Layout",
+            "WowUI.Controls",
+            "WowUI.Hosting",
+            "WowUI.Rendering.Abstractions",
+            "WowUI.Rendering.Impeller",
+            "WowUI.Platform.Abstractions",
+            "WowUI.Platform.Desktop",
+            "WowUI.Platform.Mobile",
+            "WowUI.Platform.Browser",
+            "WowUI.Desktop",
+            "WowUI.Mobile",
+            "WowUI.Browser",
+            "WowUI.Compiler",
+            "WowUI.Compiler.Core",
+            "WowUI.DevTools",
+            "WowUI.DevTools.Protocol",
+            "WowUI.HotReload",
+            "WowUI.Desktop.DevTools",
+            "WowUI.Mobile.DevTools"
+        ];
+
+        foreach (var pkgId in coreAndDevPackages)
         {
             Assert.Contains($"Include=\"{pkgId}\"", coreText, StringComparison.Ordinal);
+        }
+
+        string[] standaloneConsumerPackages =
+        [
+            "WowUI.ArcDesign",
+            "WowUI.AntDesign",
+            "WowUI.AntDesign.Mobile",
+            "WowUI.AntDesign.Charts",
+            "WowUI.AntDesign.X",
+            "WowUI.AntDesign.Web3",
+            "WowUI.Lucide.Icons",
+            "WowUI.LiveMarkdown",
+            "WowUI.Mvvm",
+            "WowUI.Router",
+            "WowUI.Reactive.R3",
+            "WowUI.Reactive.Rx",
+            "WowUI.Rendering.Web"
+        ];
+
+        foreach (var pkgId in standaloneConsumerPackages)
+        {
+            Assert.DoesNotContain($"Include=\"{pkgId}\"", coreText, StringComparison.Ordinal);
         }
 
         // Option A physical decoupling: WowUI.Desktop and WowUI.Mobile must never directly reference DevTools/HotReload

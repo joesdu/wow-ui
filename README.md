@@ -3,7 +3,7 @@
 **简体中文** | [English](README.en.md)
 
 [![.NET 11](https://img.shields.io/badge/.NET-11%20%7C%20C%23%2015-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-[![Version](https://img.shields.io/badge/version-0.1.8-1677FF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.9-1677FF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
 [![Online Playground](https://img.shields.io/badge/Playground-Skwasm%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
@@ -98,7 +98,7 @@ code --install-extension wowui-vscode-win32-x64-0.3.2.vsix
 安装官方脚手架包 `WowUI.Templates`（内置 5 套项目模板）：
 
 ```powershell
-# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.1.8）
+# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.1.9）
 dotnet new install WowUI.Templates
 
 # 查看已安装的 WowUI 模板
@@ -126,34 +126,39 @@ dotnet run
 
 ### 4. 使用 `WowUI.Sdk`（推荐）或手动引用 NuGet 包
 
-推荐通过官方 MSBuild Project SDK **`WowUI.Sdk`** 一键接管依赖、开发期工具（`WowUI.Compiler`、`WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools` 仅在 Debug 自动注入，Release 物理不落盘）与中央包管理（CPM）版本锁步。支持**附加式**与**根式**两种声明：
+推荐通过官方 MSBuild Project SDK **`WowUI.Sdk`** 接管**核心框架与开发期工具**（`WowUI.Desktop`/`Mobile`/`Browser`、`WowUI.Compiler` 编译期源生成器、以及仅在 Debug 自动引入的 `WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools`，Release 物理不落盘）；UI 组件库、图标库与可选扩展库（`WowUI.ArcDesign`、`WowUI.AntDesign`、`WowUI.Lucide.Icons`、`WowUI.Router`、`WowUI.Mvvm` 等）保持为独立 NuGet 包，按需通过常规 `<PackageReference>` 自行引入。支持**附加式**与**根式**两种声明：
 
 ```xml
 <!-- 方式 A：附加式 SDK（保留 Microsoft.NET.Sdk） -->
 <Project Sdk="Microsoft.NET.Sdk">
-  <Sdk Name="WowUI.Sdk" Version="0.1.8" />
+  <Sdk Name="WowUI.Sdk" Version="0.1.9" />
   <PropertyGroup>
     <!-- 发布正式桌面应用可改为 WinExe 以隐藏控制台窗口 -->
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <WowUIDesignSystem>AntDesign</WowUIDesignSystem> <!-- 可选：ArcDesign | AntDesign | AntDesign.Charts | ... -->
-    <WowUIFeatures>Router</WowUIFeatures>            <!-- 可选：Mvvm;Router;R3;Rx;Icons;LiveMarkdown -->
   </PropertyGroup>
+  <ItemGroup>
+    <!-- UI 组件库、图标库与可选能力由项目按需自行引入 -->
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.9" />
+    <PackageReference Include="WowUI.Router" Version="0.1.9" />
+  </ItemGroup>
 </Project>
 ```
 
 ```xml
 <!-- 方式 B：根式 SDK（单行替代 Microsoft.NET.Sdk） -->
-<Project Sdk="WowUI.Sdk/0.1.8">
+<Project Sdk="WowUI.Sdk/0.1.9">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI.ArcDesign" Version="0.1.9" />
+  </ItemGroup>
 </Project>
 ```
 
-> **多项目 + CPM（`Directory.Packages.props`）仓库**：在仓库根目录 `global.json` 配置 `"msbuild-sdks": { "WowUI.Sdk": "0.1.8" }` 并在 `Directory.Build.props` 写入 `<Sdk Name="WowUI.Sdk" />`，`WowUI.Sdk` 会自动为全部 `WowUI.*` 包注入锁步 `<PackageVersion>`（保留用户在 `Directory.Packages.props` 中的显式覆写），无需重复维护十几行版本号；UI 控件库可设 `<WowUIPlatform>Library</WowUIPlatform>`，插件项目可设 `<WowUIAutoReferences>false</WowUIAutoReferences>`，非 UI 普通类库与测试项目不受任何额外依赖污染。
+> **多项目 + CPM（`Directory.Packages.props`）仓库**：在用到 WowUI 的项目中添加 `<Sdk Name="WowUI.Sdk" Version="0.1.9" />`（或在 `global.json` 中统一声明 `"msbuild-sdks": { "WowUI.Sdk": "0.1.9" }`），`WowUI.Sdk` 会自动为全部核心框架与开发期包注入锁步 `<PackageVersion>`，无需在 `Directory.Packages.props` 中重复登记十几行核心与开发期包；独立 UI 组件/图标库仍在你自己的 `Directory.Packages.props` 中显式控制版本。
 
 如需手动引用 NuGet 包（不使用 `WowUI.Sdk`）：
 
@@ -168,11 +173,11 @@ dotnet run
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.1.8" />
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.8" Condition="'$(Configuration)' != 'Release'" />
+    <PackageReference Include="WowUI.Desktop" Version="0.1.9" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.9" Condition="'$(Configuration)' != 'Release'" />
     <!-- 按需选择 UI 组件库与可选能力 -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.8" />
-    <PackageReference Include="WowUI.Router" Version="0.1.8" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.9" />
+    <PackageReference Include="WowUI.Router" Version="0.1.9" />
   </ItemGroup>
 </Project>
 ```

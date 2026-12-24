@@ -4,8 +4,8 @@
     <PackageType>MSBuildSdk</PackageType>
     <PackageId>WowUI.Sdk</PackageId>
     <Title>WowUI MSBuild Project SDK</Title>
-    <Description>MSBuild Project SDK for WowUI supporting both root (&lt;Project Sdk="WowUI.Sdk/..."&gt;) and additive (&lt;Sdk Name="WowUI.Sdk" Version="..." /&gt;) modes, automatic Central Package Management (CPM) version lockstep, opt-in design systems &amp; features, and strict Debug-only isolation of DevTools/HotReload/Compiler packages.</Description>
-    <PackageTags>wowui;sdk;msbuild;msbuild-sdk;cpm;ui;gpu;impeller;ant-design;arc-design;aot;dotnet</PackageTags>
+    <Description>MSBuild Project SDK for WowUI supporting both root (&lt;Project Sdk="WowUI.Sdk/..."&gt;) and additive (&lt;Sdk Name="WowUI.Sdk" Version="..." /&gt;) modes. Manages core WowUI framework &amp; platform host packages, automatic CPM lockstep for core/dev packages, and strict compile-time / Debug-only isolation of WowUI.Compiler, WowUI.Desktop.DevTools, and WowUI.Mobile.DevTools. UI component and icon libraries remain standalone packages referenced explicitly by consumers.</Description>
+    <PackageTags>wowui;sdk;msbuild;msbuild-sdk;cpm;devtools;hot-reload;compiler;ui;gpu;impeller;aot;dotnet</PackageTags>
     <IncludeContentInPack>true</IncludeContentInPack>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <IncludeSymbols>false</IncludeSymbols>

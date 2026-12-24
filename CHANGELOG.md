@@ -5,6 +5,17 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.9] - 2026-12-25
+
+SDK refinement release scoping `WowUI.Sdk` strictly to core framework & development tooling (`WowUI.Desktop`/`Mobile`/`Browser`, `WowUI.Compiler`, and Debug-only `WowUI.Desktop.DevTools`/`WowUI.Mobile.DevTools`), leaving UI component libraries, icon packs, and optional ecosystem packages cleanly as standalone consumer-managed NuGet references.
+
+### Changed
+
+- **Scoped `WowUI.Sdk` to Core Framework & Dev Tooling Only (`SDK-02`)**:
+  - Removed `<WowUIDesignSystem>`, `<WowUIFeatures>`, and individual `<WowUIEnable*>` feature flags from `WowUI.Sdk/Sdk/WowUI.Sdk.Core.targets`; narrowed automatic CPM `<PackageVersion>` injection strictly to the 22 core framework, platform host, and development-tooling packages (`WowUI.Core`, `WowUI.Reactive`, `WowUI.Style`, `WowUI.Layout`, `WowUI.Controls`, `WowUI.Hosting`, `WowUI.Rendering.Abstractions`, `WowUI.Rendering.Impeller`, `WowUI.Platform.*`, `WowUI.Desktop`, `WowUI.Mobile`, `WowUI.Browser`, `WowUI.Compiler*`, `WowUI.DevTools*`, `WowUI.HotReload`, `WowUI.Desktop.DevTools`, `WowUI.Mobile.DevTools`).
+  - Standalone UI component libraries (`WowUI.ArcDesign`, `WowUI.AntDesign*`, `WowUI.LiveMarkdown`), icon libraries (`WowUI.Lucide.Icons`), and optional libraries (`WowUI.Mvvm`, `WowUI.Router`, `WowUI.Reactive.R3/Rx`, `WowUI.Rendering.Web`) are now always referenced and versioned explicitly by consumers via standard `<PackageReference>` / `<PackageVersion>`.
+  - Updated `wowui-antd` and `wowui-arc` templates, `build/pack.ps1` SDK smoke tests, `PackagingVerificationTests`, and bilingual READMEs accordingly, and synchronized all 37 NuGet packages, 5 templates, mobile manifests, `WowUI.Demo.Browser` banner, and `.github/workflows/release.yml` to `0.1.9` (`REL-09`).
+
 ## [0.1.8] - 2026-12-24
 
 Desktop multi-window reliability release resolving GitHub Issue #15: guarantees newly opened windows receive activation/focus by default, hands off focus cleanly before destroying closed tool/modal windows so the thread never loses its active window, and adds cross-platform native window activation tracking and MRU focus handoff APIs.

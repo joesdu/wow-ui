@@ -3,26 +3,16 @@
     <_WowUiSdkCoreTargetsImported>true</_WowUiSdkCoreTargetsImported>
     <WowUIVersion Condition="'$(WowUIVersion)' == ''">$(WowUISdkVersion)</WowUIVersion>
 
-    <!-- Normalize delimited option lists with leading/trailing semicolons for exact token matching (guarded against empty properties). -->
-    <_WowUiDesignTokens>;</_WowUiDesignTokens>
-    <_WowUiDesignTokens Condition="'$(WowUIDesignSystem)' != ''">;$(WowUIDesignSystem.Replace(',', ';').Replace(' ', '').ToLowerInvariant());</_WowUiDesignTokens>
-    <_WowUiFeatureTokens>;</_WowUiFeatureTokens>
-    <_WowUiFeatureTokens Condition="'$(WowUIFeatures)' != ''">;$(WowUIFeatures.Replace(',', ';').Replace(' ', '').ToLowerInvariant());</_WowUiFeatureTokens>
-
     <_WowUiIsTestLike>false</_WowUiIsTestLike>
     <_WowUiIsTestLike Condition="'$(IsTestProject)' == 'true' or ('$(MSBuildProjectName)' != '' and $(MSBuildProjectName.EndsWith('.Tests', System.StringComparison.OrdinalIgnoreCase)))">true</_WowUiIsTestLike>
 
-    <!-- Determine whether this project opted into automatic WowUI PackageReference injection.
-         Explicit UseWowUI/WowUIAutoReferences always wins; otherwise root/app projects or projects setting
-         WowUIPlatform/WowUIDesignSystem/WowUIFeatures opt in, while non-UI class libraries and test projects
-         in a repo using Directory.Build.props still receive CPM PackageVersion lockstep with zero unwanted refs. -->
-    <_WowUiHasExplicitConfig>false</_WowUiHasExplicitConfig>
-    <_WowUiHasExplicitConfig Condition="'$(WowUIPlatform)' != '' or '$(WowUIDesignSystem)' != '' or '$(WowUIFeatures)' != ''">true</_WowUiHasExplicitConfig>
-
+    <!-- Determine whether this project receives automatic core host & dev-tooling PackageReferences.
+         Executable app projects opt in automatically; non-test libraries and test projects still receive
+         CPM <PackageVersion> lockstep for core framework & dev-tooling packages while choosing their own refs. -->
     <_WowUiShouldAutoRef>false</_WowUiShouldAutoRef>
     <_WowUiShouldAutoRef Condition="'$(WowUIAutoReferences)' == 'true'">true</_WowUiShouldAutoRef>
     <_WowUiShouldAutoRef Condition="'$(WowUIAutoReferences)' == '' and '$(UseWowUI)' == 'true'">true</_WowUiShouldAutoRef>
-    <_WowUiShouldAutoRef Condition="'$(WowUIAutoReferences)' == '' and '$(UseWowUI)' == '' and ('$(_WowUiHasExplicitConfig)' == 'true' or ('$(_WowUiIsTestLike)' != 'true' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe')))">true</_WowUiShouldAutoRef>
+    <_WowUiShouldAutoRef Condition="'$(WowUIAutoReferences)' == '' and '$(UseWowUI)' == '' and ('$(WowUIPlatform)' != '' or ('$(_WowUiIsTestLike)' != 'true' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe')))">true</_WowUiShouldAutoRef>
     <_WowUiShouldAutoRef Condition="'$(WowUIAutoReferences)' == 'false' or '$(UseWowUI)' == 'false'">false</_WowUiShouldAutoRef>
 
     <!-- Resolve effective platform host: Desktop | Mobile | Browser | Library | None -->
@@ -67,47 +57,37 @@
   </PropertyGroup>
 
   <!-- =========================================================================
-       1. Central Package Management (CPM) Lockstep Version Injection
-       Automatically provides <PackageVersion> for every WowUI.* package when
-       ManagePackageVersionsCentrally=true, while preserving any explicit user
-       override in Directory.Packages.props (zero NU1008 / NU1009 conflicts).
+       1. Central Package Management (CPM) Lockstep for Core Framework & Dev Packages ONLY.
+       UI component libraries (ArcDesign / AntDesign.* / LiveMarkdown), icon packs (Lucide.Icons),
+       and optional ecosystem libraries (Mvvm / Router / Reactive.R3 / Reactive.Rx / Rendering.Web)
+       are intentionally left to the consumer to reference and version independently.
        ========================================================================= -->
   <ItemGroup Condition="'$(ManagePackageVersionsCentrally)' == 'true' and '$(WowUIManagePackageVersions)' != 'false' and '$(WowUIVersion)' != ''">
-    <_WowUiDefaultPackageVersion Include="WowUI.AntDesign" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.AntDesign.Charts" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.AntDesign.Mobile" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.AntDesign.Web3" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.AntDesign.X" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.ArcDesign" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Browser" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Compiler" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Compiler.Core" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Controls" Version="$(WowUIVersion)" />
+    <!-- Core runtime & platform host packages -->
     <_WowUiDefaultPackageVersion Include="WowUI.Core" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Desktop" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Desktop.DevTools" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.DevTools" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.DevTools.Protocol" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Hosting" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.HotReload" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Layout" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.LiveMarkdown" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Lucide.Icons" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Mobile" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Mobile.DevTools" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Mvvm" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Platform.Abstractions" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Platform.Browser" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Platform.Desktop" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Platform.Mobile" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Reactive" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Reactive.R3" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Reactive.Rx" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Style" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Layout" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Controls" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Hosting" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Rendering.Abstractions" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Rendering.Impeller" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Rendering.Web" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Router" Version="$(WowUIVersion)" />
-    <_WowUiDefaultPackageVersion Include="WowUI.Style" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Platform.Abstractions" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Platform.Desktop" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Platform.Mobile" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Platform.Browser" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Desktop" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Mobile" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Browser" Version="$(WowUIVersion)" />
+
+    <!-- Development & build-time tooling packages -->
+    <_WowUiDefaultPackageVersion Include="WowUI.Compiler" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Compiler.Core" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.DevTools" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.DevTools.Protocol" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.HotReload" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Desktop.DevTools" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Mobile.DevTools" Version="$(WowUIVersion)" />
 
     <!-- Respect any PackageVersion explicitly pinned by the consumer -->
     <_WowUiDefaultPackageVersion Remove="@(PackageVersion)" />
@@ -116,34 +96,17 @@
   </ItemGroup>
 
   <!-- =========================================================================
-       2. Automatic Runtime & Opt-in PackageReferences
+       2. Automatic Core Host & Dev-Only PackageReferences
        ========================================================================= -->
   <ItemGroup Condition="'$(_WowUiShouldAutoRef)' == 'true' and '$(WowUIVersion)' != ''">
-    <!-- Host package by platform -->
+    <!-- Core host package by platform -->
     <_WowUiAutoPackageRef Include="WowUI.Desktop" Condition="'$(_WowUiEffectivePlatform)' == 'desktop'" />
     <_WowUiAutoPackageRef Include="WowUI.Mobile" Condition="'$(_WowUiEffectivePlatform)' == 'mobile'" />
     <_WowUiAutoPackageRef Include="WowUI.Browser" Condition="'$(_WowUiEffectivePlatform)' == 'browser'" />
 
-    <!-- Design systems -->
-    <_WowUiAutoPackageRef Include="WowUI.ArcDesign" Condition="$(_WowUiDesignTokens.Contains(';arcdesign;')) or $(_WowUiDesignTokens.Contains(';arc;'))" />
-    <_WowUiAutoPackageRef Include="WowUI.AntDesign" Condition="$(_WowUiDesignTokens.Contains(';antdesign;')) or $(_WowUiDesignTokens.Contains(';antd;'))" />
-    <_WowUiAutoPackageRef Include="WowUI.AntDesign.Mobile" Condition="$(_WowUiDesignTokens.Contains(';antdesign.mobile;')) or $(_WowUiDesignTokens.Contains(';antdmobile;')) or $(_WowUiDesignTokens.Contains(';adm;'))" />
-    <_WowUiAutoPackageRef Include="WowUI.AntDesign.Charts" Condition="$(_WowUiDesignTokens.Contains(';antdesign.charts;')) or $(_WowUiDesignTokens.Contains(';charts;'))" />
-    <_WowUiAutoPackageRef Include="WowUI.AntDesign.X" Condition="$(_WowUiDesignTokens.Contains(';antdesign.x;')) or $(_WowUiDesignTokens.Contains(';x;'))" />
-    <_WowUiAutoPackageRef Include="WowUI.AntDesign.Web3" Condition="$(_WowUiDesignTokens.Contains(';antdesign.web3;')) or $(_WowUiDesignTokens.Contains(';web3;'))" />
-
-    <!-- Library default baseline when no design system is specified -->
-    <_WowUiAutoPackageRef Include="WowUI.Controls" Condition="'$(_WowUiEffectivePlatform)' == 'library' and '$(WowUIDesignSystem)' == ''" />
-    <_WowUiAutoPackageRef Include="WowUI.Hosting" Condition="'$(_WowUiEffectivePlatform)' == 'library' and '$(WowUIDesignSystem)' == ''" />
-
-    <!-- Optional feature modules (via WowUIFeatures or individual WowUIEnable* flags) -->
-    <_WowUiAutoPackageRef Include="WowUI.Mvvm" Condition="$(_WowUiFeatureTokens.Contains(';mvvm;')) or '$(WowUIEnableMvvm)' == 'true'" />
-    <_WowUiAutoPackageRef Include="WowUI.Router" Condition="$(_WowUiFeatureTokens.Contains(';router;')) or '$(WowUIEnableRouter)' == 'true'" />
-    <_WowUiAutoPackageRef Include="WowUI.Reactive.R3" Condition="$(_WowUiFeatureTokens.Contains(';r3;')) or '$(WowUIEnableR3)' == 'true'" />
-    <_WowUiAutoPackageRef Include="WowUI.Reactive.Rx" Condition="$(_WowUiFeatureTokens.Contains(';rx;')) or '$(WowUIEnableRx)' == 'true'" />
-    <_WowUiAutoPackageRef Include="WowUI.Lucide.Icons" Condition="$(_WowUiFeatureTokens.Contains(';icons;')) or $(_WowUiFeatureTokens.Contains(';lucide;')) or '$(WowUIEnableIcons)' == 'true'" />
-    <_WowUiAutoPackageRef Include="WowUI.LiveMarkdown" Condition="$(_WowUiFeatureTokens.Contains(';livemarkdown;')) or $(_WowUiFeatureTokens.Contains(';markdown;')) or '$(WowUIEnableLiveMarkdown)' == 'true'" />
-    <_WowUiAutoPackageRef Include="WowUI.Rendering.Web" Condition="$(_WowUiFeatureTokens.Contains(';webrendering;')) or $(_WowUiFeatureTokens.Contains(';skwasm;')) or '$(WowUIEnableWebRendering)' == 'true'" />
+    <!-- Library baseline when explicitly opted into Library platform -->
+    <_WowUiAutoPackageRef Include="WowUI.Controls" Condition="'$(_WowUiEffectivePlatform)' == 'library'" />
+    <_WowUiAutoPackageRef Include="WowUI.Hosting" Condition="'$(_WowUiEffectivePlatform)' == 'library'" />
 
     <!-- Development-only host packages (omitted completely from Release builds by default) -->
     <_WowUiAutoPackageRef Include="WowUI.Desktop.DevTools" Condition="'$(_WowUiIncludeDesktopDevTools)' == 'true'" />
