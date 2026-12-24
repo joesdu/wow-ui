@@ -5,6 +5,27 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.4] - 2026-12-24
+
+Maintenance and polish release completing full-stack CSS runtime variable coverage, W3C transform composition, native GPU/Skia typography rendering (`letter-spacing`, `text-shadow`, `word-break`, `overflow-wrap`), Flexbox/Grid baseline alignment, unified dynamic CSS length units, Native AOT binary size reductions, `.NET 11 iOS` / Xcode 26–27 compatibility fixes, and battery-friendly on-demand mobile input caret blinking.
+
+### Added
+
+- **Full 135-Property CSS `var()` & Zero-Reflection Extended Layout Application (`CSS-07`)**: Expanded `CssVariableResolver.ApplyExpandedDeclaration` across all 92 visual/box/typography/animation properties and added zero-reflection `ExtendedLayoutCssApplier` covering all 54 extended layout properties across Compiler, Runtime, and `PreviewHost`; unused `var()` string parsers are statically trimmed in Native AOT when a project does not reference custom properties.
+- **Native GPU/Skia Typography Rendering & True Baseline Alignment (`CSS-07`)**: Wired `letter-spacing`, `text-shadow` (including Gaussian blur layers), `word-break` (`break-all` / `keep-all`), and `overflow-wrap` (`break-word` / `anywhere`) end-to-end through `RenderFramePipeline`, `FlexLayoutEngine`, `EstimatedTextMeasurer`, `ImpellerRenderBackend`, `SkiaWasmRenderBackend`, `HotReloadStyleEvaluator`, and `DevToolsCssEngine`; implemented true `align-items: baseline` and `align-self: baseline` alignment in `FlexLayoutEngine` and `GridLayoutEngine`.
+- **Unified Dynamic `LayoutLength` Units & Responsive `@media` Layout Re-evaluation (`CSS-07`)**: Unified `LayoutLength` with full CSS relative/viewport/math units via an 8-byte pooled handle (`ArenaLayoutCache` invalidated on viewport/root font-size changes), removed hardcoded `16f`/`14f` unit assumptions in `WowUiCodeEmitter`, and added `StyleResolver.RegisterResponsiveLayoutCallback` for automatic responsive layout re-evaluation.
+- **Battery-Friendly On-Demand Mobile Input Caret Blinking (`MOB-08`)**: Added zero-allocation `RenderFramePipeline.GetNextCaretBlinkDelayMs()` and `WowUIMobileSession.NextCaretBlinkDelayMs` / `RenderCaretBlinkFrame()`, wired to a reusable main-thread `Handler` + `Java.Lang.Runnable` in `WowUiAndroidActivity` and reusable single-shot `Timer` + `NSRunLoop.Main` in `WowUiIosViewController` (530 ms cadence, 1 frame per blink with zero continuous 120 Hz VSync burn, and immediate cancellation on blur/pause/destroy).
+
+### Fixed
+
+- **W3C `transform` Composition Order (`CSS-07`)**: Updated `CssTransformParser` and `CssPropertyCatalog.TryParseTransform` to compose multi-function transforms in W3C declaration order with QR decomposition and preserved `TransformMatrix` for exact rendering and inverse-matrix hit-testing (`translateX(100px) rotate(90deg)` vs `rotate(90deg) translateX(100px)`).
+- **`.NET 11 iOS` / Xcode 26–27 Build & Binding Warnings (`CSS-07`)**: Replaced non-virtual `AccessibilityActivate()` override in `WowUiIosMetalView.WowUiVoiceOverElement` with Static Registrar-safe `[Export("accessibilityActivate")]`, switched `AppDelegate` to `Window.Bounds` (replacing iOS 26 deprecated `UIWindowScene.CoordinateSpace`), resolved `IosMobileDeviceService` / `IosMobileHapticsService` binding warnings, and updated VS Code E2E `cursor` test assertions.
+- **Native AOT Binary Size Budget Regressions (`CSS-07`)**: Removed `Regex` from `LessBuiltInFunctions`, enabled `<OptimizationPreference>Size</OptimizationPreference>` on `WowUI.LanguageServer` (`wowui-lsp.exe` reduced from `6.39 MB` to `4.82 MB`), removed `Enum.TryParse` reflection from `CssVariableResolver`, and added concise `ToString()` overrides on `SeedToken` / `MapToken` / `AliasToken` (`demo-hotreload` reduced to `11.71 MB`).
+
+### Changed
+
+- Synchronized all 34 NuGet packages, all 5 `dotnet new` templates, bilingual READMEs, mobile app manifests, `WowUI.Demo.Browser` version banner, and `.github/workflows/release.yml` default tag to `0.1.4`; split Linux/macOS/VS Code Extension CI jobs cleanly (`REL-04`).
+
 ## [0.1.3] - 2026-12-22
 
 Mobile & CSS/LESS milestone release lifting 90%+ Android/iOS host boilerplate into framework base classes (`WowUiAndroidActivity` & `WowUiIosApplicationDelegate`/`SceneDelegate`/`ViewController`), adding real-device hardware Vulkan 1.3 Android rendering, adaptive Edge-to-Edge `WindowInsets`, native soft-keyboard IME, exponential-decay fling momentum + auto-fading overlay scrollbars, live touch `AdmPullToRefresh`, framework DI for permissions/clipboard/device capabilities, decoupled `WowUI.Router` mobile back integration, R3 reactive integration, and a comprehensive CSS & LESS full-stack upgrade (`CSS-01`~`CSS-06`).

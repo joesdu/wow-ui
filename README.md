@@ -3,7 +3,7 @@
 **简体中文** | [English](README.en.md)
 
 [![.NET 11](https://img.shields.io/badge/.NET-11%20%7C%20C%23%2015-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-[![Version](https://img.shields.io/badge/version-0.1.3-1677FF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.4-1677FF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
 [![Online Playground](https://img.shields.io/badge/Playground-Skwasm%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
@@ -98,7 +98,7 @@ code --install-extension wowui-vscode-win32-x64-0.3.2.vsix
 安装官方脚手架包 `WowUI.Templates`（内置 5 套项目模板）：
 
 ```powershell
-# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.1.3）
+# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.1.4）
 dotnet new install WowUI.Templates
 
 # 查看已安装的 WowUI 模板
@@ -140,10 +140,10 @@ dotnet run
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.1.3" />
+    <PackageReference Include="WowUI.Desktop" Version="0.1.4" />
     <!-- 按需选择 UI 组件库与可选能力 -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.3" />
-    <PackageReference Include="WowUI.Router" Version="0.1.3" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.4" />
+    <PackageReference Include="WowUI.Router" Version="0.1.4" />
   </ItemGroup>
 </Project>
 ```
