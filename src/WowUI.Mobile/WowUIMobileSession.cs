@@ -226,6 +226,12 @@ public sealed class WowUIMobileSession : IDisposable
             || Pipeline.HasActiveScrollIndicator
             || Context.HasActiveFrameDrivers);
 
+    /// <summary>
+    /// Remaining delay in milliseconds until the active text insertion caret should toggle its blink phase,
+    /// or <see langword="null"/> when no blinking caret is active.
+    /// </summary>
+    public double? NextCaretBlinkDelayMs => _disposed ? null : Pipeline.GetNextCaretBlinkDelayMs();
+
     /// <summary>Reactive signal carrying the latest hardware safe-area and virtual-keyboard insets.</summary>
     public Signal<SafeAreaInsets> SafeAreaSignal { get; }
 
@@ -530,6 +536,17 @@ public sealed class WowUIMobileSession : IDisposable
     /// or <see cref="MobileAppLifecycleState.Destroyed"/>), or when viewport dimensions are zero.
     /// </summary>
     public FrameMetrics RenderFrame(bool forceRender = false, double deltaMs = 16.0)
+        => RenderFrameCore(forceRender, explicitDeltaMs: deltaMs);
+
+    /// <summary>
+    /// Executes one on-demand caret-blink frame using the pipeline's live clock (or controllable
+    /// <see cref="RenderFramePipeline.AnimationClock"/>) so scheduled mobile caret-blink wakeups toggle
+    /// caret visibility accurately without running continuous VSync frames.
+    /// </summary>
+    public FrameMetrics RenderCaretBlinkFrame()
+        => RenderFrameCore(forceRender: false, explicitDeltaMs: -1.0);
+
+    private FrameMetrics RenderFrameCore(bool forceRender, double explicitDeltaMs)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (Platform.SurfaceState == SurfaceState.Lost
@@ -546,9 +563,10 @@ public sealed class WowUIMobileSession : IDisposable
             return default;
         }
 
+        var driverDeltaMs = explicitDeltaMs >= 0.0 ? explicitDeltaMs : 0.0;
         using var frameScope = Scheduler.EnterScope();
-        FrameStarting?.Invoke(deltaMs);
-        Context.AdvanceFrameDrivers(deltaMs);
+        FrameStarting?.Invoke(driverDeltaMs);
+        Context.AdvanceFrameDrivers(driverDeltaMs);
         if (Context.IsThemeInvalidated)
         {
             ApplyTheme();
@@ -556,8 +574,11 @@ public sealed class WowUIMobileSession : IDisposable
 
         Context.SetViewport(metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor);
         SyncSafeAreaViewport(metrics, resolveSubtree: true);
-        AdvanceFlingMomentum(deltaMs);
-        AdvanceOverscrollRebound(deltaMs);
+        if (driverDeltaMs > 0.0)
+        {
+            AdvanceFlingMomentum(driverDeltaMs);
+            AdvanceOverscrollRebound(driverDeltaMs);
+        }
 
         if (forceRender)
         {
@@ -565,7 +586,9 @@ public sealed class WowUIMobileSession : IDisposable
         }
 
         StyleResolver.ResolveDirtyTree(Arena, Context.Root);
-        var frame = Pipeline.TickFrame(Context.Root, metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor, deltaMs);
+        var frame = explicitDeltaMs >= 0.0
+            ? Pipeline.TickFrame(Context.Root, metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor, explicitDeltaMs)
+            : Pipeline.TickFrame(Context.Root, metrics.LogicalWidth, metrics.LogicalHeight, metrics.ScaleFactor);
         if (!frame.Skipped)
         {
             RenderedFrames++;

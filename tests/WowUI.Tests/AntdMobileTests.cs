@@ -2855,4 +2855,79 @@ public sealed class AntdMobileTests
         Assert.Equal(0f, androidHost.Pipeline.GetSingleLineInputScrollX(focusedInput), precision: 2);
         Assert.False(FindNodeByText(androidHost.Arena, androidHost.RootNode, "Tap to type (English / 中文拼音)...").IsNone);
     }
+
+    private sealed class MobileManualTimeProvider : TimeProvider
+    {
+        private long _ticks = 2_000_000;
+        public override long TimestampFrequency => 10_000_000L;
+        public override long GetTimestamp() => _ticks;
+        public void AdvanceMs(double ms) => _ticks += (long)(ms * 10_000.0);
+    }
+
+    [Fact]
+    public void MobileSession_OnDemandCaretBlink_TogglesVisibilityAt530MsWithoutContinuousVsync_AndResetsOnTypingOrBlur()
+    {
+        using var androidHost = new MobileShowcaseHost(
+            TargetPlatformKind.Android,
+            new SafeAreaInsets(Top: 32f, Right: 0f, Bottom: 0f, Left: 0f));
+        var clock = new MobileManualTimeProvider();
+        androidHost.Pipeline.AnimationClock = clock;
+
+        androidHost.PlatformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        androidHost.PlatformHost.OnSurfaceCreated(0xA882, physicalWidth: 1440, physicalHeight: 3200, scaleFactor: 3f);
+        _ = androidHost.RenderFrame(forceRender: true);
+
+        // Unfocused: no caret blink timer requested and no continuous VSync needed
+        Assert.Null(androidHost.Session.NextCaretBlinkDelayMs);
+        Assert.False(androidHost.Session.NeedsContinuousFrames);
+
+        // Switch to Controls tab and focus AdmInput
+        var controlsTab = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Controls");
+        var controlsBox = androidHost.Arena.GetBoxModel(controlsTab).BorderBox;
+        TapPoint(androidHost, pointerId: 20, controlsBox.X + controlsBox.Width * 0.5f, controlsBox.Y + controlsBox.Height * 0.5f, startMs: 100);
+        _ = androidHost.RenderFrame(forceRender: true);
+
+        var placeholder = FindNodeByText(androidHost.Arena, androidHost.RootNode, "Tap to type (English / 中文拼音)...");
+        var placeholderBox = androidHost.Arena.GetBoxModel(placeholder).BorderBox;
+        TapPoint(androidHost, pointerId: 21, placeholderBox.X + 12f, placeholderBox.Y + placeholderBox.Height * 0.5f, startMs: 200);
+        _ = androidHost.RenderFrame(forceRender: true);
+
+        // Focused: caret is visible, low-power blink delay ~530ms is reported, while NeedsContinuousFrames remains false (no 120Hz drain!)
+        Assert.True(androidHost.Pipeline.IsCaretVisible);
+        Assert.False(androidHost.Session.NeedsContinuousFrames);
+        Assert.InRange(androidHost.Session.NextCaretBlinkDelayMs ?? -1.0, 529.0, 530.1);
+
+        // Early wakeup at 250ms skips cleanly without toggling
+        clock.AdvanceMs(250.0);
+        Assert.True(androidHost.Session.RenderCaretBlinkFrame().Skipped);
+        Assert.True(androidHost.Pipeline.IsCaretVisible);
+        Assert.InRange(androidHost.Session.NextCaretBlinkDelayMs ?? -1.0, 279.0, 281.0);
+
+        // Reaching 530ms toggles caret hidden via RenderCaretBlinkFrame()
+        clock.AdvanceMs(285.0);
+        var blinkOff = androidHost.Session.RenderCaretBlinkFrame();
+        Assert.False(blinkOff.Skipped);
+        Assert.False(androidHost.Pipeline.IsCaretVisible);
+
+        // Another 530ms toggles caret visible again
+        clock.AdvanceMs(530.0);
+        var blinkOn = androidHost.Session.RenderCaretBlinkFrame();
+        Assert.False(blinkOn.Skipped);
+        Assert.True(androidHost.Pipeline.IsCaretVisible);
+
+        // Blink off, then typing immediately restores solid-visible caret and resets 530ms delay
+        clock.AdvanceMs(530.0);
+        Assert.False(androidHost.Session.RenderCaretBlinkFrame().Skipped);
+        Assert.False(androidHost.Pipeline.IsCaretVisible);
+        var androidIme = Assert.IsType<AndroidImeBridge>(androidHost.PlatformHost.ImeBridge);
+        androidIme.CommitText("Hi", newCursorPosition: 1);
+        _ = androidHost.RenderFrame(forceRender: false);
+        Assert.True(androidHost.Pipeline.IsCaretVisible);
+        Assert.InRange(androidHost.Session.NextCaretBlinkDelayMs ?? -1.0, 529.0, 530.1);
+
+        // Tapping outside blurs input and clears NextCaretBlinkDelayMs -> null
+        TapPoint(androidHost, pointerId: 22, 20f, 90f, startMs: 400);
+        _ = androidHost.RenderFrame(forceRender: false);
+        Assert.Null(androidHost.Session.NextCaretBlinkDelayMs);
+    }
 }

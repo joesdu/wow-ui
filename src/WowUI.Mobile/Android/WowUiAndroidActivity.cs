@@ -48,6 +48,8 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
 
     private readonly Action _coalescedRenderAction;
     private readonly Action<long> _vsyncCallback;
+    private Handler? _mainHandler;
+    private global::Java.Lang.Runnable? _caretBlinkRunnable;
     private WowUiAndroidSurfaceView? _surfaceView;
     private AndroidSurfaceHost? _androidHost;
     private MobilePlatformHost? _platformHost;
@@ -271,7 +273,9 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         _isRendering = true;
         try
         {
-            var frame = _session.RenderFrame(forceRender, deltaMs);
+            var frame = deltaMs < 0.0
+                ? _session.RenderCaretBlinkFrame()
+                : _session.RenderFrame(forceRender, deltaMs);
             if (!frame.Skipped && frame.FrameNumber > 0)
             {
                 if (waitForGpuFlush)
@@ -298,6 +302,7 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         }
 
         EnsureContinuousVsyncIfNeeded();
+        ScheduleCaretBlinkIfNeeded();
     }
 
     /// <summary>Returns <see langword="true"/> when running on an Android emulator image (goldfish / ranchu / generic build).</summary>
@@ -319,6 +324,8 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     {
         base.OnCreate(savedInstanceState);
         _destroying = false;
+        _mainHandler = Looper.MainLooper is { } mainLooper ? new Handler(mainLooper) : null;
+        _caretBlinkRunnable = new global::Java.Lang.Runnable(ExecuteCaretBlink);
 
         ConfigureEdgeToEdgeWindow();
 
@@ -431,6 +438,7 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     /// <inheritdoc />
     protected override void OnPause()
     {
+        CancelCaretBlink();
         _lastVsyncNanos = 0;
         Volatile.Write(ref _touchMoveVsyncPending, 0);
         _session?.Backend.Flush();
@@ -449,6 +457,11 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     protected override void OnDestroy()
     {
         _destroying = true;
+        CancelCaretBlink();
+        _mainHandler?.Dispose();
+        _mainHandler = null;
+        _caretBlinkRunnable?.Dispose();
+        _caretBlinkRunnable = null;
         SyncBackCallbackRegistration(canHandleBack: false);
         _backInvokedCallback?.Dispose();
         _backInvokedCallback = null;
@@ -732,6 +745,7 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     public void SurfaceDestroyed(ISurfaceHolder holder)
     {
         _surfaceAttached = false;
+        CancelCaretBlink();
         _lastVsyncNanos = 0;
         Volatile.Write(ref _touchMoveVsyncPending, 0);
         _surfaceDestroyedCount++;
@@ -865,6 +879,53 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         {
             _ = ScheduleVsyncFrameIfAvailable();
         }
+    }
+
+    private void ScheduleCaretBlinkIfNeeded()
+    {
+        var handler = _mainHandler;
+        var runnable = _caretBlinkRunnable;
+        if (handler is null || runnable is null)
+        {
+            return;
+        }
+
+        handler.RemoveCallbacks(runnable);
+        if (_destroying
+            || !_surfaceAttached
+            || _session is null
+            || _session.NeedsContinuousFrames
+            || Volatile.Read(ref _touchMoveVsyncPending) != 0)
+        {
+            return;
+        }
+
+        var delayMs = _session.NextCaretBlinkDelayMs;
+        if (delayMs is null)
+        {
+            return;
+        }
+
+        var clampedMs = Math.Clamp((long)Math.Ceiling(delayMs.Value), 16L, 2000L);
+        _ = handler.PostDelayed(runnable, clampedMs);
+    }
+
+    private void CancelCaretBlink()
+    {
+        if (_mainHandler is { } handler && _caretBlinkRunnable is { } runnable)
+        {
+            handler.RemoveCallbacks(runnable);
+        }
+    }
+
+    private void ExecuteCaretBlink()
+    {
+        if (_destroying || !_surfaceAttached || _isRendering || _session is null)
+        {
+            return;
+        }
+
+        RenderAndFlushWithDelta("CaretBlink", forceRender: false, deltaMs: -1.0, waitForGpuFlush: true);
     }
 
     private bool ScheduleVsyncFrameIfAvailable()

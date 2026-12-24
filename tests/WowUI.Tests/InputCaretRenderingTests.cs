@@ -505,4 +505,71 @@ public sealed class InputCaretRenderingTests
         Assert.InRange(blurredDrawText.Rect.X, contentBox.X - 0.1f, contentBox.X + 0.1f);
         Assert.True(blurredDrawText.Rect.Width > contentBox.Width + 100f);
     }
+
+    private sealed class ManualTickTimeProvider : TimeProvider
+    {
+        private long _ticks = 1_000_000;
+        public override long TimestampFrequency => 10_000_000L; // 100ns per tick
+        public override long GetTimestamp() => _ticks;
+        public void AdvanceMs(double ms) => _ticks += (long)(ms * 10_000.0);
+    }
+
+    [Fact]
+    public void GetNextCaretBlinkDelayMs_TracksRemainingIntervalWithControllableClock_AndClearsOnSelectionDisableAndBlur()
+    {
+        var (arena, _, _, backend, pipeline, focus, config, root) = CreateHost();
+        using var backendScope = backend;
+        var clock = new ManualTickTimeProvider();
+        pipeline.AnimationClock = clock;
+
+        using var input = new AntInput("Blink");
+        input.Mount(arena, root);
+        input.ApplyTheme(arena, config);
+        LayoutStyleTable.Edit(arena, input.RootNode).Width = LayoutLength.Px(220f);
+
+        // Unfocused -> null (no wakeup timer needed)
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f);
+        Assert.Null(pipeline.GetNextCaretBlinkDelayMs());
+
+        // Focus -> returns 0 until first focused frame renders, then exact 530ms
+        Assert.True(focus.Focus(input.InputNode, FocusOrigin.PointerInput));
+        Assert.Equal(0.0, pipeline.GetNextCaretBlinkDelayMs());
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f);
+        Assert.True(pipeline.IsCaretVisible);
+        Assert.InRange(pipeline.GetNextCaretBlinkDelayMs() ?? -1.0, 529.0, 530.1);
+
+        // Advance controllable clock by 200ms -> ~330ms remaining, no flip yet
+        clock.AdvanceMs(200.0);
+        Assert.InRange(pipeline.GetNextCaretBlinkDelayMs() ?? -1.0, 329.0, 331.0);
+        Assert.True(pipeline.TickFrame(root, 600f, 300f, 1f).Skipped);
+        Assert.True(pipeline.IsCaretVisible);
+
+        // Advance another 340ms (total 540ms >= 530ms) -> due immediately (0ms), wall-clock TickFrame flips hidden
+        clock.AdvanceMs(340.0);
+        Assert.Equal(0.0, pipeline.GetNextCaretBlinkDelayMs());
+        var hideFrame = pipeline.TickFrame(root, 600f, 300f, 1f);
+        Assert.False(hideFrame.Skipped);
+        Assert.False(pipeline.IsCaretVisible);
+        Assert.Empty(FindCaretCommands(backend));
+        Assert.InRange(pipeline.GetNextCaretBlinkDelayMs() ?? -1.0, 519.0, 521.0);
+
+        // Selection active -> null (caret hidden while selected, no blink timer)
+        _ = focus.HandleKeyDown(root, VirtualKey.A, KeyModifiers.Control);
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f);
+        Assert.Null(pipeline.GetNextCaretBlinkDelayMs());
+
+        // Typing clears selection -> caret solid-visible again with fresh 530ms interval
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, input.InputNode) { Text = "X" });
+        _ = pipeline.TickFrame(root, 600f, 300f, 1f);
+        Assert.True(pipeline.IsCaretVisible);
+        Assert.InRange(pipeline.GetNextCaretBlinkDelayMs() ?? -1.0, 529.0, 530.1);
+
+        // Disabling blink -> null; blur -> null
+        pipeline.CaretBlinkEnabled = false;
+        Assert.Null(pipeline.GetNextCaretBlinkDelayMs());
+        pipeline.CaretBlinkEnabled = true;
+        Assert.NotNull(pipeline.GetNextCaretBlinkDelayMs());
+        Assert.True(focus.ClearFocus());
+        Assert.Null(pipeline.GetNextCaretBlinkDelayMs());
+    }
 }

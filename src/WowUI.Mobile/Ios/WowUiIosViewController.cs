@@ -27,6 +27,8 @@ public sealed class WowUiIosViewController : UIViewController
     private readonly Action<string, FrameMetrics>? _onFrameRendered;
     private readonly Action? _onViewDidAppear;
     private readonly Action<double> _displayLinkCallback;
+    private readonly Action _caretBlinkUiAction;
+    private readonly global::System.Threading.Timer _caretBlinkTimer;
 
     private WowUiIosMetalView? _metalView;
     private NSObject? _keyboardChangeObserver;
@@ -63,6 +65,19 @@ public sealed class WowUiIosViewController : UIViewController
         _onFrameRendered = onFrameRendered;
         _onViewDidAppear = onViewDidAppear;
         _displayLinkCallback = OnDisplayLinkVsync;
+        _caretBlinkUiAction = ExecuteCaretBlinkOnMainThread;
+        _caretBlinkTimer = new global::System.Threading.Timer(
+            static state =>
+            {
+                var self = (WowUiIosViewController)state!;
+                if (!self._disposed)
+                {
+                    NSRunLoop.Main.BeginInvokeOnMainThread(self._caretBlinkUiAction);
+                }
+            },
+            state: this,
+            dueTime: global::System.Threading.Timeout.Infinite,
+            period: global::System.Threading.Timeout.Infinite);
 
         _session.DarkThemeChanged += OnSessionDarkThemeChanged;
         _session.BackStateChanged += OnSessionBackStateChanged;
@@ -171,6 +186,13 @@ public sealed class WowUiIosViewController : UIViewController
         }
 
         _onViewDidAppear?.Invoke();
+    }
+
+    /// <inheritdoc />
+    public override void ViewWillDisappear(bool animated)
+    {
+        CancelCaretBlink();
+        base.ViewWillDisappear(animated);
     }
 
     /// <inheritdoc />
@@ -336,7 +358,9 @@ public sealed class WowUiIosViewController : UIViewController
         _isRendering = true;
         try
         {
-            var frame = _session.RenderFrame(forceRender, deltaMs);
+            var frame = deltaMs < 0.0
+                ? _session.RenderCaretBlinkFrame()
+                : _session.RenderFrame(forceRender, deltaMs);
             if (!frame.Skipped)
             {
                 if (waitForGpuFlush)
@@ -357,6 +381,7 @@ public sealed class WowUiIosViewController : UIViewController
                 ScheduleCoalescedRender("PendingFrameActions");
             }
             EnsureContinuousVsyncIfNeeded();
+            ScheduleCaretBlinkIfNeeded();
         }
     }
 
@@ -367,6 +392,58 @@ public sealed class WowUiIosViewController : UIViewController
         {
             _ = ScheduleDisplayLinkFrameIfAvailable();
         }
+    }
+
+    private void ScheduleCaretBlinkIfNeeded()
+    {
+        if (_disposed
+            || !IsForegroundActive
+            || _session.NeedsContinuousFrames
+            || Volatile.Read(ref _touchMoveVsyncPending) != 0)
+        {
+            CancelCaretBlink();
+            return;
+        }
+
+        var delayMs = _session.NextCaretBlinkDelayMs;
+        if (delayMs is null)
+        {
+            CancelCaretBlink();
+            return;
+        }
+
+        var clampedMs = Math.Clamp((int)Math.Ceiling(delayMs.Value), 16, 2000);
+        try
+        {
+            _caretBlinkTimer.Change(clampedMs, global::System.Threading.Timeout.Infinite);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Ignore benign race during view controller teardown.
+        }
+    }
+
+    private void CancelCaretBlink()
+    {
+        try
+        {
+            _caretBlinkTimer.Change(global::System.Threading.Timeout.Infinite, global::System.Threading.Timeout.Infinite);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Ignore benign race during view controller teardown.
+        }
+    }
+
+    private void ExecuteCaretBlinkOnMainThread()
+    {
+        if (_disposed || _isRendering || !IsForegroundActive)
+        {
+            CancelCaretBlink();
+            return;
+        }
+
+        _ = RenderAndFlushWithDelta("CaretBlink", forceRender: false, deltaMs: -1.0, waitForGpuFlush: true);
     }
 
     private bool ScheduleDisplayLinkFrameIfAvailable()
@@ -702,11 +779,13 @@ public sealed class WowUiIosViewController : UIViewController
         if (!_disposed)
         {
             _disposed = true;
+            CancelCaretBlink();
             _lastDisplayLinkSeconds = 0.0;
             Volatile.Write(ref _vsyncFrameScheduled, 0);
             Volatile.Write(ref _touchMoveVsyncPending, 0);
             if (disposing)
             {
+                _caretBlinkTimer.Dispose();
                 _session.DarkThemeChanged -= OnSessionDarkThemeChanged;
                 _session.BackStateChanged -= OnSessionBackStateChanged;
                 _session.RenderRequested -= OnSessionRenderRequested;

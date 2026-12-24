@@ -318,6 +318,56 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
     public NodeId ActiveCaretNode => ResolveActiveCaretNode();
 
     /// <summary>
+    /// Returns the remaining delay in milliseconds until the active text insertion caret should toggle its blink phase,
+    /// or <see langword="null"/> when no blinking caret is active (unfocused, blink disabled, hidden, or text selected).
+    /// Enables battery-friendly event-driven hosts (Android/iOS) to schedule a single low-frequency wakeup instead of
+    /// polling VSync continuously at 60-120 Hz.
+    /// </summary>
+    public double? GetNextCaretBlinkDelayMs()
+    {
+        var caretNode = ResolveActiveCaretNode();
+        if (caretNode.IsNone)
+        {
+            return null;
+        }
+
+        var currentText = _arena.GetText(caretNode);
+        var inputTable = TextInputStateTable.TryGetFor(_arena);
+        NodeTextInputState state = default;
+        var hasState = inputTable is not null && inputTable.TryGet(_arena, caretNode, out state);
+        var hasSelection = hasState && !state.IsShowingPlaceholder && state.SelectionEnd > state.SelectionStart;
+
+        if (!_caretBlinkEnabled || _caretBlinkIntervalMs <= 0.0 || hasSelection)
+        {
+            return null;
+        }
+
+        var activityVersion = hasState ? state.ActivityVersion : 0;
+        if (caretNode != _lastCaretNode
+            || activityVersion != _lastCaretActivityVersion
+            || !ReferenceEquals(currentText, _lastCaretTextRef))
+        {
+            return 0.0;
+        }
+
+        var elapsed = _caretBlinkElapsedMs;
+        if (_hasCaretClockTimestamp)
+        {
+            if (_animationClock is { } clock)
+            {
+                var now = clock.GetTimestamp();
+                elapsed += Math.Max(0.0, (now - _lastCaretClockTimestamp) * 1000.0 / clock.TimestampFrequency);
+            }
+            else
+            {
+                elapsed += ElapsedMs(_lastCaretClockTimestamp, Stopwatch.GetTimestamp());
+            }
+        }
+
+        return Math.Max(0.0, _caretBlinkIntervalMs - elapsed);
+    }
+
+    /// <summary>
     /// Returns the current horizontal scroll offset (in logical pixels) applied to an overflowing single-line
     /// (<c>white-space: nowrap</c>) <see cref="ElementTag.Input"/> node to keep its active caret visible, or <c>0</c>.
     /// </summary>
