@@ -245,6 +245,12 @@ public sealed partial class PackagingVerificationTests
         Assert.DoesNotContain("WowUIDesignSystem", coreText, StringComparison.Ordinal);
         Assert.DoesNotContain("WowUIFeatures", coreText, StringComparison.Ordinal);
 
+        // Compile-time WowUI.Compiler auto-injection must cover apps, libraries/plugins referencing WowUI.*, and projects with *.wowui files
+        Assert.Contains("_WowUiPkgPrefixCheck", coreText, StringComparison.Ordinal);
+        Assert.Contains("AnyHaveMetadataValue('_IsWowUi', 'true')", coreText, StringComparison.Ordinal);
+        Assert.Contains("_WowUiSourceFileProbe", coreText, StringComparison.Ordinal);
+        Assert.Contains("PrivateAssets=\"all\"", coreText, StringComparison.Ordinal);
+
         string[] coreAndDevPackages =
         [
             "WowUI.Core",

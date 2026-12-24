@@ -121,9 +121,29 @@
                       Version="$(WowUIVersion)"
                       Condition="'$(ManagePackageVersionsCentrally)' != 'true'" />
     <_WowUiAutoPackageRef Remove="@(_WowUiAutoPackageRef)" />
+  </ItemGroup>
 
-    <!-- Compile-time-only .wowui Roslyn source generator (never copied to runtime output or library dependencies) -->
-    <_WowUiCompilerRef Include="WowUI.Compiler" Condition="'$(WowUIEnableCompiler)' != 'false' and '$(_WowUiEffectivePlatform)' != 'none'" />
+  <!-- =========================================================================
+       3. Automatic Compile-Time .wowui Source Generator (WowUI.Compiler)
+       Pure Roslyn analyzer (PrivateAssets="all"): never enters runtime bin/,
+       deps.json, or package dependencies. Injected automatically for any WowUI
+       app, any library/plugin/test referencing a WowUI.* package, or any
+       project containing *.wowui files, while leaving unrelated non-UI
+       libraries untouched (e.g. under a shared Directory.Build.props).
+       ========================================================================= -->
+  <ItemGroup Condition="'$(WowUIEnableCompiler)' != 'false' and '$(UseWowUI)' != 'false' and '$(WowUIVersion)' != ''">
+    <_WowUiPkgPrefixCheck Include="@(PackageReference)">
+      <_IsWowUi>$([System.String]::Copy('%(Identity)').StartsWith('WowUI.', System.StringComparison.OrdinalIgnoreCase))</_IsWowUi>
+    </_WowUiPkgPrefixCheck>
+
+    <_WowUiCompilerTrigger Include="AutoRef" Condition="'$(_WowUiShouldAutoRef)' == 'true'" />
+    <_WowUiCompilerTrigger Include="PkgRef" Condition="@(_WowUiPkgPrefixCheck->AnyHaveMetadataValue('_IsWowUi', 'true'))" />
+    <_WowUiSourceFileProbe Include="**\*.wowui"
+                           Exclude="bin\**\*.wowui;obj\**\*.wowui;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)"
+                           Condition="'@(_WowUiCompilerTrigger)' == ''" />
+    <_WowUiCompilerTrigger Include="WowUiFile" Condition="'@(_WowUiSourceFileProbe)' != ''" />
+
+    <_WowUiCompilerRef Include="WowUI.Compiler" Condition="'@(_WowUiCompilerTrigger)' != ''" />
     <_WowUiCompilerRef Remove="@(PackageReference)" />
 
     <PackageReference Include="@(_WowUiCompilerRef)"
@@ -133,6 +153,10 @@
                       Version="$(WowUIVersion)"
                       PrivateAssets="all"
                       Condition="'$(ManagePackageVersionsCentrally)' != 'true'" />
+
+    <_WowUiPkgPrefixCheck Remove="@(_WowUiPkgPrefixCheck)" />
+    <_WowUiSourceFileProbe Remove="@(_WowUiSourceFileProbe)" />
+    <_WowUiCompilerTrigger Remove="@(_WowUiCompilerTrigger)" />
     <_WowUiCompilerRef Remove="@(_WowUiCompilerRef)" />
   </ItemGroup>
 </Project>

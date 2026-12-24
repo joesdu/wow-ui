@@ -1125,7 +1125,7 @@ Console.WriteLine($"[AdditiveSdkSmoke] DevToolsActive={session.DeveloperTools is
 '@, [System.Text.UTF8Encoding]::new($false))
             [System.IO.File]::WriteAllText((Join-Path $cpmPlainDir 'Helper.cs'), 'namespace PlainLib; public static class Helper { public static string Greet() => "ok"; }', [System.Text.UTF8Encoding]::new($false))
 
-            # UI controls library: explicit ArcDesign + Compiler (core/dev versions supplied by WowUI.Sdk)
+            # UI controls library: ONLY explicit ArcDesign (WowUI.Compiler auto-injected by WowUI.Sdk!)
             $uiLibCsprojPath = Join-Path $cpmLibDir 'UiLib.csproj'
             [System.IO.File]::WriteAllText($uiLibCsprojPath, @'
 <Project Sdk="Microsoft.NET.Sdk">
@@ -1134,7 +1134,6 @@ Console.WriteLine($"[AdditiveSdkSmoke] DevToolsActive={session.DeveloperTools is
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WowUI.ArcDesign" />
-    <PackageReference Include="WowUI.Compiler" PrivateAssets="all" />
   </ItemGroup>
 </Project>
 '@, [System.Text.UTF8Encoding]::new($false))
@@ -1156,21 +1155,37 @@ Console.WriteLine($"[AdditiveSdkSmoke] DevToolsActive={session.DeveloperTools is
 </style>
 '@, [System.Text.UTF8Encoding]::new($false))
 
-            # Plugin library: WowUIAutoReferences=false, manual ExcludeAssets="runtime" with NO versions (resolved via SDK CPM!)
+            # Dynamic plugin library: EnableDynamicLoading + ExcludeAssets="runtime" on ArcDesign ONLY (no manual core refs, no manual WowUI.Compiler)
             $pluginCsprojPath = Join-Path $cpmPluginDir 'PluginLib.csproj'
             [System.IO.File]::WriteAllText($pluginCsprojPath, @'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <WowUIAutoReferences>false</WowUIAutoReferences>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="WowUI.Core" ExcludeAssets="runtime" />
-    <PackageReference Include="WowUI.Style" ExcludeAssets="runtime" />
+    <PackageReference Include="WowUI.ArcDesign" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>
 '@, [System.Text.UTF8Encoding]::new($false))
-            [System.IO.File]::WriteAllText((Join-Path $cpmPluginDir 'PluginEntry.cs'), 'using WowUI.Core; namespace PluginLib; public static class PluginEntry { public static NodeId Empty => NodeId.None; }', [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $cpmPluginDir 'PluginPanel.wowui'), @'
+@namespace PluginLib;
+@using WowUI.ArcDesign;
+@using WowUI.Core;
+
+@component PluginPanel() {
+  return (
+    <div class="plugin-panel">
+      <ArcButton Text="Plugin" />
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AliasToken">
+.plugin-panel { padding: 4px; background: {token.ColorBgContainer}; }
+</style>
+'@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $cpmPluginDir 'PluginEntry.cs'), 'using WowUI.Core; namespace PluginLib; public static class PluginEntry { public static NodeId Empty => NodeId.None; public static PluginPanel CreatePanel() => new(); }', [System.Text.UTF8Encoding]::new($false))
 
             # Desktop host app referencing all 3 libraries (WowUI.Desktop + Compiler + Debug DevTools come from WowUI.Sdk)
             $cpmAppCsprojPath = Join-Path $cpmAppDir 'HostApp.csproj'
@@ -1204,6 +1219,7 @@ using WowUI.Mvvm;
 _ = new RelayCommand(static () => { });
 _ = typeof(LucideIcon);
 _ = PluginEntry.Empty;
+_ = PluginEntry.CreatePanel();
 var builder = WowUIDesktopApplication.CreateBuilder(args);
 builder.Window.Headless = true;
 builder.UseArcDesign();
@@ -1231,8 +1247,81 @@ Console.WriteLine($"[CpmSdkSmoke] Greet={Helper.Greet()} DevToolsActive={session
             if ($plainWowDlls.Count -gt 0) {
                 return New-StepResult $false ("Non-UI PlainLib unexpectedly received WowUI DLLs: " + ($plainWowDlls.Name -join ', ')) $null
             }
+            $plainAssetsPath = Join-Path $cpmPlainDir 'obj\project.assets.json'
+            if (Test-Path $plainAssetsPath) {
+                $plainAssetsJson = [System.IO.File]::ReadAllText($plainAssetsPath) | ConvertFrom-Json
+                $plainResolvedLibs = @()
+                if ($null -ne $plainAssetsJson.libraries) {
+                    $plainResolvedLibs = @($plainAssetsJson.libraries.PSObject.Properties.Name | Where-Object { $_ -like 'WowUI.*' })
+                }
+                if ($plainResolvedLibs.Count -gt 0) {
+                    return New-StepResult $false ('Non-UI PlainLib unexpectedly resolved WowUI packages: ' + ($plainResolvedLibs -join ', ')) $null
+                }
+            }
+            $pluginOutDir = Join-Path $cpmPluginDir 'bin\Release\net11.0'
+            $pluginWowDlls = @(Get-ChildItem -Path $pluginOutDir -Filter 'WowUI.*.dll' -ErrorAction SilentlyContinue)
+            if ($pluginWowDlls.Count -gt 0) {
+                return New-StepResult $false ("Dynamic PluginLib unexpectedly shipped WowUI DLLs: " + ($pluginWowDlls.Name -join ', ')) $null
+            }
+            $pluginDepsPath = Join-Path $pluginOutDir 'PluginLib.deps.json'
+            if (-not (Test-Path $pluginDepsPath)) {
+                return New-StepResult $false 'Dynamic PluginLib missing PluginLib.deps.json' $null
+            }
+            if ([System.IO.File]::ReadAllText($pluginDepsPath) -match 'WowUI\.') {
+                return New-StepResult $false 'Dynamic PluginLib.deps.json unexpectedly contains WowUI.* runtime entries' $null
+            }
 
-            return New-StepResult $true "[SdkSmoke] PASS | Root (Debug+Release), Additive (AntD+Mvvm+Icons), and 4-project CPM (global.json + Directory.Build.props) passed with 0 dev-only DLLs in Release" $null
+            # 4) Standalone non-CPM dynamic plugin library (additive <Sdk Name="WowUI.Sdk" Version="$version" /> with .wowui, NO manual WowUI.Compiler)
+            $standalonePluginDir = Join-Path $tempRoot 'StandalonePlugin'
+            New-Item -Path $standalonePluginDir -ItemType Directory -Force | Out-Null
+            $standalonePluginCsproj = @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <Sdk Name="WowUI.Sdk" Version="$version" />
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI.ArcDesign" Version="$version" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>
+"@
+            $standalonePluginCsprojPath = Join-Path $standalonePluginDir 'StandalonePlugin.csproj'
+            [System.IO.File]::WriteAllText($standalonePluginCsprojPath, $standalonePluginCsproj, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $standalonePluginDir 'StandaloneView.wowui'), @'
+@namespace StandalonePlugin;
+@using WowUI.ArcDesign;
+@using WowUI.Core;
+
+@component StandaloneView() {
+  return (
+    <div class="standalone-plugin">
+      <ArcButton Text="Standalone" />
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AliasToken">
+.standalone-plugin { padding: 4px; background: {token.ColorBgContainer}; }
+</style>
+'@, [System.Text.UTF8Encoding]::new($false))
+
+            $spBuild = Invoke-Native 'dotnet' @('build', $standalonePluginCsprojPath, '-c', 'Release', '-warnaserror', '-nologo', '-v', 'q')
+            if ($spBuild.ExitCode -ne 0) {
+                return New-StepResult $false "Standalone non-CPM plugin Release build failed (exit $($spBuild.ExitCode))" $spBuild.Output
+            }
+            $spOutDir = Join-Path $standalonePluginDir 'bin\Release\net11.0'
+            $spWowDlls = @(Get-ChildItem -Path $spOutDir -Filter 'WowUI.*.dll' -ErrorAction SilentlyContinue)
+            if ($spWowDlls.Count -gt 0) {
+                return New-StepResult $false ("Standalone non-CPM plugin unexpectedly shipped WowUI DLLs: " + ($spWowDlls.Name -join ', ')) $null
+            }
+            $spDepsPath = Join-Path $spOutDir 'StandalonePlugin.deps.json'
+            if (-not (Test-Path $spDepsPath) -or ([System.IO.File]::ReadAllText($spDepsPath) -match 'WowUI\.')) {
+                return New-StepResult $false 'Standalone non-CPM plugin deps.json missing or contains WowUI.* runtime entries' $null
+            }
+
+            return New-StepResult $true "[SdkSmoke] PASS | Root (Debug+Release), Additive (AntD+Mvvm+Icons), 4-project CPM (with auto-compiler UiLib & dynamic PluginLib), and Standalone non-CPM Plugin passed with 0 dev-only/shared DLL leaks" $null
         }
         finally {
             $env:NUGET_PACKAGES = $prevNuGetPackages

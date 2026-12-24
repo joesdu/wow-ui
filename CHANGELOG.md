@@ -5,6 +5,16 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.10] - 2026-12-25
+
+SDK developer-experience release extending `WowUI.Sdk` automatic compile-time `WowUI.Compiler` injection to class libraries, dynamic plugins, and test projects.
+
+### Changed
+
+- **Automatic `WowUI.Compiler` Injection for Libraries & Plugins in `WowUI.Sdk` (`SDK-03`)**:
+  - Decoupled compile-time `WowUI.Compiler` (`PrivateAssets="all"`) injection in `WowUI.Sdk/Sdk/WowUI.Sdk.Core.targets` from the `Exe`/`WinExe`-only host auto-reference guard: any project using `WowUI.Sdk` that is an app, explicitly references any `WowUI.*` package, or contains `*.wowui` files now automatically receives `WowUI.Compiler` (`PrivateAssets="all"`) without needing an explicit `<PackageReference Include="WowUI.Compiler" ... />` line, while non-UI libraries under a shared `Directory.Build.props` remain untouched and dynamic plugins (`EnableDynamicLoading=true` + `ExcludeAssets="runtime"`) continue shipping 0 `WowUI.*.dll` and 0 `WowUI.*` entries in `deps.json`.
+  - Expanded `build/pack.ps1` `SDK smoke test` and `PackagingVerificationTests` to cover zero-boilerplate CPM UI libraries, CPM dynamic plugins, standalone non-CPM dynamic plugins, and non-UI library compiler isolation, and synchronized all 37 NuGet packages, 5 templates, bilingual READMEs, mobile manifests, `WowUI.Demo.Browser` banner, and `.github/workflows/release.yml` to `0.1.10` (`REL-10`).
+
 ## [0.1.9] - 2026-12-25
 
 SDK refinement release scoping `WowUI.Sdk` strictly to core framework & development tooling (`WowUI.Desktop`/`Mobile`/`Browser`, `WowUI.Compiler`, and Debug-only `WowUI.Desktop.DevTools`/`WowUI.Mobile.DevTools`), leaving UI component libraries, icon packs, and optional ecosystem packages cleanly as standalone consumer-managed NuGet references.
