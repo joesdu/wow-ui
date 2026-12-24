@@ -67,6 +67,10 @@
     background: {token.ItemHoverBg};
   }
 
+  &.arc-context-menu-item-open {
+    background: {token.ItemHoverBg};
+  }
+
   &.arc-context-menu-item-danger {
     color: {token.DangerColor};
 
@@ -81,6 +85,17 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  min-width: 15px;
+  min-height: 15px;
+}
+
+.arc-context-menu-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  border-width: 1px;
+  border-color: {token.BorderColor};
+  flex-shrink: 0;
 }
 
 .arc-context-menu-label {
@@ -93,6 +108,22 @@
   font-size: {token.SmallFontSize};
   color: {token.TextMutedColor};
   flex-shrink: 0;
+}
+
+.arc-context-menu-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.AccentColor};
+}
+
+.arc-context-menu-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: {token.TextMutedColor};
 }
 
 .arc-context-menu-sep {

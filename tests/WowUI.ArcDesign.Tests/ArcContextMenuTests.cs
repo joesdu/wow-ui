@@ -4,6 +4,8 @@ using WowUI.Core;
 using WowUI.Desktop;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Web;
 using WowUI.Style;
 using Xunit;
 
@@ -474,5 +476,455 @@ public sealed class ArcContextMenuTests
         });
 
         Assert.Equal(0, exitCode);
+    }
+
+    private static NodeId FindFirstDescendantByDebugName(NodeArena arena, NodeId root, string debugName)
+    {
+        if (root.IsNone || !arena.IsAlive(root)) return NodeId.None;
+        if (string.Equals(arena.GetDebugName(root), debugName, StringComparison.Ordinal)) return root;
+        var child = arena.GetTopology(root).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindFirstDescendantByDebugName(arena, child, debugName);
+            if (!found.IsNone) return found;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
+    }
+
+    [Fact]
+    public void CascadingSubmenus_HoverMouseCrossLeadingSwatchesCheckedCustomSlot_AndParentNeverFiresCommand()
+    {
+        var builder = WowUIDesktopApplication.CreateSlimBuilder(["--headless"]);
+        builder.Window.Width = 1000;
+        builder.Window.Height = 640;
+        builder.UseArcDesign(o => o.Theme = ArcThemeConfig.DarkCompact);
+
+        using var app = builder.Build();
+        var exitCode = app.Run(session =>
+        {
+            var arena = session.Arena;
+            var root = session.Context.Root;
+            var window = Assert.IsType<HeadlessDesktopWindow>(session.Window);
+
+            var parentInvoked = 0;
+            var leafOnSelectInvoked = 0;
+            var customSlotDisposed = 0;
+            ArcMenuItem? selectedItem = null;
+
+            var channelColors = new[]
+            {
+                ColorRgba.FromHex("#EF4444"),
+                ColorRgba.FromHex("#F59E0B"),
+                ColorRgba.FromHex("#10B981"),
+                ColorRgba.FromHex("#3B82F6"),
+                ColorRgba.FromHex("#8B5CF6"),
+                ColorRgba.FromHex("#EC4899")
+            };
+
+            ArcMenuItem[] syncChildren =
+            [
+                new("ch-a", "频道 A", LeadingColor: channelColors[0], Checked: true),
+                new("ch-b", "频道 B", LeadingColor: channelColors[1]),
+                new("ch-c", "频道 C", LeadingColor: channelColors[2], OnSelect: () => leafOnSelectInvoked++),
+                new("ch-d", "频道 D", LeadingColor: channelColors[3]),
+                new("ch-e", "频道 E", LeadingColor: channelColors[4]),
+                new("ch-f", "频道 F", LeadingColor: channelColors[5]),
+                ArcMenuItem.Separator("sep-sync"),
+                new("manage", "频道管理", ArcIconName.Settings),
+                new("leave", "离开", ArcIconName.LogOut, Danger: true)
+            ];
+
+            ArcMenuItem[] tabPosChildren =
+            [
+                new("pos-top", "顶部", Checked: true),
+                new("pos-bottom", "底部"),
+                new("pos-left", "左侧"),
+                new("pos-right", "右侧")
+            ];
+
+            ArcMenuItem[] rootItems =
+            [
+                new("copy", "复制", ArcIconName.Copy),
+                new("sync", "同步输入", Children: syncChildren, OnSelect: () => parentInvoked++),
+                ArcMenuItem.Submenu("tab-pos", "标签位置", tabPosChildren),
+                new("custom", "自定义前导", LeadingContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
+                {
+                    var badge = c.CreateElement(ElementTag.Div, "custom-leading-dot");
+                    StyleResolver.SetInlineStyle(c.Arena, badge, new StyleDeclaration
+                    {
+                        Width = 8f,
+                        Height = 8f,
+                        BorderRadius = 4f,
+                        Background = ColorRgba.FromHex("#22C55E")
+                    });
+                    c.AttachChild(host, badge, before);
+                    d.Add(new ActionDisposable(() => customSlotDisposed++));
+                }),
+                ArcMenuItem.Submenu("disabled-sub", "禁用子菜单", [new("x", "X")], disabled: true)
+            ];
+
+            var menu = new ArcContextMenu
+            {
+                Items = rootItems,
+                OnItemSelect = item => selectedItem = item
+            };
+            menu.Mount(arena, root);
+            session.Context.InvalidateTheme();
+            _ = session.RenderFrame(16.0);
+            var baselineNodes = arena.ActiveCount;
+
+            menu.OpenAt(80f, 60f);
+            _ = session.RenderFrame(16.0);
+
+            Assert.True(menu.IsOpen);
+            Assert.Equal(0, menu.OpenSubmenuDepth);
+
+            // Custom LeadingContent slot mounted inside root item.
+            var customDot = FindFirstDescendantByDebugName(arena, menu.PanelNode, "custom-leading-dot");
+            Assert.False(customDot.IsNone);
+            Assert.Equal(ColorRgba.FromHex("#22C55E").Packed, arena.GetVisualStyle(customDot).BackgroundRgba);
+
+            // Hovering disabled submenu parent does not open any submenu.
+            var rootRows = CollectPanelChildren(arena, menu.PanelNode);
+            var disabledSubVp = OverlayPositioner.ComputeNodeViewportRect(arena, rootRows[4]);
+            window.SimulatePointerMove(disabledSubVp.X + 40f, disabledSubVp.Y + disabledSubVp.Height * 0.5f);
+            _ = session.RenderFrame(16.0);
+            Assert.Equal(0, menu.OpenSubmenuDepth);
+
+            // Clicking parent item opens submenu without firing parent OnSelect or OnItemSelect or closing menu.
+            var syncRowVp = OverlayPositioner.ComputeNodeViewportRect(arena, rootRows[1]);
+            window.SimulateClick(syncRowVp.X + 40f, syncRowVp.Y + syncRowVp.Height * 0.5f);
+            _ = session.RenderFrame(16.0);
+
+            Assert.True(menu.IsOpen);
+            Assert.Equal(1, menu.OpenSubmenuDepth);
+            Assert.Equal(0, parentInvoked);
+            Assert.Null(selectedItem);
+
+            var rootPanelBox = arena.GetBoxModel(menu.PanelNode).BorderBox;
+            var subPanel = menu.GetPanelNode(1);
+            Assert.False(subPanel.IsNone);
+            var subPanelBox = arena.GetBoxModel(subPanel).BorderBox;
+            Assert.True(subPanelBox.X >= rootPanelBox.Right - 0.5f,
+                $"Expected submenu to open right of root panel ({rootPanelBox.Right}), got {subPanelBox.X}.");
+
+            // Verify all 6 color swatches rendered with exact RGB colors, and channel A shows both swatch + trailing check.
+            var subRows = CollectPanelChildren(arena, subPanel);
+            Assert.Equal(syncChildren.Length, subRows.Count);
+            for (var i = 0; i < 6; i++)
+            {
+                var swatch = FindFirstDescendantByDebugName(arena, subRows[i], "arc-menu-swatch");
+                Assert.False(swatch.IsNone, $"Channel {i} missing leading swatch node.");
+                Assert.Equal(channelColors[i].Packed, arena.GetVisualStyle(swatch).BackgroundRgba);
+            }
+            Assert.False(FindFirstDescendantByDebugName(arena, subRows[0], "arc-menu-check").IsNone,
+                "Checked channel with LeadingColor must render trailing check indicator.");
+
+            // Mouse crossing the 2px gap between root panel and submenu panel keeps submenu open.
+            var gapX = (rootPanelBox.Right + subPanelBox.X) * 0.5f;
+            window.SimulatePointerMove(gapX, syncRowVp.Y + syncRowVp.Height * 0.5f);
+            _ = session.RenderFrame(16.0);
+            Assert.Equal(1, menu.OpenSubmenuDepth);
+
+            // Switch by hover to sibling submenu "标签位置" -> verifies checked leading checkmark + semantics.
+            var tabPosRowVp = OverlayPositioner.ComputeNodeViewportRect(arena, rootRows[2]);
+            window.SimulatePointerMove(tabPosRowVp.X + 40f, tabPosRowVp.Y + tabPosRowVp.Height * 0.5f);
+            _ = session.RenderFrame(16.0);
+            Assert.Equal(1, menu.OpenSubmenuDepth);
+            var tabPosPanel = menu.GetPanelNode(1);
+            var tabPosRows = CollectPanelChildren(arena, tabPosPanel);
+            Assert.Equal(4, tabPosRows.Count);
+            Assert.False(FindFirstDescendantByDebugName(arena, tabPosRows[0], "arc-menu-icon").IsNone,
+                "Checked item without explicit icon must render leading checkmark.");
+            Assert.True(SemanticsTree.TryGetOverride(arena, tabPosRows[0], out var topSem) && topSem.IsChecked == true);
+
+            // Hover back to "同步输入", cross into "频道 C", and click it -> invokes leaf callback & closes entire chain.
+            window.SimulatePointerMove(syncRowVp.X + 40f, syncRowVp.Y + syncRowVp.Height * 0.5f);
+            _ = session.RenderFrame(16.0);
+            subPanel = menu.GetPanelNode(1);
+            subRows = CollectPanelChildren(arena, subPanel);
+            var chCVp = OverlayPositioner.ComputeNodeViewportRect(arena, subRows[2]);
+            window.SimulatePointerMove(chCVp.X + 40f, chCVp.Y + chCVp.Height * 0.5f);
+            _ = session.RenderFrame(16.0);
+            window.SimulateClick(chCVp.X + 40f, chCVp.Y + chCVp.Height * 0.5f);
+            _ = session.RenderFrame(16.0);
+
+            Assert.False(menu.IsOpen);
+            Assert.Equal(0, menu.OpenSubmenuDepth);
+            Assert.Equal(0, parentInvoked);
+            Assert.Equal(1, leafOnSelectInvoked);
+            Assert.Equal("ch-c", selectedItem?.Key);
+            Assert.Equal(1, customSlotDisposed);
+            Assert.Equal(0, session.Context.Overlays.Count);
+            Assert.Equal(baselineNodes, arena.ActiveCount);
+            Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
+
+            menu.Unmount(arena);
+            session.Scheduler.FlushFrame();
+            _ = session.RenderFrame(16.0);
+            return 0;
+        });
+
+        Assert.Equal(0, exitCode);
+    }
+
+    [Fact]
+    public void CascadingSubmenus_KeyboardNavigation_EdgeFlip_LowWindowScroll_OutsideClick_AndUnclippedSkiaRender()
+    {
+        // 1. Multi-level keyboard navigation (Down/Right/Left/Enter/Esc), right-edge Left flip, and single outside-click full-chain close.
+        {
+            var builder = WowUIDesktopApplication.CreateSlimBuilder(["--headless"]);
+            builder.Window.Width = 800;
+            builder.Window.Height = 500;
+            builder.UseArcDesign(o => o.Theme = ArcThemeConfig.DarkCompact);
+
+            using var app = builder.Build();
+            var exitCode = app.Run(session =>
+            {
+                var arena = session.Arena;
+                var root = session.Context.Root;
+                var window = Assert.IsType<HeadlessDesktopWindow>(session.Window);
+
+                var parentFired = 0;
+                ArcMenuItem? picked = null;
+
+                ArcMenuItem[] level2Items =
+                [
+                    new("l2-a", "三级项 A"),
+                    new("l2-b", "三级项 B")
+                ];
+                ArcMenuItem[] level1Items =
+                [
+                    new("l1-a", "二级项 A"),
+                    ArcMenuItem.Submenu("l1-sub", "更多选项", level2Items)
+                ];
+                ArcMenuItem[] rootItems =
+                [
+                    new("r0", "首项"),
+                    new("r1-sub", "展开菜单", Children: level1Items, OnSelect: () => parentFired++)
+                ];
+
+                var menu = new ArcContextMenu
+                {
+                    Items = rootItems,
+                    OnItemSelect = item => picked = item
+                };
+                menu.Mount(arena, root);
+                session.Context.InvalidateTheme();
+                _ = session.RenderFrame(16.0);
+                var baselineNodes = arena.ActiveCount;
+
+                // Open near right edge (780, 120): root shifts to X=584..792, so Level 1 submenu must flip to the LEFT.
+                menu.OpenAt(780f, 120f);
+                _ = session.RenderFrame(16.0);
+                var rootBox = arena.GetBoxModel(menu.PanelNode).BorderBox;
+                Assert.Equal(584f, rootBox.X, precision: 1);
+
+                // Down -> highlights "展开菜单"; Right -> opens Level 1 & focuses "二级项 A".
+                window.SimulateKeyDown(VirtualKey.Down);
+                _ = session.RenderFrame(16.0);
+                Assert.Equal(1, menu.GetHighlightedIndex(0));
+
+                window.SimulateKeyDown(VirtualKey.Right);
+                _ = session.RenderFrame(16.0);
+                Assert.Equal(1, menu.OpenSubmenuDepth);
+                Assert.Equal(0, menu.GetHighlightedIndex(1));
+                Assert.Equal(0, parentFired);
+
+                var sub1Box = arena.GetBoxModel(menu.GetPanelNode(1)).BorderBox;
+                Assert.True(sub1Box.Right <= rootBox.X + 0.5f && sub1Box.X >= 8f - 0.01f,
+                    $"Expected right-edge submenu to flip left of root ({rootBox.X}), got {sub1Box}.");
+
+                // Left -> closes Level 1 and restores highlight/focus to parent item in Level 0.
+                window.SimulateKeyDown(VirtualKey.Left);
+                _ = session.RenderFrame(16.0);
+                Assert.Equal(0, menu.OpenSubmenuDepth);
+                Assert.Equal(1, menu.GetHighlightedIndex(0));
+
+                // Enter on parent item opens Level 1 (does NOT fire parent command).
+                window.SimulateKeyDown(VirtualKey.Enter);
+                _ = session.RenderFrame(16.0);
+                Assert.True(menu.IsOpen);
+                Assert.Equal(1, menu.OpenSubmenuDepth);
+                Assert.Equal(0, parentFired);
+                Assert.Null(picked);
+
+                // Navigate to Level 2 submenu (depth 2).
+                window.SimulateKeyDown(VirtualKey.Down);
+                _ = session.RenderFrame(16.0);
+                window.SimulateKeyDown(VirtualKey.Right);
+                _ = session.RenderFrame(16.0);
+                Assert.Equal(2, menu.OpenSubmenuDepth);
+                Assert.Equal(0, menu.GetHighlightedIndex(2));
+
+                // Single click outside closes the ENTIRE 3-level menu chain with zero leaks.
+                window.SimulateClick(16f, 16f);
+                _ = session.RenderFrame(16.0);
+                Assert.False(menu.IsOpen);
+                Assert.Equal(0, menu.OpenSubmenuDepth);
+                Assert.Equal(0, session.Context.Overlays.Count);
+                Assert.Equal(baselineNodes, arena.ActiveCount);
+                Assert.Equal(0, VectorPathTable.TryGetFor(arena)?.Count ?? 0);
+
+                // Reopen to depth 2, press Escape -> closes entire chain cleanly.
+                menu.OpenAt(80f, 80f);
+                _ = session.RenderFrame(16.0);
+                window.SimulateKeyDown(VirtualKey.Down);
+                window.SimulateKeyDown(VirtualKey.Right);
+                _ = session.RenderFrame(16.0);
+                window.SimulateKeyDown(VirtualKey.Down);
+                window.SimulateKeyDown(VirtualKey.Right);
+                _ = session.RenderFrame(16.0);
+                Assert.Equal(2, menu.OpenSubmenuDepth);
+
+                window.SimulateKeyDown(VirtualKey.Escape);
+                _ = session.RenderFrame(16.0);
+                Assert.False(menu.IsOpen);
+                Assert.Equal(0, menu.OpenSubmenuDepth);
+                Assert.Equal(baselineNodes, arena.ActiveCount);
+
+                // Reopen to depth 2 and press Enter on leaf "三级项 B" -> fires leaf command & closes chain.
+                menu.OpenAt(80f, 80f);
+                _ = session.RenderFrame(16.0);
+                window.SimulateKeyDown(VirtualKey.Down);
+                window.SimulateKeyDown(VirtualKey.Right);
+                _ = session.RenderFrame(16.0);
+                window.SimulateKeyDown(VirtualKey.Down);
+                window.SimulateKeyDown(VirtualKey.Right);
+                _ = session.RenderFrame(16.0);
+                window.SimulateKeyDown(VirtualKey.Down);
+                window.SimulateKeyDown(VirtualKey.Enter);
+                _ = session.RenderFrame(16.0);
+                Assert.False(menu.IsOpen);
+                Assert.Equal("l2-b", picked?.Key);
+                Assert.Equal(0, parentFired);
+
+                menu.Unmount(arena);
+                session.Scheduler.FlushFrame();
+                _ = session.RenderFrame(16.0);
+                return 0;
+            });
+            Assert.Equal(0, exitCode);
+        }
+
+        // 2. Low window long submenu clamps height, scrolls by wheel, and allows clicking the last submenu item.
+        {
+            var builder = WowUIDesktopApplication.CreateSlimBuilder(["--headless"]);
+            builder.Window.Width = 800;
+            builder.Window.Height = 240;
+            builder.UseArcDesign(o => o.Theme = ArcThemeConfig.LightDefault);
+
+            using var app = builder.Build();
+            var exitCode = app.Run(session =>
+            {
+                var arena = session.Arena;
+                var root = session.Context.Root;
+                var window = Assert.IsType<HeadlessDesktopWindow>(session.Window);
+
+                var longSubItems = CreateSampleItems(15, includeSeparators: true);
+                ArcMenuItem? picked = null;
+                var menu = new ArcContextMenu
+                {
+                    Items = [ArcMenuItem.Submenu("long-sub", "长子菜单", longSubItems)],
+                    OnItemSelect = item => picked = item
+                };
+                menu.Mount(arena, root);
+                session.Context.InvalidateTheme();
+                _ = session.RenderFrame(16.0);
+
+                menu.OpenAt(40f, 30f);
+                _ = session.RenderFrame(16.0);
+                window.SimulateKeyDown(VirtualKey.Right);
+                _ = session.RenderFrame(16.0);
+
+                var subPanel = menu.GetPanelNode(1);
+                var subBox = arena.GetBoxModel(subPanel).BorderBox;
+                Assert.True(subBox.Y >= 8f - 0.01f && subBox.Bottom <= 232.01f, $"Submenu escaped low window: {subBox}");
+
+                var sb = LayoutStyleTable.GetScrollBounds(arena, subPanel);
+                Assert.True(sb.MaxScrollY > 150f, $"Expected scrollable submenu, got MaxScrollY={sb.MaxScrollY}.");
+
+                for (var i = 0; i < 20; i++)
+                {
+                    window.SimulateWheel(new MouseWheelEvent(subBox.X + 40f, subBox.Y + 40f, 0f, -1f, -120, false));
+                    _ = session.RenderFrame(16.0);
+                }
+
+                var subRows = CollectPanelChildren(arena, subPanel);
+                var lastSubVp = OverlayPositioner.ComputeNodeViewportRect(arena, subRows[^1]);
+                Assert.True(lastSubVp.Y >= subBox.Y - 0.5f && lastSubVp.Bottom <= subBox.Bottom + 0.5f);
+
+                window.SimulateClick(lastSubVp.X + lastSubVp.Width * 0.5f, lastSubVp.Y + lastSubVp.Height * 0.5f);
+                _ = session.RenderFrame(16.0);
+                Assert.Equal(longSubItems[^1].Key, picked?.Key);
+                Assert.False(menu.IsOpen);
+
+                menu.Unmount(arena);
+                session.Scheduler.FlushFrame();
+                _ = session.RenderFrame(16.0);
+                return 0;
+            });
+            Assert.Equal(0, exitCode);
+        }
+
+        // 3. Visual Skia pixel verification: submenu & color swatches render unclipped outside root ContentNode bounds.
+        {
+            var scheduler = new WowUI.Reactive.ReactiveScheduler();
+            using var scope = scheduler.EnterScope();
+            var arena = new NodeArena();
+            var root = arena.CreateNode(ElementTag.Root, "SubmenuRenderRoot");
+            var layout = new FlexLayoutEngine();
+            using var backend = new SkiaWasmRenderBackend();
+            var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+            pipeline.StyleRecalcHook = () => StyleResolver.ResolveDirtyTree(arena, root);
+
+            var config = new ArcConfigProvider(ArcThemeConfig.DarkCompact, scheduler);
+            using var overlays = PortalOverlayManager.Create(arena, root, new FocusManager(arena));
+
+            var brightRed = ColorRgba.FromHex("#EF4444");
+            var menu = new ArcContextMenu
+            {
+                Config = config,
+                OverlayManager = overlays,
+                Items =
+                [
+                    ArcMenuItem.Submenu("sync", "Sync Input",
+                    [
+                        new ArcMenuItem("ch-a", "Channel A", LeadingColor: brightRed, Checked: true),
+                        new ArcMenuItem("ch-b", "Channel B", LeadingColor: ColorRgba.FromHex("#10B981"))
+                    ])
+                ]
+            };
+            menu.Mount(arena, root);
+            var theme = config.Theme.Value;
+            ArcFullThemeRegistry.RegisterAllSheets(arena, in theme, config.StyleCache, config);
+            menu.ApplyTheme(arena, config);
+            StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 640f, Height = 360f, Background = ColorRgba.FromHex("#141414") });
+            _ = pipeline.TickFrame(root, 640f, 360f, 1f, 16.0);
+
+            menu.OpenAt(40f, 40f);
+            _ = pipeline.TickFrame(root, 640f, 360f, 1f, 16.0);
+
+            var rootRows = CollectPanelChildren(arena, menu.PanelNode);
+            arena.DispatchEvent(new RoutedEvent(EventKind.PointerEnter, rootRows[0]));
+            _ = pipeline.TickFrame(root, 640f, 360f, 1f, 16.0);
+
+            var subPanel = menu.GetPanelNode(1);
+            Assert.False(subPanel.IsNone);
+            var subRows = CollectPanelChildren(arena, subPanel);
+            var swatchNode = FindFirstDescendantByDebugName(arena, subRows[0], "arc-menu-swatch");
+            Assert.False(swatchNode.IsNone);
+            var swatchBox = OverlayPositioner.ComputeNodeViewportRect(arena, swatchNode);
+            Assert.True(swatchBox.X > 240f, $"Expected submenu swatch outside root bounds (X > 240), got {swatchBox}.");
+
+            var px = backend.SamplePixelRgba((int)(swatchBox.X + swatchBox.Width * 0.5f), (int)(swatchBox.Y + swatchBox.Height * 0.5f));
+            Assert.True(px.R > 200 && px.G < 100 && px.B < 100,
+                $"Expected rendered bright red swatch pixel inside unclipped submenu, got RGB({px.R},{px.G},{px.B}).");
+
+            menu.Unmount(arena);
+            scheduler.FlushFrame();
+            Assert.Equal(0, overlays.Count);
+        }
     }
 }

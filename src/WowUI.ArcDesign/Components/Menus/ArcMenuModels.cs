@@ -16,10 +16,35 @@ public sealed record ArcMenuItem(
     bool Disabled = false,
     bool Danger = false,
     bool IsSeparator = false,
-    Action? OnSelect = null)
+    Action? OnSelect = null,
+    IReadOnlyList<ArcMenuItem>? Children = null,
+    ColorRgba? LeadingColor = null,
+    WowSlot? LeadingContent = null,
+    bool Checked = false)
 {
+    /// <summary>True when this non-separator entry hosts a cascading submenu.</summary>
+    public bool HasChildren => !IsSeparator && Children is { Count: > 0 };
+
     /// <summary>Creates a visual horizontal divider entry inside a menu list.</summary>
     public static ArcMenuItem Separator(string key = "separator") => new(key, string.Empty, IsSeparator: true);
+
+    /// <summary>Creates a cascading submenu parent entry hosting <paramref name="children"/>.</summary>
+    public static ArcMenuItem Submenu(
+        string key,
+        string label,
+        IReadOnlyList<ArcMenuItem> children,
+        ArcIconName icon = ArcIconName.None,
+        bool disabled = false,
+        ColorRgba? leadingColor = null,
+        WowSlot? leadingContent = null)
+        => new(
+            key,
+            label,
+            Icon: icon,
+            Disabled: disabled,
+            Children: children,
+            LeadingColor: leadingColor,
+            LeadingContent: leadingContent);
 }
 
 internal static class ArcMenuNavigationHelper
@@ -136,7 +161,11 @@ internal static class ArcMenuNavigationHelper
         List<(int Index, NodeId Node)> rowNodes,
         Action<int> onHighlight,
         Action<ArcMenuItem> onSelect,
-        Action<RoutedEvent> onKeyDown)
+        Action<RoutedEvent> onKeyDown,
+        ushort clsSwatch = 0,
+        ushort clsTrailingCheck = 0,
+        ushort clsChevron = 0,
+        Action<int, NodeId>? onSubmenuTriggerClick = null)
     {
         rowNodes.Clear();
         if (items is null || items.Count == 0) return;
@@ -170,18 +199,59 @@ internal static class ArcMenuNavigationHelper
                 name: item.Label,
                 helpText: item.Shortcut,
                 isEnabled: !item.Disabled,
-                isFocusable: !item.Disabled);
+                isFocusable: !item.Disabled,
+                isChecked: item.Checked ? true : null);
 
-            if (item.Icon != ArcIconName.None)
+            var hasExplicitLeading = item.LeadingContent is not null
+                || item.LeadingColor.HasValue
+                || item.Icon != ArcIconName.None;
+            var showLeadingCheck = !hasExplicitLeading && item.Checked;
+            var showTrailingCheck = hasExplicitLeading && item.Checked;
+
+            if (hasExplicitLeading || showLeadingCheck)
             {
                 var iconWrap = c.CreateElement(ElementTag.Div, "arc-menu-icon");
                 StyleResolver.SetNodeScope(arena, iconWrap, scopeId);
                 arena.ToggleClass(iconWrap, clsIcon, true);
                 arena.AppendChild(btn, iconWrap);
 
-                var icon = new ArcIcon { Name = item.Icon, Size = 15f };
-                c.MountChild(icon, iconWrap, ref d);
-                icon.ApplyTheme(arena, in theme, cache);
+                if (item.LeadingContent is not null)
+                {
+                    item.LeadingContent(ref c, iconWrap, NodeId.None, ref d);
+                }
+                else if (item.LeadingColor is { } swatchColor)
+                {
+                    var swatch = c.CreateElement(ElementTag.Div, "arc-menu-swatch");
+                    StyleResolver.SetNodeScope(arena, swatch, scopeId);
+                    if (clsSwatch != 0)
+                    {
+                        arena.ToggleClass(swatch, clsSwatch, true);
+                        StyleResolver.SetInlineStyle(arena, swatch, new StyleDeclaration { Background = swatchColor });
+                    }
+                    else
+                    {
+                        StyleResolver.SetInlineStyle(arena, swatch, new StyleDeclaration
+                        {
+                            Width = 10f,
+                            Height = 10f,
+                            BorderRadius = 3f,
+                            Background = swatchColor
+                        });
+                    }
+                    arena.AppendChild(iconWrap, swatch);
+                }
+                else if (item.Icon != ArcIconName.None)
+                {
+                    var icon = new ArcIcon { Name = item.Icon, Size = 15f };
+                    c.MountChild(icon, iconWrap, ref d);
+                    icon.ApplyTheme(arena, in theme, cache);
+                }
+                else if (showLeadingCheck)
+                {
+                    var check = new ArcIcon { Name = ArcIconName.Check, Size = 14f };
+                    c.MountChild(check, iconWrap, ref d);
+                    check.ApplyTheme(arena, in theme, cache);
+                }
             }
 
             var labelNode = c.CreateText(btn, item.Label, "arc-menu-label");
@@ -195,10 +265,39 @@ internal static class ArcMenuNavigationHelper
                 arena.ToggleClass(shortcutNode, clsShortcut, true);
             }
 
+            if (showTrailingCheck)
+            {
+                var checkWrap = c.CreateElement(ElementTag.Div, "arc-menu-check");
+                StyleResolver.SetNodeScope(arena, checkWrap, scopeId);
+                if (clsTrailingCheck != 0) arena.ToggleClass(checkWrap, clsTrailingCheck, true);
+                arena.AppendChild(btn, checkWrap);
+
+                var check = new ArcIcon { Name = ArcIconName.Check, Size = 14f };
+                c.MountChild(check, checkWrap, ref d);
+                check.ApplyTheme(arena, in theme, cache);
+            }
+
+            if (item.HasChildren)
+            {
+                var chevronWrap = c.CreateElement(ElementTag.Div, "arc-menu-chevron");
+                StyleResolver.SetNodeScope(arena, chevronWrap, scopeId);
+                if (clsChevron != 0) arena.ToggleClass(chevronWrap, clsChevron, true);
+                arena.AppendChild(btn, chevronWrap);
+
+                var chevron = new ArcIcon { Name = ArcIconName.ChevronRight, Size = 14f };
+                c.MountChild(chevron, chevronWrap, ref d);
+                chevron.ApplyTheme(arena, in theme, cache);
+            }
+
             void OnClick(RoutedEvent evt)
             {
                 if (item.Disabled) return;
                 evt.StopPropagation();
+                if (item.HasChildren)
+                {
+                    onSubmenuTriggerClick?.Invoke(itemIndex, btn);
+                    return;
+                }
                 onSelect(item);
             }
 
