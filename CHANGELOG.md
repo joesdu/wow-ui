@@ -5,6 +5,29 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.5] - 2026-12-24
+
+Maintenance and desktop reliability release resolving GitHub Issues #7, #8, and #9 with full Windows, macOS, and Linux parity: direct occlusion-immune GPU swapchain framebuffer readback, cross-platform runtime native window opacity, and atomic single-frame theme synchronization across single and multi-window sessions.
+
+### Added
+
+- **Direct GPU Render-Surface Frame Capture (`FIX-08`, `FIX-09`, #7)**:
+  - Added cross-platform, zero-GDI `CapturedFrame`, `FrameCaptureResult`, `CapturedPixelFormat`, and `TrySaveBmp24` in `WowUI.Rendering.Abstractions`, plus backwards-compatible surface-capture members on `IRenderBackend` (`SupportsSurfaceCapture`, `RequestNextFrameCapture`, `TryConsumeCapturedFrame`, `TryCapturePresentedFrame`) and `WowUIDesktopSession` (`TryCaptureRenderedFrame`, `TryCaptureRenderedFrameBmp`, wired into `--screenshot`).
+  - Added direct Vulkan swapchain GPU readback (`VK_IMAGE_USAGE_TRANSFER_SRC_BIT` + `vkCmdCopyImageToBuffer` inside `vkQueuePresentKHR` with a 1-load zero-allocation idle fast path and never hooking `[SuppressGCTransition]` teardown calls) in both `Win32VulkanLoader` (Windows) and `UnixVulkanLoader` / `LinuxVulkanSurfaceProvider` (Linux Wayland & X11 via `IVulkanSwapchainCaptureHost`), decoding `BGRA8`, `RGBA8`, `A2B10G10R10`, and `A2R10G10B10` directly from the target window's Impeller GPU surface regardless of overlapping windows, off-screen clipping, or window opacity.
+  - Enhanced `MacOsMetalDrawableSource` and `ImpellerRenderBackend` on macOS Metal to automatically relax and restore `CAMetalLayer.framebufferOnly` for one-shot captures (supporting pinned continuous readback via `SetFramebufferReadbackEnabled`), guard `isFramebufferOnly` textures with `LastCaptureFailureReason`, and support synchronous `TryCapturePresentedFrame()`.
+- **Runtime Native Window Opacity Across Desktop Backends (`FIX-08`, `FIX-09`, #8)**:
+  - Added backwards-compatible `SupportsWindowOpacity`, `WindowOpacity`, `WindowOpacityChanged`, and `TrySetWindowOpacity(float)` on `IWindowChromeController` (inherited by `INativeDesktopWindow`), initial `Opacity` on `WindowCreateOptions` / `WowUIDesktopOptions` (`WowUI:Opacity`) / `WowUIWindowOpenOptions`, and shared `WindowOpacityMath`.
+  - Implemented native opacity on Windows (`Win32NativeWindow` via `WS_EX_LAYERED` + `SetLayeredWindowAttributes(LWA_ALPHA)`, clearing `WS_EX_LAYERED` at `1.0` and preserving opacity across resize/maximize), macOS (`MacOsNativeWindow` via `NSWindow setAlphaValue:`), Linux X11 (`LinuxX11Window` via `_NET_WM_WINDOW_OPACITY` with dynamic `_NET_WM_CM_S<screen>` compositor probing), and Linux Wayland (`LinuxWaylandWindow` via staging `wp_alpha_modifier_v1` / `wp_alpha_modifier_surface_v1` when advertised by the compositor, returning unsupported otherwise); `HeadlessDesktopWindow` defaults to unsupported (`false`) and is toggleable for tests.
+
+### Fixed
+
+- **Occlusion-Safe `Win32NativeWindow.CaptureClientAreaBmp` Fallback (`FIX-08`, #7)**: `Win32NativeWindow.CaptureClientAreaBmp` / `TryCaptureClientArea` / `TryCaptureClientAreaBmp` now capture directly from the attached Impeller GPU render surface first; when no GPU surface capture is available, `Win32ScreenCaptureValidator` strictly enforces visibility, non-minimized, non-DWM-cloaked, `1.0` opacity, exact multi-monitor containment, and zero higher Z-order intersecting windows, returning `false` with a clear `LastCaptureFailureReason` and writing no file rather than capturing foreign pixels.
+- **First-Frame Mixed Theme Colors & Secondary-Window 1-Frame Lag (`FIX-10`, #9)**: Added `ReactiveScheduler.HasPendingWork`, atomic `WowUIContext` theme invalidation flags, and `RenderFramePipeline.AfterReactiveFlushHook` executed inside `TickFrameCore` immediately after `_reactive.FlushFrame()` and before style/layout/paint; unified Desktop, Mobile, and Browser sessions to apply theme once per window before the first `DisplayList` is recorded, and flushed pending primary-scheduler provider updates in `WowUIDesktopWindowManager.TickSecondaryWindows` (and minimized primary `RunLoop`) so primary and secondary windows switch themes atomically on the very first frame in both directions while preserving per-window scheduler isolation.
+
+### Changed
+
+- Synchronized all 34 NuGet packages, all 5 `dotnet new` templates, bilingual READMEs, mobile app manifests, `WowUI.Demo.Browser` version banner, and `.github/workflows/release.yml` default tag to `0.1.5` (`REL-05`).
+
 ## [0.1.4] - 2026-12-24
 
 Maintenance and polish release completing full-stack CSS runtime variable coverage, W3C transform composition, native GPU/Skia typography rendering (`letter-spacing`, `text-shadow`, `word-break`, `overflow-wrap`), Flexbox/Grid baseline alignment, unified dynamic CSS length units, Native AOT binary size reductions, `.NET 11 iOS` / Xcode 26–27 compatibility fixes, and battery-friendly on-demand mobile input caret blinking.
