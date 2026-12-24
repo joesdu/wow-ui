@@ -31,15 +31,21 @@ public sealed class FlexLayoutEngine
         MaxContent = 2
     }
 
-    internal readonly record struct AvailableSpace(AvailableSpaceKind Kind, float Value)
+    internal readonly struct AvailableSpace(AvailableSpaceKind kind, float value)
     {
+        public AvailableSpaceKind Kind { get; } = kind;
+        public float Value { get; } = value;
         public static AvailableSpace Definite(float value) => new(AvailableSpaceKind.Definite, MathF.Max(0f, value));
         public static AvailableSpace MinContent => new(AvailableSpaceKind.MinContent, 0f);
         public static AvailableSpace MaxContent => new(AvailableSpaceKind.MaxContent, float.PositiveInfinity);
         public bool IsDefinite => Kind == AvailableSpaceKind.Definite;
     }
 
-    internal readonly record struct Size2F(float Width, float Height);
+    internal readonly struct Size2F(float width, float height)
+    {
+        public float Width { get; } = width;
+        public float Height { get; } = height;
+    }
 
     private struct FlexItem
     {
@@ -289,28 +295,52 @@ public sealed class FlexLayoutEngine
         }
 
         var resolvedMargin = new EdgeInsets(marginT, marginR, marginB, marginL);
-        PerformNodeLayout(
-            arena,
-            extTable,
-            cache,
-            root,
-            borderX: marginL + relOffsetX,
-            borderY: marginT + relOffsetY,
-            borderWidth: rootW,
-            borderHeight: rootH,
-            parentContentWidth: viewportWidth,
-            parentContentHeight: viewportHeight,
-            viewportRect: viewportRect,
-            absContainingBlock: viewportRect,
-            position: ext.Position,
-            relativeOffsetX: relOffsetX,
-            relativeOffsetY: relOffsetY,
-            hasDefiniteWidthForPercent: true,
-            hasDefiniteHeightForPercent: true,
-            resolvedMargin: resolvedMargin,
-            ref laidOut,
-            ref boundariesHit,
-            ref cacheStats);
+        var trackScrollBounds = extTable is { HasScrollBoundsListeners: true };
+        const int maxStabilizationPasses = 2;
+        for (var pass = 0; ; pass++)
+        {
+            if (pass > 0 && ++_passId == 0)
+            {
+                _passId = 1;
+            }
+
+            if (trackScrollBounds)
+            {
+                extTable!.BeginLayoutPass();
+            }
+
+            PerformNodeLayout(
+                arena,
+                extTable,
+                cache,
+                root,
+                borderX: marginL + relOffsetX,
+                borderY: marginT + relOffsetY,
+                borderWidth: rootW,
+                borderHeight: rootH,
+                parentContentWidth: viewportWidth,
+                parentContentHeight: viewportHeight,
+                viewportRect: viewportRect,
+                absContainingBlock: viewportRect,
+                position: ext.Position,
+                relativeOffsetX: relOffsetX,
+                relativeOffsetY: relOffsetY,
+                hasDefiniteWidthForPercent: true,
+                hasDefiniteHeightForPercent: true,
+                resolvedMargin: resolvedMargin,
+                ref laidOut,
+                ref boundariesHit,
+                ref cacheStats);
+
+            if (!trackScrollBounds
+                || extTable!.EndLayoutPassAndFlush(arena) == 0
+                || pass == maxStabilizationPasses
+                || !arena.IsAlive(root)
+                || (arena.GetDirty(root) & (DirtyFlags.Layout | DirtyFlags.SubtreeDirty)) == 0)
+            {
+                break;
+            }
+        }
 
         LastPassCacheStats = cacheStats.ToStats();
         return new LayoutPassStats(laidOut, boundariesHit);
@@ -505,7 +535,7 @@ public sealed class FlexLayoutEngine
             }
             else
             {
-                extTable.ResetScrollStateIfPresent(node);
+                extTable.ResetScrollStateIfPresent(arena, node);
             }
         }
 

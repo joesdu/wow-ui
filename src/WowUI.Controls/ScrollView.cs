@@ -140,6 +140,7 @@ public sealed class ScrollViewController : IDisposable
     private readonly NodeId _scrollNode;
     private readonly NodeId _overscrollVisualNode;
     private readonly Action<RoutedEvent>? _wheelListener;
+    private readonly ScrollBoundsChangedCallback _boundsListener;
 
     private ScrollPhysicsOptions _physics;
     private float _velocityX;
@@ -210,6 +211,9 @@ public sealed class ScrollViewController : IDisposable
             _wheelListener = OnRoutedScrollEvent;
             arena.AddEventListener(scrollNode, EventKind.Scroll, _wheelListener);
         }
+
+        _boundsListener = OnScrollBoundsChanged;
+        LayoutStyleTable.AddScrollBoundsListener(arena, scrollNode, _boundsListener);
     }
 
     /// <summary>Arena owning <see cref="ScrollNode"/>.</summary>
@@ -282,6 +286,12 @@ public sealed class ScrollViewController : IDisposable
 
     /// <summary>Raised whenever the clamped scroll offset or overscroll changes, reporting <c>(scrollOffsetX, scrollOffsetY)</c>.</summary>
     public event Action<float, float>? Scrolled;
+
+    /// <summary>
+    /// Raised whenever layout updates <see cref="ScrollNode"/>'s viewport dimensions, scrollable content extent,
+    /// max scroll bounds, or clamps the active scroll offset.
+    /// </summary>
+    public event Action<ScrollBounds>? BoundsChanged;
 
     /// <summary>Updates the CSS overflow modes on <see cref="ScrollNode"/>.</summary>
     public void SetOverflow(OverflowMode overflowX, OverflowMode overflowY)
@@ -953,9 +963,64 @@ public sealed class ScrollViewController : IDisposable
         _disposed = true;
         StopAnimation();
 
+        LayoutStyleTable.RemoveScrollBoundsListener(_arena, _scrollNode, _boundsListener);
+
         if (_wheelListener is not null && _arena.IsAlive(_scrollNode))
         {
             _arena.RemoveEventListener(_scrollNode, EventKind.Scroll, _wheelListener);
+        }
+    }
+
+    private void OnScrollBoundsChanged(ScrollBounds bounds, bool scrollOffsetClamped)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var overscrollCleared = false;
+        if (bounds.MaxScrollX <= OffsetEpsilon)
+        {
+            _velocityX = 0f;
+            _hasTargetX = false;
+            _rawDragOverscrollX = 0f;
+            if (_overscrollX != 0f)
+            {
+                _overscrollX = 0f;
+                overscrollCleared = true;
+            }
+        }
+        else if (_hasTargetX)
+        {
+            _targetX = Math.Clamp(_targetX, 0f, bounds.MaxScrollX);
+        }
+
+        if (bounds.MaxScrollY <= OffsetEpsilon)
+        {
+            _velocityY = 0f;
+            _hasTargetY = false;
+            _rawDragOverscrollY = 0f;
+            if (_overscrollY != 0f)
+            {
+                _overscrollY = 0f;
+                overscrollCleared = true;
+            }
+        }
+        else if (_hasTargetY)
+        {
+            _targetY = Math.Clamp(_targetY, 0f, bounds.MaxScrollY);
+        }
+
+        if (overscrollCleared)
+        {
+            ApplyOverscrollVisualOffset();
+        }
+
+        BoundsChanged?.Invoke(bounds);
+
+        if (scrollOffsetClamped)
+        {
+            Scrolled?.Invoke(bounds.ScrollOffsetX, bounds.ScrollOffsetY);
         }
     }
 

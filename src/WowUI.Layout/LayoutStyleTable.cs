@@ -460,6 +460,9 @@ public readonly record struct ScrollBounds(
 
     /// <summary>True when vertical content exceeds the scrollport and vertical scrolling is enabled.</summary>
     public bool CanScrollY => MaxScrollY > 0f;
+
+    /// <inheritdoc />
+    public override string ToString() => nameof(ScrollBounds);
 }
 
 /// <summary>CSS <c>box-sizing</c> model (WowUI defaults to <see cref="BorderBox"/>).</summary>
@@ -723,6 +726,15 @@ public struct ExtendedLayoutStyle
 }
 
 /// <summary>
+/// Callback invoked when a scroll container's layout-computed <see cref="ScrollBounds"/> change.
+/// </summary>
+/// <param name="bounds">The updated scroll viewport, content extent, max scroll, and clamped scroll offset.</param>
+/// <param name="scrollOffsetClamped">
+/// <see langword="true"/> when layout clamped the existing scroll offset to stay within the updated bounds.
+/// </param>
+public delegate void ScrollBoundsChangedCallback(ScrollBounds bounds, bool scrollOffsetClamped);
+
+/// <summary>
 /// Per-arena SoA side table storing generation-validated <see cref="ExtendedLayoutStyle"/> entries.
 /// Keeps <c>WowUI.Core</c> collision-free while giving <see cref="FlexLayoutEngine"/> O(1),
 /// zero-allocation access to extended CSS Flexbox properties.
@@ -732,10 +744,333 @@ public sealed class LayoutStyleTable
     private const float ScrollChangeEpsilon = 0.0001f;
     private static readonly ConditionalWeakTable<NodeArena, LayoutStyleTable> Tables = new();
 
+    // Pay-for-play abstract hooks: the concrete Impl is only constructed when AddScrollBoundsListener is called,
+    // so Native AOT sees 0 constructed subclasses and trims all observer/listener/queue code in apps without listeners.
+    private abstract class ScrollBoundsHooks
+    {
+        public abstract void BeginPass(object observer);
+        public abstract int EndPassAndFlush(object observer, NodeArena arena);
+        public abstract void OnBoundsUpdated(
+            object observer,
+            NodeArena arena,
+            NodeId node,
+            in NodeScrollState prev,
+            in NodeScrollState next,
+            bool offsetClamped);
+        public abstract void OnStateCleared(object observer, NodeArena arena, NodeId node, in NodeScrollState prev);
+    }
+
+    private sealed class ScrollBoundsHooksImpl : ScrollBoundsHooks
+    {
+        public static readonly ScrollBoundsHooksImpl Instance = new();
+
+        public override void BeginPass(object observer) => ((ScrollBoundsObserver)observer).BeginPass();
+        public override int EndPassAndFlush(object observer, NodeArena arena) => ((ScrollBoundsObserver)observer).EndPassAndFlush(arena);
+
+        public override void OnBoundsUpdated(
+            object observer,
+            NodeArena arena,
+            NodeId node,
+            in NodeScrollState prev,
+            in NodeScrollState next,
+            bool offsetClamped)
+        {
+            var obs = (ScrollBoundsObserver)observer;
+            if (!obs.HasListeners)
+            {
+                return;
+            }
+
+            var boundsChanged = !prev.HasComputedBounds
+                || offsetClamped
+                || MathF.Abs(next.ViewportWidth - prev.ViewportWidth) > ScrollChangeEpsilon
+                || MathF.Abs(next.ViewportHeight - prev.ViewportHeight) > ScrollChangeEpsilon
+                || MathF.Abs(next.ScrollContentWidth - prev.ScrollContentWidth) > ScrollChangeEpsilon
+                || MathF.Abs(next.ScrollContentHeight - prev.ScrollContentHeight) > ScrollChangeEpsilon
+                || MathF.Abs(next.MaxScrollX - prev.MaxScrollX) > ScrollChangeEpsilon
+                || MathF.Abs(next.MaxScrollY - prev.MaxScrollY) > ScrollChangeEpsilon;
+
+            if (!boundsChanged)
+            {
+                return;
+            }
+
+            var snapshot = new ScrollBounds(
+                next.ViewportWidth,
+                next.ViewportHeight,
+                next.ScrollContentWidth,
+                next.ScrollContentHeight,
+                next.MaxScrollX,
+                next.MaxScrollY,
+                next.ScrollOffsetX,
+                next.ScrollOffsetY);
+            obs.NotifyOrQueue(arena, node, in snapshot, offsetClamped);
+        }
+
+        public override void OnStateCleared(object observer, NodeArena arena, NodeId node, in NodeScrollState prev)
+        {
+            var obs = (ScrollBoundsObserver)observer;
+            if (!obs.HasListeners)
+            {
+                return;
+            }
+
+            var hadScrollState = prev.HasComputedBounds
+                || prev.ViewportWidth > ScrollChangeEpsilon
+                || prev.ViewportHeight > ScrollChangeEpsilon
+                || prev.ScrollContentWidth > ScrollChangeEpsilon
+                || prev.ScrollContentHeight > ScrollChangeEpsilon
+                || prev.MaxScrollX > ScrollChangeEpsilon
+                || prev.MaxScrollY > ScrollChangeEpsilon
+                || prev.ScrollOffsetX > ScrollChangeEpsilon
+                || prev.ScrollOffsetY > ScrollChangeEpsilon;
+            if (!hadScrollState)
+            {
+                return;
+            }
+
+            var offsetClamped = prev.ScrollOffsetX > ScrollChangeEpsilon || prev.ScrollOffsetY > ScrollChangeEpsilon;
+            var emptyBounds = default(ScrollBounds);
+            obs.NotifyOrQueue(arena, node, in emptyBounds, offsetClamped);
+        }
+    }
+
+    private sealed class ScrollBoundsObserver
+    {
+        private struct ListenerEntry
+        {
+            public uint NodeRaw;
+            public ScrollBoundsChangedCallback Callback;
+        }
+
+        private struct PendingNotification
+        {
+            public NodeId Node;
+            public ScrollBounds Bounds;
+            public bool OffsetClamped;
+        }
+
+        private ListenerEntry[]? _listeners;
+        private int _listenerCount;
+        private PendingNotification[]? _pending;
+        private int _pendingCount;
+        private PendingNotification[]? _dispatch;
+        private int _layoutPassDepth;
+
+        public bool HasListeners => _listenerCount > 0;
+
+        public void BeginPass()
+        {
+            _layoutPassDepth = 1;
+            _pendingCount = 0;
+        }
+
+        public int EndPassAndFlush(NodeArena arena)
+        {
+            _layoutPassDepth = 0;
+            return Flush(arena);
+        }
+
+        public void Add(NodeId node, ScrollBoundsChangedCallback listener)
+        {
+            var key = node.RawValue;
+            var entries = _listeners;
+            var count = _listenerCount;
+            if (entries is not null)
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    if (entries[i].NodeRaw == key)
+                    {
+                        entries[i].Callback = entries[i].Callback + listener;
+                        return;
+                    }
+                }
+            }
+
+            if (entries is null)
+            {
+                entries = new ListenerEntry[4];
+                _listeners = entries;
+            }
+            else if (count == entries.Length)
+            {
+                var grown = new ListenerEntry[entries.Length * 2];
+                Array.Copy(entries, grown, count);
+                entries = grown;
+                _listeners = entries;
+            }
+
+            entries[count] = new ListenerEntry { NodeRaw = key, Callback = listener };
+            _listenerCount = count + 1;
+        }
+
+        public void Remove(NodeId node, ScrollBoundsChangedCallback listener)
+        {
+            var entries = _listeners;
+            var count = _listenerCount;
+            if (entries is null || count == 0)
+            {
+                return;
+            }
+
+            var key = node.RawValue;
+            for (var i = 0; i < count; i++)
+            {
+                if (entries[i].NodeRaw != key)
+                {
+                    continue;
+                }
+
+                var updated = entries[i].Callback - listener;
+                if (updated is null)
+                {
+                    var last = count - 1;
+                    if (i < last)
+                    {
+                        entries[i] = entries[last];
+                    }
+                    entries[last] = default;
+                    _listenerCount = last;
+                }
+                else
+                {
+                    entries[i].Callback = updated;
+                }
+                return;
+            }
+        }
+
+        public void NotifyOrQueue(NodeArena arena, NodeId node, in ScrollBounds bounds, bool offsetClamped)
+        {
+            var handler = Find(node.RawValue);
+            if (handler is null)
+            {
+                return;
+            }
+
+            if (_layoutPassDepth > 0)
+            {
+                var pending = _pending;
+                var count = _pendingCount;
+                if (pending is not null)
+                {
+                    for (var i = 0; i < count; i++)
+                    {
+                        if (pending[i].Node == node)
+                        {
+                            pending[i] = new PendingNotification
+                            {
+                                Node = node,
+                                Bounds = bounds,
+                                OffsetClamped = pending[i].OffsetClamped || offsetClamped
+                            };
+                            return;
+                        }
+                    }
+                }
+
+                if (pending is null)
+                {
+                    pending = new PendingNotification[4];
+                    _pending = pending;
+                }
+                else if (count == pending.Length)
+                {
+                    var grown = new PendingNotification[pending.Length * 2];
+                    Array.Copy(pending, grown, count);
+                    pending = grown;
+                    _pending = pending;
+                }
+
+                pending[count] = new PendingNotification
+                {
+                    Node = node,
+                    Bounds = bounds,
+                    OffsetClamped = offsetClamped
+                };
+                _pendingCount = count + 1;
+                return;
+            }
+
+            if (arena.IsAlive(node))
+            {
+                handler(bounds, offsetClamped);
+            }
+        }
+
+        private int Flush(NodeArena arena)
+        {
+            var pendingCount = _pendingCount;
+            if (pendingCount == 0)
+            {
+                return 0;
+            }
+
+            if (_listenerCount == 0)
+            {
+                _pendingCount = 0;
+                return 0;
+            }
+
+            var toDispatch = _pending!;
+            var nextPending = _dispatch;
+            if (nextPending is null || nextPending.Length < pendingCount)
+            {
+                nextPending = new PendingNotification[Math.Max(4, pendingCount)];
+            }
+            _pending = nextPending;
+            _pendingCount = 0;
+            _dispatch = toDispatch;
+
+            var dispatched = 0;
+            for (var i = 0; i < pendingCount; i++)
+            {
+                var entry = toDispatch[i];
+                if (!arena.IsAlive(entry.Node))
+                {
+                    continue;
+                }
+
+                var handler = Find(entry.Node.RawValue);
+                if (handler is not null)
+                {
+                    handler(entry.Bounds, entry.OffsetClamped);
+                    dispatched++;
+                }
+            }
+
+            return dispatched;
+        }
+
+        private ScrollBoundsChangedCallback? Find(uint nodeRaw)
+        {
+            var entries = _listeners;
+            var count = _listenerCount;
+            if (entries is null || count == 0)
+            {
+                return null;
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                if (entries[i].NodeRaw == nodeRaw)
+                {
+                    return entries[i].Callback;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    private static ScrollBoundsHooks? s_scrollBoundsHooks;
+
     private byte[] _generations;
     private bool[] _hasStyle;
     private ExtendedLayoutStyle[] _styles;
     private NodeScrollState[] _scrollStates;
+    private object? _scrollObserver;
 
     private LayoutStyleTable(int initialCapacity)
     {
@@ -824,6 +1159,33 @@ public sealed class LayoutStyleTable
     }
 
     /// <summary>
+    /// Registers a per-node callback invoked whenever layout updates <paramref name="node"/>'s
+    /// viewport size, scrollable content size, max scroll bounds, or clamped scroll offset.
+    /// Zero allocations occur during layout passes when scroll bounds are unchanged.
+    /// </summary>
+    public static void AddScrollBoundsListener(NodeArena arena, NodeId node, ScrollBoundsChangedCallback listener)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(listener);
+        _ = arena.GetDirty(node);
+        For(arena).AddScrollBoundsListenerCore(node, listener);
+    }
+
+    /// <summary>
+    /// Unregisters a previously registered <see cref="ScrollBoundsChangedCallback"/> for <paramref name="node"/>.
+    /// Safe to call after <paramref name="node"/> has been destroyed.
+    /// </summary>
+    public static void RemoveScrollBoundsListener(NodeArena arena, NodeId node, ScrollBoundsChangedCallback listener)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(listener);
+        if (Tables.TryGetValue(arena, out var table))
+        {
+            table.RemoveScrollBoundsListenerCore(node, listener);
+        }
+    }
+
+    /// <summary>
     /// Computes the padding-box clip rectangle and inner border radius for <paramref name="node"/> if it clips overflow
     /// (<c>overflow-x</c> or <c>overflow-y</c> is <see cref="OverflowMode.Hidden"/> or <see cref="OverflowMode.Scroll"/>).
     /// </summary>
@@ -907,10 +1269,16 @@ public sealed class LayoutStyleTable
         var idx = node.Index;
         if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation && (_hasStyle[idx] || _scrollStates[idx].HasComputedBounds || _scrollStates[idx].ScrollOffsetX != 0f || _scrollStates[idx].ScrollOffsetY != 0f))
         {
+            var observer = _scrollObserver;
+            var hooks = observer is not null ? s_scrollBoundsHooks : null;
+            var prev = hooks is not null ? _scrollStates[idx] : default;
+
             _hasStyle[idx] = false;
             _styles[idx] = default;
             _scrollStates[idx] = default;
             arena.MarkDirty(node, DirtyFlags.Layout | DirtyFlags.Paint);
+
+            hooks?.OnStateCleared(observer!, arena, node, in prev);
         }
     }
 
@@ -1015,6 +1383,27 @@ public sealed class LayoutStyleTable
         return true;
     }
 
+    internal bool HasScrollBoundsListeners
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _scrollObserver is not null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void BeginLayoutPass()
+    {
+        if (_scrollObserver is { } obs && s_scrollBoundsHooks is { } hooks)
+        {
+            hooks.BeginPass(obs);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int EndLayoutPassAndFlush(NodeArena arena)
+        => _scrollObserver is { } obs && s_scrollBoundsHooks is { } hooks
+            ? hooks.EndPassAndFlush(obs, arena)
+            : 0;
+
     internal void UpdateScrollBoundsUnchecked(
         NodeArena arena,
         NodeId node,
@@ -1026,36 +1415,72 @@ public sealed class LayoutStyleTable
     {
         var idx = EnsureSlot(arena, node);
         ref var state = ref _scrollStates[idx];
-        state.ViewportWidth = MathF.Max(0f, viewportWidth);
-        state.ViewportHeight = MathF.Max(0f, viewportHeight);
-        state.ScrollContentWidth = MathF.Max(state.ViewportWidth, contentWidth);
-        state.ScrollContentHeight = MathF.Max(state.ViewportHeight, contentHeight);
-        state.MaxScrollX = ext.IsScrollableX ? MathF.Max(0f, state.ScrollContentWidth - state.ViewportWidth) : 0f;
-        state.MaxScrollY = ext.IsScrollableY ? MathF.Max(0f, state.ScrollContentHeight - state.ViewportHeight) : 0f;
-        state.HasComputedBounds = true;
 
-        var clampedX = ext.IsScrollableX ? Math.Clamp(state.ScrollOffsetX, 0f, state.MaxScrollX) : 0f;
-        var clampedY = ext.IsScrollableY ? Math.Clamp(state.ScrollOffsetY, 0f, state.MaxScrollY) : 0f;
-        if (MathF.Abs(clampedX - state.ScrollOffsetX) > ScrollChangeEpsilon
-            || MathF.Abs(clampedY - state.ScrollOffsetY) > ScrollChangeEpsilon)
+        var nextViewportW = MathF.Max(0f, viewportWidth);
+        var nextViewportH = MathF.Max(0f, viewportHeight);
+        var nextContentW = MathF.Max(nextViewportW, contentWidth);
+        var nextContentH = MathF.Max(nextViewportH, contentHeight);
+        var nextMaxX = ext.IsScrollableX ? MathF.Max(0f, nextContentW - nextViewportW) : 0f;
+        var nextMaxY = ext.IsScrollableY ? MathF.Max(0f, nextContentH - nextViewportH) : 0f;
+        var clampedX = ext.IsScrollableX ? Math.Clamp(state.ScrollOffsetX, 0f, nextMaxX) : 0f;
+        var clampedY = ext.IsScrollableY ? Math.Clamp(state.ScrollOffsetY, 0f, nextMaxY) : 0f;
+
+        var offsetClamped = MathF.Abs(clampedX - state.ScrollOffsetX) > ScrollChangeEpsilon
+            || MathF.Abs(clampedY - state.ScrollOffsetY) > ScrollChangeEpsilon;
+
+        var observer = _scrollObserver;
+        var hooks = observer is not null ? s_scrollBoundsHooks : null;
+        var prev = hooks is not null ? state : default;
+
+        state.ViewportWidth = nextViewportW;
+        state.ViewportHeight = nextViewportH;
+        state.ScrollContentWidth = nextContentW;
+        state.ScrollContentHeight = nextContentH;
+        state.MaxScrollX = nextMaxX;
+        state.MaxScrollY = nextMaxY;
+        state.HasComputedBounds = true;
+        state.ScrollOffsetX = clampedX;
+        state.ScrollOffsetY = clampedY;
+
+        if (offsetClamped)
         {
-            state.ScrollOffsetX = clampedX;
-            state.ScrollOffsetY = clampedY;
             arena.MarkDirty(node, DirtyFlags.Paint);
         }
-        else
-        {
-            state.ScrollOffsetX = clampedX;
-            state.ScrollOffsetY = clampedY;
-        }
+
+        hooks?.OnBoundsUpdated(observer!, arena, node, in prev, in state, offsetClamped);
     }
 
-    internal void ResetScrollStateIfPresent(NodeId node)
+    internal void ResetScrollStateIfPresent(NodeArena arena, NodeId node)
     {
         var idx = node.Index;
         if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation)
         {
+            var observer = _scrollObserver;
+            var hooks = observer is not null ? s_scrollBoundsHooks : null;
+            var prev = hooks is not null ? _scrollStates[idx] : default;
             _scrollStates[idx] = default;
+
+            hooks?.OnStateCleared(observer!, arena, node, in prev);
+        }
+    }
+
+    private void AddScrollBoundsListenerCore(NodeId node, ScrollBoundsChangedCallback listener)
+    {
+        s_scrollBoundsHooks ??= ScrollBoundsHooksImpl.Instance;
+        var observer = _scrollObserver as ScrollBoundsObserver;
+        if (observer is null)
+        {
+            observer = new ScrollBoundsObserver();
+            _scrollObserver = observer;
+        }
+        observer.Add(node, listener);
+    }
+
+    private void RemoveScrollBoundsListenerCore(NodeId node, ScrollBoundsChangedCallback listener)
+    {
+        if (_scrollObserver is ScrollBoundsObserver observer)
+        {
+            observer.Remove(node, listener);
         }
     }
 

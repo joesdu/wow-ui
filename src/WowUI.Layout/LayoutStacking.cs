@@ -11,7 +11,12 @@ namespace WowUI.Layout;
 /// </summary>
 public static class LayoutStacking
 {
-    private readonly record struct OrderedChild(NodeId Node, int Order, int SourceIndex);
+    private readonly struct OrderedChild(NodeId Node, int Order, int SourceIndex)
+    {
+        public readonly NodeId Node = Node;
+        public readonly int Order = Order;
+        public readonly int SourceIndex = SourceIndex;
+    }
 
     private readonly struct OrderedChildComparer : IComparer<OrderedChild>
     {
@@ -22,7 +27,12 @@ public static class LayoutStacking
         }
     }
 
-    private readonly record struct ZContextEntry(NodeId Node, int ZIndex, int Sequence);
+    private readonly struct ZContextEntry(NodeId Node, int ZIndex, int Sequence)
+    {
+        public readonly NodeId Node = Node;
+        public readonly int ZIndex = ZIndex;
+        public readonly int Sequence = Sequence;
+    }
 
     private readonly struct ZContextComparer : IComparer<ZContextEntry>
     {
@@ -33,7 +43,11 @@ public static class LayoutStacking
         }
     }
 
-    private readonly record struct PositionedEntry(NodeId Node, bool IsStackingContext);
+    private readonly struct PositionedEntry(NodeId Node, bool IsStackingContext)
+    {
+        public readonly NodeId Node = Node;
+        public readonly bool IsStackingContext = IsStackingContext;
+    }
 
     /// <summary>Lightweight ArrayPool-backed unmanaged value buffer (zero steady-state GC allocation).</summary>
     private struct PooledBuffer<T> : IDisposable where T : unmanaged
