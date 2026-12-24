@@ -128,6 +128,46 @@ public sealed class WindowCreateOptions
     /// initial GPU frame before calling <c>Show()</c>, eliminating blank/white startup flashes.
     /// </summary>
     public bool DeferShow { get; init; }
+
+    /// <summary>
+    /// Initial native window opacity in <c>[0.0, 1.0]</c> (default <c>1.0</c>, fully opaque).
+    /// Non-finite values default to <c>1.0</c>; ignored on backends that do not support window-level opacity.
+    /// </summary>
+    public float Opacity { get; init; } = 1f;
+}
+
+/// <summary>Shared normalization and quantization helpers for native desktop window opacity.</summary>
+public static class WindowOpacityMath
+{
+    /// <summary>
+    /// Validates and clamps a requested opacity into <c>[0.0, 1.0]</c>.
+    /// Returns <see langword="false"/> for <see cref="float.NaN"/> or infinity.
+    /// </summary>
+    public static bool TryNormalize(float opacity, out float normalized)
+    {
+        if (!float.IsFinite(opacity))
+        {
+            normalized = 1f;
+            return false;
+        }
+
+        normalized = Math.Clamp(opacity, 0f, 1f);
+        return true;
+    }
+
+    /// <summary>Converts a normalized <c>[0.0, 1.0]</c> opacity to an 8-bit alpha byte (<c>0..255</c>).</summary>
+    public static byte ToAlphaByte(float opacity)
+    {
+        var clamped = float.IsFinite(opacity) ? Math.Clamp(opacity, 0f, 1f) : 1f;
+        return (byte)Math.Clamp((int)MathF.Round(clamped * 255f), 0, 255);
+    }
+
+    /// <summary>Converts a normalized <c>[0.0, 1.0]</c> opacity to a 32-bit EWMH <c>_NET_WM_WINDOW_OPACITY</c> cardinal.</summary>
+    public static uint ToX11Cardinal(float opacity)
+    {
+        var clamped = float.IsFinite(opacity) ? Math.Clamp((double)opacity, 0.0, 1.0) : 1.0;
+        return (uint)Math.Clamp(Math.Round(clamped * uint.MaxValue), 0.0, uint.MaxValue);
+    }
 }
 
 /// <summary>
@@ -148,6 +188,26 @@ public interface IWindowChromeController
 
     /// <summary>True when the window is currently maximized.</summary>
     bool IsMaximized => WindowState == WindowVisualState.Maximized;
+
+    /// <summary>True when the active desktop window backend supports adjusting native window-level opacity at runtime.</summary>
+    bool SupportsWindowOpacity => false;
+
+    /// <summary>Current native window opacity in <c>[0.0, 1.0]</c> (<c>1.0</c> = fully opaque).</summary>
+    float WindowOpacity => 1f;
+
+    /// <summary>Raised whenever <see cref="WindowOpacity"/> changes.</summary>
+    event Action<float>? WindowOpacityChanged
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>
+    /// Attempts to update the native OS window-level opacity (clamped to <c>[0.0, 1.0]</c>).
+    /// Returns <see langword="false"/> when the backend does not support window opacity, the window is closed,
+    /// or <paramref name="opacity"/> is non-finite.
+    /// </summary>
+    bool TrySetWindowOpacity(float opacity) => false;
 
     /// <summary>True when the host OS renders native macOS traffic lights in the top-left extended title bar area.</summary>
     bool UsesNativeTrafficLights { get; }
@@ -215,22 +275,27 @@ public interface IWindowChromeController
 public sealed class InMemoryWindowChromeController : IWindowChromeController
 {
     private WindowVisualState _state = WindowVisualState.Normal;
+    private float _windowOpacity = 1f;
 
     public InMemoryWindowChromeController(
         TargetPlatformKind platform = TargetPlatformKind.Windows,
         WindowChromeMode chromeMode = WindowChromeMode.Borderless,
         bool usesNativeTrafficLights = false,
-        float nativeTitleBarHeight = 0f)
+        float nativeTitleBarHeight = 0f,
+        bool supportsWindowOpacity = true)
     {
         Platform = platform;
         ChromeMode = chromeMode;
         UsesNativeTrafficLights = usesNativeTrafficLights;
         NativeTitleBarHeight = nativeTitleBarHeight;
+        SupportsWindowOpacity = supportsWindowOpacity;
     }
 
     public TargetPlatformKind Platform { get; set; }
     public WindowChromeMode ChromeMode { get; set; }
     public WindowVisualState WindowState => _state;
+    public bool SupportsWindowOpacity { get; set; }
+    public float WindowOpacity => _windowOpacity;
     public bool UsesNativeTrafficLights { get; set; }
     public float NativeTitleBarHeight { get; set; }
     public string Title { get; private set; } = string.Empty;
@@ -239,9 +304,26 @@ public sealed class InMemoryWindowChromeController : IWindowChromeController
     public WindowResizeEdge LastResizeEdge { get; private set; }
 
     public event Action<WindowVisualState>? WindowStateChanged;
+    public event Action<float>? WindowOpacityChanged;
     public event Action<WindowClosingEventArgs>? Closing;
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
     public event Action<bool>? MaximizeButtonNcHoverChanged;
+
+    public bool TrySetWindowOpacity(float opacity)
+    {
+        if (!SupportsWindowOpacity || !WindowOpacityMath.TryNormalize(opacity, out var normalized))
+        {
+            return false;
+        }
+
+        if (MathF.Abs(_windowOpacity - normalized) > 1e-6f)
+        {
+            _windowOpacity = normalized;
+            WindowOpacityChanged?.Invoke(normalized);
+        }
+
+        return true;
+    }
 
     public void SetTitle(string title) => Title = title ?? string.Empty;
 

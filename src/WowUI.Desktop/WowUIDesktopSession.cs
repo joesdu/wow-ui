@@ -742,26 +742,79 @@ public sealed partial class WowUIDesktopSession : IDisposable
         Pipeline.RequestFrame();
     }
 
+    /// <summary>
+    /// Captures this window's own rendered pixels directly from its GPU render surface (independent of overlapping
+    /// windows, off-screen clipping, or window opacity). On Windows without GPU readback, falls back to strict
+    /// occlusion-verified client-area capture and returns failure if reliable capture is impossible.
+    /// </summary>
+    public bool TryCaptureRenderedFrame(out FrameCaptureResult result)
+    {
+        if (_disposed || Window.IsClosing || Window.IsMinimized || Window.LogicalWidth <= 0f || Window.LogicalHeight <= 0f)
+        {
+            result = FrameCaptureResult.Failure("Window session is disposed, closing, or minimized.");
+            return false;
+        }
+
+        if (Backend.SupportsSurfaceCapture)
+        {
+            Backend.RequestNextFrameCapture();
+            Pipeline.RequestFrame();
+            _ = RenderFrame(0.0);
+            Backend.Flush();
+            if (Backend.TryConsumeCapturedFrame(out result))
+            {
+                return true;
+            }
+        }
+
+        if (OperatingSystem.IsWindows() && Window is Win32NativeWindow win32)
+        {
+            return win32.TryCaptureClientArea(out result);
+        }
+
+        result = FrameCaptureResult.Failure($"Direct render-surface capture is not supported by {Backend.BackendName} on this host.");
+        return false;
+    }
+
+    /// <summary>
+    /// Captures this window's own rendered pixels and saves them as a 24-bit BMP file, returning a diagnostic
+    /// <paramref name="failureReason"/> if capture cannot be performed reliably.
+    /// </summary>
+    public bool TryCaptureRenderedFrameBmp(string filePath, out string? failureReason)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            failureReason = "Output BMP file path is null or empty.";
+            return false;
+        }
+
+        if (!TryCaptureRenderedFrame(out var capture))
+        {
+            failureReason = capture.FailureReason ?? "Rendered frame capture failed.";
+            return false;
+        }
+
+        return capture.Frame.TrySaveBmp24(filePath, out failureReason);
+    }
+
     private void CaptureScreenshot()
     {
         var path = _options.ScreenshotPath;
         if (string.IsNullOrWhiteSpace(path)) return;
-        if (!OperatingSystem.IsWindows() || Window is not Win32NativeWindow win32)
+
+        if (!Backend.SupportsSurfaceCapture && (!OperatingSystem.IsWindows() || Window is not Win32NativeWindow))
         {
             Log.ScreenshotUnsupported(_logger, path);
             return;
         }
 
-        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-        Win32NativeWindow.WaitForVsync();
-        if (win32.CaptureClientAreaBmp(path))
+        if (TryCaptureRenderedFrameBmp(path, out var failureReason))
         {
             Log.ScreenshotSaved(_logger, path);
         }
         else
         {
-            Log.ScreenshotFailed(_logger, path);
+            Log.ScreenshotFailed(_logger, path, failureReason ?? "Unknown capture failure.");
         }
     }
 
@@ -773,14 +826,14 @@ public sealed partial class WowUIDesktopSession : IDisposable
         [LoggerMessage(2, LogLevel.Information, "Auto-exit {Result} | Rendered={Rendered} | Presented={Presented} | Backend={Backend}")]
         public static partial void AutoExit(ILogger logger, string result, int rendered, int presented, string backend);
 
-        [LoggerMessage(3, LogLevel.Warning, "Screenshot capture is only supported on Windows native windows; skipped {Path}.")]
+        [LoggerMessage(3, LogLevel.Warning, "Screenshot capture is not supported on this backend/platform; skipped {Path}.")]
         public static partial void ScreenshotUnsupported(ILogger logger, string path);
 
         [LoggerMessage(4, LogLevel.Information, "Screenshot saved to {Path}")]
         public static partial void ScreenshotSaved(ILogger logger, string path);
 
-        [LoggerMessage(5, LogLevel.Warning, "Screenshot capture failed for {Path}")]
-        public static partial void ScreenshotFailed(ILogger logger, string path);
+        [LoggerMessage(5, LogLevel.Warning, "Screenshot capture failed for {Path}: {Reason}")]
+        public static partial void ScreenshotFailed(ILogger logger, string path, string reason);
     }
 }
 

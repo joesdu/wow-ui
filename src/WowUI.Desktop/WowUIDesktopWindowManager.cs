@@ -33,6 +33,9 @@ public sealed class WowUIWindowOpenOptions
     /// <summary>Window chrome mode override.</summary>
     public WindowChromeMode? ChromeMode { get; set; }
 
+    /// <summary>Initial native window opacity override in <c>[0.0, 1.0]</c>.</summary>
+    public float? Opacity { get; set; }
+
     /// <summary>Headless mode override (defaults to the application's <see cref="WowUIDesktopOptions.Headless"/>).</summary>
     public bool? Headless { get; set; }
 
@@ -371,6 +374,7 @@ internal sealed class WowUIDesktopWindowManager : IWowUIWindowManager
             MinHeight = options?.MinHeight,
             CenterOnScreen = options?.CenterOnScreen,
             ChromeMode = options?.ChromeMode,
+            Opacity = options?.Opacity,
             Headless = options?.Headless,
             Owner = resolvedOwner,
             IsModal = true,

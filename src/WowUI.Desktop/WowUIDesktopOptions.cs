@@ -49,6 +49,9 @@ public sealed class WowUIDesktopOptions
     /// <summary>OS title bar (<see cref="WindowChromeMode.System"/>) or custom-drawn chrome (<see cref="WindowChromeMode.Borderless"/>).</summary>
     public WindowChromeMode ChromeMode { get; set; } = WindowChromeMode.System;
 
+    /// <summary>Initial native window opacity in <c>[0.0, 1.0]</c> (default <c>1.0</c>, fully opaque). Ignored on unsupported backends.</summary>
+    public float Opacity { get; set; } = 1f;
+
     /// <summary>Windows only: present through DirectComposition for flicker-free live resize.</summary>
     public bool EnableDirectComposition { get; set; } = true;
 
@@ -210,6 +213,8 @@ public sealed class WowUIDesktopOptions
         {
             ChromeMode = chrome;
         }
+        var rawOpacity = ReadFloat(section, nameof(Opacity), Opacity);
+        Opacity = WindowOpacityMath.TryNormalize(rawOpacity, out var normalizedOpacity) ? normalizedOpacity : 1f;
     }
 
     /// <summary>Creates a shallow copy of these options suitable for deriving secondary window settings.</summary>
@@ -222,6 +227,7 @@ public sealed class WowUIDesktopOptions
         MinHeight = MinHeight,
         CenterOnScreen = CenterOnScreen,
         ChromeMode = ChromeMode,
+        Opacity = Opacity,
         EnableDirectComposition = EnableDirectComposition,
         UseNativeMacOsTrafficLights = UseNativeMacOsTrafficLights,
         ExecutionMode = ExecutionMode,
@@ -250,7 +256,8 @@ public sealed class WowUIDesktopOptions
         UseNativeMacOsTrafficLights = UseNativeMacOsTrafficLights,
         OwnerWindowHandle = ownerWindowHandle,
         IsModal = isModal,
-        DeferShow = deferShow
+        DeferShow = deferShow,
+        Opacity = WindowOpacityMath.TryNormalize(Opacity, out var normalizedOpacity) ? normalizedOpacity : 1f
     };
 
     private static int ReadInt(IConfiguration section, string key, int fallback)

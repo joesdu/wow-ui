@@ -430,13 +430,33 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
 
     // Process-shared Win32 Vulkan loader & ImpellerContext so secondary/modal windows reuse the already-compiled
     // VkDevice and Impeller shader pipeline library instead of paying 250-500ms Vulkan context init per window.
+    private sealed class Win32SurfaceBackendEntry(nint presentationHwnd, ImpellerRenderBackend backend)
+    {
+        public readonly nint PresentationHwnd = presentationHwnd;
+        public ImpellerRenderBackend Backend = backend;
+    }
+
     private static readonly Lock s_sharedWin32VulkanLock = new();
     private static Win32VulkanLoader? s_sharedWin32Loader;
     private static ImpellerContext? s_sharedWin32Context;
     private static nint s_sharedWin32VkInstance;
+    private static readonly Lock s_win32SurfaceBackendsLock = new();
+    private static Win32SurfaceBackendEntry[] s_win32SurfaceBackends = [];
+    private static int s_win32SurfaceBackendCount;
 
+    private readonly Lock _captureLock = new();
     private Win32VulkanLoader? _vulkanLoader;
     private bool _borrowsSharedWin32Context;
+    private ulong _activeWin32VkSurface;
+    private nint _registeredWin32CaptureHwnd;
+    private int _captureNextFramePending;
+    private bool _hasCapturedFrameResult;
+    private FrameCaptureResult _capturedFrameResult;
+    private ImpellerDisplayList? _lastPresentedDisplayList;
+    private int _lastPresentedViewportWidth;
+    private int _lastPresentedViewportHeight;
+    private int _lastPresentedSwapWidth;
+    private int _lastPresentedSwapHeight;
     private IVulkanSurfaceProvider? _contextVulkanProvider;
     private IVulkanSurfaceProvider? _activeVulkanProvider;
     private IMetalDrawableSource? _metalDrawableSource;
@@ -589,6 +609,276 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     /// <summary>Measured startup phase timings captured during the most recent <see cref="AttachWin32VulkanWindow"/> call.</summary>
     public ImpellerStartupTimings StartupTimings => _startupTimings;
 
+    /// <inheritdoc />
+    public bool SupportsSurfaceCapture
+    {
+        get
+        {
+            if (IsDisposed || !IsNativeGpuActive || _testRuntime is not null) return false;
+            return ActiveSurfaceKind switch
+            {
+                ImpellerSurfaceKind.Win32Vulkan =>
+                    _vulkanLoader is not null
+                    && Volatile.Read(ref _activeWin32VkSurface) is var surface
+                    && surface != 0
+                    && _vulkanLoader.IsSurfaceCaptureSupported(surface),
+                ImpellerSurfaceKind.Metal => _metalDrawableSource is { SupportsFrameCapture: true },
+                _ => false
+            };
+        }
+    }
+
+    /// <inheritdoc />
+    public void RequestNextFrameCapture()
+    {
+        if (IsDisposed) return;
+
+        lock (_captureLock)
+        {
+            _hasCapturedFrameResult = false;
+            _capturedFrameResult = default;
+        }
+
+        if (ActiveSurfaceKind == ImpellerSurfaceKind.Metal && _metalDrawableSource is { SupportsFrameCapture: true } metal)
+        {
+            metal.RequestNextFrameCapture();
+            return;
+        }
+
+        Volatile.Write(ref _captureNextFramePending, 1);
+    }
+
+    /// <inheritdoc />
+    public bool TryConsumeCapturedFrame(out FrameCaptureResult result)
+    {
+        if (ActiveSurfaceKind == ImpellerSurfaceKind.Metal
+            && _metalDrawableSource is { } metal
+            && metal.TryConsumeCapturedFrame(out var bgra, out var w, out var h))
+        {
+            result = FrameCaptureResult.Success(new CapturedFrame(w, h, CapturedPixelFormat.Bgra8888, bgra));
+            return result.Succeeded;
+        }
+
+        lock (_captureLock)
+        {
+            if (_hasCapturedFrameResult)
+            {
+                var captured = _capturedFrameResult;
+                _hasCapturedFrameResult = false;
+                _capturedFrameResult = default;
+                result = captured;
+                return captured.Succeeded;
+            }
+        }
+
+        result = FrameCaptureResult.Failure("No GPU surface capture has completed yet.");
+        return false;
+    }
+
+    /// <inheritdoc />
+    public bool TryCapturePresentedFrame(out FrameCaptureResult result)
+    {
+        ThrowIfOnRasterThread(nameof(TryCapturePresentedFrame));
+        if (IsDisposed)
+        {
+            result = FrameCaptureResult.Failure("Render backend has been disposed.");
+            return false;
+        }
+
+        lock (_lifecycleLock)
+        {
+            if (IsDisposed)
+            {
+                result = FrameCaptureResult.Failure("Render backend has been disposed.");
+                return false;
+            }
+
+            if (_rasterThread is { } raster)
+            {
+                FrameCaptureResult captured = default;
+                raster.InvokeBarrier(() => captured = CapturePresentedFrameCore());
+                result = captured;
+                return captured.Succeeded;
+            }
+
+            result = CapturePresentedFrameCore();
+            return result.Succeeded;
+        }
+    }
+
+    /// <summary>
+    /// Attempts to read back the most recently presented Impeller GPU frame directly from the Vulkan swapchain
+    /// currently attached to <paramref name="presentationHwnd"/> (immune to window occlusion or off-screen clipping).
+    /// </summary>
+    public static bool TryCaptureAttachedWin32Surface(nint presentationHwnd, out FrameCaptureResult result)
+    {
+        ImpellerRenderBackend? backend = null;
+        if (presentationHwnd != 0)
+        {
+            lock (s_win32SurfaceBackendsLock)
+            {
+                for (var i = 0; i < s_win32SurfaceBackendCount; i++)
+                {
+                    if (s_win32SurfaceBackends[i].PresentationHwnd == presentationHwnd)
+                    {
+                        backend = s_win32SurfaceBackends[i].Backend;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (backend is null)
+        {
+            result = FrameCaptureResult.Failure("No live Impeller Win32 Vulkan backend is attached to this window.");
+            return false;
+        }
+
+        return backend.TryCapturePresentedFrame(out result);
+    }
+
+    private FrameCaptureResult CapturePresentedFrameCore()
+    {
+        if (!IsNativeGpuActive || _testRuntime is not null)
+        {
+            return FrameCaptureResult.Failure("Direct GPU surface capture requires a live native GPU surface.");
+        }
+
+        if (Volatile.Read(ref _isSurfaceMinimized))
+        {
+            return FrameCaptureResult.Failure("Cannot capture render surface while the window is minimized.");
+        }
+
+        if (ActiveSurfaceKind != ImpellerSurfaceKind.Win32Vulkan)
+        {
+            return FrameCaptureResult.Failure($"Synchronous presented-frame readback is not implemented for {ActiveSurfaceKind}; use RequestNextFrameCapture() before rendering.");
+        }
+
+        var surface = Volatile.Read(ref _activeWin32VkSurface);
+        if (_vulkanLoader is null || _swapchain is null || surface == 0)
+        {
+            return FrameCaptureResult.Failure("Vulkan swapchain is not currently active.");
+        }
+
+        if (!_vulkanLoader.IsSurfaceCaptureSupported(surface))
+        {
+            return FrameCaptureResult.Failure("Active Vulkan swapchain does not support VK_IMAGE_USAGE_TRANSFER_SRC_BIT readback.");
+        }
+
+        var lastDl = _lastPresentedDisplayList;
+        if (lastDl is null)
+        {
+            return FrameCaptureResult.Failure("No frame has been presented to this Vulkan surface yet.");
+        }
+
+        int curSurfW, curSurfH, curBackingW, curBackingH;
+        bool needsRecreate;
+        lock (_surfaceStateLock)
+        {
+            curSurfW = _surfacePhysicalWidth;
+            curSurfH = _surfacePhysicalHeight;
+            curBackingW = _backingPhysicalWidth;
+            curBackingH = _backingPhysicalHeight;
+            needsRecreate = _swapchainNeedsRecreate;
+        }
+
+        var expectedSwapW = curBackingW > 0 && curBackingH > 0 ? curBackingW : curSurfW;
+        var expectedSwapH = curBackingW > 0 && curBackingH > 0 ? curBackingH : curSurfH;
+        if (needsRecreate
+            || (curSurfW > 0 && curSurfW != _lastPresentedViewportWidth)
+            || (curSurfH > 0 && curSurfH != _lastPresentedViewportHeight)
+            || (expectedSwapW > 0 && expectedSwapW != _lastPresentedSwapWidth)
+            || (expectedSwapH > 0 && expectedSwapH != _lastPresentedSwapHeight))
+        {
+            return FrameCaptureResult.Failure("Window surface dimensions changed since the last presented frame; render a new frame before capturing.");
+        }
+
+        _vulkanLoader.ArmSurfaceCapture(surface, _lastPresentedViewportWidth, _lastPresentedViewportHeight);
+        if (!TryDrawAndPresent(lastDl))
+        {
+            _vulkanLoader.CancelSurfaceCapture(surface);
+            return FrameCaptureResult.Failure("Failed to re-present the last Impeller display list for GPU readback.");
+        }
+
+        _ = _vulkanLoader.TryConsumeSurfaceCapture(surface, out var captured);
+        return captured;
+    }
+
+    private void SetLastPresentedDisplayListCore(
+        ImpellerDisplayList displayList,
+        int viewportWidth,
+        int viewportHeight,
+        int swapWidth,
+        int swapHeight)
+    {
+        _lastPresentedDisplayList?.Dispose();
+        _lastPresentedDisplayList = displayList;
+        _lastPresentedViewportWidth = viewportWidth;
+        _lastPresentedViewportHeight = viewportHeight;
+        _lastPresentedSwapWidth = swapWidth;
+        _lastPresentedSwapHeight = swapHeight;
+    }
+
+    private void ClearLastPresentedDisplayListCore()
+    {
+        _lastPresentedDisplayList?.Dispose();
+        _lastPresentedDisplayList = null;
+        _lastPresentedViewportWidth = 0;
+        _lastPresentedViewportHeight = 0;
+        _lastPresentedSwapWidth = 0;
+        _lastPresentedSwapHeight = 0;
+    }
+
+    private void ForgetActiveWin32SurfaceCore()
+    {
+        var surf = Interlocked.Exchange(ref _activeWin32VkSurface, 0);
+        if (surf != 0)
+        {
+            _vulkanLoader?.ForgetSurface(surf);
+        }
+    }
+
+    private void RegisterWin32SurfaceBackendCore(nint hwnd)
+    {
+        if (hwnd == 0) return;
+        lock (s_win32SurfaceBackendsLock)
+        {
+            for (var i = 0; i < s_win32SurfaceBackendCount; i++)
+            {
+                if (s_win32SurfaceBackends[i].PresentationHwnd == hwnd)
+                {
+                    s_win32SurfaceBackends[i].Backend = this;
+                    Volatile.Write(ref _registeredWin32CaptureHwnd, hwnd);
+                    return;
+                }
+            }
+            if (s_win32SurfaceBackendCount == s_win32SurfaceBackends.Length)
+            {
+                Array.Resize(ref s_win32SurfaceBackends, s_win32SurfaceBackends.Length == 0 ? 4 : s_win32SurfaceBackends.Length * 2);
+            }
+            s_win32SurfaceBackends[s_win32SurfaceBackendCount++] = new Win32SurfaceBackendEntry(hwnd, this);
+        }
+        Volatile.Write(ref _registeredWin32CaptureHwnd, hwnd);
+    }
+
+    private void UnregisterWin32SurfaceBackendCore()
+    {
+        var registered = Interlocked.Exchange(ref _registeredWin32CaptureHwnd, 0);
+        if (registered == 0) return;
+        lock (s_win32SurfaceBackendsLock)
+        {
+            for (var i = s_win32SurfaceBackendCount - 1; i >= 0; i--)
+            {
+                if (s_win32SurfaceBackends[i].PresentationHwnd == registered
+                    && ReferenceEquals(s_win32SurfaceBackends[i].Backend, this))
+                {
+                    s_win32SurfaceBackends[i] = s_win32SurfaceBackends[--s_win32SurfaceBackendCount];
+                    s_win32SurfaceBackends[s_win32SurfaceBackendCount] = null!;
+                }
+            }
+        }
+    }
+
     /// <summary>Configured maximum byte budget for the Raster-thread-owned LRU GPU texture cache.</summary>
     public long MaxTextureCacheBytes => GetCacheStats().TextureCacheMaxBytes;
 
@@ -655,12 +945,14 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             {
                 raster.InvokeBarrier(() =>
                 {
+                    ClearLastPresentedDisplayListCore();
                     _textureCache.Clear();
                     PublishCacheStats();
                 });
             }
             else
             {
+                ClearLastPresentedDisplayListCore();
                 _textureCache.Clear();
                 PublishCacheStats();
             }
@@ -757,6 +1049,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
 
         if (clearDisplayListCaches)
         {
+            ClearLastPresentedDisplayListCore();
             ClearNativeParagraphCachesCore();
             foreach (var layer in _nativeLayerCache.Values) layer.DisplayList.Dispose();
             _nativeLayerCache.Clear();
@@ -968,6 +1261,11 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                             ?? throw new InvalidOperationException("ImpellerContext.GetVulkanInfo() failed after Vulkan context creation.");
                         var tContext = Stopwatch.GetTimestamp();
 
+                        sharedLoader.RegisterDeviceInfo(
+                            vkInfo.Vk_instance,
+                            vkInfo.Vk_physical_device,
+                            vkInfo.Vk_logical_device,
+                            vkInfo.Graphics_queue_family_index);
                         sharedVkInstance = vkInfo.Vk_instance;
                         s_sharedWin32Loader = sharedLoader;
                         s_sharedWin32Context = sharedCtx;
@@ -997,6 +1295,11 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                     ?? throw new InvalidOperationException("ImpellerContext.GetVulkanInfo() failed after Vulkan context creation.");
                 var tContext = Stopwatch.GetTimestamp();
 
+                _vulkanLoader.RegisterDeviceInfo(
+                    vkInfo.Vk_instance,
+                    vkInfo.Vk_physical_device,
+                    vkInfo.Vk_logical_device,
+                    vkInfo.Graphics_queue_family_index);
                 _vkInstance = vkInfo.Vk_instance;
                 loaderMs = ElapsedMs(t0, tLoader);
                 contextMs = ElapsedMs(tLoader, tContext);
@@ -1010,6 +1313,8 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
 
             _swapchain = CreateWin32Swapchain(swapW, swapH);
             var tSwapchain = Stopwatch.GetTimestamp();
+
+            RegisterWin32SurfaceBackendCore(hwnd);
 
             (var typo, _primaryFontFamily, var fontReadMs, var fontRegMs, var fontBytes, var fontsLoaded) = _fontRegistry.AttachNative();
             Volatile.Write(ref _typography, typo);
@@ -1192,6 +1497,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         }
         else
         {
+            ClearLastPresentedDisplayListCore();
+            ForgetActiveWin32SurfaceCore();
+            UnregisterWin32SurfaceBackendCore();
             // ImpellerVulkanSwapchain owns VkSurfaceKHR and releases it internally on Dispose().
             if (_borrowsSharedWin32Context)
             {
@@ -1767,6 +2075,8 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                 }
                 else if (_swapchain is not null)
                 {
+                    ClearLastPresentedDisplayListCore();
+                    ForgetActiveWin32SurfaceCore();
                     // Release swapchain images while minimized; Impeller owns and destroys the underlying VkSurfaceKHR.
                     if (_borrowsSharedWin32Context)
                     {
@@ -1990,7 +2300,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             }
         }
 
-        using var nativeDisplayList = BuildNativeDisplayList(
+        var nativeDisplayList = BuildNativeDisplayList(
             displayList,
             swapTargetW,
             swapTargetH,
@@ -2004,48 +2314,129 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             return;
         }
 
-        if (TryDrawAndPresent(nativeDisplayList))
+        ImpellerDisplayList? recoveredDl = null;
+        var captureArmed = ActiveSurfaceKind == ImpellerSurfaceKind.Win32Vulkan
+            && _vulkanLoader is not null
+            && Volatile.Read(ref _activeWin32VkSurface) != 0
+            && Interlocked.Exchange(ref _captureNextFramePending, 0) != 0;
+
+        try
         {
-            if (IsLiveResizing && !hasExplicitBacking)
+            var activeSurface = captureArmed ? Volatile.Read(ref _activeWin32VkSurface) : 0UL;
+            if (captureArmed && activeSurface != 0)
             {
-                Volatile.Write(ref _swapchainPhysicalWidth, swapTargetW);
-                Volatile.Write(ref _swapchainPhysicalHeight, swapTargetH);
-                ClearSwapchainNeedsRecreateIfVersionMatches(capturedConfigVersion);
+                _vulkanLoader!.ArmSurfaceCapture(activeSurface, targetPhysWidth, targetPhysHeight);
             }
-            Interlocked.Increment(ref _gpuPresentedFrames);
-        }
-        else
-        {
-            // Recover once from transient VK_ERROR_OUT_OF_DATE_KHR / surface resize race.
-            Interlocked.Increment(ref _swapchainRecoveryRetries);
-            int latestBackingW, latestBackingH, latestW, latestH, retryConfigVersion;
-            lock (_surfaceStateLock)
+
+            if (TryDrawAndPresent(nativeDisplayList))
             {
-                latestBackingW = _backingPhysicalWidth;
-                latestBackingH = _backingPhysicalHeight;
-                latestW = _surfacePhysicalWidth;
-                latestH = _surfacePhysicalHeight;
-                retryConfigVersion = _surfaceConfigVersion;
-            }
-            var retryViewportW = latestW > 0 ? latestW : targetPhysWidth;
-            var retryViewportH = latestH > 0 ? latestH : targetPhysHeight;
-            var retrySwapW = latestBackingW > 0 && latestBackingH > 0 ? latestBackingW : retryViewportW;
-            var retrySwapH = latestBackingW > 0 && latestBackingH > 0 ? latestBackingH : retryViewportH;
-            if (TryRecreateSwapchain(retrySwapW, retrySwapH, retryConfigVersion))
-            {
-                using var recoveredDl = BuildNativeDisplayList(
-                    displayList,
-                    retrySwapW,
-                    retrySwapH,
-                    clampedScale,
-                    clampedScale,
-                    viewportClipWidth: retryViewportW,
-                    viewportClipHeight: retryViewportH);
-                if (recoveredDl is not null && TryDrawAndPresent(recoveredDl))
+                if (IsLiveResizing && !hasExplicitBacking)
                 {
-                    Interlocked.Increment(ref _gpuPresentedFrames);
+                    Volatile.Write(ref _swapchainPhysicalWidth, swapTargetW);
+                    Volatile.Write(ref _swapchainPhysicalHeight, swapTargetH);
+                    ClearSwapchainNeedsRecreateIfVersionMatches(capturedConfigVersion);
+                }
+
+                if (ActiveSurfaceKind == ImpellerSurfaceKind.Win32Vulkan)
+                {
+                    SetLastPresentedDisplayListCore(nativeDisplayList, targetPhysWidth, targetPhysHeight, swapTargetW, swapTargetH);
+                    nativeDisplayList = null;
+                }
+
+                if (captureArmed && activeSurface != 0)
+                {
+                    _ = _vulkanLoader!.TryConsumeSurfaceCapture(activeSurface, out var captured);
+                    lock (_captureLock)
+                    {
+                        _capturedFrameResult = captured;
+                        _hasCapturedFrameResult = true;
+                    }
+                }
+
+                Interlocked.Increment(ref _gpuPresentedFrames);
+            }
+            else
+            {
+                if (captureArmed && activeSurface != 0)
+                {
+                    _vulkanLoader!.CancelSurfaceCapture(activeSurface);
+                }
+
+                // Recover once from transient VK_ERROR_OUT_OF_DATE_KHR / surface resize race.
+                Interlocked.Increment(ref _swapchainRecoveryRetries);
+                int latestBackingW, latestBackingH, latestW, latestH, retryConfigVersion;
+                lock (_surfaceStateLock)
+                {
+                    latestBackingW = _backingPhysicalWidth;
+                    latestBackingH = _backingPhysicalHeight;
+                    latestW = _surfacePhysicalWidth;
+                    latestH = _surfacePhysicalHeight;
+                    retryConfigVersion = _surfaceConfigVersion;
+                }
+                var retryViewportW = latestW > 0 ? latestW : targetPhysWidth;
+                var retryViewportH = latestH > 0 ? latestH : targetPhysHeight;
+                var retrySwapW = latestBackingW > 0 && latestBackingH > 0 ? latestBackingW : retryViewportW;
+                var retrySwapH = latestBackingW > 0 && latestBackingH > 0 ? latestBackingH : retryViewportH;
+                if (TryRecreateSwapchain(retrySwapW, retrySwapH, retryConfigVersion))
+                {
+                    recoveredDl = BuildNativeDisplayList(
+                        displayList,
+                        retrySwapW,
+                        retrySwapH,
+                        clampedScale,
+                        clampedScale,
+                        viewportClipWidth: retryViewportW,
+                        viewportClipHeight: retryViewportH);
+                    var retrySurface = captureArmed ? Volatile.Read(ref _activeWin32VkSurface) : 0UL;
+                    if (captureArmed && retrySurface != 0)
+                    {
+                        _vulkanLoader!.ArmSurfaceCapture(retrySurface, retryViewportW, retryViewportH);
+                    }
+
+                    if (recoveredDl is not null && TryDrawAndPresent(recoveredDl))
+                    {
+                        if (ActiveSurfaceKind == ImpellerSurfaceKind.Win32Vulkan)
+                        {
+                            SetLastPresentedDisplayListCore(recoveredDl, retryViewportW, retryViewportH, retrySwapW, retrySwapH);
+                            recoveredDl = null;
+                        }
+
+                        if (captureArmed && retrySurface != 0)
+                        {
+                            _ = _vulkanLoader!.TryConsumeSurfaceCapture(retrySurface, out var captured);
+                            lock (_captureLock)
+                            {
+                                _capturedFrameResult = captured;
+                                _hasCapturedFrameResult = true;
+                            }
+                        }
+
+                        Interlocked.Increment(ref _gpuPresentedFrames);
+                    }
+                    else if (captureArmed)
+                    {
+                        if (retrySurface != 0) _vulkanLoader!.CancelSurfaceCapture(retrySurface);
+                        lock (_captureLock)
+                        {
+                            _capturedFrameResult = FrameCaptureResult.Failure("Failed to present frame during swapchain recovery for GPU capture.");
+                            _hasCapturedFrameResult = true;
+                        }
+                    }
+                }
+                else if (captureArmed)
+                {
+                    lock (_captureLock)
+                    {
+                        _capturedFrameResult = FrameCaptureResult.Failure("Failed to recreate Vulkan swapchain during GPU capture.");
+                        _hasCapturedFrameResult = true;
+                    }
                 }
             }
+        }
+        finally
+        {
+            nativeDisplayList?.Dispose();
+            recoveredDl?.Dispose();
         }
 
         PublishCacheStats();
@@ -2839,6 +3230,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             }
 
             ownershipTransferred = true;
+            Volatile.Write(ref _activeWin32VkSurface, unchecked((ulong)(nuint)rawSurface));
             Volatile.Write(ref _swapchainPhysicalWidth, physWidth);
             Volatile.Write(ref _swapchainPhysicalHeight, physHeight);
             lock (_surfaceStateLock)
@@ -3055,6 +3447,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         if (_context is null || _vulkanLoader is null || _hwnd == 0)
             return false;
 
+        ClearLastPresentedDisplayListCore();
+        ForgetActiveWin32SurfaceCore();
+
         // Dispose existing swapchain first (Impeller releases the old VkSwapchainKHR and its owned VkSurfaceKHR).
         if (_borrowsSharedWin32Context)
         {
@@ -3095,6 +3490,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             }
 
             _swapchain = next;
+            Volatile.Write(ref _activeWin32VkSurface, unchecked((ulong)(nuint)rawSurface));
             Volatile.Write(ref _swapchainPhysicalWidth, physWidth);
             Volatile.Write(ref _swapchainPhysicalHeight, physHeight);
             ClearSwapchainNeedsRecreateIfVersionMatches(capturedConfigVersion);
@@ -5832,6 +6228,16 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     private void ReleaseGpuResourcesCore()
     {
         using var _ = AppleAutoreleasePoolScope.Enter();
+
+        ClearLastPresentedDisplayListCore();
+        ForgetActiveWin32SurfaceCore();
+        UnregisterWin32SurfaceBackendCore();
+        Volatile.Write(ref _captureNextFramePending, 0);
+        lock (_captureLock)
+        {
+            _hasCapturedFrameResult = false;
+            _capturedFrameResult = default;
+        }
 
         foreach (var layer in _nativeLayerCache.Values) layer.DisplayList.Dispose();
         _nativeLayerCache.Clear();

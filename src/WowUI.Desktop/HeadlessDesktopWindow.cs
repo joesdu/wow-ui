@@ -11,6 +11,8 @@ namespace WowUI.Desktop;
 /// </summary>
 public sealed class HeadlessDesktopWindow : INativeDesktopWindow
 {
+    private float _windowOpacity = 1f;
+
     public HeadlessDesktopWindow(int logicalWidth = 1280, int logicalHeight = 800, float scaleFactor = 1f, WindowCreateOptions? options = null)
     {
         ScaleFactor = scaleFactor;
@@ -19,6 +21,7 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
         UiThreadId = Environment.CurrentManagedThreadId;
         OwnerWindowHandle = options?.OwnerWindowHandle ?? 0;
         IsModal = options?.IsModal == true;
+        ChromeMode = options?.ChromeMode ?? WindowChromeMode.System;
     }
 
     /// <summary>Native handle of the owning parent window when opened as a child/modal window.</summary>
@@ -30,8 +33,10 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public TargetPlatformKind Platform => OperatingSystem.IsMacOS() ? TargetPlatformKind.MacOS
         : OperatingSystem.IsLinux() ? TargetPlatformKind.Linux
         : TargetPlatformKind.Windows;
-    public WindowChromeMode ChromeMode => WindowChromeMode.System;
+    public WindowChromeMode ChromeMode { get; }
     public WindowVisualState WindowState { get; private set; } = WindowVisualState.Normal;
+    public bool SupportsWindowOpacity { get; set; }
+    public float WindowOpacity => _windowOpacity;
     public bool UsesNativeTrafficLights => false;
     public float NativeTitleBarHeight => 0f;
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
@@ -54,6 +59,7 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public event Action? Destroying;
     public event Action<int, int, float>? Resized;
     public event Action<WindowVisualState>? WindowStateChanged;
+    public event Action<float>? WindowOpacityChanged;
     public event Action<float, float>? PointerMoved;
     public event Action? PointerExited;
     public event Action<float, float>? PointerDown;
@@ -211,6 +217,22 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     }
     public void BeginMoveDrag() { }
     public void BeginResizeDrag(WindowResizeEdge edge) { }
+
+    public bool TrySetWindowOpacity(float opacity)
+    {
+        if (!SupportsWindowOpacity || IsClosing || IsDisposed || !WindowOpacityMath.TryNormalize(opacity, out var normalized))
+        {
+            return false;
+        }
+
+        if (MathF.Abs(_windowOpacity - normalized) > 1e-6f)
+        {
+            _windowOpacity = normalized;
+            WindowOpacityChanged?.Invoke(normalized);
+        }
+
+        return true;
+    }
 
     public void Dispose()
     {

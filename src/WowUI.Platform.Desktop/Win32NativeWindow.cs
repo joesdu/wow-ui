@@ -6,6 +6,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using WowUI.Core;
 using WowUI.Platform.Abstractions;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Impeller;
 
 namespace WowUI.Platform.Desktop;
 
@@ -264,6 +266,123 @@ public enum FramePaceMode : byte
     Uncapped = 3
 }
 
+/// <summary>Physical screen-space integer rectangle (<c>Left &lt;= Right</c>, <c>Top &lt;= Bottom</c>).</summary>
+public readonly struct Win32ScreenRect(int left, int top, int right, int bottom)
+{
+    public int Left { get; } = left;
+    public int Top { get; } = top;
+    public int Right { get; } = right;
+    public int Bottom { get; } = bottom;
+    public int Width => Math.Max(0, Right - Left);
+    public int Height => Math.Max(0, Bottom - Top);
+    public bool IsEmpty => Right <= Left || Bottom <= Top;
+
+    public bool Intersects(Win32ScreenRect other)
+        => !IsEmpty && !other.IsEmpty
+            && Left < other.Right && Right > other.Left
+            && Top < other.Bottom && Bottom > other.Top;
+}
+
+/// <summary>
+/// Pure C# screen-capture reliability validator used by <see cref="Win32NativeWindow"/> when falling back to
+/// desktop <c>BitBlt</c> (unit-testable headless without Win32 windows or monitors).
+/// </summary>
+public static class Win32ScreenCaptureValidator
+{
+    /// <summary>
+    /// Verifies that <paramref name="clientRect"/> is visible, fully opaque, completely contained within
+    /// <paramref name="monitorRects"/> (handling non-rectangular multi-monitor layouts), and not intersected by
+    /// any higher Z-order window in <paramref name="higherZOrderWindowRects"/>.
+    /// </summary>
+    public static bool TryValidateUnoccludedOnScreen(
+        Win32ScreenRect clientRect,
+        ReadOnlySpan<Win32ScreenRect> monitorRects,
+        ReadOnlySpan<Win32ScreenRect> higherZOrderWindowRects,
+        bool isVisible,
+        bool isMinimized,
+        bool isCloaked,
+        float windowOpacity,
+        out string? failureReason)
+    {
+        if (!isVisible || isMinimized || isCloaked)
+        {
+            failureReason = "Target window is hidden, minimized, or DWM-cloaked and cannot be reliably captured from screen.";
+            return false;
+        }
+
+        if (clientRect.IsEmpty)
+        {
+            failureReason = "Target window client area has zero width or height.";
+            return false;
+        }
+
+        if (!float.IsFinite(windowOpacity) || windowOpacity < 0.999f)
+        {
+            failureReason = "Target window native opacity is below 1.0; screen BitBlt would blend pixels from underlying windows.";
+            return false;
+        }
+
+        if (!IsRectCoveredByUnion(clientRect, monitorRects))
+        {
+            failureReason = "Target window client area extends outside visible monitor bounds; screen BitBlt would be clipped.";
+            return false;
+        }
+
+        for (var i = 0; i < higherZOrderWindowRects.Length; i++)
+        {
+            if (clientRect.Intersects(higherZOrderWindowRects[i]))
+            {
+                failureReason = "Target window client area is occluded by a higher Z-order window; screen BitBlt would capture foreign pixels.";
+                return false;
+            }
+        }
+
+        failureReason = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when every pixel of <paramref name="target"/> is covered by the union of
+    /// <paramref name="coverRects"/> (exact recursive sub-rectangle subtraction, supporting arbitrary multi-monitor layouts).
+    /// </summary>
+    public static bool IsRectCoveredByUnion(Win32ScreenRect target, ReadOnlySpan<Win32ScreenRect> coverRects)
+    {
+        if (target.IsEmpty) return false;
+        if (coverRects.IsEmpty) return false;
+        return IsCoveredRecursive(target, coverRects, 0);
+    }
+
+    private static bool IsCoveredRecursive(Win32ScreenRect rect, ReadOnlySpan<Win32ScreenRect> rects, int startIndex)
+    {
+        if (rect.IsEmpty) return true;
+
+        for (var i = startIndex; i < rects.Length; i++)
+        {
+            var c = rects[i];
+            if (!rect.Intersects(c)) continue;
+
+            var ix0 = Math.Max(rect.Left, c.Left);
+            var iy0 = Math.Max(rect.Top, c.Top);
+            var ix1 = Math.Min(rect.Right, c.Right);
+            var iy1 = Math.Min(rect.Bottom, c.Bottom);
+
+            // Split the uncovered remainder of 'rect' into up to 4 disjoint strips around the intersection [ix0..ix1, iy0..iy1].
+            if (iy0 > rect.Top && !IsCoveredRecursive(new Win32ScreenRect(rect.Left, rect.Top, rect.Right, iy0), rects, i + 1))
+                return false;
+            if (iy1 < rect.Bottom && !IsCoveredRecursive(new Win32ScreenRect(rect.Left, iy1, rect.Right, rect.Bottom), rects, i + 1))
+                return false;
+            if (ix0 > rect.Left && !IsCoveredRecursive(new Win32ScreenRect(rect.Left, iy0, ix0, iy1), rects, i + 1))
+                return false;
+            if (ix1 < rect.Right && !IsCoveredRecursive(new Win32ScreenRect(ix1, iy0, rect.Right, iy1), rects, i + 1))
+                return false;
+
+            return true;
+        }
+
+        return false;
+    }
+}
+
 /// <summary>
 /// Zero-reflection Native AOT Win32 window host (Per-Monitor DPI v2 aware) using [LibraryImport] and [UnmanagedCallersOnly].
 /// </summary>
@@ -272,6 +391,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
     private const uint WS_CLIPCHILDREN = 0x02000000;
     private const uint WS_VISIBLE = 0x10000000;
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_LAYERED = 0x00080000;
+    private const uint LWA_ALPHA = 0x00000002;
     private const int CW_USEDEFAULT = unchecked((int)0x80000000);
     private const int SW_MAXIMIZE = 3;
     private const int SW_SHOW = 5;
@@ -290,7 +412,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint SWP_FRAMECHANGED = 0x0020;
     private const uint MONITOR_DEFAULTTONEAREST = 2u;
     private const uint MONITOR_DEFAULTTOPRIMARY = 1u;
+    private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    private const int DWMWA_CLOAKED = 14;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const uint GW_HWNDPREV = 3u;
+    private const uint GA_ROOT = 2u;
     private const int DWMWCP_DONOTROUND = 1;
     private const int DWMWCP_ROUND = 2;
 
@@ -392,6 +518,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private int _ownerRestored;
     private bool _closeConfirmed;
     private WindowVisualState _windowState = WindowVisualState.Normal;
+    private float _windowOpacity = 1f;
     private bool _isMaximizeNcHovered;
     private bool _isMaximizeNcPressed;
     private bool _isTrackingNcMouseLeave;
@@ -450,6 +577,15 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     /// <summary>Optional dynamic resolver invoked on <c>WM_SETCURSOR</c> (client area) to determine cursor shape.</summary>
     public Func<CursorKind>? CursorResolver { get; set; }
+
+    /// <summary>
+    /// Optional render-surface capture callback invoked first by <see cref="TryCaptureClientArea"/> and
+    /// <see cref="CaptureClientAreaBmp"/> before falling back to attached Impeller Vulkan readback or verified screen capture.
+    /// </summary>
+    public Func<FrameCaptureResult>? SurfaceCaptureProvider { get; set; }
+
+    /// <summary>Diagnostic reason from the most recent failed <see cref="TryCaptureClientArea"/> / <see cref="CaptureClientAreaBmp"/> call.</summary>
+    public string? LastCaptureFailureReason { get; private set; }
 
     /// <summary>
     /// Optional <c>WM_GETOBJECT</c> handler (e.g. Windows UI Automation provider). Return a non-null <c>LRESULT</c>
@@ -511,6 +647,15 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     /// <inheritdoc />
     public bool IsMaximized => _windowState == WindowVisualState.Maximized;
+
+    /// <inheritdoc />
+    public bool SupportsWindowOpacity => OperatingSystem.IsWindows() && Hwnd != 0 && !_disposed;
+
+    /// <inheritdoc />
+    public float WindowOpacity => _windowOpacity;
+
+    /// <inheritdoc />
+    public event Action<float>? WindowOpacityChanged;
 
     /// <inheritdoc />
     public bool UsesNativeTrafficLights => false;
@@ -606,7 +751,15 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
 
         var deferShow = options?.DeferShow == true;
-        var initialStyle = (_chromeMode == WindowChromeMode.Borderless || deferShow)
+        var initialOpacity = 1f;
+        var hasInitialOpacity = options is not null
+            && WindowOpacityMath.TryNormalize(options.Opacity, out initialOpacity)
+            && WindowOpacityMath.ToAlphaByte(initialOpacity) < 255;
+        if (!hasInitialOpacity)
+        {
+            initialOpacity = 1f;
+        }
+        var initialStyle = (_chromeMode == WindowChromeMode.Borderless || deferShow || hasInitialOpacity)
             ? WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
             : WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE;
 
@@ -662,6 +815,11 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
         _dropTarget = Win32DropTarget.TryAttach(this);
 
+        if (hasInitialOpacity)
+        {
+            _ = TrySetWindowOpacity(initialOpacity);
+        }
+
         if (!deferShow)
         {
             Show();
@@ -697,6 +855,96 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             // Best effort: a failed title update is cosmetic only.
             _ = SetWindowTextW(Hwnd, pTitle);
         }
+    }
+
+    /// <summary>
+    /// Updates the native Win32 window-level opacity using <c>WS_EX_LAYERED</c> and <c>SetLayeredWindowAttributes(LWA_ALPHA)</c>.
+    /// Restoring <c>1.0</c> clears <c>WS_EX_LAYERED</c> so fully opaque windows incur no DWM layered redirection overhead.
+    /// </summary>
+    public bool TrySetWindowOpacity(float opacity)
+    {
+        var hwnd = Hwnd;
+        if (!OperatingSystem.IsWindows() || hwnd == 0 || IsClosing || _disposed)
+        {
+            return false;
+        }
+
+        if (!WindowOpacityMath.TryNormalize(opacity, out var normalized))
+        {
+            return false;
+        }
+
+        var alphaByte = WindowOpacityMath.ToAlphaByte(normalized);
+        var exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        var isLayered = (exStyle & WS_EX_LAYERED) != 0;
+
+        if (alphaByte < 255)
+        {
+            if (!isLayered)
+            {
+                _ = SetWindowLongW(hwnd, GWL_EXSTYLE, exStyle | WS_EX_LAYERED);
+            }
+
+            if (SetLayeredWindowAttributes(hwnd, 0u, alphaByte, LWA_ALPHA) == 0)
+            {
+                if (!isLayered)
+                {
+                    _ = SetWindowLongW(hwnd, GWL_EXSTYLE, exStyle);
+                }
+                return false;
+            }
+        }
+        else if (isLayered)
+        {
+            _ = SetLayeredWindowAttributes(hwnd, 0u, 255, LWA_ALPHA);
+            _ = SetWindowLongW(hwnd, GWL_EXSTYLE, exStyle & ~WS_EX_LAYERED);
+        }
+
+        if (MathF.Abs(_windowOpacity - normalized) > 1e-6f)
+        {
+            _windowOpacity = normalized;
+            WindowOpacityChanged?.Invoke(normalized);
+        }
+        else
+        {
+            _windowOpacity = normalized;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Queries the current OS-level Win32 layered window state and alpha byte for this window (diagnostic/verification helper).
+    /// </summary>
+    public bool TryGetNativeLayeredAlpha(out byte alpha, out bool isLayered)
+    {
+        var hwnd = Hwnd;
+        if (!OperatingSystem.IsWindows() || hwnd == 0 || _disposed)
+        {
+            alpha = 255;
+            isLayered = false;
+            return false;
+        }
+
+        var exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        isLayered = (exStyle & WS_EX_LAYERED) != 0;
+        if (!isLayered)
+        {
+            alpha = 255;
+            return true;
+        }
+
+        uint crKey = 0;
+        byte bAlpha = 255;
+        uint flags = 0;
+        if (GetLayeredWindowAttributes(hwnd, &crKey, &bAlpha, &flags) == 0)
+        {
+            alpha = 255;
+            return false;
+        }
+
+        alpha = (flags & LWA_ALPHA) != 0 ? bAlpha : (byte)255;
+        return true;
     }
 
     /// <summary>Updates the active client-area cursor shape and applies it immediately via Win32 <c>SetCursor</c>.</summary>
@@ -887,18 +1135,221 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         }
     }
 
-    /// <summary>Captures the DWM-composited client region of this window to a 24-bit BMP file for visual verification.</summary>
-    public bool CaptureClientAreaBmp(string filePath)
+    /// <summary>
+    /// Captures this window's own client-area pixels to a 24-bit BMP file.
+    /// Prefers direct GPU render-surface readback from the attached Impeller Vulkan swapchain (immune to overlapping
+    /// windows, off-screen clipping, and window opacity). When no GPU surface capture is available, falls back to
+    /// desktop <c>BitBlt</c> ONLY after verifying the client area is visible, fully on-screen, opaque, and unoccluded
+    /// by any higher Z-order window; returns <see langword="false"/> without writing a file if reliable capture is impossible.
+    /// </summary>
+    public bool CaptureClientAreaBmp(string filePath) => TryCaptureClientAreaBmp(filePath, out _);
+
+    /// <summary>
+    /// Captures this window's own client-area pixels to a 24-bit BMP file and reports a diagnostic
+    /// <paramref name="failureReason"/> if capture cannot be performed reliably.
+    /// </summary>
+    public bool TryCaptureClientAreaBmp(string filePath, out string? failureReason)
     {
-        if (Hwnd == 0 || PhysicalWidth <= 0 || PhysicalHeight <= 0) return false;
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            failureReason = "Output BMP file path is null or empty.";
+            LastCaptureFailureReason = failureReason;
+            return false;
+        }
 
+        if (!TryCaptureClientArea(out var capture))
+        {
+            failureReason = capture.FailureReason ?? LastCaptureFailureReason ?? "Window capture failed.";
+            LastCaptureFailureReason = failureReason;
+            return false;
+        }
+
+        if (!capture.Frame.TrySaveBmp24(filePath, out failureReason))
+        {
+            LastCaptureFailureReason = failureReason;
+            return false;
+        }
+
+        LastCaptureFailureReason = null;
+        return true;
+    }
+
+    /// <summary>
+    /// Captures this window's own client-area pixels directly from its attached GPU render surface when available,
+    /// or via strict occlusion-verified desktop <c>BitBlt</c> fallback otherwise. Never returns pixels from overlapping
+    /// foreign windows.
+    /// </summary>
+    public bool TryCaptureClientArea(out FrameCaptureResult result)
+    {
+        var hwnd = Hwnd;
+        if (!OperatingSystem.IsWindows() || hwnd == 0 || PhysicalWidth <= 0 || PhysicalHeight <= 0 || IsMinimized || _disposed)
+        {
+            result = FrameCaptureResult.Failure("Target window is not available or is minimized.");
+            LastCaptureFailureReason = result.FailureReason;
+            return false;
+        }
+
+        string? surfaceFailure = null;
+        if (SurfaceCaptureProvider is { } customProvider)
+        {
+            var customResult = customProvider();
+            if (customResult.Succeeded)
+            {
+                LastCaptureFailureReason = null;
+                result = customResult;
+                return true;
+            }
+            surfaceFailure = customResult.FailureReason;
+        }
+        else if (ImpellerRenderBackend.TryCaptureAttachedWin32Surface(PresentationHwnd, out var gpuResult))
+        {
+            LastCaptureFailureReason = null;
+            result = gpuResult;
+            return true;
+        }
+        else
+        {
+            surfaceFailure = gpuResult.FailureReason;
+        }
+
+        if (!TryValidateScreenCaptureFallback(hwnd, out var clientRect, out var screenFailure))
+        {
+            var combined = string.IsNullOrWhiteSpace(surfaceFailure)
+                ? screenFailure!
+                : $"Direct GPU surface capture unavailable ({surfaceFailure}); screen fallback rejected ({screenFailure})";
+            result = FrameCaptureResult.Failure(combined);
+            LastCaptureFailureReason = result.FailureReason;
+            return false;
+        }
+
+        result = CaptureVerifiedScreenRegion(clientRect);
+        LastCaptureFailureReason = result.Succeeded ? null : result.FailureReason;
+        return result.Succeeded;
+    }
+
+    /// <summary>
+    /// Checks whether this window's client area is currently visible, fully on-screen, opaque, and unoccluded by any
+    /// higher Z-order window so a desktop <c>BitBlt</c> fallback would read only this window's pixels.
+    /// </summary>
+    public bool IsClientAreaUnoccludedOnScreen(out string? failureReason)
+    {
+        var hwnd = Hwnd;
+        if (!OperatingSystem.IsWindows() || hwnd == 0 || PhysicalWidth <= 0 || PhysicalHeight <= 0 || _disposed)
+        {
+            failureReason = "Target window is not available or has empty client bounds.";
+            return false;
+        }
+
+        return TryValidateScreenCaptureFallback(hwnd, out _, out failureReason);
+    }
+
+    private bool TryValidateScreenCaptureFallback(nint hwnd, out Win32ScreenRect clientRect, out string? failureReason)
+    {
+        clientRect = default;
         var topLeft = new POINT { X = 0, Y = 0 };
-        if (ClientToScreen(Hwnd, &topLeft) == 0) return false;
+        if (ClientToScreen(hwnd, &topLeft) == 0)
+        {
+            failureReason = "ClientToScreen failed while resolving window client coordinates.";
+            return false;
+        }
 
-        var w = PhysicalWidth;
-        var h = PhysicalHeight;
+        clientRect = new Win32ScreenRect(topLeft.X, topLeft.Y, topLeft.X + PhysicalWidth, topLeft.Y + PhysicalHeight);
+        var isVisible = IsWindowVisible(hwnd) != 0;
+        var isMinimized = IsMinimized || IsIconic(hwnd) != 0;
+        var cloaked = 0;
+        var isCloaked = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(int)) == 0 && cloaked != 0;
+
+        Span<Win32ScreenRect> monitorRects = stackalloc Win32ScreenRect[32];
+        int monitorCount;
+        fixed (Win32ScreenRect* pMonitors = monitorRects)
+        {
+            var collector = new MonitorRectCollector
+            {
+                Buffer = pMonitors,
+                Capacity = monitorRects.Length,
+                Count = 0
+            };
+            _ = EnumDisplayMonitors(0, null, &CollectMonitorRectCallback, (nint)(&collector));
+            monitorCount = collector.Count;
+        }
+
+        Span<Win32ScreenRect> occluder = stackalloc Win32ScreenRect[1];
+        var occluderCount = 0;
+        var rootHwnd = GetAncestor(hwnd, GA_ROOT);
+        if (rootHwnd == 0) rootHwnd = hwnd;
+
+        var higher = GetWindow(rootHwnd, GW_HWNDPREV);
+        var guard = 0;
+        while (higher != 0 && guard++ < 4096)
+        {
+            if (IsWindowVisible(higher) != 0 && IsIconic(higher) == 0)
+            {
+                var otherCloaked = 0;
+                var cloakedOk = DwmGetWindowAttribute(higher, DWMWA_CLOAKED, &otherCloaked, sizeof(int)) == 0;
+                if (!cloakedOk || otherCloaked == 0)
+                {
+                    var skipZeroAlpha = false;
+                    var exStyle = GetWindowLongW(higher, GWL_EXSTYLE);
+                    if ((exStyle & WS_EX_LAYERED) != 0)
+                    {
+                        uint crKey = 0;
+                        byte alpha = 255;
+                        uint lwaFlags = 0;
+                        if (GetLayeredWindowAttributes(higher, &crKey, &alpha, &lwaFlags) != 0
+                            && (lwaFlags & LWA_ALPHA) != 0
+                            && alpha == 0)
+                        {
+                            skipZeroAlpha = true;
+                        }
+                    }
+
+                    if (!skipZeroAlpha)
+                    {
+                        RECT otherBounds = default;
+                        var hasBounds = DwmGetWindowAttribute(higher, DWMWA_EXTENDED_FRAME_BOUNDS, &otherBounds, sizeof(RECT)) == 0
+                            || GetWindowRect(higher, &otherBounds) != 0;
+                        if (hasBounds)
+                        {
+                            var r = new Win32ScreenRect(otherBounds.Left, otherBounds.Top, otherBounds.Right, otherBounds.Bottom);
+                            if (clientRect.Intersects(r))
+                            {
+                                occluder[0] = r;
+                                occluderCount = 1;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            higher = GetWindow(higher, GW_HWNDPREV);
+        }
+
+        return Win32ScreenCaptureValidator.TryValidateUnoccludedOnScreen(
+            clientRect,
+            monitorRects[..monitorCount],
+            occluder[..occluderCount],
+            isVisible,
+            isMinimized,
+            isCloaked,
+            _windowOpacity,
+            out failureReason);
+    }
+
+    private static FrameCaptureResult CaptureVerifiedScreenRegion(Win32ScreenRect clientRect)
+    {
+        var w = clientRect.Width;
+        var h = clientRect.Height;
+        if (w <= 0 || h <= 0)
+        {
+            return FrameCaptureResult.Failure("Client area dimensions are empty.");
+        }
+
         var screenDc = GetDC(0);
-        if (screenDc == 0) return false;
+        if (screenDc == 0)
+        {
+            return FrameCaptureResult.Failure("Win32 GetDC(0) failed.");
+        }
 
         nint memDc = 0;
         nint dib = 0;
@@ -906,7 +1357,10 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         try
         {
             memDc = CreateCompatibleDC(screenDc);
-            if (memDc == 0) return false;
+            if (memDc == 0)
+            {
+                return FrameCaptureResult.Failure("Win32 CreateCompatibleDC failed.");
+            }
 
             var bmi = new BITMAPINFOHEADER
             {
@@ -914,54 +1368,67 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 biWidth = w,
                 biHeight = -h, // top-down DIB
                 biPlanes = 1,
-                biBitCount = 24,
+                biBitCount = 32,
                 biCompression = 0
             };
 
             void* pBits = null;
             dib = CreateDIBSection(memDc, &bmi, 0, &pBits, 0, 0);
-            if (dib == 0 || pBits == null) return false;
+            if (dib == 0 || pBits == null)
+            {
+                return FrameCaptureResult.Failure("Win32 CreateDIBSection failed.");
+            }
 
             oldObj = SelectObject(memDc, dib);
-            if (BitBlt(memDc, 0, 0, w, h, screenDc, topLeft.X, topLeft.Y, 0x00CC0020) == 0) return false;
+            if (BitBlt(memDc, 0, 0, w, h, screenDc, clientRect.Left, clientRect.Top, 0x00CC0020) == 0)
+            {
+                return FrameCaptureResult.Failure("Win32 BitBlt failed.");
+            }
 
-            var stride = ((w * 3) + 3) & ~3;
-            var imageSize = stride * h;
-            var pixelSpan = new ReadOnlySpan<byte>(pBits, imageSize);
+            var byteCount = checked(w * h * 4);
+            var bgra = new byte[byteCount];
+            new ReadOnlySpan<byte>(pBits, byteCount).CopyTo(bgra);
+            // GDI 32-bit BI_RGB BitBlt leaves the high byte at 0; normalize alpha channel to 255 for opaque capture.
+            for (var i = 3; i < bgra.Length; i += 4)
+            {
+                bgra[i] = 255;
+            }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(filePath))!);
-            using var fs = File.Create(filePath);
-            using var bw = new BinaryWriter(fs);
-            // BITMAPFILEHEADER (14 bytes)
-            bw.Write((byte)'B');
-            bw.Write((byte)'M');
-            bw.Write(14 + 40 + imageSize);
-            bw.Write((ushort)0);
-            bw.Write((ushort)0);
-            bw.Write(14 + 40);
-            // BITMAPINFOHEADER (40 bytes, bottom-up or top-down)
-            bw.Write(40);
-            bw.Write(w);
-            bw.Write(-h);
-            bw.Write((ushort)1);
-            bw.Write((ushort)24);
-            bw.Write(0);
-            bw.Write(imageSize);
-            bw.Write(0);
-            bw.Write(0);
-            bw.Write(0);
-            bw.Write(0);
-            bw.Write(pixelSpan);
-            return true;
+            return FrameCaptureResult.Success(new CapturedFrame(w, h, CapturedPixelFormat.Bgra8888, bgra));
         }
         finally
         {
-            // Best-effort GDI cleanup; nothing actionable if a release call fails.
             if (oldObj != 0 && memDc != 0) _ = SelectObject(memDc, oldObj);
             if (dib != 0) _ = DeleteObject(dib);
             if (memDc != 0) _ = DeleteDC(memDc);
             _ = ReleaseDC(0, screenDc);
         }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorRectCollector
+    {
+        public Win32ScreenRect* Buffer;
+        public int Capacity;
+        public int Count;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static int CollectMonitorRectCallback(nint hMonitor, nint hdcMonitor, RECT* lprcMonitor, nint dwData)
+    {
+        if (lprcMonitor != null && dwData != 0)
+        {
+            var collector = (MonitorRectCollector*)dwData;
+            if (collector->Count < collector->Capacity)
+            {
+                var r = new Win32ScreenRect(lprcMonitor->Left, lprcMonitor->Top, lprcMonitor->Right, lprcMonitor->Bottom);
+                if (!r.IsEmpty)
+                {
+                    collector->Buffer[collector->Count++] = r;
+                }
+            }
+        }
+        return 1;
     }
 
     /// <summary>Processes all pending Win32 messages without blocking. Returns false when window is closing.</summary>
@@ -2719,6 +3186,28 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmSetWindowAttribute(nint hwnd, int dwAttribute, int* pvAttribute, int cbAttribute);
 
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmGetWindowAttribute(nint hwnd, int dwAttribute, void* pvAttribute, int cbAttribute);
+
+    [LibraryImport("user32.dll")]
+    private static partial int IsWindowVisible(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial int IsIconic(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetWindow(nint hWnd, uint uCmd);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetAncestor(nint hWnd, uint gaFlags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int EnumDisplayMonitors(
+        nint hdc,
+        RECT* lprcClip,
+        delegate* unmanaged[Stdcall]<nint, nint, RECT*, nint, int> lpfnEnum,
+        nint dwData);
+
     [LibraryImport("imm32.dll")]
     private static partial nint ImmGetContext(nint hWnd);
 
@@ -2760,6 +3249,18 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial int SetWindowTextW(nint hWnd, char* lpString);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetWindowLongW(nint hWnd, int nIndex);
+
+    [LibraryImport("user32.dll")]
+    private static partial int SetWindowLongW(nint hWnd, int nIndex, int dwNewLong);
+
+    [LibraryImport("user32.dll")]
+    private static partial int SetLayeredWindowAttributes(nint hWnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetLayeredWindowAttributes(nint hWnd, uint* pcrKey, byte* pbAlpha, uint* pdwFlags);
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForSystem();

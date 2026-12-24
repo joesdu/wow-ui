@@ -432,6 +432,32 @@ public interface IRenderBackend : IDisposable
 
     /// <summary>Optional backend-provided caret and selection geometry measurer matching rendered paragraphs.</summary>
     ITextCaretMeasurer? CaretMeasurer => null;
+
+    /// <summary>
+    /// True when this backend can read back rasterized pixels directly from the active render surface
+    /// (independent of window occlusion, off-screen clipping, or desktop composition).
+    /// </summary>
+    bool SupportsSurfaceCapture => false;
+
+    /// <summary>Arms a one-shot direct render-surface readback on the next presented frame.</summary>
+    void RequestNextFrameCapture() { }
+
+    /// <summary>Retrieves and clears the most recent frame captured after <see cref="RequestNextFrameCapture"/>.</summary>
+    bool TryConsumeCapturedFrame(out FrameCaptureResult result)
+    {
+        result = FrameCaptureResult.Failure("Direct render-surface capture is not supported by this backend.");
+        return false;
+    }
+
+    /// <summary>
+    /// Synchronously reads back the most recently presented frame directly from this backend's render surface
+    /// without reading from the OS desktop framebuffer.
+    /// </summary>
+    bool TryCapturePresentedFrame(out FrameCaptureResult result)
+    {
+        result = FrameCaptureResult.Failure("Direct render-surface capture is not supported by this backend.");
+        return false;
+    }
 }
 
 /// <summary>Zero-allocation per-frame telemetry struct feeding F12 DevTools Performance Profiler.</summary>

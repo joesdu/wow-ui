@@ -49,6 +49,8 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     private readonly nuint _netWmStateMaxHAtom;
     private readonly nuint _netWmStateMaxVAtom;
     private readonly nuint _netWmMoveResizeAtom;
+    private readonly nuint _netWmWindowOpacityAtom;
+    private readonly nuint _netWmCmAtom;
     private readonly nuint _xdndAwareAtom;
     private readonly nuint _xdndEnterAtom;
     private readonly nuint _xdndPositionAtom;
@@ -63,6 +65,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     private float _xdndLogicalX;
     private float _xdndLogicalY;
     private WindowVisualState _windowState = WindowVisualState.Normal;
+    private float _windowOpacity = 1f;
     private int _lastRootPointerX;
     private int _lastRootPointerY;
     private readonly int _wakeReadFd = -1;
@@ -82,6 +85,15 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     public WindowChromeMode ChromeMode => _chromeMode;
     public WindowVisualState WindowState => _windowState;
     public bool IsMaximized => _windowState == WindowVisualState.Maximized;
+    public bool SupportsWindowOpacity =>
+        OperatingSystem.IsLinux()
+        && !_disposed
+        && _display != 0
+        && _window != 0
+        && _netWmWindowOpacityAtom != 0
+        && _netWmCmAtom != 0
+        && XGetSelectionOwner(_display, _netWmCmAtom) != 0;
+    public float WindowOpacity => _windowOpacity;
     public bool UsesNativeTrafficLights => false;
     public float NativeTitleBarHeight => 0f;
     public nint NativeWindowHandle => unchecked((nint)_window);
@@ -107,6 +119,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     public event Action<WindowClosingEventArgs>? Closing;
     public event Action? Destroying;
     public event Action<WindowVisualState>? WindowStateChanged;
+    public event Action<float>? WindowOpacityChanged;
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
     public event Action<bool>? MaximizeButtonNcHoverChanged;
     public event Action<int, int, float>? Resized;
@@ -182,6 +195,8 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
             _netWmStateMaxHAtom = InternAtom("_NET_WM_STATE_MAXIMIZED_HORZ");
             _netWmStateMaxVAtom = InternAtom("_NET_WM_STATE_MAXIMIZED_VERT");
             _netWmMoveResizeAtom = InternAtom("_NET_WM_MOVERESIZE");
+            _netWmWindowOpacityAtom = InternAtom("_NET_WM_WINDOW_OPACITY");
+            _netWmCmAtom = InternAtom($"_NET_WM_CM_S{_screen}");
             _xdndAwareAtom = InternAtom("XdndAware");
             _xdndEnterAtom = InternAtom("XdndEnter");
             _xdndPositionAtom = InternAtom("XdndPosition");
@@ -207,6 +222,12 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
 
             _ = XSelectInput(_display, _window, DefaultEventMask);
             SetTitle(title);
+            if (options is not null
+                && WindowOpacityMath.TryNormalize(options.Opacity, out var initialOpacity)
+                && initialOpacity < 1f)
+            {
+                _ = TrySetWindowOpacity(initialOpacity);
+            }
             _ = XMapWindow(_display, _window);
             _ = XFlush(_display);
         }
@@ -253,6 +274,37 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
             _ = XStoreName(_display, _window, pTitle);
         }
         _ = XFlush(_display);
+    }
+
+    public bool TrySetWindowOpacity(float opacity)
+    {
+        if (IsClosing || !SupportsWindowOpacity || !WindowOpacityMath.TryNormalize(opacity, out var normalized))
+        {
+            return false;
+        }
+
+        if (normalized >= 1f)
+        {
+            _ = XDeleteProperty(_display, _window, _netWmWindowOpacityAtom);
+        }
+        else
+        {
+            nuint cardinal = WindowOpacityMath.ToX11Cardinal(normalized);
+            _ = XChangeProperty(_display, _window, _netWmWindowOpacityAtom, 6 /* XA_CARDINAL */, 32, 0, (byte*)&cardinal, 1);
+        }
+
+        _ = XFlush(_display);
+        if (MathF.Abs(_windowOpacity - normalized) > 1e-6f)
+        {
+            _windowOpacity = normalized;
+            WindowOpacityChanged?.Invoke(normalized);
+        }
+        else
+        {
+            _windowOpacity = normalized;
+        }
+
+        return true;
     }
 
     public void SetCursor(CursorKind cursor)
@@ -1014,6 +1066,12 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
 
     [LibraryImport(LibX11)]
     private static partial int XChangeProperty(nint display, nuint window, nuint property, nuint type, int format, int mode, byte* data, int nelements);
+
+    [LibraryImport(LibX11)]
+    private static partial int XDeleteProperty(nint display, nuint window, nuint property);
+
+    [LibraryImport(LibX11)]
+    private static partial nuint XGetSelectionOwner(nint display, nuint selection);
 
     [LibraryImport(LibX11)]
     private static partial int XSendEvent(nint display, nuint window, int propagate, nint eventMask, XEvent* eventSend);

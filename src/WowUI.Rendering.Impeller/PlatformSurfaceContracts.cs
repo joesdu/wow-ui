@@ -53,6 +53,21 @@ public interface IMetalDrawableSource : IDisposable
 
     /// <summary>Updates the underlying <c>CAMetalLayer</c> drawable size and Retina <c>contentsScale</c>.</summary>
     void OnDrawableResize(int physicalWidth, int physicalHeight, float scaleFactor);
+
+    /// <summary>True when this drawable source supports GPU texture readback via <see cref="RequestNextFrameCapture"/>.</summary>
+    bool SupportsFrameCapture => false;
+
+    /// <summary>Arms a one-shot GPU framebuffer readback on the next presented Metal drawable.</summary>
+    void RequestNextFrameCapture() { }
+
+    /// <summary>Consumes the most recently captured BGRA8888 Metal framebuffer, if available.</summary>
+    bool TryConsumeCapturedFrame(out byte[] bgraPixels, out int width, out int height)
+    {
+        bgraPixels = [];
+        width = 0;
+        height = 0;
+        return false;
+    }
 }
 
 /// <summary>

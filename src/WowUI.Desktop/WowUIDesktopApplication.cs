@@ -221,6 +221,7 @@ public sealed class WowUIDesktopApplication : IDisposable
             if (openOptions.MinHeight is { } minH) secOptions.MinHeight = minH;
             if (openOptions.CenterOnScreen is { } center) secOptions.CenterOnScreen = center;
             if (openOptions.ChromeMode is { } chrome) secOptions.ChromeMode = chrome;
+            if (openOptions.Opacity is { } opacity) secOptions.Opacity = opacity;
             if (openOptions.Headless is { } headless) secOptions.Headless = headless;
             if (openOptions.FileDialogs is not null) secOptions.FileDialogs = openOptions.FileDialogs;
             openOptions.ConfigureOptions?.Invoke(secOptions);

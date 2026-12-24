@@ -75,6 +75,7 @@ public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
     public int NullDrawableCount => Volatile.Read(ref _nullDrawableCount);
     public int ResizeCount => Volatile.Read(ref _resizeCount);
     public bool IsDisposed => _disposed;
+    public bool SupportsFrameCapture => !_disposed && OperatingSystem.IsMacOS() && _metalLayer != 0;
     public bool IsFrameCapturePending => Volatile.Read(ref _captureNextFrame) != 0;
 
     /// <summary>

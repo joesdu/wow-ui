@@ -148,6 +148,8 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     public WindowChromeMode ChromeMode => _chromeMode;
     public WindowVisualState WindowState => _windowState;
     public bool IsMaximized => _windowState == WindowVisualState.Maximized;
+    public bool SupportsWindowOpacity => false;
+    public float WindowOpacity => 1f;
     public bool UsesNativeTrafficLights => false;
     public float NativeTitleBarHeight => 0f;
     public nint NativeWindowHandle => _wlSurface;
@@ -174,6 +176,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     public event Action<WindowClosingEventArgs>? Closing;
     public event Action? Destroying;
     public event Action<WindowVisualState>? WindowStateChanged;
+    public event Action<float>? WindowOpacityChanged { add { } remove { } }
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
     public event Action<bool>? MaximizeButtonNcHoverChanged;
     public event Action<int, int, float>? Resized;
@@ -390,6 +393,8 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         }
         _ = wl_display_flush(_wlDisplay);
     }
+
+    public bool TrySetWindowOpacity(float opacity) => false;
 
     public void SetCursor(CursorKind cursor)
     {
