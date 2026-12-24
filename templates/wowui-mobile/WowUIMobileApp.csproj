@@ -60,7 +60,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Mobile" Version="0.1.5" />
-    <PackageReference Include="WowUI.AntDesign.Mobile" Version="0.1.5" />
+    <PackageReference Include="WowUI.Mobile" Version="0.1.6" />
+    <PackageReference Include="WowUI.AntDesign.Mobile" Version="0.1.6" />
   </ItemGroup>
 </Project>

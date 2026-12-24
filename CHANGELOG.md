@@ -5,6 +5,33 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.6] - 2026-12-24
+
+Maintenance and desktop interaction release resolving GitHub Issues #10, #11, and #12: non-breaking cross-platform desktop clipboard image read/write with paste fallback, overflow-aware `ArcScrollArea` scrollbar auto-hiding with pointer-captured thumb dragging, and `ArcContextMenu` pointer-anchor preservation with accurate menu height clamping and scrolling.
+
+### Added
+
+- **Cross-Platform Desktop Clipboard Image Read/Write & Paste Integration (`FIX-12`, #10)**:
+  - Added `ClipboardImageFormat`, `ClipboardImageStatus` (`Success`, `Unsupported`, `NoImage`, `Cancelled`, `Failed`), immutable defensively copied `ClipboardImage` (with lightweight PNG/BMP/GIF dimension probing and canonical MIME helpers), `ClipboardImageReadResult`, and `ClipboardImageWriteResult` in `WowUI.Platform.Abstractions`, along with non-breaking default interface members on `IClipboard` (`IsImageSupported`, `HasImageAsync`, `GetImageAsync`, `SetImageAsync`) so existing implementations (`BrowserClipboard`, `AndroidClipboard`, `IosClipboard`, and custom mocks) compile unchanged and gracefully report `Unsupported`.
+  - Upgraded `InMemoryClipboard` with lock-free atomic text/image mutual exclusion, full async image read/write support, and deterministic fault/unsupported injection for headless testing.
+  - Added lean zero-new-dependency codecs (`ClipboardPngCodec` via BCL `ZLibStream` + IEEE CRC32 and direct `PngImageDecoder`, plus `Win32DibCodec` for 16/24/32bpp `CF_DIB`, `CF_DIBV5`, and BMP) and native desktop implementations: Windows `Win32Clipboard` (`[LibraryImport]` priority read `"PNG"` → `"image/png"` → `CF_DIBV5` → `CF_DIB` and multi-format write `"PNG"` + `CF_DIBV5` + 24bpp `CF_DIB` for `mspaint`/browser compatibility), macOS `MacOsClipboard` (`NSPasteboard` `public.png` read/write and `public.tiff` → PNG via `NSBitmapImageRep`), and Linux `LinuxClipboard` (Wayland `wl-clipboard` & X11 `xclip` raw binary `image/png` with `image/bmp` read fallback and clean `Unsupported` degradation on `xsel`).
+  - Added pay-for-play `OnPasteImage`, `ClipboardPasteOutcome`, `PasteAsync`, and macOS `Cmd` shortcut support to `TextEditModel` and exposed `OnPasteImage` (with `evt.IsDefaultPrevented` guards) on `AntInput`, `AntTextArea`, `ArcInput`, and `ArcTextarea`: reads clipboard only on explicit user paste, prevents duplicate text paste when an image is consumed, and falls back smoothly to plain text without affecting normal text or CJK IME input.
+- **Zero-Allocation On-Demand Layout Scroll Bounds Notifications (`FIX-13`, #11)**:
+  - Added `ScrollBoundsChangedCallback`, `LayoutStyleTable.AddScrollBoundsListener` / `RemoveScrollBoundsListener` (with pay-for-play `ScrollBoundsHooks` trimmed to 0 bytes in Native AOT apps with no listeners and up to 2 bounded incremental stabilization passes in `FlexLayoutEngine.ComputeLayout`), and `ScrollViewController.BoundsChanged`.
+
+### Fixed
+
+- **`ArcScrollArea` Overflow Visibility, Dynamic Layout Sync & Interactive Thumb Dragging (`FIX-13`, #11)**:
+  - Added `ArcScrollbarVisibility` (`Auto` default, `Always`, `Never`, preserving `ShowScrollbar = false` precedence): under default `Auto`, non-overflowing axes hide both track and thumb (`Display = None` + `IgnoreHitTest`) and automatically synchronize after filtering, expanding/collapsing, container resizing, orientation changes, and theme switches without requiring wheel events.
+  - Enabled hit-testing and pointer-captured vertical/horizontal thumb dragging (`SetPointerCapture`) using `ScrollViewController.ComputeScrollbarMetrics` (with bottom-right corner gutter avoidance for `Orientation.Both`), exact `[0, MaxScroll]` bottom/right clamping, `.is-dragging` / `ElementStateFlags.Dragging` / `data-dragging` states, track click-to-jump with continued dragging, and leak-free cancellation on `PointerUp`, `PointerCancel`, `LostPointerCapture`, overflow loss, or unmount.
+- **`ArcContextMenu` Pointer Anchor Preservation & Long-Menu / Low-Viewport Overflow Scrolling (`FIX-11`, #12)**:
+  - Fixed `ArcContextMenu.OpenAt` clearing `_pointerAnchorX`/`_pointerAnchorY` before recording the new pointer coordinates (and controlled `SetOpen(true)` clearing the anchor before invoking `OnOpenChange`), while preserving fallback to `(AnchorX, AnchorY)` after closing.
+  - Fixed `ArcMenuNavigationHelper.EstimateMenuHeight` to include panel `gap`, actual row height, separator heights, and padding/border; added `ScrollRowIntoView` keyboard scroll tracking, enabled `overflow-y: auto` with `flex-shrink: 0` items on `.arc-context-menu-panel`, and clamped menu height inside short viewports while preserving `_panelMaxHeight` across theme switches.
+
+### Changed
+
+- Synchronized all 34 NuGet packages, all 5 `dotnet new` templates, bilingual READMEs, mobile app manifests, `WowUI.Demo.Browser` version banner, and `.github/workflows/release.yml` default tag to `0.1.6` (`REL-06`).
+
 ## [0.1.5] - 2026-12-24
 
 Maintenance and desktop reliability release resolving GitHub Issues #7, #8, and #9 with full Windows, macOS, and Linux parity: direct occlusion-immune GPU swapchain framebuffer readback, cross-platform runtime native window opacity, and atomic single-frame theme synchronization across single and multi-window sessions.
