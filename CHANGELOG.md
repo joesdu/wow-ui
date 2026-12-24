@@ -5,6 +5,28 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.1.8] - 2026-12-24
+
+Desktop multi-window reliability release resolving GitHub Issue #15: guarantees newly opened windows receive activation/focus by default, hands off focus cleanly before destroying closed tool/modal windows so the thread never loses its active window, and adds cross-platform native window activation tracking and MRU focus handoff APIs.
+
+### Added
+
+- **Cross-Platform Native Window Activation Tracking & Focus Handoff API (`FIX-16`, #15)**:
+  - Added `ActivateOnShow = true` on `WindowCreateOptions` and `WowUIWindowOpenOptions`, plus backwards-compatible members `IsActive`, `IsVisible`, `SupportsActivation`, `ActivatedChanged`, and `TryActivate()` on `INativeDesktopWindow` and `WowUIDesktopSession`.
+  - Implemented native activation tracking and foreground-safe activation across all desktop backends: Windows (`Win32NativeWindow` initial-hidden creation ensuring `_windows` registration precedes the first `WM_ACTIVATE`, `Win32ActivationDecoder`, `Show()` activation & keyboard focus, and foreground-guarded `TryActivate()`), macOS (`MacOsNativeWindow` `DeferShow`/`ActivateOnShow`, `isKeyWindow`/`isVisible`, and `NSApp.isActive`-guarded `makeKeyAndOrderFront:`), Linux X11 (`LinuxX11Window` `FocusIn`/`FocusOut`/`MapNotify`/`UnmapNotify` and foreground-guarded `_NET_ACTIVE_WINDOW` + `XRaiseWindow`), Linux Wayland (`LinuxWaylandWindow` decoding `XDG_TOPLEVEL_STATE_ACTIVATED (4)` while reporting `SupportsActivation = false`), and `HeadlessDesktopWindow` (full visibility, activation, and `IsHostProcessInForeground` simulation).
+  - Extended `IWowUIWindowManager` with `ActiveWindow`, `ActivationHistory`, `CloseActivationPolicy` (`OwnerForModalElseMostRecentlyActive` default, `MostRecentlyActive`, `None`), `ActiveWindowChanged`, `CanActivate`, and `TryActivate`.
+
+### Fixed
+
+- **Multi-Window Focus Loss on Close & Immediate Keyboard Focus on Newly Opened Windows (`FIX-16`, #15)**:
+  - Handed off activation to the target window *before* `DestroyWindow` when closing the active window (re-enabling a modal owner before activating it), skipping closed/hidden/minimized/modal-blocked windows without stealing focus from external applications and ignoring cancelled/background/cascade closes.
+  - Released pointer capture on previously active windows when opening a new window and added root-level keyboard fallback dispatch in `WowUIDesktopInputRouter` when `FocusedNode` is empty so newly opened windows respond immediately to window-level shortcuts.
+  - Replaced internal multi-window tracking collections with zero-generic `DesktopSessionList` and removed strong constructor factory rooting in `WowUIDesktopApplication`, trimming single-window Native AOT output further (`demo-hotreload` reduced to `11.74 MB`).
+
+### Changed
+
+- Synchronized all 37 NuGet packages, all 5 `dotnet new` templates, bilingual READMEs, mobile app manifests, `WowUI.Demo.Browser` version banner, and `.github/workflows/release.yml` default tag to `0.1.8` (`REL-08`).
+
 ## [0.1.7] - 2026-12-24
 
 Developer-experience and ArcDesign menu release introducing the dual-mode `WowUI.Sdk` MSBuild Project SDK, physically decoupling development-only DevTools/HotReload assemblies from runtime hosts (`WowUI.Desktop` / `WowUI.Mobile`), and resolving GitHub Issues #13 and #14 (`ArcContextMenu` cascading submenus, leading color swatches, checkmarks, and automatic icon-column alignment).

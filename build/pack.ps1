@@ -804,7 +804,6 @@ namespace DesktopSmoke
 
         $prevNuGetPackages = $env:NUGET_PACKAGES
         try {
-            $env:NUGET_PACKAGES = $packagesDir
             $nimpellerVersion = Get-CentralPackageProperty -Root $repoRoot -Name 'AvaloniaNImpellerVersion'
             Initialize-SmokeWorkspace -TempRoot $tempRoot -PackagesDir $packagesDir -Seeds @(
                 @('communitytoolkit.mvvm', $null),
@@ -812,6 +811,7 @@ namespace DesktopSmoke
                 @('avalonia.nimpeller', $nimpellerVersion),
                 @('skiasharp', $null),
                 @('microsoft.extensions.', $null))
+            $env:NUGET_PACKAGES = $packagesDir
 
             $templatesNupkg = Join-Path $outputFullPath "WowUI.Templates.$version.nupkg"
             $installRun = Invoke-Native 'dotnet' @('new', 'install', $templatesNupkg, '--debug:custom-hive', $hiveDir)
@@ -906,13 +906,13 @@ namespace DesktopSmoke
 
         $prevNuGetPackages = $env:NUGET_PACKAGES
         try {
-            $env:NUGET_PACKAGES = $packagesDir
             $nimpellerVersion = Get-CentralPackageProperty -Root $repoRoot -Name 'AvaloniaNImpellerVersion'
             Initialize-SmokeWorkspace -TempRoot $tempRoot -PackagesDir $packagesDir -Seeds @(
                 @('communitytoolkit.mvvm', $null),
                 @('sdcb.simdcodecs.', $null),
                 @('avalonia.nimpeller', $nimpellerVersion),
                 @('microsoft.extensions.', $null))
+            $env:NUGET_PACKAGES = $packagesDir
 
             $devOnlyDlls = @(
                 'WowUI.Desktop.DevTools.dll',
