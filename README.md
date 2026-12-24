@@ -124,14 +124,42 @@ dotnet run
 
 ---
 
-### 4. 手动引用 NuGet 包
+### 4. 使用 `WowUI.Sdk`（推荐）或手动引用 NuGet 包
 
-若在已有 `.NET 11` 项目中手动集成，桌面应用推荐直接引用一站式宿主包 `WowUI.Desktop`（已内置通用主机 DI/配置/日志、原生窗口、Impeller 后端，并自动传递 `WowUI.Compiler` 源生成器与 `buildTransitive/WowUI.Compiler.props`，**无需手动配置 `<AdditionalFiles>`**）：
+推荐通过官方 MSBuild Project SDK **`WowUI.Sdk`** 一键接管依赖、开发期工具（`WowUI.Compiler`、`WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools` 仅在 Debug 自动注入，Release 物理不落盘）与中央包管理（CPM）版本锁步。支持**附加式**与**根式**两种声明：
+
+```xml
+<!-- 方式 A：附加式 SDK（保留 Microsoft.NET.Sdk） -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <Sdk Name="WowUI.Sdk" Version="0.1.6" />
+  <PropertyGroup>
+    <!-- 发布正式桌面应用可改为 WinExe 以隐藏控制台窗口 -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <WowUIDesignSystem>AntDesign</WowUIDesignSystem> <!-- 可选：ArcDesign | AntDesign | AntDesign.Charts | ... -->
+    <WowUIFeatures>Router</WowUIFeatures>            <!-- 可选：Mvvm;Router;R3;Rx;Icons;LiveMarkdown -->
+  </PropertyGroup>
+</Project>
+```
+
+```xml
+<!-- 方式 B：根式 SDK（单行替代 Microsoft.NET.Sdk） -->
+<Project Sdk="WowUI.Sdk/0.1.6">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
+  </PropertyGroup>
+</Project>
+```
+
+> **多项目 + CPM（`Directory.Packages.props`）仓库**：在仓库根目录 `global.json` 配置 `"msbuild-sdks": { "WowUI.Sdk": "0.1.6" }` 并在 `Directory.Build.props` 写入 `<Sdk Name="WowUI.Sdk" />`，`WowUI.Sdk` 会自动为全部 `WowUI.*` 包注入锁步 `<PackageVersion>`（保留用户在 `Directory.Packages.props` 中的显式覆写），无需重复维护十几行版本号；UI 控件库可设 `<WowUIPlatform>Library</WowUIPlatform>`，插件项目可设 `<WowUIAutoReferences>false</WowUIAutoReferences>`，非 UI 普通类库与测试项目不受任何额外依赖污染。
+
+如需手动引用 NuGet 包（不使用 `WowUI.Sdk`）：
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- 发布正式桌面应用可改为 WinExe 以隐藏控制台窗口 -->
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>preview</LangVersion>
@@ -141,6 +169,7 @@ dotnet run
 
   <ItemGroup>
     <PackageReference Include="WowUI.Desktop" Version="0.1.6" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.6" Condition="'$(Configuration)' != 'Release'" />
     <!-- 按需选择 UI 组件库与可选能力 -->
     <PackageReference Include="WowUI.AntDesign" Version="0.1.6" />
     <PackageReference Include="WowUI.Router" Version="0.1.6" />

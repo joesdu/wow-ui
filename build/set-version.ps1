@@ -97,8 +97,8 @@ foreach ($tpl in $templateSpecs) {
     })
     $edits.Add(@{
         RelPath = $csprojRel
-        What    = "$($tpl.Dir) WowUI.* PackageReference"
-        Pattern = '(?<pre><PackageReference\s+Include="WowUI\.[^"]+"\s+Version=")(?<val>[^"]+)(?<post>"\s*/>)'
+        What    = "$($tpl.Dir) WowUI.* SDK/PackageReference"
+        Pattern = '(?<pre><(?:PackageReference\s+Include|Sdk\s+Name)="WowUI\.[^"]+"\s+Version=")(?<val>[^"]+)(?<post>"\s*/>)'
     })
 }
 

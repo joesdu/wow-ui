@@ -13,5 +13,7 @@
     <ProjectReference Include="..\..\src\WowUI.AntDesign.X\WowUI.AntDesign.X.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Lucide.Icons\WowUI.Lucide.Icons.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Desktop.DevTools\WowUI.Desktop.DevTools.csproj" />
   </ItemGroup>
+  <Import Project="..\..\src\WowUI.Desktop.DevTools\buildTransitive\WowUI.Desktop.DevTools.targets" />
 </Project>

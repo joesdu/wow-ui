@@ -32,11 +32,13 @@
     <ProjectReference Include="..\..\src\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Desktop\WowUI.Platform.Desktop.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Desktop.DevTools\WowUI.Desktop.DevTools.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Router\WowUI.Router.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Browser\WowUI.Platform.Browser.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Browser\WowUI.Browser.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Platform.Mobile\WowUI.Platform.Mobile.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Mobile\WowUI.Mobile.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Mobile.DevTools\WowUI.Mobile.DevTools.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign.Mobile\WowUI.AntDesign.Mobile.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign.Charts\WowUI.AntDesign.Charts.csproj" />
@@ -57,4 +59,6 @@
     <ProjectReference Include="..\..\samples\WowUI.Demo.R3Arc\WowUI.Demo.R3Arc.csproj" />
     <ProjectReference Include="..\..\samples\WowUI.Demo.Desktop\WowUI.Demo.Desktop.csproj" />
   </ItemGroup>
+  <Import Project="..\..\src\WowUI.Desktop.DevTools\buildTransitive\WowUI.Desktop.DevTools.targets" />
+  <Import Project="..\..\src\WowUI.Mobile.DevTools\buildTransitive\WowUI.Mobile.DevTools.targets" />
 </Project>

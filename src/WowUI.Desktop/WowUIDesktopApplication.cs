@@ -7,7 +7,6 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using WowUI.Core;
 using WowUI.Hosting;
-using WowUI.HotReload;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
 using WowUI.Reactive;
@@ -107,7 +106,7 @@ public sealed class WowUIDesktopApplication : IDisposable
         where TRoot : WowComponent
         => CreateSessionCore((session, services) =>
         {
-            if (HotReloadFeature.IsSupported && session.TryMountHotReloadRoot<TRoot>(services, IsSingletonComponentType(typeof(TRoot))))
+            if (WowUIDesktopFeatureSwitches.IsHotReloadSupported && session.TryMountHotReloadRoot<TRoot>(services, IsSingletonComponentType(typeof(TRoot))))
             {
                 return;
             }
@@ -416,7 +415,7 @@ public sealed class WowUIDesktopApplicationBuilder : IWowUIBuilder, IHostApplica
         }
 
         HashSet<Type>? singletonTypes = null;
-        if (HotReloadFeature.IsSupported)
+        if (WowUIDesktopFeatureSwitches.IsHotReloadSupported)
         {
             for (var i = 0; i < _inner.Services.Count; i++)
             {

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Mobile</RootNamespace>
+    <AssemblyName>WowUI.Mobile.DevTools</AssemblyName>
+    <Description>Development-only Mobile remote Chrome F12 DevTools host integration for WowUI.Mobile (automatically included in Debug by WowUI.Sdk and omitted from Release builds).</Description>
+    <PackageTags>wowui;mobile;android;ios;devtools;f12;dx;aot;dotnet</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Mobile\WowUI.Mobile.csproj" />
+    <ProjectReference Include="..\WowUI.DevTools\WowUI.DevTools.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="buildTransitive\WowUI.Mobile.DevTools.Bootstrap.cs" />
+    <None Include="buildTransitive\WowUI.Mobile.DevTools.targets" Pack="true" PackagePath="buildTransitive\WowUI.Mobile.DevTools.targets" />
+    <None Include="buildTransitive\WowUI.Mobile.DevTools.targets" Pack="true" PackagePath="build\WowUI.Mobile.DevTools.targets" />
+    <None Include="buildTransitive\WowUI.Mobile.DevTools.Bootstrap.cs" Pack="true" PackagePath="buildTransitive\WowUI.Mobile.DevTools.Bootstrap.cs" />
+    <None Include="buildTransitive\WowUI.Mobile.DevTools.Bootstrap.cs" Pack="true" PackagePath="build\WowUI.Mobile.DevTools.Bootstrap.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Desktop</RootNamespace>
+    <AssemblyName>WowUI.Desktop.DevTools</AssemblyName>
+    <Description>Development-only Desktop F12 DevTools and dual-path Hot Reload host integration for WowUI.Desktop (automatically included in Debug by WowUI.Sdk and omitted from Release builds).</Description>
+    <PackageTags>wowui;desktop;devtools;hot-reload;f12;dx;aot;dotnet</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Desktop\WowUI.Desktop.csproj" />
+    <ProjectReference Include="..\WowUI.DevTools\WowUI.DevTools.csproj" />
+    <ProjectReference Include="..\WowUI.HotReload\WowUI.HotReload.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="buildTransitive\WowUI.Desktop.DevTools.Bootstrap.cs" />
+    <None Include="buildTransitive\WowUI.Desktop.DevTools.targets" Pack="true" PackagePath="buildTransitive\WowUI.Desktop.DevTools.targets" />
+    <None Include="buildTransitive\WowUI.Desktop.DevTools.targets" Pack="true" PackagePath="build\WowUI.Desktop.DevTools.targets" />
+    <None Include="buildTransitive\WowUI.Desktop.DevTools.Bootstrap.cs" Pack="true" PackagePath="buildTransitive\WowUI.Desktop.DevTools.Bootstrap.cs" />
+    <None Include="buildTransitive\WowUI.Desktop.DevTools.Bootstrap.cs" Pack="true" PackagePath="build\WowUI.Desktop.DevTools.Bootstrap.cs" />
+  </ItemGroup>
+</Project>

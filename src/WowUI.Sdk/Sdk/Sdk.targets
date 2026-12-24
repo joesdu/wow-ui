@@ -1,0 +1,15 @@
+<Project>
+  <!-- Root mode: run WowUI.Sdk.Core.targets after the .csproj body and Directory.Packages.props,
+       then import Microsoft.NET.Sdk/Sdk.targets so TargetFramework(s), PublishAot, and PackageReferences are complete. -->
+  <Import Project="$(MSBuildThisFileDirectory)WowUI.Sdk.Core.targets"
+          Condition="'$(_WowUiSdkOwnsNetSdk)' == 'true' and '$(_WowUiSdkCoreTargetsImported)' != 'true'" />
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk"
+          Condition="'$(_WowUiSdkOwnsNetSdk)' == 'true'" />
+
+  <!-- Fallback for additive declarations placed inside Directory.Build.targets (after BeforeMicrosoftNETSdkTargets already ran). -->
+  <Import Project="$(MSBuildThisFileDirectory)WowUI.Sdk.Core.targets"
+          Condition="'$(_WowUiSdkOwnsNetSdk)' != 'true'
+                     and '$(_WowUiSdkCoreTargetsImported)' != 'true'
+                     and '$(_WowUiSdkCoreTargetsScheduled)' != 'true'" />
+</Project>

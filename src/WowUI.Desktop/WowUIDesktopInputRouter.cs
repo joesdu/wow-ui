@@ -1,5 +1,4 @@
 using WowUI.Core;
-using WowUI.DevTools;
 using WowUI.Hosting;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
@@ -174,7 +173,7 @@ public sealed class WowUIDesktopInputRouter
             _pipeline.RequestFrame();
         }
 
-        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null)
+        if (WowUIDesktopFeatureSwitches.IsDevToolsSupported && DeveloperToolsHook is not null)
         {
             _ = DeveloperToolsHook.HandlePointerMoved(hit);
         }
@@ -196,7 +195,7 @@ public sealed class WowUIDesktopInputRouter
         if (IsInputBlocked?.Invoke() == true) return;
         using var scope = EnterScope();
 
-        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null)
+        if (WowUIDesktopFeatureSwitches.IsDevToolsSupported && DeveloperToolsHook is not null)
         {
             var pickHit = _context.Layout.HitTest(Arena, Root, x, y);
             if (DeveloperToolsHook.HandlePointerDown(pickHit))
@@ -311,7 +310,7 @@ public sealed class WowUIDesktopInputRouter
     {
         if (IsInputBlocked?.Invoke() == true) return;
         using var scope = EnterScope();
-        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.HandlePointerUp())
+        if (WowUIDesktopFeatureSwitches.IsDevToolsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.HandlePointerUp())
         {
             return;
         }
@@ -367,7 +366,7 @@ public sealed class WowUIDesktopInputRouter
         using var scope = EnterScope();
         var hit = _context.Layout.HitTest(Arena, Root, wheel.LogicalX, wheel.LogicalY);
         if (!IsAlive(hit)) return;
-        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.HandleMouseWheel(wheel, hit))
+        if (WowUIDesktopFeatureSwitches.IsDevToolsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.HandleMouseWheel(wheel, hit))
         {
             return;
         }
@@ -390,7 +389,7 @@ public sealed class WowUIDesktopInputRouter
     {
         if (IsInputBlocked?.Invoke() == true) return;
         using var scope = EnterScope();
-        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.HandleKeyDown(key, modifiers))
+        if (WowUIDesktopFeatureSwitches.IsDevToolsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.HandleKeyDown(key, modifiers))
         {
             Invalidate();
             return;
@@ -513,7 +512,7 @@ public sealed class WowUIDesktopInputRouter
 
     private CursorKind ResolveCursor(NodeId hit)
     {
-        if (DevToolsFeature.IsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.ResolveCursor(hit) is { } devCursor)
+        if (WowUIDesktopFeatureSwitches.IsDevToolsSupported && DeveloperToolsHook is not null && DeveloperToolsHook.ResolveCursor(hit) is { } devCursor)
         {
             return devCursor;
         }

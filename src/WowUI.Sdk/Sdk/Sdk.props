@@ -1,0 +1,35 @@
+<Project>
+  <!-- Load stamped SDK version (allows consumers to inspect $(WowUISdkVersion) or override $(WowUIVersion)). -->
+  <Import Project="$(MSBuildThisFileDirectory)Sdk.Version.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)Sdk.Version.props')" />
+
+  <PropertyGroup>
+    <UsingWowUISdk>true</UsingWowUISdk>
+    <WowUIVersion Condition="'$(WowUIVersion)' == ''">$(WowUISdkVersion)</WowUIVersion>
+
+    <!-- Root mode (<Project Sdk="WowUI.Sdk/...">): Microsoft.NET.Sdk has not been imported yet.
+         Additive mode (<Project Sdk="Microsoft.NET.Sdk"> + <Sdk Name="WowUI.Sdk" ... />): Microsoft.NET.Sdk is already active. -->
+    <_WowUiSdkOwnsNetSdk Condition="'$(_WowUiSdkOwnsNetSdk)' == '' and '$(UsingMicrosoftNETSdk)' != 'true'">true</_WowUiSdkOwnsNetSdk>
+    <_WowUiSdkOwnsNetSdk Condition="'$(_WowUiSdkOwnsNetSdk)' == ''">false</_WowUiSdkOwnsNetSdk>
+  </PropertyGroup>
+
+  <!-- Root mode: import Microsoft.NET.Sdk/Sdk.props so Directory.Build.props and Directory.Packages.props evaluate in canonical order. -->
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" Condition="'$(_WowUiSdkOwnsNetSdk)' == 'true'" />
+
+  <!-- Sensible language and compilation defaults (always overridable by Directory.Build.props or the .csproj body). -->
+  <PropertyGroup>
+    <LangVersion Condition="'$(LangVersion)' == ''">preview</LangVersion>
+    <Nullable Condition="'$(Nullable)' == ''">enable</Nullable>
+    <ImplicitUsings Condition="'$(ImplicitUsings)' == ''">enable</ImplicitUsings>
+    <WowUICompilationMode Condition="'$(WowUICompilationMode)' == ''">Auto</WowUICompilationMode>
+  </PropertyGroup>
+
+  <!-- Additive mode (whether declared in .csproj or in Directory.Build.props):
+       hook BeforeMicrosoftNETSdkTargets so WowUI.Sdk.Core.targets evaluates AFTER Directory.Build.props,
+       AFTER Directory.Packages.props, AFTER the .csproj body, and BEFORE Microsoft.NET.Sdk.targets. -->
+  <PropertyGroup Condition="'$(_WowUiSdkOwnsNetSdk)' != 'true' and '$(_WowUiSdkCoreTargetsScheduled)' != 'true'">
+    <_WowUiSdkCoreTargetsScheduled>true</_WowUiSdkCoreTargetsScheduled>
+    <BeforeMicrosoftNETSdkTargets Condition="'$(BeforeMicrosoftNETSdkTargets)' != ''">$(BeforeMicrosoftNETSdkTargets);$(MSBuildThisFileDirectory)WowUI.Sdk.Core.targets</BeforeMicrosoftNETSdkTargets>
+    <BeforeMicrosoftNETSdkTargets Condition="'$(BeforeMicrosoftNETSdkTargets)' == ''">$(MSBuildThisFileDirectory)WowUI.Sdk.Core.targets</BeforeMicrosoftNETSdkTargets>
+  </PropertyGroup>
+</Project>

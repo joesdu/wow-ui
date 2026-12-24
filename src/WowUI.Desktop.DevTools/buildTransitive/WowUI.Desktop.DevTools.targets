@@ -1,0 +1,13 @@
+<Project Condition="'$(_WowUiDesktopDevToolsTargetsImported)' != 'true'">
+  <PropertyGroup>
+    <_WowUiDesktopDevToolsTargetsImported>true</_WowUiDesktopDevToolsTargetsImported>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'
+                        and '$(MSBuildProjectName)' != 'WowUI.Desktop.DevTools'
+                        and '$(WowUIDisableDevToolsBootstrap)' != 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)WowUI.Desktop.DevTools.Bootstrap.cs"
+             Link="_WowUI\WowUI.Desktop.DevTools.Bootstrap.cs"
+             Visible="false" />
+  </ItemGroup>
+</Project>

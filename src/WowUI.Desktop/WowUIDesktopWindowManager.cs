@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using WowUI.Core;
-using WowUI.HotReload;
 using WowUI.Platform.Abstractions;
 
 namespace WowUI.Desktop;
@@ -155,7 +154,7 @@ internal sealed class WowUIDesktopWindowManager : IWowUIWindowManager
         var isSingleton = _isSingletonComponentType?.Invoke(typeof(TContent)) == true;
         return _secondaryFactory!((session, services) =>
         {
-            if (HotReloadFeature.IsSupported && session.TryMountHotReloadRoot<TContent>(services, isSingleton))
+            if (WowUIDesktopFeatureSwitches.IsHotReloadSupported && session.TryMountHotReloadRoot<TContent>(services, isSingleton))
             {
                 return;
             }

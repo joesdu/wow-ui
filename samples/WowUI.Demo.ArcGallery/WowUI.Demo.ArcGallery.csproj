@@ -17,9 +17,11 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.ArcDesign\WowUI.ArcDesign.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Desktop.DevTools\WowUI.Desktop.DevTools.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Compiler\WowUI.Compiler.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all" />
   </ItemGroup>
+  <Import Project="..\..\src\WowUI.Desktop.DevTools\buildTransitive\WowUI.Desktop.DevTools.targets" />
 </Project>

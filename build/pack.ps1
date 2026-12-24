@@ -24,6 +24,10 @@
                         generates all 5 templates (wowui-desktop, wowui-antd, wowui-arc, wowui-mobile,
                         wowui-wasm) outside the repo, builds each with -warnaserror against local .nupkgs,
                         and runs each headless.
+      6. SDK smoke    - exercises WowUI.Sdk in root mode (<Project Sdk="WowUI.Sdk/...">), additive mode
+                        (<Sdk Name="WowUI.Sdk" Version="..." />), and multi-project CPM solution mode
+                        (Directory.Build.props + global.json + Directory.Packages.props), verifying
+                        Debug DevTools auto-registration and 0 dev-only DLLs in Release output.
 
     This file is intentionally ASCII-only for Windows PowerShell 5.1 compatibility.
 
@@ -219,7 +223,7 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
         $nupkgPath = Join-Path $outputFullPath "$id.$version.nupkg"
         $snupkgPath = Join-Path $outputFullPath "$id.$version.snupkg"
 
-        if ($id -ne 'WowUI.Compiler' -and $id -ne 'WowUI.Templates' -and -not (Test-Path $snupkgPath)) {
+        if ($id -ne 'WowUI.Compiler' -and $id -ne 'WowUI.Templates' -and $id -ne 'WowUI.Sdk' -and -not (Test-Path $snupkgPath)) {
             return New-StepResult $false "Missing symbol package: $id.$version.snupkg" $null
         }
 
@@ -274,6 +278,56 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
                 }
                 if ($nuspecText -notmatch '<dependency id="Microsoft\.Extensions\.Hosting"') {
                     return New-StepResult $false "$id nuspec must depend on Microsoft.Extensions.Hosting" @($nuspecText)
+                }
+                # Option A invariant: runtime host packages must never pull dev-only DevTools / HotReload / Compiler.Core packages.
+                foreach ($forbiddenDep in @('WowUI.DevTools', 'WowUI.DevTools.Protocol', 'WowUI.HotReload', 'WowUI.Compiler.Core', 'WowUI.Desktop.DevTools', 'WowUI.Mobile.DevTools')) {
+                    if ($nuspecText -match ('<dependency id="' + [regex]::Escape($forbiddenDep) + '"')) {
+                        return New-StepResult $false "$id nuspec must not depend on dev-only package '$forbiddenDep'" @($nuspecText)
+                    }
+                }
+            }
+
+            if ($id -eq 'WowUI.Desktop.DevTools') {
+                foreach ($reqDep in @('WowUI.Desktop', 'WowUI.DevTools', 'WowUI.HotReload')) {
+                    if ($nuspecText -notmatch ('<dependency id="' + [regex]::Escape($reqDep) + '"')) {
+                        return New-StepResult $false "WowUI.Desktop.DevTools nuspec missing dependency '$reqDep'" @($nuspecText)
+                    }
+                }
+                if ($entries -notcontains 'buildTransitive/WowUI.Desktop.DevTools.targets') {
+                    return New-StepResult $false "WowUI.Desktop.DevTools.$version.nupkg missing buildTransitive/WowUI.Desktop.DevTools.targets" $entries
+                }
+            }
+
+            if ($id -eq 'WowUI.Mobile.DevTools') {
+                foreach ($reqDep in @('WowUI.Mobile', 'WowUI.DevTools')) {
+                    if ($nuspecText -notmatch ('<dependency id="' + [regex]::Escape($reqDep) + '"')) {
+                        return New-StepResult $false "WowUI.Mobile.DevTools nuspec missing dependency '$reqDep'" @($nuspecText)
+                    }
+                }
+                if ($entries -notcontains 'buildTransitive/WowUI.Mobile.DevTools.targets') {
+                    return New-StepResult $false "WowUI.Mobile.DevTools.$version.nupkg missing buildTransitive/WowUI.Mobile.DevTools.targets" $entries
+                }
+            }
+
+            # WowUI.Sdk must declare PackageType=MSBuildSdk, ship zero lib/ assemblies, and stamp Sdk/Sdk.Version.props with $version.
+            if ($id -eq 'WowUI.Sdk') {
+                if ($nuspecText -notmatch '<packageType\s+name="MSBuildSdk"') {
+                    return New-StepResult $false 'WowUI.Sdk nuspec must declare <packageType name="MSBuildSdk" />' @($nuspecText)
+                }
+                $hasLib = @($entries | Where-Object { $_ -like 'lib/*' }).Count -gt 0
+                if ($hasLib) {
+                    return New-StepResult $false "WowUI.Sdk.$version.nupkg should not ship lib/ assemblies" $entries
+                }
+                foreach ($sdkEntry in @('Sdk/Sdk.props', 'Sdk/Sdk.targets', 'Sdk/WowUI.Sdk.Core.targets', 'Sdk/Sdk.Version.props')) {
+                    if ($entries -notcontains $sdkEntry) {
+                        return New-StepResult $false "WowUI.Sdk.$version.nupkg missing $sdkEntry" $entries
+                    }
+                }
+                $verEntry = $zip.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq 'Sdk/Sdk.Version.props' } | Select-Object -First 1
+                $vsr = New-Object System.IO.StreamReader($verEntry.Open())
+                try { $verPropsText = $vsr.ReadToEnd() } finally { $vsr.Dispose() }
+                if ($verPropsText -notmatch ('>' + [regex]::Escape($version) + '<')) {
+                    return New-StepResult $false "WowUI.Sdk.$version.nupkg Sdk/Sdk.Version.props does not match version $version" @($verPropsText)
                 }
             }
 
@@ -748,7 +802,9 @@ namespace DesktopSmoke
         New-Item -Path $hiveDir -ItemType Directory -Force | Out-Null
         New-Item -Path $packagesDir -ItemType Directory -Force | Out-Null
 
+        $prevNuGetPackages = $env:NUGET_PACKAGES
         try {
+            $env:NUGET_PACKAGES = $packagesDir
             $nimpellerVersion = Get-CentralPackageProperty -Root $repoRoot -Name 'AvaloniaNImpellerVersion'
             Initialize-SmokeWorkspace -TempRoot $tempRoot -PackagesDir $packagesDir -Seeds @(
                 @('communitytoolkit.mvvm', $null),
@@ -835,6 +891,335 @@ namespace DesktopSmoke
             return New-StepResult $true "[TemplatesSmoke] PASS | 5/5 templates (wowui-desktop, wowui-antd, wowui-arc, wowui-mobile, wowui-wasm) generated, built (-warnaserror), and ran headless" $null
         }
         finally {
+            $env:NUGET_PACKAGES = $prevNuGetPackages
+            if (-not $KeepTempDir -and (Test-Path $tempRoot)) {
+                Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } })
+
+    # Step 6: End-to-end WowUI.Sdk smoke test (root mode, additive mode, multi-project CPM solution, Debug vs Release DLL isolation).
+    $steps.Add(@{ Name = 'SDK smoke test'; Action = {
+        $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('wowui-sdk-smoke-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+        $packagesDir = Join-Path $tempRoot 'packages'
+        New-Item -Path $packagesDir -ItemType Directory -Force | Out-Null
+
+        $prevNuGetPackages = $env:NUGET_PACKAGES
+        try {
+            $env:NUGET_PACKAGES = $packagesDir
+            $nimpellerVersion = Get-CentralPackageProperty -Root $repoRoot -Name 'AvaloniaNImpellerVersion'
+            Initialize-SmokeWorkspace -TempRoot $tempRoot -PackagesDir $packagesDir -Seeds @(
+                @('communitytoolkit.mvvm', $null),
+                @('sdcb.simdcodecs.', $null),
+                @('avalonia.nimpeller', $nimpellerVersion),
+                @('microsoft.extensions.', $null))
+
+            $devOnlyDlls = @(
+                'WowUI.Desktop.DevTools.dll',
+                'WowUI.Mobile.DevTools.dll',
+                'WowUI.DevTools.dll',
+                'WowUI.DevTools.Protocol.dll',
+                'WowUI.HotReload.dll',
+                'WowUI.Compiler.Core.dll'
+            )
+
+            # 1) Root SDK mode (<Project Sdk="WowUI.Sdk/$version">): verify Debug DevTools active and Release physically free of dev-only DLLs.
+            $rootAppDir = Join-Path $tempRoot 'RootSdkApp'
+            New-Item -Path $rootAppDir -ItemType Directory -Force | Out-Null
+            $rootCsproj = @"
+<Project Sdk="WowUI.Sdk/$version">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>
+"@
+            $rootCsprojPath = Join-Path $rootAppDir 'RootSdkApp.csproj'
+            [System.IO.File]::WriteAllText($rootCsprojPath, $rootCsproj, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $rootAppDir 'RootView.wowui'), @'
+@namespace RootSdkApp;
+@using WowUI.ArcDesign;
+@using WowUI.Core;
+
+@component RootView() {
+  return (
+    <div class="root-box">
+      <ArcButton Text="OK" />
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AliasToken">
+.root-box { padding: 8px; background: {token.ColorBgContainer}; }
+</style>
+'@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $rootAppDir 'Program.cs'), @'
+using WowUI.ArcDesign;
+using WowUI.Desktop;
+using RootSdkApp;
+
+var builder = WowUIDesktopApplication.CreateBuilder(args);
+builder.Window.Headless = true;
+builder.UseArcDesign();
+builder.UseDeveloperTools();
+using var app = builder.Build();
+using var session = app.CreateSession<RootView>();
+_ = session.RenderFrame(16.0);
+var devActive = session.DeveloperTools is { IsDevToolsEnabled: true };
+Console.WriteLine($"[RootSdkSmoke] DevToolsActive={devActive}");
+'@, [System.Text.UTF8Encoding]::new($false))
+
+            $dbgBuild = Invoke-Native 'dotnet' @('build', $rootCsprojPath, '-c', 'Debug', '-warnaserror', '-nologo', '-v', 'q')
+            if ($dbgBuild.ExitCode -ne 0) {
+                return New-StepResult $false "SDK root mode Debug build failed (exit $($dbgBuild.ExitCode))" $dbgBuild.Output
+            }
+            $dbgRun = Invoke-Native 'dotnet' @('run', '--project', $rootCsprojPath, '-c', 'Debug', '--no-build')
+            if ($dbgRun.ExitCode -ne 0 -or (($dbgRun.Output -join "`n") -notmatch '\[RootSdkSmoke\] DevToolsActive=True')) {
+                return New-StepResult $false "SDK root mode Debug run expected DevToolsActive=True" $dbgRun.Output
+            }
+            if (-not (Test-Path (Join-Path $rootAppDir 'bin\Debug\net11.0\WowUI.Desktop.DevTools.dll'))) {
+                return New-StepResult $false 'SDK root mode Debug output missing WowUI.Desktop.DevTools.dll' $null
+            }
+
+            $relBuild = Invoke-Native 'dotnet' @('build', $rootCsprojPath, '-c', 'Release', '-warnaserror', '-nologo', '-v', 'q')
+            if ($relBuild.ExitCode -ne 0) {
+                return New-StepResult $false "SDK root mode Release build failed (exit $($relBuild.ExitCode))" $relBuild.Output
+            }
+            $relRun = Invoke-Native 'dotnet' @('run', '--project', $rootCsprojPath, '-c', 'Release', '--no-build')
+            if ($relRun.ExitCode -ne 0 -or (($relRun.Output -join "`n") -notmatch '\[RootSdkSmoke\] DevToolsActive=False')) {
+                return New-StepResult $false "SDK root mode Release run expected DevToolsActive=False" $relRun.Output
+            }
+            $relOutDir = Join-Path $rootAppDir 'bin\Release\net11.0'
+            foreach ($devDll in $devOnlyDlls) {
+                if (Test-Path (Join-Path $relOutDir $devDll)) {
+                    return New-StepResult $false "SDK root mode Release output unexpectedly shipped dev-only DLL: $devDll" $null
+                }
+            }
+
+            # 2) Additive SDK mode (<Project Sdk="Microsoft.NET.Sdk"> + <Sdk Name="WowUI.Sdk" Version="$version" />) with AntDesign + Mvvm;Icons
+            $addAppDir = Join-Path $tempRoot 'AdditiveSdkApp'
+            New-Item -Path $addAppDir -ItemType Directory -Force | Out-Null
+            $addCsproj = @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <Sdk Name="WowUI.Sdk" Version="$version" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <WowUIDesignSystem>AntDesign</WowUIDesignSystem>
+    <WowUIFeatures>Mvvm;Icons</WowUIFeatures>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>
+"@
+            $addCsprojPath = Join-Path $addAppDir 'AdditiveSdkApp.csproj'
+            [System.IO.File]::WriteAllText($addCsprojPath, $addCsproj, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $addAppDir 'AddView.wowui'), @'
+@namespace AdditiveSdkApp;
+@using WowUI.AntDesign;
+@using WowUI.Core;
+
+@component AddView() {
+  return (
+    <div class="add-box">
+      <AntButton Text="Go" />
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AliasToken">
+.add-box { padding: 8px; background: {token.ColorBgContainer}; }
+</style>
+'@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $addAppDir 'Program.cs'), @'
+using WowUI.AntDesign;
+using WowUI.Desktop;
+using WowUI.Lucide.Icons;
+using WowUI.Mvvm;
+using AdditiveSdkApp;
+
+var cmd = new RelayCommand(static () => { });
+_ = cmd;
+_ = typeof(LucideIcon);
+var builder = WowUIDesktopApplication.CreateBuilder(args);
+builder.Window.Headless = true;
+builder.UseAntDesign();
+builder.UseDeveloperTools(enableHotReload: false);
+using var app = builder.Build();
+using var session = app.CreateSession<AddView>();
+_ = session.RenderFrame(16.0);
+Console.WriteLine($"[AdditiveSdkSmoke] DevToolsActive={session.DeveloperTools is { IsDevToolsEnabled: true }}");
+'@, [System.Text.UTF8Encoding]::new($false))
+
+            $addRelBuild = Invoke-Native 'dotnet' @('build', $addCsprojPath, '-c', 'Release', '-warnaserror', '-nologo', '-v', 'q')
+            if ($addRelBuild.ExitCode -ne 0) {
+                return New-StepResult $false "SDK additive mode Release build failed (exit $($addRelBuild.ExitCode))" $addRelBuild.Output
+            }
+            $addRelRun = Invoke-Native 'dotnet' @('run', '--project', $addCsprojPath, '-c', 'Release', '--no-build')
+            if ($addRelRun.ExitCode -ne 0 -or (($addRelRun.Output -join "`n") -notmatch '\[AdditiveSdkSmoke\] DevToolsActive=False')) {
+                return New-StepResult $false 'SDK additive mode Release run failed' $addRelRun.Output
+            }
+            foreach ($devDll in $devOnlyDlls) {
+                if (Test-Path (Join-Path $addAppDir "bin\Release\net11.0\$devDll")) {
+                    return New-StepResult $false "SDK additive mode Release output unexpectedly shipped dev-only DLL: $devDll" $null
+                }
+            }
+
+            # 3) Multi-project CPM Solution mode: global.json + Directory.Build.props (<Sdk Name="WowUI.Sdk" />) + empty-WowUI Directory.Packages.props
+            $cpmRoot = Join-Path $tempRoot 'CpmSolution'
+            $cpmAppDir = Join-Path $cpmRoot 'HostApp'
+            $cpmLibDir = Join-Path $cpmRoot 'UiLib'
+            $cpmPluginDir = Join-Path $cpmRoot 'PluginLib'
+            $cpmPlainDir = Join-Path $cpmRoot 'PlainLib'
+            foreach ($d in @($cpmAppDir, $cpmLibDir, $cpmPluginDir, $cpmPlainDir)) {
+                New-Item -Path $d -ItemType Directory -Force | Out-Null
+            }
+
+            [System.IO.File]::WriteAllText((Join-Path $cpmRoot 'global.json'), @"
+{
+  "msbuild-sdks": {
+    "WowUI.Sdk": "$version"
+  }
+}
+"@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $cpmRoot 'Directory.Build.props'), @'
+<Project>
+  <Sdk Name="WowUI.Sdk" />
+  <PropertyGroup>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>
+'@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $cpmRoot 'Directory.Packages.props'), @"
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Intentionally pin ONLY one package to verify user overrides never cause NU1009, while all other WowUI.* versions come from WowUI.Sdk -->
+    <PackageVersion Include="WowUI.Core" Version="$version" />
+  </ItemGroup>
+</Project>
+"@, [System.Text.UTF8Encoding]::new($false))
+
+            # Plain non-UI library: must NOT receive any WowUI.* PackageReference
+            $plainCsprojPath = Join-Path $cpmPlainDir 'PlainLib.csproj'
+            [System.IO.File]::WriteAllText($plainCsprojPath, @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+'@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $cpmPlainDir 'Helper.cs'), 'namespace PlainLib; public static class Helper { public static string Greet() => "ok"; }', [System.Text.UTF8Encoding]::new($false))
+
+            # UI controls library: WowUIPlatform=Library + ArcDesign
+            $uiLibCsprojPath = Join-Path $cpmLibDir 'UiLib.csproj'
+            [System.IO.File]::WriteAllText($uiLibCsprojPath, @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <WowUIPlatform>Library</WowUIPlatform>
+    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
+  </PropertyGroup>
+</Project>
+'@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $cpmLibDir 'SharedPanel.wowui'), @'
+@namespace UiLib;
+@using WowUI.ArcDesign;
+@using WowUI.Core;
+
+@component SharedPanel(string Title = "Shared") {
+  return (
+    <div class="shared-panel">
+      <ArcButton Text={Title} />
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AliasToken">
+.shared-panel { padding: 6px; background: {token.ColorBgContainer}; }
+</style>
+'@, [System.Text.UTF8Encoding]::new($false))
+
+            # Plugin library: WowUIAutoReferences=false, manual ExcludeAssets="runtime" with NO versions (resolved via SDK CPM!)
+            $pluginCsprojPath = Join-Path $cpmPluginDir 'PluginLib.csproj'
+            [System.IO.File]::WriteAllText($pluginCsprojPath, @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <WowUIAutoReferences>false</WowUIAutoReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI.Core" ExcludeAssets="runtime" />
+    <PackageReference Include="WowUI.Style" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>
+'@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $cpmPluginDir 'PluginEntry.cs'), 'using WowUI.Core; namespace PluginLib; public static class PluginEntry { public static NodeId Empty => NodeId.None; }', [System.Text.UTF8Encoding]::new($false))
+
+            # Desktop host app referencing all 3 libraries
+            $cpmAppCsprojPath = Join-Path $cpmAppDir 'HostApp.csproj'
+            [System.IO.File]::WriteAllText($cpmAppCsprojPath, @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
+    <WowUIFeatures>Mvvm;Icons</WowUIFeatures>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\UiLib\UiLib.csproj" />
+    <ProjectReference Include="..\PluginLib\PluginLib.csproj" />
+    <ProjectReference Include="..\PlainLib\PlainLib.csproj" />
+  </ItemGroup>
+</Project>
+'@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $cpmAppDir 'Program.cs'), @'
+using PlainLib;
+using PluginLib;
+using UiLib;
+using WowUI.ArcDesign;
+using WowUI.Desktop;
+using WowUI.Lucide.Icons;
+using WowUI.Mvvm;
+
+_ = new RelayCommand(static () => { });
+_ = typeof(LucideIcon);
+_ = PluginEntry.Empty;
+var builder = WowUIDesktopApplication.CreateBuilder(args);
+builder.Window.Headless = true;
+builder.UseArcDesign();
+builder.UseDeveloperTools();
+using var app = builder.Build();
+using var session = app.CreateSession<SharedPanel>();
+_ = session.RenderFrame(16.0);
+Console.WriteLine($"[CpmSdkSmoke] Greet={Helper.Greet()} DevToolsActive={session.DeveloperTools is { IsDevToolsEnabled: true }}");
+'@, [System.Text.UTF8Encoding]::new($false))
+
+            $cpmBuild = Invoke-Native 'dotnet' @('build', $cpmAppCsprojPath, '-c', 'Release', '-warnaserror', '-nologo', '-v', 'q')
+            if ($cpmBuild.ExitCode -ne 0) {
+                return New-StepResult $false "SDK CPM multi-project Release build failed (exit $($cpmBuild.ExitCode))" $cpmBuild.Output
+            }
+            $cpmRun = Invoke-Native 'dotnet' @('run', '--project', $cpmAppCsprojPath, '-c', 'Release', '--no-build')
+            if ($cpmRun.ExitCode -ne 0 -or (($cpmRun.Output -join "`n") -notmatch '\[CpmSdkSmoke\] Greet=ok DevToolsActive=False')) {
+                return New-StepResult $false 'SDK CPM multi-project Release run failed' $cpmRun.Output
+            }
+            foreach ($devDll in $devOnlyDlls) {
+                if (Test-Path (Join-Path $cpmAppDir "bin\Release\net11.0\$devDll")) {
+                    return New-StepResult $false "SDK CPM Release output unexpectedly shipped dev-only DLL: $devDll" $null
+                }
+            }
+            $plainWowDlls = @(Get-ChildItem -Path (Join-Path $cpmPlainDir 'bin\Release\net11.0') -Filter 'WowUI.*.dll' -ErrorAction SilentlyContinue)
+            if ($plainWowDlls.Count -gt 0) {
+                return New-StepResult $false ("Non-UI PlainLib unexpectedly received WowUI DLLs: " + ($plainWowDlls.Name -join ', ')) $null
+            }
+
+            return New-StepResult $true "[SdkSmoke] PASS | Root (Debug+Release), Additive (AntD+Mvvm+Icons), and 4-project CPM (global.json + Directory.Build.props) passed with 0 dev-only DLLs in Release" $null
+        }
+        finally {
+            $env:NUGET_PACKAGES = $prevNuGetPackages
             if (-not $KeepTempDir -and (Test-Path $tempRoot)) {
                 Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
             }

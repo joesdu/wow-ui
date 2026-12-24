@@ -56,6 +56,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.Mobile\WowUI.Mobile.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Mobile.DevTools\WowUI.Mobile.DevTools.csproj"
+                      Condition="'$(Configuration)' != 'Release' or '$(WowUIEnableDevTools)' == 'true'" />
     <ProjectReference Include="..\..\src\WowUI.Router\WowUI.Router.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign.Mobile\WowUI.AntDesign.Mobile.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign.Charts\WowUI.AntDesign.Charts.csproj" />
@@ -64,4 +66,6 @@
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all" />
   </ItemGroup>
+  <Import Project="..\..\src\WowUI.Mobile.DevTools\buildTransitive\WowUI.Mobile.DevTools.targets"
+          Condition="'$(Configuration)' != 'Release' or '$(WowUIEnableDevTools)' == 'true'" />
 </Project>

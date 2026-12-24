@@ -13,6 +13,8 @@
        The analyzer references below replace what the WowUI.Desktop package flows transitively. -->
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Desktop.DevTools\WowUI.Desktop.DevTools.csproj"
+                      Condition="'$(Configuration)' != 'Release' or '$(WowUIEnableDevTools)' == 'true'" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Compiler\WowUI.Compiler.csproj"
                       OutputItemType="Analyzer"
@@ -22,6 +24,8 @@
                       ReferenceOutputAssembly="false"
                       SetTargetFramework="TargetFramework=netstandard2.0" />
   </ItemGroup>
+  <Import Project="..\..\src\WowUI.Desktop.DevTools\buildTransitive\WowUI.Desktop.DevTools.targets"
+          Condition="'$(Configuration)' != 'Release' or '$(WowUIEnableDevTools)' == 'true'" />
   <ItemGroup>
     <AdditionalFiles Include="**\*.wowui" />
     <Watch Include="**\*.wowui" />

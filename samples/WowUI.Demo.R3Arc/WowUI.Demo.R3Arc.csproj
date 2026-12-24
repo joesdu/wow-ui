@@ -17,10 +17,14 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.ArcDesign\WowUI.ArcDesign.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Desktop.DevTools\WowUI.Desktop.DevTools.csproj"
+                      Condition="'$(Configuration)' != 'Release' or '$(WowUIEnableDevTools)' == 'true'" />
     <ProjectReference Include="..\..\src\WowUI.Reactive.R3\WowUI.Reactive.R3.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Compiler\WowUI.Compiler.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all" />
   </ItemGroup>
+  <Import Project="..\..\src\WowUI.Desktop.DevTools\buildTransitive\WowUI.Desktop.DevTools.targets"
+          Condition="'$(Configuration)' != 'Release' or '$(WowUIEnableDevTools)' == 'true'" />
 </Project>

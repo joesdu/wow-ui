@@ -3,9 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using WowUI.Controls;
 using WowUI.Core;
-using WowUI.DevTools;
 using WowUI.Hosting;
-using WowUI.HotReload;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
@@ -161,12 +159,12 @@ public sealed partial class WowUIDesktopSession : IDisposable
             SyncViewport(resolveTree: false);
         }
 
-        if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
+        if (WowUIDesktopFeatureSwitches.IsDevToolsSupported || WowUIDesktopFeatureSwitches.IsHotReloadSupported)
         {
             _devToolsAttachment = services.GetService(typeof(IWowUIDeveloperToolsRuntime)) is IWowUIDeveloperToolsRuntime runtime
                 ? runtime.Attach(this, isPrimaryWindow: !_ownsDedicatedScheduler)
                 : null;
-            if (DevToolsFeature.IsSupported && _devToolsAttachment is not null)
+            if (WowUIDesktopFeatureSwitches.IsDevToolsSupported && _devToolsAttachment is not null)
             {
                 Input.DeveloperToolsHook = _devToolsAttachment;
             }
@@ -267,12 +265,12 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
     /// <summary>
     /// Out-of-the-box Debug developer tools controller (in-app F12 DevTools &amp; dual-path Hot Reload) when
-    /// <see cref="WowUIDeveloperToolsExtensions.UseDeveloperTools"/> is registered and active; <see langword="null"/>
+    /// <see cref="WowUIDesktopDeveloperToolsDefaults.UseDeveloperTools"/> is registered and active; <see langword="null"/>
     /// otherwise or in Release / Native AOT builds where developer tools are trimmed away.
     /// </summary>
-    public IWowUIDeveloperTools? DeveloperTools => (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported) ? _devToolsAttachment : null;
+    public IWowUIDeveloperTools? DeveloperTools => (WowUIDesktopFeatureSwitches.IsDevToolsSupported || WowUIDesktopFeatureSwitches.IsHotReloadSupported) ? _devToolsAttachment : null;
 
-    internal IWowUIDeveloperToolsAttachment? DeveloperToolsAttachment => (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported) ? _devToolsAttachment : null;
+    internal IWowUIDeveloperToolsAttachment? DeveloperToolsAttachment => (WowUIDesktopFeatureSwitches.IsDevToolsSupported || WowUIDesktopFeatureSwitches.IsHotReloadSupported) ? _devToolsAttachment : null;
 
     internal StyleSheetCache DefaultStyleCache => _defaultStyleCache;
 
@@ -283,7 +281,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         bool isSingletonService)
         where TRoot : WowComponent
     {
-        if (!HotReloadFeature.IsSupported || _devToolsAttachment is null)
+        if (!WowUIDesktopFeatureSwitches.IsHotReloadSupported || _devToolsAttachment is null)
         {
             return false;
         }
@@ -334,7 +332,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         _ownsRootComponent = ownsComponent;
         component.Mount(Arena, Context.Root);
         ApplyTheme();
-        if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
+        if (WowUIDesktopFeatureSwitches.IsDevToolsSupported || WowUIDesktopFeatureSwitches.IsHotReloadSupported)
         {
             _devToolsAttachment?.OnRootMounted();
         }
@@ -376,7 +374,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
         Pipeline.ClearColorRgba = Context.ClearColorRgba;
         SyncViewport(resolveTree: true);
-        if (DevToolsFeature.IsSupported || HotReloadFeature.IsSupported)
+        if (WowUIDesktopFeatureSwitches.IsDevToolsSupported || WowUIDesktopFeatureSwitches.IsHotReloadSupported)
         {
             var effectiveTheme = ResolveEffectiveTheme();
             _devToolsAttachment?.OnThemeApplied(in effectiveTheme);
@@ -388,7 +386,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var scope = EnterSchedulerScope();
-        if ((DevToolsFeature.IsSupported || HotReloadFeature.IsSupported) && !_firstFrameStarted)
+        if ((WowUIDesktopFeatureSwitches.IsDevToolsSupported || WowUIDesktopFeatureSwitches.IsHotReloadSupported) && !_firstFrameStarted)
         {
             _firstFrameStarted = true;
             _devToolsAttachment?.OnFirstFrameStarting();
@@ -602,7 +600,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         Window.Closing -= OnWindowClosing;
 
         var rootOwnedByHotReload = false;
-        if ((DevToolsFeature.IsSupported || HotReloadFeature.IsSupported) && _devToolsAttachment is not null)
+        if ((WowUIDesktopFeatureSwitches.IsDevToolsSupported || WowUIDesktopFeatureSwitches.IsHotReloadSupported) && _devToolsAttachment is not null)
         {
             rootOwnedByHotReload = _devToolsAttachment.OwnsRootComponent;
             _devToolsAttachment.Dispose();

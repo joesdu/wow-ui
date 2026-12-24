@@ -200,7 +200,71 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("[NuGetSmoke] PASS", text, StringComparison.Ordinal);
         Assert.Contains("[DesktopNuGetSmoke] PASS", text, StringComparison.Ordinal);
         Assert.Contains("[TemplatesSmoke] PASS", text, StringComparison.Ordinal);
+        Assert.Contains("[SdkSmoke] PASS", text, StringComparison.Ordinal);
         Assert.Contains("--debug:custom-hive", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WowUiSdk_ConfiguresMsBuildSdkDualModeAndCpmLockstepForAllPackages()
+    {
+        var root = FindRepoRoot();
+        var slnxText = File.ReadAllText(Path.Combine(root, "WowUI.slnx"));
+        Assert.Contains("Path=\"src/WowUI.Sdk/WowUI.Sdk.csproj\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"src/WowUI.Desktop.DevTools/WowUI.Desktop.DevTools.csproj\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"src/WowUI.Mobile.DevTools/WowUI.Mobile.DevTools.csproj\"", slnxText, StringComparison.Ordinal);
+
+        var sdkCsprojPath = Path.Combine(root, "src", "WowUI.Sdk", "WowUI.Sdk.csproj");
+        Assert.True(File.Exists(sdkCsprojPath), "src/WowUI.Sdk/WowUI.Sdk.csproj must exist.");
+        var sdkCsprojDoc = XDocument.Load(sdkCsprojPath);
+        string? GetProp(string name) => sdkCsprojDoc.Descendants().FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+
+        Assert.Equal("MSBuildSdk", GetProp("PackageType"));
+        Assert.Equal("WowUI.Sdk", GetProp("PackageId"));
+        Assert.Equal("false", GetProp("IncludeBuildOutput"));
+        Assert.Equal("false", GetProp("IncludeSymbols"));
+        Assert.Equal("true", GetProp("SuppressDependenciesWhenPacking"));
+
+        var sdkPropsPath = Path.Combine(root, "src", "WowUI.Sdk", "Sdk", "Sdk.props");
+        var sdkTargetsPath = Path.Combine(root, "src", "WowUI.Sdk", "Sdk", "Sdk.targets");
+        var sdkCoreTargetsPath = Path.Combine(root, "src", "WowUI.Sdk", "Sdk", "WowUI.Sdk.Core.targets");
+        Assert.True(File.Exists(sdkPropsPath), "Sdk/Sdk.props must exist.");
+        Assert.True(File.Exists(sdkTargetsPath), "Sdk/Sdk.targets must exist.");
+        Assert.True(File.Exists(sdkCoreTargetsPath), "Sdk/WowUI.Sdk.Core.targets must exist.");
+
+        var propsText = File.ReadAllText(sdkPropsPath);
+        var targetsText = File.ReadAllText(sdkTargetsPath);
+        var coreText = File.ReadAllText(sdkCoreTargetsPath);
+
+        // Dual-mode support: root (<Project Sdk="WowUI.Sdk/...">) and additive (<Sdk Name="WowUI.Sdk" ... />)
+        Assert.Contains("UsingMicrosoftNETSdk", propsText, StringComparison.Ordinal);
+        Assert.Contains("Sdk=\"Microsoft.NET.Sdk\"", propsText, StringComparison.Ordinal);
+        Assert.Contains("BeforeMicrosoftNETSdkTargets", propsText, StringComparison.Ordinal);
+        Assert.Contains("Sdk=\"Microsoft.NET.Sdk\"", targetsText, StringComparison.Ordinal);
+
+        // CPM lockstep table must cover every packable library/package in src/ (excluding meta-only Templates/Sdk and non-packable LanguageServer)
+        var srcDir = Path.Combine(root, "src");
+        var expectedCpmPackages = Directory.GetFiles(srcDir, "*.csproj", SearchOption.AllDirectories)
+            .Select(Path.GetFileNameWithoutExtension)
+            .Where(static id => id is not null && id is not "WowUI.LanguageServer" and not "WowUI.Templates" and not "WowUI.Sdk")
+            .OrderBy(static id => id, StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var pkgId in expectedCpmPackages)
+        {
+            Assert.Contains($"Include=\"{pkgId}\"", coreText, StringComparison.Ordinal);
+        }
+
+        // Option A physical decoupling: WowUI.Desktop and WowUI.Mobile must never directly reference DevTools/HotReload
+        foreach (var hostName in new[] { "WowUI.Desktop", "WowUI.Mobile" })
+        {
+            var hostDoc = XDocument.Load(Path.Combine(root, "src", hostName, $"{hostName}.csproj"));
+            var projRefs = hostDoc.Descendants()
+                .Where(static e => e.Name.LocalName == "ProjectReference")
+                .Select(static e => e.Attribute("Include")?.Value ?? string.Empty)
+                .ToList();
+            Assert.DoesNotContain(projRefs, static r => r.Contains("WowUI.DevTools", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(projRefs, static r => r.Contains("WowUI.HotReload", StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     [Fact]

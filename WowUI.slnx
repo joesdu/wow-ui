@@ -58,8 +58,10 @@
     <Project Path="src/WowUI.Platform.Desktop/WowUI.Platform.Desktop.csproj" />
     <Project Path="src/WowUI.Hosting/WowUI.Hosting.csproj" />
     <Project Path="src/WowUI.Desktop/WowUI.Desktop.csproj" />
+    <Project Path="src/WowUI.Desktop.DevTools/WowUI.Desktop.DevTools.csproj" />
     <Project Path="src/WowUI.Platform.Mobile/WowUI.Platform.Mobile.csproj" />
     <Project Path="src/WowUI.Mobile/WowUI.Mobile.csproj" />
+    <Project Path="src/WowUI.Mobile.DevTools/WowUI.Mobile.DevTools.csproj" />
     <Project Path="src/WowUI.Platform.Browser/WowUI.Platform.Browser.csproj" />
     <Project Path="src/WowUI.Browser/WowUI.Browser.csproj" />
   </Folder>
@@ -92,6 +94,7 @@
     <Project Path="tooling/WowUI.PreviewHost/WowUI.PreviewHost.csproj" />
   </Folder>
   <Folder Name="/tooling/Templates/">
+    <Project Path="src/WowUI.Sdk/WowUI.Sdk.csproj" />
     <Project Path="src/WowUI.Templates/WowUI.Templates.csproj" />
   </Folder>
   <Folder Name="/tooling/Grammars/">

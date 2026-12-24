@@ -124,14 +124,42 @@ dotnet run
 
 ---
 
-### 4. Manual NuGet Installation
+### 4. Using `WowUI.Sdk` (Recommended) or Manual NuGet Packages
 
-For existing `.NET 11` projects, desktop apps only need the all-in-one host package `WowUI.Desktop` (which includes Generic Host DI/Configuration/Logging, native windowing, Impeller rendering, and transitively flows `WowUI.Compiler` + `buildTransitive/WowUI.Compiler.props` so `**/*.wowui` files are discovered automatically with **no manual `<AdditionalFiles>`**):
+The official MSBuild Project SDK **`WowUI.Sdk`** manages lockstep `WowUI.*` versions (including Central Package Management), opt-in design systems/features, and strict Debug-only isolation of development packages (`WowUI.Compiler` with `PrivateAssets="all"`, `WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools` omitted from Release outputs). Both **additive** and **root** SDK syntax are supported:
+
+```xml
+<!-- Additive SDK mode (alongside Microsoft.NET.Sdk) -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <Sdk Name="WowUI.Sdk" Version="0.1.6" />
+  <PropertyGroup>
+    <!-- Switch to WinExe for production desktop apps to hide the console window -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <WowUIDesignSystem>AntDesign</WowUIDesignSystem> <!-- ArcDesign | AntDesign | AntDesign.Charts | ... -->
+    <WowUIFeatures>Router</WowUIFeatures>            <!-- Mvvm;Router;R3;Rx;Icons;LiveMarkdown -->
+  </PropertyGroup>
+</Project>
+```
+
+```xml
+<!-- Root SDK mode (replaces Microsoft.NET.Sdk in one line) -->
+<Project Sdk="WowUI.Sdk/0.1.6">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <WowUIDesignSystem>ArcDesign</WowUIDesignSystem>
+  </PropertyGroup>
+</Project>
+```
+
+> **Multi-project CPM repositories (`Directory.Packages.props`)**: Pin `"msbuild-sdks": { "WowUI.Sdk": "0.1.6" }` once in `global.json` and declare `<Sdk Name="WowUI.Sdk" />` in `Directory.Build.props`. `WowUI.Sdk` automatically supplies lockstep `<PackageVersion>` entries for every `WowUI.*` package (honoring any explicit user overrides), adds `WowUI.Compiler` + design systems to UI libraries (`<WowUIPlatform>Library</WowUIPlatform>`), supports plugin projects via `<WowUIAutoReferences>false</WowUIAutoReferences>`, and leaves non-UI libraries and test projects untouched.
+
+For manual NuGet installation without `WowUI.Sdk`:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- Switch to WinExe for production desktop apps to hide the console window -->
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>preview</LangVersion>
@@ -141,6 +169,7 @@ For existing `.NET 11` projects, desktop apps only need the all-in-one host pack
 
   <ItemGroup>
     <PackageReference Include="WowUI.Desktop" Version="0.1.6" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.6" Condition="'$(Configuration)' != 'Release'" />
     <!-- Optional UI libraries & routing -->
     <PackageReference Include="WowUI.AntDesign" Version="0.1.6" />
     <PackageReference Include="WowUI.Router" Version="0.1.6" />

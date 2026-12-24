@@ -32,8 +32,8 @@ builder.UseArcDesign(o => o.Theme = new ArcThemeConfig
     CornerStyle = ArcCornerStyle.AntD
 });
 
-// 3. Register Debug F12 DevTools (zero-byte trimmed in Release / Native AOT).
-builder.UseDeveloperTools(o => o.EnableHotReload = false);
+// 3. Register Debug F12 DevTools (physically absent from Release builds; zero-byte trimmed in AOT).
+builder.UseDeveloperTools(enableHotReload: false);
 
 // 4. Register pure-R3 ViewModel and services via standard Microsoft.Extensions.DependencyInjection.
 builder.Services.AddSingleton<R3LabViewModel>();

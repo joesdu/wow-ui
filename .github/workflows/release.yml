@@ -6,7 +6,7 @@
 # Jobs:
 #   1. nuget-pack-and-publish           Stamps the Release tag version across Directory.Build.props
 #                                       and all 5 dotnet new templates (runner workspace only), packs
-#                                       & smoke-tests all 34 NuGet packages, and publishes to NuGet.org
+#                                       & smoke-tests all 37 NuGet packages, and publishes to NuGet.org
 #                                       using Trusted Publishing (OIDC via NuGet/login@v1).
 #   2. vscode-marketplace-build         Builds platform-specific VS Code .vsix packages (win32-x64,
 #                                       linux-x64, darwin-arm64) bundling Native AOT wowui-lsp and
@@ -65,7 +65,7 @@ env:
 
 jobs:
   nuget-pack-and-publish:
-    name: NuGet Pack & Trusted Publish (34 Packages)
+    name: NuGet Pack & Trusted Publish (37 Packages)
     runs-on: windows-latest
     permissions:
       contents: read
@@ -111,7 +111,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git --no-pager diff --stat
 
-      - name: Pack and verify all 34 NuGet packages
+      - name: Pack and verify all 37 NuGet packages
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -119,10 +119,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $nupkgs = @(Get-ChildItem -Path 'artifacts/nupkgs' -Filter "WowUI.*.$($env:RELEASE_VERSION).nupkg" | Sort-Object Name)
-          if ($nupkgs.Count -ne 34) {
-            throw "Expected exactly 34 WowUI NuGet packages for version $($env:RELEASE_VERSION), found $($nupkgs.Count)."
+          if ($nupkgs.Count -ne 37) {
+            throw "Expected exactly 37 WowUI NuGet packages for version $($env:RELEASE_VERSION), found $($nupkgs.Count)."
           }
-          Write-Host "Verified all 34 NuGet packages for v$($env:RELEASE_VERSION)."
+          Write-Host "Verified all 37 NuGet packages for v$($env:RELEASE_VERSION)."
 
       - name: Upload NuGet release artifact
         uses: actions/upload-artifact@v7
@@ -149,8 +149,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $nupkgs = @(Get-ChildItem -Path 'artifacts/nupkgs' -Filter "WowUI.*.$($env:RELEASE_VERSION).nupkg" | Sort-Object Name)
-          if ($nupkgs.Count -ne 34) {
-            throw "Expected exactly 34 WowUI NuGet packages for version $($env:RELEASE_VERSION), found $($nupkgs.Count)."
+          if ($nupkgs.Count -ne 37) {
+            throw "Expected exactly 37 WowUI NuGet packages for version $($env:RELEASE_VERSION), found $($nupkgs.Count)."
           }
 
           # Sibling .snupkg symbol packages in the same directory are pushed automatically by dotnet nuget push.
