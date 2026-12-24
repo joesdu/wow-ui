@@ -41,10 +41,10 @@ public sealed class WowUIDesktopApplication : IDisposable
         _singletonComponentTypes = singletonComponentTypes;
         _desktopServices = (WowUIDesktopServices)host.Services.GetRequiredService<IWowUIDesktopServices>();
         _windowManager = host.Services.GetRequiredService<WowUIDesktopWindowManager>();
-        _windowManager.AttachFactory(CreateSecondarySessionCore, IsSingletonComponentType);
+        _windowManager.AttachApplication(this);
     }
 
-    private bool IsSingletonComponentType(Type componentType)
+    internal bool IsSingletonComponentType(Type componentType)
         => _singletonComponentTypes is not null && _singletonComponentTypes.Contains(componentType);
 
     /// <summary>Creates a builder preconfigured with configuration (appsettings.json, environment, command line), logging and WowUI services.</summary>
@@ -170,6 +170,7 @@ public sealed class WowUIDesktopApplication : IDisposable
             _desktopServices.Attach(session);
             _windowManager.RegisterMainWindow(session);
             mount?.Invoke(session, _host.Services);
+            _windowManager.ActivateNewlyOpenedWindow(session, activateOnShow: true);
 
             var ownedBackend = backend;
             var ownedSession = session;
@@ -196,7 +197,7 @@ public sealed class WowUIDesktopApplication : IDisposable
         }
     }
 
-    private WowUIDesktopSession CreateSecondarySessionCore(
+    internal WowUIDesktopSession CreateSecondarySessionCore(
         Action<WowUIDesktopSession, IServiceProvider>? mount,
         WowUIWindowOpenOptions? openOptions)
     {
@@ -230,7 +231,21 @@ public sealed class WowUIDesktopApplication : IDisposable
         var windowCreateStart = Stopwatch.GetTimestamp();
         var ownerHwnd = owner?.Window.NativeWindowHandle ?? 0;
         var deferShow = !secOptions.Headless && mount is not null;
-        var platform = CreatePlatform(secOptions, ownerHwnd, isModal, out var window, deferShow);
+        var activateOnShow = openOptions?.ActivateOnShow ?? true;
+        if (activateOnShow || isModal)
+        {
+            // Release any active pointer capture/drag on the previously active or owner window before creating/showing
+            // the new window so stale mouse capture never blocks the newly opened window from gaining focus.
+            if (_windowManager.ActiveWindow is { IsClosed: false } prevActive)
+            {
+                prevActive.Input.CancelActiveInteraction();
+            }
+            if (owner is { IsClosed: false } && !ReferenceEquals(owner, _windowManager.ActiveWindow))
+            {
+                owner.Input.CancelActiveInteraction();
+            }
+        }
+        var platform = CreatePlatform(secOptions, ownerHwnd, isModal, out var window, deferShow, activateOnShow);
         var windowCreated = Stopwatch.GetTimestamp();
         IRenderBackend? backend = null;
         WowUIDesktopSession? session = null;
@@ -258,10 +273,6 @@ public sealed class WowUIDesktopApplication : IDisposable
                 isModal: isModal,
                 windowManager: _windowManager);
             session.StartupTimestamps = new WowUIDesktopStartupTimestamps(windowCreateStart, windowCreated, backendCreated);
-            if (isModal && owner is not null)
-            {
-                owner.Input.CancelActiveInteraction();
-            }
 
             _windowManager.RegisterSecondaryWindow(session);
             if (mount is not null)
@@ -278,11 +289,16 @@ public sealed class WowUIDesktopApplication : IDisposable
                 _ = session.RenderFrame(0.0);
                 session.Backend.Flush();
                 window.Show();
+                _windowManager.ActivateNewlyOpenedWindow(session, activateOnShow);
                 session.Pipeline.RequestFrame();
                 _ = session.RenderFrame(0.0);
                 session.Backend.Flush();
                 session.Pipeline.RequestFrame();
                 wakeMain();
+            }
+            else
+            {
+                _windowManager.ActivateNewlyOpenedWindow(session, activateOnShow);
             }
 
             var ownedBackend = backend;
@@ -323,9 +339,10 @@ public sealed class WowUIDesktopApplication : IDisposable
         nint ownerHwnd,
         bool isModal,
         out INativeDesktopWindow window,
-        bool deferShow = false)
+        bool deferShow = false,
+        bool activateOnShow = true)
     {
-        var createOptions = options.ToWindowCreateOptions(ownerHwnd, isModal, deferShow);
+        var createOptions = options.ToWindowCreateOptions(ownerHwnd, isModal, deferShow, activateOnShow);
         if (options.Headless)
         {
             window = new HeadlessDesktopWindow(options.Width, options.Height, options: createOptions);

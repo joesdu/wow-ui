@@ -43,14 +43,20 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     private MacOsMetalDrawableSource? _attachedDrawableSource;
     private bool _framebufferReadbackEnabled;
     private MacOsDragDropBridge? _dragDropBridge;
+    private static int s_initialAppActivated;
     private readonly WindowChromeMode _chromeMode;
     private readonly bool _usesNativeTrafficLights;
+    private readonly bool _activateOnShow;
+    private readonly nint _ownerWindowHandle;
     private float _nativeTitleBarHeight;
     private WindowVisualState _windowState = WindowVisualState.Normal;
     private float _windowOpacity = 1f;
     private nint _lastMouseDownEvent;
     private CursorKind _cursor = CursorKind.Default;
     private bool _pointerCaptured;
+    private bool _shown;
+    private bool _isActive;
+    private bool _isVisible;
     private bool _hasBeenVisible;
     private int _destroyingNotified;
     private bool _disposed;
@@ -59,6 +65,9 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     public WindowChromeMode ChromeMode => _chromeMode;
     public WindowVisualState WindowState => _windowState;
     public bool IsMaximized => _windowState == WindowVisualState.Maximized;
+    public bool IsActive => _isActive;
+    public bool IsVisible => OperatingSystem.IsMacOS() && !_disposed && !IsClosing && _nsWindow != 0 && _isVisible;
+    public bool SupportsActivation => OperatingSystem.IsMacOS() && !_disposed && !IsClosing && _nsWindow != 0;
     public bool SupportsWindowOpacity => OperatingSystem.IsMacOS() && _nsWindow != 0 && !_disposed;
     public float WindowOpacity => _windowOpacity;
     public bool UsesNativeTrafficLights => _usesNativeTrafficLights;
@@ -87,6 +96,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     public event Action<WindowClosingEventArgs>? Closing;
     public event Action? Destroying;
     public event Action<WindowVisualState>? WindowStateChanged;
+    public event Action<bool>? ActivatedChanged;
     public event Action<float>? WindowOpacityChanged;
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
     public event Action<bool>? MaximizeButtonNcHoverChanged;
@@ -229,6 +239,8 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             ObjCRuntime.SendVoid(_contentView, ObjCRuntime.Sel("setLayer:"), _metalLayer);
             ObjCRuntime.SendVoid(_contentView, ObjCRuntime.Sel("setWantsLayer:"), (byte)1);
 
+            _activateOnShow = options?.ActivateOnShow ?? true;
+            _ownerWindowHandle = options?.OwnerWindowHandle ?? 0;
             ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("center"));
             if (options is not null
                 && WindowOpacityMath.TryNormalize(options.Opacity, out var initialOpacity)
@@ -237,15 +249,101 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
                 ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("setAlphaValue:"), (double)initialOpacity);
                 _windowOpacity = initialOpacity;
             }
-            ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("makeKeyAndOrderFront:"), 0);
-            ObjCRuntime.SendVoid(_nsApp, ObjCRuntime.Sel("activateIgnoringOtherApps:"), (byte)1);
-            _hasBeenVisible = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isVisible")) != 0;
             _dragDropBridge = MacOsDragDropBridge.TryAttach(this);
+            if (options?.DeferShow != true)
+            {
+                Show();
+            }
         }
         finally
         {
             ObjCRuntime.PopAutoreleasePool(pool);
         }
+    }
+
+    /// <inheritdoc />
+    public void Show()
+    {
+        if (_disposed || IsClosing || _nsWindow == 0 || _shown || !OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+        _shown = true;
+
+        var pool = ObjCRuntime.PushAutoreleasePool();
+        try
+        {
+            if (_activateOnShow)
+            {
+                var isFirstLaunchWindow = _ownerWindowHandle == 0 && Interlocked.Exchange(ref s_initialAppActivated, 1) == 0;
+                var isAppActive = _nsApp != 0 && ObjCRuntime.SendBool(_nsApp, ObjCRuntime.Sel("isActive")) != 0;
+                if (isFirstLaunchWindow || isAppActive)
+                {
+                    ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("makeKeyAndOrderFront:"), 0);
+                    if (isFirstLaunchWindow && _nsApp != 0)
+                    {
+                        ObjCRuntime.SendVoid(_nsApp, ObjCRuntime.Sel("activateIgnoringOtherApps:"), (byte)1);
+                    }
+                }
+                else
+                {
+                    ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("orderFront:"), 0);
+                }
+            }
+            else
+            {
+                ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("orderFront:"), 0);
+            }
+
+            _isVisible = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isVisible")) != 0;
+            if (_isVisible)
+            {
+                _hasBeenVisible = true;
+            }
+            SetActiveState(ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isKeyWindow")) != 0);
+        }
+        finally
+        {
+            ObjCRuntime.PopAutoreleasePool(pool);
+        }
+    }
+
+    /// <inheritdoc />
+    public bool TryActivate()
+    {
+        if (_disposed || IsClosing || _nsWindow == 0 || !OperatingSystem.IsMacOS())
+        {
+            return false;
+        }
+
+        var pool = ObjCRuntime.PushAutoreleasePool();
+        try
+        {
+            var isMini = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isMiniaturized")) != 0;
+            var isVisible = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isVisible")) != 0;
+            var isAppHidden = _nsApp != 0 && ObjCRuntime.SendBool(_nsApp, ObjCRuntime.Sel("isHidden")) != 0;
+            var isAppActive = _nsApp != 0 && ObjCRuntime.SendBool(_nsApp, ObjCRuntime.Sel("isActive")) != 0;
+            if (!isVisible || isMini || isAppHidden || !isAppActive)
+            {
+                return false;
+            }
+
+            ObjCRuntime.SendVoid(_nsWindow, ObjCRuntime.Sel("makeKeyAndOrderFront:"), 0);
+            var activeNow = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isKeyWindow")) != 0;
+            SetActiveState(activeNow);
+            return activeNow;
+        }
+        finally
+        {
+            ObjCRuntime.PopAutoreleasePool(pool);
+        }
+    }
+
+    private void SetActiveState(bool active)
+    {
+        if (_isActive == active) return;
+        _isActive = active;
+        ActivatedChanged?.Invoke(active);
     }
 
     /// <summary>Creates a <see cref="MacOsMetalDrawableSource"/> bound to this window's <c>CAMetalLayer</c>.</summary>
@@ -724,6 +822,9 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
         var isMini = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isMiniaturized")) != 0;
         var isVisible = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isVisible")) != 0;
         var isAppHidden = _nsApp != 0 && ObjCRuntime.SendBool(_nsApp, ObjCRuntime.Sel("isHidden")) != 0;
+        var isKey = ObjCRuntime.SendBool(_nsWindow, ObjCRuntime.Sel("isKeyWindow")) != 0;
+        _isVisible = isVisible && !isMini && !isAppHidden;
+        SetActiveState(isKey && _isVisible);
         if (isVisible)
         {
             _hasBeenVisible = true;
@@ -803,6 +904,8 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
         if (_disposed) return;
         _disposed = true;
         IsClosing = true;
+        _isVisible = false;
+        SetActiveState(false);
 
         if (Interlocked.Exchange(ref _destroyingNotified, 1) == 0)
         {

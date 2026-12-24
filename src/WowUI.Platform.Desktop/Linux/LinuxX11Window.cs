@@ -32,6 +32,8 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     private const int ButtonPressEventType = 4;
     private const int ButtonReleaseEventType = 5;
     private const int MotionNotifyEventType = 6;
+    private const int FocusInEventType = 9;
+    private const int FocusOutEventType = 10;
     private const int ExposeEventType = 12;
     private const int UnmapNotifyEventType = 18;
     private const int MapNotifyEventType = 19;
@@ -40,8 +42,11 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
 
     private const uint DoubleClickThresholdMs = 450u;
     private static int s_xlibThreadsInitialized;
+    private static readonly Lock s_liveWindowsLock = new();
+    private static readonly HashSet<nuint> s_liveWindows = [];
 
     private readonly WindowChromeMode _chromeMode;
+    private readonly bool _activateOnShow;
     private readonly int _screen;
     private readonly nuint _wmProtocolsAtom;
     private readonly nuint _wmDeleteWindowAtom;
@@ -51,6 +56,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     private readonly nuint _netWmMoveResizeAtom;
     private readonly nuint _netWmWindowOpacityAtom;
     private readonly nuint _netWmCmAtom;
+    private readonly nuint _netActiveWindowAtom;
     private readonly nuint _xdndAwareAtom;
     private readonly nuint _xdndEnterAtom;
     private readonly nuint _xdndPositionAtom;
@@ -78,6 +84,9 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     private float _lastClickX;
     private float _lastClickY;
     private bool _pointerCaptured;
+    private bool _shown;
+    private bool _isMapped;
+    private bool _isActive;
     private int _destroyingNotified;
     private bool _disposed;
 
@@ -85,6 +94,15 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     public WindowChromeMode ChromeMode => _chromeMode;
     public WindowVisualState WindowState => _windowState;
     public bool IsMaximized => _windowState == WindowVisualState.Maximized;
+    public bool IsActive => _isActive;
+    public bool IsVisible => OperatingSystem.IsLinux() && !_disposed && !IsClosing && _window != 0 && _isMapped && !IsMinimized;
+    public bool SupportsActivation =>
+        OperatingSystem.IsLinux()
+        && !_disposed
+        && !IsClosing
+        && _display != 0
+        && _window != 0
+        && _netActiveWindowAtom != 0;
     public bool SupportsWindowOpacity =>
         OperatingSystem.IsLinux()
         && !_disposed
@@ -119,6 +137,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
     public event Action<WindowClosingEventArgs>? Closing;
     public event Action? Destroying;
     public event Action<WindowVisualState>? WindowStateChanged;
+    public event Action<bool>? ActivatedChanged;
     public event Action<float>? WindowOpacityChanged;
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
     public event Action<bool>? MaximizeButtonNcHoverChanged;
@@ -152,6 +171,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
 
         UiThreadId = Environment.CurrentManagedThreadId;
         _chromeMode = options?.ChromeMode ?? WindowChromeMode.System;
+        _activateOnShow = options?.ActivateOnShow ?? true;
 
         var pipeFds = stackalloc int[2];
         if (pipe(pipeFds) == 0)
@@ -197,6 +217,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
             _netWmMoveResizeAtom = InternAtom("_NET_WM_MOVERESIZE");
             _netWmWindowOpacityAtom = InternAtom("_NET_WM_WINDOW_OPACITY");
             _netWmCmAtom = InternAtom($"_NET_WM_CM_S{_screen}");
+            _netActiveWindowAtom = InternAtom("_NET_ACTIVE_WINDOW");
             _xdndAwareAtom = InternAtom("XdndAware");
             _xdndEnterAtom = InternAtom("XdndEnter");
             _xdndPositionAtom = InternAtom("XdndPosition");
@@ -228,14 +249,91 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
             {
                 _ = TrySetWindowOpacity(initialOpacity);
             }
-            _ = XMapWindow(_display, _window);
-            _ = XFlush(_display);
+            lock (s_liveWindowsLock)
+            {
+                s_liveWindows.Add(_window);
+            }
+            if (options?.DeferShow != true)
+            {
+                Show();
+            }
         }
         catch
         {
             Dispose();
             throw;
         }
+    }
+
+    /// <inheritdoc />
+    public void Show()
+    {
+        if (_disposed || IsClosing || _display == 0 || _window == 0 || _shown || !OperatingSystem.IsLinux())
+        {
+            return;
+        }
+        _shown = true;
+        _isMapped = true;
+        _ = XMapWindow(_display, _window);
+        _ = XFlush(_display);
+        if (_activateOnShow)
+        {
+            _ = TryActivate();
+        }
+    }
+
+    /// <inheritdoc />
+    public bool TryActivate()
+    {
+        if (!SupportsActivation || !_isMapped || IsMinimized)
+        {
+            return false;
+        }
+
+        nuint focusedWindow = 0;
+        var revertTo = 0;
+        _ = XGetInputFocus(_display, &focusedWindow, &revertTo);
+        if (!CanActivateWithX11Focus(focusedWindow))
+        {
+            return false;
+        }
+
+        var root = XRootWindow(_display, _screen);
+        var ev = new XEvent
+        {
+            ClientMessage = new XClientMessageEvent
+            {
+                Type = ClientMessageEventType,
+                Window = _window,
+                MessageType = _netActiveWindowAtom,
+                Format = 32,
+                Data0 = 1, // Normal application source indication (EWMH)
+                Data1 = 0, // CurrentTime
+                Data2 = unchecked((nint)focusedWindow)
+            }
+        };
+        _ = XSendEvent(_display, root, 0, (1 << 19) | (1 << 20), &ev);
+        _ = XRaiseWindow(_display, _window);
+        _ = XFlush(_display);
+        return true;
+    }
+
+    internal static bool CanActivateWithX11Focus(nuint focusedWindow, Func<nuint, bool>? isOwnWindow = null)
+    {
+        // X11 None (0) or PointerRoot (1) means no external application window explicitly holds input focus.
+        if (focusedWindow <= 1) return true;
+        if (isOwnWindow is not null) return isOwnWindow(focusedWindow);
+        lock (s_liveWindowsLock)
+        {
+            return s_liveWindows.Contains(focusedWindow);
+        }
+    }
+
+    private void SetActiveState(bool active)
+    {
+        if (_isActive == active) return;
+        _isActive = active;
+        ActivatedChanged?.Invoke(active);
     }
 
     /// <summary>
@@ -682,8 +780,20 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
                 }
                 break;
             }
+            case FocusInEventType:
+            {
+                SetActiveState(true);
+                break;
+            }
+            case FocusOutEventType:
+            {
+                SetActiveState(false);
+                break;
+            }
             case UnmapNotifyEventType:
             {
+                _isMapped = false;
+                SetActiveState(false);
                 if (!IsMinimized)
                 {
                     IsMinimized = true;
@@ -694,6 +804,7 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
             }
             case MapNotifyEventType:
             {
+                _isMapped = true;
                 if (IsMinimized)
                 {
                     IsMinimized = false;
@@ -827,11 +938,21 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
         if (_disposed) return;
         _disposed = true;
         IsClosing = true;
+        _isMapped = false;
 
         if (Interlocked.Exchange(ref _destroyingNotified, 1) == 0)
         {
             Destroying?.Invoke();
         }
+
+        if (_window != 0)
+        {
+            lock (s_liveWindowsLock)
+            {
+                s_liveWindows.Remove(_window);
+            }
+        }
+        SetActiveState(false);
 
         if (OperatingSystem.IsLinux())
         {
@@ -1000,6 +1121,12 @@ public sealed unsafe partial class LinuxX11Window : INativeDesktopWindow
 
     [LibraryImport(LibX11)]
     private static partial int XMapWindow(nint display, nuint window);
+
+    [LibraryImport(LibX11)]
+    private static partial int XRaiseWindow(nint display, nuint window);
+
+    [LibraryImport(LibX11)]
+    private static partial int XGetInputFocus(nint display, nuint* focusReturn, int* revertToReturn);
 
     [LibraryImport(LibX11)]
     private static partial int XStoreName(nint display, nuint window, byte* windowName);

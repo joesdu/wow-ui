@@ -36,6 +36,15 @@ public interface INativeDesktopWindow : IWindowChromeController, IDisposable
     /// <summary>True once a close request has been received or initiated.</summary>
     bool IsClosing { get; }
 
+    /// <summary>True when this window is currently the active / focused top-level window.</summary>
+    bool IsActive => false;
+
+    /// <summary>True when this window is currently visible (shown, not hidden/withdrawn, and not closed).</summary>
+    bool IsVisible => !IsClosing;
+
+    /// <summary>True when this platform window supports programmatic in-process activation via <see cref="TryActivate"/>.</summary>
+    bool SupportsActivation => false;
+
     /// <summary>Current client-area pointer cursor shape.</summary>
     CursorKind Cursor { get; set; }
 
@@ -43,6 +52,7 @@ public interface INativeDesktopWindow : IWindowChromeController, IDisposable
     Func<CursorKind>? CursorResolver { get; set; }
 
     event Action? Destroying;
+    event Action<bool>? ActivatedChanged { add { } remove { } }
     event Action<int, int, float>? Resized;
     event Action<bool>? MinimizedStateChanged;
     event Action<float>? DpiChanged;
@@ -83,6 +93,12 @@ public interface INativeDesktopWindow : IWindowChromeController, IDisposable
 
     /// <summary>Reveals a window created with <see cref="WindowCreateOptions.DeferShow"/> after its initial frame is presented.</summary>
     void Show() { }
+
+    /// <summary>
+    /// Attempts to activate and focus this window subject to OS foreground and focus-stealing restrictions.
+    /// Never steals foreground focus from another application when the host process is not currently active.
+    /// </summary>
+    bool TryActivate() => false;
 
     /// <summary>
     /// Requests closing the window with the given <paramref name="reason"/>, raising

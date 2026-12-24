@@ -11,7 +11,10 @@ namespace WowUI.Desktop;
 /// </summary>
 public sealed class HeadlessDesktopWindow : INativeDesktopWindow
 {
+    private readonly bool _activateOnShow;
     private float _windowOpacity = 1f;
+    private bool _isActive;
+    private bool _isVisible;
 
     public HeadlessDesktopWindow(int logicalWidth = 1280, int logicalHeight = 800, float scaleFactor = 1f, WindowCreateOptions? options = null)
     {
@@ -22,6 +25,8 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
         OwnerWindowHandle = options?.OwnerWindowHandle ?? 0;
         IsModal = options?.IsModal == true;
         ChromeMode = options?.ChromeMode ?? WindowChromeMode.System;
+        _activateOnShow = options?.ActivateOnShow ?? true;
+        _isVisible = options?.DeferShow != true;
     }
 
     /// <summary>Native handle of the owning parent window when opened as a child/modal window.</summary>
@@ -35,6 +40,14 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
         : TargetPlatformKind.Windows;
     public WindowChromeMode ChromeMode { get; }
     public WindowVisualState WindowState { get; private set; } = WindowVisualState.Normal;
+    public bool IsActive => _isActive;
+    public bool IsVisible => !IsDisposed && !IsClosing && _isVisible;
+    public bool SupportsActivation { get; set; } = true;
+    /// <summary>
+    /// Simulates whether the host process owns OS foreground focus (default <see langword="true"/>).
+    /// Set to <see langword="false"/> in tests to verify that <see cref="TryActivate"/> respects user switching to external apps.
+    /// </summary>
+    public bool IsHostProcessInForeground { get; set; } = true;
     public bool SupportsWindowOpacity { get; set; }
     public float WindowOpacity => _windowOpacity;
     public bool UsesNativeTrafficLights => false;
@@ -59,6 +72,7 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     public event Action? Destroying;
     public event Action<int, int, float>? Resized;
     public event Action<WindowVisualState>? WindowStateChanged;
+    public event Action<bool>? ActivatedChanged;
     public event Action<float>? WindowOpacityChanged;
     public event Action<float, float>? PointerMoved;
     public event Action? PointerExited;
@@ -195,7 +209,52 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
         return true;
     }
 
-    public void Minimize() => SetState(WindowVisualState.Minimized);
+    public void Show()
+    {
+        if (IsDisposed || IsClosing) return;
+        _isVisible = true;
+        if (_activateOnShow)
+        {
+            _ = TryActivate();
+        }
+    }
+
+    /// <summary>Hides this headless window without closing it (for visibility eligibility testing).</summary>
+    public void Hide()
+    {
+        if (!_isVisible) return;
+        _isVisible = false;
+        SimulateActivated(false);
+    }
+
+    /// <summary>Simulates OS window activation (<see langword="true"/>) or deactivation (<see langword="false"/>).</summary>
+    public void SimulateActivated(bool active)
+    {
+        if (active && (IsDisposed || IsClosing || !_isVisible || IsMinimized))
+        {
+            return;
+        }
+        if (_isActive == active) return;
+        _isActive = active;
+        ActivatedChanged?.Invoke(active);
+    }
+
+    /// <inheritdoc />
+    public bool TryActivate()
+    {
+        if (!SupportsActivation || !IsHostProcessInForeground || IsDisposed || IsClosing || !_isVisible || IsMinimized)
+        {
+            return false;
+        }
+        SimulateActivated(true);
+        return true;
+    }
+
+    public void Minimize()
+    {
+        SetState(WindowVisualState.Minimized);
+        SimulateActivated(false);
+    }
     public void Maximize() => SetState(WindowVisualState.Maximized);
     public void Restore() => SetState(WindowVisualState.Normal);
     /// <summary>Simulates the user clicking the window close button (raises <see cref="Closing"/> with <see cref="WindowCloseReason.User"/>).</summary>
@@ -238,7 +297,13 @@ public sealed class HeadlessDesktopWindow : INativeDesktopWindow
     {
         if (IsDisposed) return;
         IsDisposed = true;
+        IsClosing = true;
         Destroying?.Invoke();
+        if (_isActive)
+        {
+            _isActive = false;
+            ActivatedChanged?.Invoke(false);
+        }
     }
 
     private void SetState(WindowVisualState state)

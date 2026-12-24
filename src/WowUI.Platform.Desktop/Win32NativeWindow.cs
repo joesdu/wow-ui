@@ -383,6 +383,31 @@ public static class Win32ScreenCaptureValidator
     }
 }
 
+/// <summary>Pure C# helpers for Win32 window activation decoding and foreground-stealing protection.</summary>
+public static class Win32ActivationDecoder
+{
+    public const uint WmActivate = 0x0006;
+    public const ushort WaInactive = 0;
+
+    /// <summary>Decodes <c>WM_ACTIVATE</c> <c>LOWORD(wParam)</c>: <see langword="true"/> for <c>WA_ACTIVE</c>/<c>WA_CLICKACTIVE</c>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsActivatedWParam(nuint wParam)
+        => unchecked((ushort)(wParam & 0xFFFF)) != WaInactive;
+
+    /// <summary>
+    /// Determines whether programmatic activation is permitted without stealing foreground from another application.
+    /// Allows activation when no foreground window exists, when our process owns the foreground window, or when our UI
+    /// thread currently owns an active window (in which case Win32 <c>SetActiveWindow</c> updates thread activation
+    /// without stealing system foreground from an external process).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool CanActivateWithoutStealingForeground(
+        bool hasForegroundWindow,
+        bool foregroundBelongsToCurrentProcess,
+        bool threadHasManagedActiveWindow)
+        => !hasForegroundWindow || foregroundBelongsToCurrentProcess || threadHasManagedActiveWindow;
+}
+
 /// <summary>
 /// Zero-reflection Native AOT Win32 window host (Per-Monitor DPI v2 aware) using [LibraryImport] and [UnmanagedCallersOnly].
 /// </summary>
@@ -390,12 +415,14 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 {
     private const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
     private const uint WS_CLIPCHILDREN = 0x02000000;
-    private const uint WS_VISIBLE = 0x10000000;
+    private const uint WS_DISABLED = 0x08000000;
+    private const int GWL_STYLE = -16;
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_LAYERED = 0x00080000;
     private const uint LWA_ALPHA = 0x00000002;
     private const int CW_USEDEFAULT = unchecked((int)0x80000000);
     private const int SW_MAXIMIZE = 3;
+    private const int SW_SHOWNOACTIVATE = 4;
     private const int SW_SHOW = 5;
     private const int SW_MINIMIZE = 6;
     private const int SW_RESTORE = 9;
@@ -514,7 +541,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private readonly float _resizeCornerThickness;
     private readonly nint _ownerHwnd;
     private readonly bool _isModal;
+    private readonly bool _activateOnShow;
     private bool _shown;
+    private bool _isActive;
     private int _ownerRestored;
     private bool _closeConfirmed;
     private WindowVisualState _windowState = WindowVisualState.Normal;
@@ -649,6 +678,31 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     public bool IsMaximized => _windowState == WindowVisualState.Maximized;
 
     /// <inheritdoc />
+    public bool IsActive => _isActive;
+
+    /// <inheritdoc />
+    public bool IsVisible => OperatingSystem.IsWindows() && Hwnd != 0 && !IsClosing && !_disposed && IsWindowVisible(Hwnd) != 0;
+
+    /// <inheritdoc />
+    public bool SupportsActivation => OperatingSystem.IsWindows() && Hwnd != 0 && !IsClosing && !_disposed;
+
+    /// <inheritdoc />
+    public event Action<bool>? ActivatedChanged;
+
+    /// <summary>
+    /// True during a <c>WM_ACTIVATE(WA_INACTIVE)</c> notification when Win32 is transferring activation directly
+    /// to another live <see cref="Win32NativeWindow"/> on this thread (allowing window managers to coalesce transitions).
+    /// </summary>
+    internal bool IsDeactivatingToSiblingWindow { get; private set; }
+
+    /// <summary>
+    /// When <see langword="true"/> (set by <c>WowUIDesktopSession</c>), <see cref="RestoreModalOwnerOnce"/> re-enables
+    /// the modal owner HWND without calling <c>SetActiveWindow</c> directly so the desktop window manager controls
+    /// close activation handoff according to its policy.
+    /// </summary>
+    internal bool SuppressDefaultModalOwnerActivation { get; set; }
+
+    /// <inheritdoc />
     public bool SupportsWindowOpacity => OperatingSystem.IsWindows() && Hwnd != 0 && !_disposed;
 
     /// <inheritdoc />
@@ -719,6 +773,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
         _ownerHwnd = options?.OwnerWindowHandle ?? 0;
         _isModal = options?.IsModal == true && _ownerHwnd != 0;
+        _activateOnShow = options?.ActivateOnShow ?? true;
 
         if (options?.CenterOnScreen == true)
         {
@@ -759,9 +814,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         {
             initialOpacity = 1f;
         }
-        var initialStyle = (_chromeMode == WindowChromeMode.Borderless || deferShow || hasInitialOpacity)
-            ? WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
-            : WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE;
+        // Always create initially hidden so _windows registration, borderless WM_NCCALCSIZE, DirectComposition,
+        // and initial opacity finish BEFORE Show() emits WM_ACTIVATE / WM_SETFOCUS into StaticWndProc.
+        const uint initialStyle = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 
         fixed (char* pClass = _className)
         fixed (char* pTitle = title)
@@ -836,15 +891,71 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         _shown = true;
         // ShowWindow returns the previous visibility state and UpdateWindow only forces an initial WM_PAINT;
         // neither result indicates a failure that needs handling.
-        _ = ShowWindow(Hwnd, SW_SHOW);
+        _ = ShowWindow(Hwnd, _activateOnShow ? SW_SHOW : SW_SHOWNOACTIVATE);
         _ = UpdateWindow(Hwnd);
-        if (_isModal)
+        if (_activateOnShow)
+        {
+            if (GetActiveWindow() != Hwnd)
+            {
+                _ = TryActivate();
+            }
+            SetActiveState(GetActiveWindow() == Hwnd);
+        }
+        if (_isModal && _ownerHwnd != 0)
         {
             _ = EnableWindow(_ownerHwnd, 0);
         }
         // When WS_CLIPCHILDREN + DirectComposition child surface covers the full client area, UpdateWindow(Hwnd)
         // skips WM_PAINT on the host HWND; explicitly notify listeners so a visible post-show frame is presented.
         PaintRequested?.Invoke();
+    }
+
+    /// <inheritdoc />
+    public bool TryActivate()
+    {
+        var hwnd = Hwnd;
+        if (!OperatingSystem.IsWindows() || hwnd == 0 || IsClosing || _disposed || Environment.CurrentManagedThreadId != UiThreadId)
+        {
+            return false;
+        }
+
+        if (IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 || ((uint)GetWindowLongW(hwnd, GWL_STYLE) & WS_DISABLED) != 0)
+        {
+            return false;
+        }
+
+        var fg = GetForegroundWindow();
+        var fgIsSelf = fg != 0 && _windows.TryGet(fg, out _);
+        var threadActive = GetActiveWindow();
+        var threadHasActive = threadActive != 0 && _windows.TryGet(threadActive, out _);
+        if (!Win32ActivationDecoder.CanActivateWithoutStealingForeground(fg != 0, fgIsSelf, threadHasActive))
+        {
+            return false;
+        }
+
+        _ = SetActiveWindow(hwnd);
+        var activeNow = GetActiveWindow() == hwnd;
+        SetActiveState(activeNow);
+        return activeNow;
+    }
+
+    private void HandleWmActivate(nuint wParam, nint lParam)
+    {
+        var nextActive = Win32ActivationDecoder.IsActivatedWParam(wParam);
+        IsDeactivatingToSiblingWindow = !nextActive
+            && lParam != 0
+            && _windows.TryGet(lParam, out var sibling)
+            && sibling is not null
+            && !sibling.IsClosing;
+        SetActiveState(nextActive);
+        IsDeactivatingToSiblingWindow = false;
+    }
+
+    private void SetActiveState(bool active)
+    {
+        if (_isActive == active) return;
+        _isActive = active;
+        ActivatedChanged?.Invoke(active);
     }
 
     public void SetTitle(string title)
@@ -2131,6 +2242,10 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     {
         switch (msg)
         {
+            case Win32ActivationDecoder.WmActivate:
+                HandleWmActivate(wParam, lParam);
+                break; // Delegate to DefWindowProcW so Win32 assigns keyboard focus (SetFocus) on activation.
+
             case WM_ERASEBKGND:
                 return 1; // Impeller clears and draws the entire client area on GPU
 
@@ -2630,7 +2745,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 _closeConfirmed = true;
                 IsClosing = true;
                 StopModalHeartbeat();
-                RestoreModalOwnerOnce();
+                EnableModalOwnerOnce();
                 NotifyDestroyingOnce();
                 // Failure leaves the window alive but IsClosing already ends the frame loop.
                 _ = DestroyWindow(hwnd);
@@ -2639,12 +2754,13 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             case WM_DESTROY:
                 IsClosing = true;
                 StopModalHeartbeat();
-                RestoreModalOwnerOnce();
+                EnableModalOwnerOnce();
                 NotifyDestroyingOnce();
                 _compositionSurface?.Dispose();
                 _compositionSurface = null;
                 _ = _windows.TryUnregister(hwnd);
                 Hwnd = 0;
+                SetActiveState(false);
                 // Only quit the thread message loop when the last registered window has been destroyed.
                 if (_windows.Count == 0)
                 {
@@ -2879,12 +2995,15 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
-    private void RestoreModalOwnerOnce()
+    internal void EnableModalOwnerOnce()
     {
         if (_isModal && _ownerHwnd != 0 && Interlocked.Exchange(ref _ownerRestored, 1) == 0)
         {
             _ = EnableWindow(_ownerHwnd, 1);
-            _ = SetActiveWindow(_ownerHwnd);
+            if (!SuppressDefaultModalOwnerActivation && GetActiveWindow() == Hwnd)
+            {
+                _ = SetActiveWindow(_ownerHwnd);
+            }
         }
     }
 
@@ -2919,7 +3038,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             }
             IsInSizeMoveModalLoop = false;
             IsClosing = true;
-            RestoreModalOwnerOnce();
+            EnableModalOwnerOnce();
             NotifyDestroyingOnce();
             _dropTarget?.Dispose();
             _dropTarget = null;
@@ -2929,6 +3048,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             // Best effort during teardown; the OS reclaims the window when the owning thread exits.
             _ = DestroyWindow(Hwnd);
             Hwnd = 0;
+            SetActiveState(false);
         }
         else
         {
@@ -2936,6 +3056,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             _dropTarget = null;
             _compositionSurface?.Dispose();
             _compositionSurface = null;
+            SetActiveState(false);
         }
         if (_modalHeartbeatThread is { } hbThread && hbThread.ManagedThreadId != Environment.CurrentManagedThreadId)
         {
@@ -3246,6 +3367,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial nint SetActiveWindow(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetActiveWindow();
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetForegroundWindow();
 
     [LibraryImport("user32.dll")]
     private static partial int SetWindowTextW(nint hWnd, char* lpString);

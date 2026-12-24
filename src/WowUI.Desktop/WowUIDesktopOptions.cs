@@ -247,7 +247,7 @@ public sealed class WowUIDesktopOptions
         FileDialogs = FileDialogs
     };
 
-    internal WindowCreateOptions ToWindowCreateOptions(nint ownerWindowHandle = 0, bool isModal = false, bool deferShow = false) => new()
+    internal WindowCreateOptions ToWindowCreateOptions(nint ownerWindowHandle = 0, bool isModal = false, bool deferShow = false, bool activateOnShow = true) => new()
     {
         ChromeMode = ChromeMode,
         MinLogicalWidth = MinWidth,
@@ -257,6 +257,7 @@ public sealed class WowUIDesktopOptions
         OwnerWindowHandle = ownerWindowHandle,
         IsModal = isModal,
         DeferShow = deferShow,
+        ActivateOnShow = activateOnShow,
         Opacity = WindowOpacityMath.TryNormalize(Opacity, out var normalizedOpacity) ? normalizedOpacity : 1f
     };
 

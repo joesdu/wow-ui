@@ -134,6 +134,12 @@ public sealed class WindowCreateOptions
     /// Non-finite values default to <c>1.0</c>; ignored on backends that do not support window-level opacity.
     /// </summary>
     public float Opacity { get; init; } = 1f;
+
+    /// <summary>
+    /// When <see langword="true"/> (default), showing the newly created window activates and focuses it
+    /// (subject to OS foreground/focus-stealing rules). Set to <see langword="false"/> for non-activating utility windows.
+    /// </summary>
+    public bool ActivateOnShow { get; init; } = true;
 }
 
 /// <summary>Shared normalization and quantization helpers for native desktop window opacity.</summary>

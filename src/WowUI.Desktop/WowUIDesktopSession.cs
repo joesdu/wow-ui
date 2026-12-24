@@ -37,6 +37,10 @@ public sealed partial class WowUIDesktopSession : IDisposable
     private bool _ownsRootComponent;
     private bool _firstFrameStarted;
     private bool _closePreApproved;
+    private bool _isTearingDown;
+    private bool _activationHandoffCompleted;
+    private bool _suppressCloseActivationHandoff;
+    private bool _subtreeWasActiveBeforeCascade;
     private bool _disposed;
 
     internal WowUIDesktopSession(
@@ -145,6 +149,12 @@ public sealed partial class WowUIDesktopSession : IDisposable
         window.Resized += OnResized;
         window.PaintRequested += Pipeline.RequestFrame;
         window.Closing += OnWindowClosing;
+        window.ActivatedChanged += OnWindowActivatedChanged;
+        window.Destroying += TriggerCloseActivationHandoff;
+        if (windowManager is not null && OperatingSystem.IsWindows() && window is Win32NativeWindow win32Window)
+        {
+            win32Window.SuppressDefaultModalOwnerActivation = true;
+        }
 
         // Rootless sessions (the application mounts its own tree under Context.Root) still get design-system theming.
         if (_designSystems.Length > 0)
@@ -194,6 +204,9 @@ public sealed partial class WowUIDesktopSession : IDisposable
     /// </summary>
     public event Action<WindowClosingEventArgs>? Closing;
 
+    /// <summary>Raised whenever <see cref="IsActive"/> transitions between active (<see langword="true"/>) and inactive (<see langword="false"/>).</summary>
+    public event Action<bool>? ActivatedChanged;
+
     public INativeDesktopWindow Window { get; }
     public IRenderBackend Backend { get; }
 
@@ -209,6 +222,15 @@ public sealed partial class WowUIDesktopSession : IDisposable
     /// <summary>True when this window was opened modally over <see cref="Owner"/>.</summary>
     public bool IsModal { get; }
 
+    /// <summary>True when this window is currently the active (focused) desktop window.</summary>
+    public bool IsActive => !_disposed && !_isTearingDown && !Window.IsClosing && Window.IsActive;
+
+    /// <summary>True when this window is currently visible (shown, non-minimized check is separate via <see cref="INativeDesktopWindow.IsMinimized"/>).</summary>
+    public bool IsVisible => !_disposed && !_isTearingDown && !Window.IsClosing && Window.IsVisible;
+
+    /// <summary>True when the underlying platform window supports programmatic activation via <see cref="TryActivate"/>.</summary>
+    public bool SupportsActivation => !_disposed && !_isTearingDown && !Window.IsClosing && Window.SupportsActivation;
+
     /// <summary>True when at least one non-closing modal child window is currently owned by this window.</summary>
     public bool HasActiveModalChild => _windowManager?.HasActiveModalChild(this) == true;
 
@@ -216,6 +238,15 @@ public sealed partial class WowUIDesktopSession : IDisposable
     public bool IsClosed => _disposed || Window.IsClosing;
 
     internal bool IsDisposed => _disposed;
+    internal bool IsTearingDown => _isTearingDown;
+
+    /// <summary>
+    /// Attempts to activate and focus this window subject to eligibility (open, visible, non-minimized, not modal-blocked)
+    /// and OS foreground/focus-stealing rules. Never steals foreground focus from another application.
+    /// </summary>
+    public bool TryActivate()
+        => !_disposed && !_isTearingDown && !Window.IsClosing
+            && (_windowManager is not null ? _windowManager.TryActivate(this) : Window.IsVisible && !Window.IsMinimized && Window.TryActivate());
 
     public WowUIContext Context { get; }
     public NodeArena Arena { get; }
@@ -298,6 +329,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     {
         RootComponent = component;
         _ownsRootComponent = false;
+        Input.FallbackKeyTargetNode = component.RootNode;
     }
 
     /// <summary>
@@ -308,6 +340,10 @@ public sealed partial class WowUIDesktopSession : IDisposable
     public bool TryClose(WindowCloseReason reason = WindowCloseReason.Programmatic)
     {
         if (_disposed) return true;
+        if (reason == WindowCloseReason.ApplicationShutdown)
+        {
+            _suppressCloseActivationHandoff = true;
+        }
         var allowed = Window.TryRequestClose(reason);
         if (allowed && _ownsDedicatedScheduler && Window is HeadlessDesktopWindow)
         {
@@ -331,6 +367,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         RootComponent = component;
         _ownsRootComponent = ownsComponent;
         component.Mount(Arena, Context.Root);
+        Input.FallbackKeyTargetNode = component.RootNode;
         ApplyTheme();
         if (WowUIDesktopFeatureSwitches.IsDevToolsSupported || WowUIDesktopFeatureSwitches.IsHotReloadSupported)
         {
@@ -588,6 +625,16 @@ public sealed partial class WowUIDesktopSession : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        _isTearingDown = true;
+
+        // Re-enable modal owner HWND and hand off activation BEFORE destroying this window's native HWND
+        // so Win32 DestroyWindow never drops thread-local GetActiveWindow() / GetFocus() to NULL.
+        if (OperatingSystem.IsWindows() && Window is Win32NativeWindow win32Window)
+        {
+            win32Window.EnableModalOwnerOnce();
+        }
+        TriggerCloseActivationHandoff();
+
         _disposed = true;
 
         // Tear down owned child windows before destroying this window's render backend and native handle.
@@ -598,6 +645,8 @@ public sealed partial class WowUIDesktopSession : IDisposable
         Window.Resized -= OnResized;
         Window.PaintRequested -= Pipeline.RequestFrame;
         Window.Closing -= OnWindowClosing;
+        Window.ActivatedChanged -= OnWindowActivatedChanged;
+        Window.Destroying -= TriggerCloseActivationHandoff;
 
         var rootOwnedByHotReload = false;
         if ((WowUIDesktopFeatureSwitches.IsDevToolsSupported || WowUIDesktopFeatureSwitches.IsHotReloadSupported) && _devToolsAttachment is not null)
@@ -631,7 +680,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     internal ReactiveSchedulerScope EnterSchedulerScope()
         => _ownsDedicatedScheduler ? Scheduler.EnterScope() : default;
 
-    internal bool TryPrepareCloseForCascade(WindowCloseReason reason, List<WowUIDesktopSession> approved)
+    internal bool TryPrepareCloseForCascade(WindowCloseReason reason, ref DesktopSessionList approved)
     {
         var args = new WindowClosingEventArgs(reason);
         Closing?.Invoke(args);
@@ -640,13 +689,31 @@ public sealed partial class WowUIDesktopSession : IDisposable
             return false;
         }
 
-        if (_windowManager is not null && !_windowManager.TryPrepareCloseOwnedChildren(this, approved))
+        if (_windowManager is not null && !_windowManager.TryPrepareCloseOwnedChildren(this, ref approved))
         {
             return false;
         }
 
         approved.Add(this);
         return true;
+    }
+
+    private void OnWindowActivatedChanged(bool isActive)
+    {
+        if (_disposed) return;
+        _windowManager?.OnSessionActivatedChanged(this, isActive);
+        ActivatedChanged?.Invoke(isActive);
+    }
+
+    private void TriggerCloseActivationHandoff()
+    {
+        if (_disposed || _activationHandoffCompleted) return;
+        _isTearingDown = true;
+        _activationHandoffCompleted = true;
+        if (!_suppressCloseActivationHandoff)
+        {
+            _windowManager?.HandleWindowClosingHandoff(this, _subtreeWasActiveBeforeCascade);
+        }
     }
 
     private void OnWindowClosing(WindowClosingEventArgs args)
@@ -657,20 +724,53 @@ public sealed partial class WowUIDesktopSession : IDisposable
         Closing?.Invoke(args);
         if (args.Cancel) return;
 
+        if (args.Reason == WindowCloseReason.ApplicationShutdown
+            || (_windowManager is not null && ReferenceEquals(_windowManager.MainWindow, this)))
+        {
+            _suppressCloseActivationHandoff = true;
+        }
+
         if (_windowManager is null) return;
 
-        var approvedChildren = new List<WowUIDesktopSession>();
-        if (!_windowManager.TryPrepareCloseOwnedChildren(this, approvedChildren))
+        var approvedChildren = default(DesktopSessionList);
+        if (!_windowManager.TryPrepareCloseOwnedChildren(this, ref approvedChildren))
         {
             args.Cancel = true;
+            _suppressCloseActivationHandoff = false;
             return;
         }
 
-        for (var i = 0; i < approvedChildren.Count; i++)
+        if (approvedChildren.Count > 0)
         {
-            var child = approvedChildren[i];
-            child._closePreApproved = true;
-            child.Dispose();
+            var subtreeWasActive = Window.IsActive || ReferenceEquals(_windowManager.ActiveWindow, this);
+            for (var i = 0; i < approvedChildren.Count && !subtreeWasActive; i++)
+            {
+                var child = approvedChildren[i];
+                if (child.Window.IsActive || ReferenceEquals(_windowManager.ActiveWindow, child))
+                {
+                    subtreeWasActive = true;
+                }
+            }
+            if (subtreeWasActive && !_suppressCloseActivationHandoff)
+            {
+                _subtreeWasActiveBeforeCascade = true;
+            }
+
+            _windowManager.CascadeCloseDepth++;
+            try
+            {
+                for (var i = 0; i < approvedChildren.Count; i++)
+                {
+                    var child = approvedChildren[i];
+                    child._closePreApproved = true;
+                    child._suppressCloseActivationHandoff = true;
+                    child.Dispose();
+                }
+            }
+            finally
+            {
+                _windowManager.CascadeCloseDepth--;
+            }
         }
     }
 

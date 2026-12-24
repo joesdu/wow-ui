@@ -59,6 +59,9 @@ public sealed class WowUIDesktopInputRouter
     /// <summary>Optional predicate returning <see langword="true"/> when input to this window is suppressed (e.g. an active modal child window).</summary>
     internal Func<bool>? IsInputBlocked { get; set; }
 
+    /// <summary>Optional fallback key event target node (e.g. mounted root component node) used when <see cref="FocusManager.FocusedNode"/> is unset.</summary>
+    internal NodeId FallbackKeyTargetNode { get; set; } = NodeId.None;
+
     /// <summary>Optional Debug-only developer tools hook for F12 toggle, Ctrl+Shift+C element picker, and panel scrolling.</summary>
     internal IWowUIDeveloperToolsAttachment? DeveloperToolsHook { get; set; }
 
@@ -415,9 +418,9 @@ public sealed class WowUIDesktopInputRouter
             return;
         }
 
-        var focused = _context.Focus.FocusedNode;
-        if (!IsAlive(focused)) return;
-        Arena.DispatchEvent(new RoutedEvent(EventKind.KeyDown, focused) { KeyCode = (ushort)key, Modifiers = modifiers });
+        var target = ResolveKeyEventTarget();
+        if (!IsAlive(target)) return;
+        Arena.DispatchEvent(new RoutedEvent(EventKind.KeyDown, target) { KeyCode = (ushort)key, Modifiers = modifiers });
         Invalidate();
     }
 
@@ -425,10 +428,18 @@ public sealed class WowUIDesktopInputRouter
     {
         if (IsInputBlocked?.Invoke() == true) return;
         using var scope = EnterScope();
-        var focused = _context.Focus.FocusedNode;
-        if (!IsAlive(focused)) return;
-        Arena.DispatchEvent(new RoutedEvent(EventKind.KeyUp, focused) { KeyCode = (ushort)key, Modifiers = modifiers });
+        var target = ResolveKeyEventTarget();
+        if (!IsAlive(target)) return;
+        Arena.DispatchEvent(new RoutedEvent(EventKind.KeyUp, target) { KeyCode = (ushort)key, Modifiers = modifiers });
         Invalidate();
+    }
+
+    private NodeId ResolveKeyEventTarget()
+    {
+        var focused = _context.Focus.FocusedNode;
+        if (IsAlive(focused)) return focused;
+        if (IsAlive(FallbackKeyTargetNode)) return FallbackKeyTargetNode;
+        return Root;
     }
 
     public void OnTextInput(string text)

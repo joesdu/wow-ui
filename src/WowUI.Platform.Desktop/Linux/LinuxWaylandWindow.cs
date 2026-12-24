@@ -138,6 +138,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private float _dragLogicalX;
     private float _dragLogicalY;
     private uint _wlSeatVersion = 1u;
+    private bool _isActive;
     private int _initialConfigureAcked;
 
     private readonly WindowChromeMode _chromeMode;
@@ -177,6 +178,9 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     public float LogicalHeight => PhysicalHeight / MathF.Max(0.5f, ScaleFactor);
     public bool IsMinimized { get; private set; }
     public bool IsClosing { get; private set; }
+    public bool IsActive => _isActive;
+    public bool IsVisible => OperatingSystem.IsLinux() && !_disposed && !IsClosing && _wlSurface != 0 && Volatile.Read(ref _initialConfigureAcked) != 0 && !IsMinimized;
+    public bool SupportsActivation => false;
 
     public CursorKind Cursor
     {
@@ -189,6 +193,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     public event Action<WindowClosingEventArgs>? Closing;
     public event Action? Destroying;
     public event Action<WindowVisualState>? WindowStateChanged;
+    public event Action<bool>? ActivatedChanged;
     public event Action<float>? WindowOpacityChanged;
     public Func<LayoutRect?>? MaximizeButtonRectProvider { get; set; }
     public event Action<bool>? MaximizeButtonNcHoverChanged;
@@ -1103,6 +1108,36 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
     private const uint WlSurfaceSetBufferScaleOpcode = 8;
     private const uint XdgToplevelStateMaximized = 1;
     private const uint XdgToplevelStateFullscreen = 2;
+    private const uint XdgToplevelStateActivated = 4;
+
+    /// <summary>
+    /// Wayland compositors disallow unauthenticated client-initiated window activation without a compositor-issued
+    /// <c>xdg_activation_v1</c> serial token; reports <see langword="false"/> honestly.
+    /// </summary>
+    public bool TryActivate() => false;
+
+    private void SetActiveState(bool active)
+    {
+        if (_isActive == active) return;
+        _isActive = active;
+        ActivatedChanged?.Invoke(active);
+    }
+
+    internal static (WindowVisualState State, bool IsActivated) DecodeXdgToplevelStates(ReadOnlySpan<uint> states)
+    {
+        var isMax = false;
+        var isFull = false;
+        var isActivated = false;
+        for (var i = 0; i < states.Length; i++)
+        {
+            var s = states[i];
+            if (s == XdgToplevelStateFullscreen) isFull = true;
+            else if (s == XdgToplevelStateMaximized) isMax = true;
+            else if (s == XdgToplevelStateActivated) isActivated = true;
+        }
+        var visual = isFull ? WindowVisualState.FullScreen : (isMax ? WindowVisualState.Maximized : WindowVisualState.Normal);
+        return (visual, isActivated);
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WlArray
@@ -1128,22 +1163,14 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         if (arr->Data == null || arr->Size < sizeof(uint))
         {
             UpdateWindowState(WindowVisualState.Normal);
+            SetActiveState(false);
             return;
         }
 
         var count = (int)(arr->Size / (nuint)sizeof(uint));
-        var isMax = false;
-        var isFull = false;
-        for (var i = 0; i < count; i++)
-        {
-            var s = arr->Data[i];
-            if (s == XdgToplevelStateFullscreen) isFull = true;
-            else if (s == XdgToplevelStateMaximized) isMax = true;
-        }
-
-        UpdateWindowState(isFull
-            ? WindowVisualState.FullScreen
-            : (isMax ? WindowVisualState.Maximized : WindowVisualState.Normal));
+        var (visual, isActivated) = DecodeXdgToplevelStates(new ReadOnlySpan<uint>(arr->Data, count));
+        UpdateWindowState(visual);
+        SetActiveState(isActivated);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -1732,6 +1759,7 @@ public sealed unsafe partial class LinuxWaylandWindow : INativeDesktopWindow
         {
             Destroying?.Invoke();
         }
+        SetActiveState(false);
 
         _ = s_windows.TryUnregister(_windowToken);
 
