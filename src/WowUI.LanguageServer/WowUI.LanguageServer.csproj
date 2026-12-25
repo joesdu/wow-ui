@@ -11,4 +11,7 @@
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Compiler.Core\WowUI.Compiler.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="WowUI.Tests" />
+  </ItemGroup>
 </Project>

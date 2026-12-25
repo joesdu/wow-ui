@@ -336,8 +336,9 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         "AdmWowComponentBase",
         "XComponentBase",
         "XDeclarativeComponentBase",
-        "ChartComponentBase",
-        "Web3ComponentBase"
+        "ChartCanvasBase",
+        "Web3DeclarativeComponentBase",
+        "LucideIconBase"
     };
 
     private static readonly string[] BuiltInKnownNamespaces =
@@ -2659,6 +2660,10 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         ref bool hasKnownSlotMetadata)
     {
         var visited = new HashSet<string>(StringComparer.Ordinal);
+        // The same base may be reached via differently spelled names (e.g. "ArcComponentBase" from a .wowui
+        // @inherits and "WowUI.ArcDesign.ArcComponentBase" from PE metadata); dedupe on the resolved identity
+        // so its members are only collected once.
+        var visitedResolved = new HashSet<string>(StringComparer.Ordinal);
         var depth = 0;
         while (baseTypesQueue.Count > 0 && depth < 8)
         {
@@ -2681,12 +2686,16 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
                 {
                     foreach (var wowDoc in _byKey.Values)
                     {
-                        if (string.Equals(wowDoc.ComponentName, simple, StringComparison.Ordinal) &&
-                            (string.IsNullOrEmpty(originNamespace)
-                             || string.Equals(wowDoc.Namespace, declaringNs, StringComparison.Ordinal)
-                             || string.Equals(wowDoc.Namespace, originNamespace, StringComparison.Ordinal)
-                             || (fromDoc is not null && fromDoc.Ast.Usings.Contains(wowDoc.Namespace))))
+                        if (!string.Equals(wowDoc.ComponentName, simple, StringComparison.Ordinal)) continue;
+                        var nsMatches = explicitNs is not null
+                            ? string.Equals(wowDoc.Namespace, explicitNs, StringComparison.Ordinal)
+                            : string.IsNullOrEmpty(originNamespace)
+                              || string.Equals(wowDoc.Namespace, declaringNs, StringComparison.Ordinal)
+                              || string.Equals(wowDoc.Namespace, originNamespace, StringComparison.Ordinal)
+                              || (fromDoc is not null && fromDoc.Ast.Usings.Contains(wowDoc.Namespace));
+                        if (nsMatches)
                         {
+                            if (!visitedResolved.Add("wow:" + wowDoc.Namespace + "." + wowDoc.ComponentName)) break;
                             for (var p = 0; p < wowDoc.Params.Count; p++)
                             {
                                 var pr = wowDoc.Params[p];
@@ -2719,6 +2728,10 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
                 // AntComponentBase / AdmComponentBase so inherited public properties like AriaLabel, AriaHelpText,
                 // AriaRole, AriaHidden, and Config are recognized as valid template parameters).
                 var baseParts = ResolveAllCSharpTypeParts(fromDoc, rawBase, preferredNamespace: declaringNs);
+                if (baseParts.Count > 0 && !visitedResolved.Add("cs:" + baseParts[0].Namespace + "." + baseParts[0].Name))
+                {
+                    continue;
+                }
                 for (var p = 0; p < baseParts.Count; p++)
                 {
                     var bp = baseParts[p];

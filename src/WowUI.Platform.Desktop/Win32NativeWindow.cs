@@ -2210,6 +2210,14 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     /// inter-thread <c>SendMessageTimeoutW(WM_APP_MODAL_TICK)</c> still wakes <see cref="ModalTickRequested"/>.
     /// </summary>
     public bool SimulateStationaryModalHold(int durationMs = 120)
+        => SimulateStationaryModalHold(durationMs, stopWhen: null);
+
+    /// <summary>
+    /// Same as <see cref="SimulateStationaryModalHold(int)"/>, but returns as soon as <paramref name="stopWhen"/>
+    /// reports <see langword="true"/> so callers can wait for an expected number of ticks with a generous ceiling
+    /// instead of asserting a tick rate over a fixed wall-clock window.
+    /// </summary>
+    public bool SimulateStationaryModalHold(int durationMs, Func<bool>? stopWhen)
     {
         if (Hwnd == 0 || IsClosing || durationMs <= 0) return false;
 
@@ -2217,7 +2225,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
         try
         {
             var sw = Stopwatch.StartNew();
-            while (sw.ElapsedMilliseconds < durationMs && !IsClosing)
+            while (sw.ElapsedMilliseconds < durationMs && !IsClosing && !(stopWhen?.Invoke() ?? false))
             {
                 // Mimic Windows' private HTCLOSE/HTMAXBUTTON/HTMINBUTTON tracking loop which filters
                 // only WM_MOUSEFIRST..WM_MOUSELAST (starving WM_TIMER), yet must still deliver sent WM_APP_MODAL_TICK!

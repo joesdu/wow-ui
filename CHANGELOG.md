@@ -5,6 +5,14 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Language server: inherited framework base-class parameters** — `.wowui` diagnostics and completions now recognize public writable properties inherited from framework component bases (`ArcComponentBase`, `AntComponentBase`, `AdmComponentBase`/`AdmWowComponentBase`, `XComponentBase`/`XDeclarativeComponentBase`, `ChartCanvasBase`, `Web3DeclarativeComponentBase`, `LucideIconBase`), such as `AriaLabel`, `AriaHelpText`, `AriaHidden`, and `Config`, instead of reporting false `WOW029` errors. Framework-internal and get-only properties remain rejected, and named-slot `WOW030` checks are unchanged.
+- **Language server: base-type resolution** — namespace-qualified base types resolve only within that namespace, a base reached by both its simple and qualified name contributes its members once, and PE metadata keeps base-type namespaces.
+- **Language server: referenced assembly discovery** — `WowUI.*` assemblies are kept ahead of third-party DLLs under the per-project cap, and satellite `*.resources.dll` files are skipped.
+
 ## [0.1.10] - 2026-12-25
 
 SDK developer-experience release extending `WowUI.Sdk` automatic compile-time `WowUI.Compiler` injection to class libraries, dynamic plugins, and test projects.

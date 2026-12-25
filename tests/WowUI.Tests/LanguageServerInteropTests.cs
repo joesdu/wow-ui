@@ -1385,6 +1385,207 @@ public sealed class LanguageServerInteropTests
         Assert.DoesNotContain(completions, c => c.Label == "ActiveStyleSheet");
     }
 
+    [Fact]
+    public void FrameworkBaseClassProperties_AntAdmXWeb3AndChartsBases_InheritedParametersAcceptedAndTyposRejected()
+    {
+        var assemblies = new[]
+        {
+            typeof(WowUI.Core.WowComponent).Assembly.Location,
+            typeof(WowUI.Controls.DeclarativeComponent).Assembly.Location,
+            typeof(WowUI.AntDesign.AntComponentBase).Assembly.Location,
+            typeof(WowUI.AntDesign.Mobile.AdmAvatar).Assembly.Location,
+            typeof(WowUI.AntDesign.X.XAttachments).Assembly.Location,
+            typeof(WowUI.AntDesign.Web3.Web3Connector).Assembly.Location,
+            typeof(WowUI.AntDesign.Charts.DendrogramGraph).Assembly.Location
+        };
+
+        var lsp = new WowUiLanguageService();
+        foreach (var dll in assemblies)
+        {
+            Assert.True(lsp.IndexMetadataAssembly(dll), $"Failed to index {dll}.");
+        }
+
+        const string pageWow = """
+            @namespace Demo.Bases;
+            @using WowUI.AntDesign.Mobile;
+            @using WowUI.AntDesign.X;
+            @using WowUI.AntDesign.Web3;
+            @using WowUI.AntDesign.Charts;
+
+            @component HostPage() {
+                return (
+                    <div>
+                        <AdmAvatar AriaLabel="Avatar" ClassName="a" AriaHidden={false} />
+                        <XAttachments Config={null} />
+                        <Web3Connector Config={null} />
+                        <DendrogramGraph ShowGrid={true} OnElementClick={null} />
+                        <DendrogramGraph HiddenSeries={null} />
+                        <AdmAvatar AriaLabell="Typo" />
+                    </div>
+                );
+            }
+            """;
+        var pageUri = VirtualUri("inherited-bases/HostPage.wowui");
+        var diags = lsp.OpenDocument(pageUri, pageWow, version: 1);
+        var wow029 = string.Join(" | ", diags.Where(d => d.Code == "WOW029").Select(d => d.Message));
+
+        // AdmComponentBase / XDeclarativeComponentBase / Web3DeclarativeComponentBase / ChartCanvasBase writable props are valid parameters.
+        foreach (var name in new[] { "'AriaLabel'", "'ClassName'", "'AriaHidden'", "'Config'", "'ShowGrid'", "'OnElementClick'" })
+        {
+            Assert.False(wow029.Contains(name, StringComparison.Ordinal), $"Unexpected WOW029 for {name}: {wow029}");
+        }
+
+        // ChartCanvasBase.HiddenSeries is get-only and must stay rejected; typos on Adm components still fail.
+        Assert.Contains(diags, d => d.Code == "WOW029" && d.Message.Contains("'HiddenSeries'", StringComparison.Ordinal));
+        Assert.Contains(diags, d => d.Code == "WOW029" && d.Message.Contains("'AriaLabell'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void InheritedContractMembers_SameBaseReachedViaSimpleAndQualifiedNames_CollectedOnce()
+    {
+        var arcDesignDll = typeof(WowUI.ArcDesign.ArcTextarea).Assembly.Location;
+        var wowCoreDll = typeof(WowUI.Core.WowComponent).Assembly.Location;
+
+        var lsp = new WowUiLanguageService();
+        Assert.True(lsp.IndexMetadataAssembly(wowCoreDll));
+        Assert.True(lsp.IndexMetadataAssembly(arcDesignDll));
+
+        // The .wowui @inherits names ArcComponentBase by its simple name while the code-behind partial
+        // spells the same base fully qualified, so the walker reaches it twice.
+        const string cardCs = """
+            namespace Demo.Dedup;
+            public partial class DedupCard : global::WowUI.ArcDesign.ArcComponentBase { }
+            """;
+        lsp.OpenDocument(VirtualUri("dedup/DedupCard.wowui.cs"), cardCs, version: 1);
+
+        const string cardWow = """
+            @namespace Demo.Dedup;
+            @inherits ArcComponentBase
+            @using WowUI.ArcDesign;
+
+            @component DedupCard() {
+                return (<div />);
+            }
+            """;
+        var cardUri = VirtualUri("dedup/DedupCard.wowui");
+        lsp.OpenDocument(cardUri, cardWow, version: 1);
+
+        var service = typeof(WowUiLanguageService)
+            .GetField("_workspace", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(lsp) as WorkspaceSymbolIndex;
+        Assert.NotNull(service);
+        Assert.True(service!.TryGet(cardUri, out var indexed));
+        var contract = service.GetContractForWowDocument(indexed!);
+        Assert.NotNull(contract);
+
+        var ariaLabelCount = 0;
+        for (var i = 0; i < contract!.CodeBehindMembers.Count; i++)
+        {
+            if (contract.CodeBehindMembers[i].Name == "AriaLabel") ariaLabelCount++;
+        }
+        Assert.Equal(1, ariaLabelCount);
+        Assert.Contains(contract.Parameters, p => p.Name == "AriaLabel");
+    }
+
+    [Fact]
+    public void InheritedContractMembers_QualifiedWowuiBase_ResolvesOnlyThatNamespace()
+    {
+        var lsp = new WowUiLanguageService();
+
+        const string baseA = """
+            @namespace Demo.A;
+            @component SharedBase(string OnlyInA = "") {
+                return (<div />);
+            }
+            """;
+        const string baseB = """
+            @namespace Demo.B;
+            @component SharedBase(string OnlyInB = "") {
+                return (<div />);
+            }
+            """;
+        lsp.OpenDocument(VirtualUri("qualified/A/SharedBase.wowui"), baseA, version: 1);
+        lsp.OpenDocument(VirtualUri("qualified/B/SharedBase.wowui"), baseB, version: 1);
+
+        // Derived lives in Demo.A (and imports Demo.A) but explicitly inherits Demo.B.SharedBase.
+        const string derived = """
+            @namespace Demo.A;
+            @inherits Demo.B.SharedBase
+            @using Demo.A;
+
+            @component Derived() {
+                return (<div />);
+            }
+            """;
+        lsp.OpenDocument(VirtualUri("qualified/A/Derived.wowui"), derived, version: 1);
+
+        const string page = """
+            @namespace Demo.A;
+
+            @component Page() {
+                return (
+                    <div>
+                        <Derived OnlyInB="ok" />
+                        <Derived OnlyInA="wrong" />
+                    </div>
+                );
+            }
+            """;
+        var diags = lsp.OpenDocument(VirtualUri("qualified/A/Page.wowui"), page, version: 1);
+
+        Assert.DoesNotContain(diags, d => d.Code == "WOW029" && d.Message.Contains("'OnlyInB'", StringComparison.Ordinal));
+        Assert.Contains(diags, d => d.Code == "WOW029" && d.Message.Contains("'OnlyInA'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void DiscoverReferencedAssemblies_ManyThirdPartyDlls_KeepsWowUiAssembliesAndSkipsSatellites()
+    {
+        var projectDir = Path.Combine(Path.GetTempPath(), "wowui-lsp-discover-" + Guid.NewGuid().ToString("N"));
+        var binDir = Path.Combine(projectDir, "bin", "Debug", "net11.0");
+        Directory.CreateDirectory(Path.Combine(binDir, "zh-Hans"));
+        try
+        {
+            File.WriteAllText(Path.Combine(projectDir, "Host.csproj"), "<Project />");
+            // Third-party names sort before "WowUI." so a first-come cap would drop the framework assemblies.
+            for (var i = 0; i < 80; i++)
+            {
+                File.WriteAllBytes(Path.Combine(binDir, $"Acme.Lib{i:D2}.dll"), []);
+            }
+            File.WriteAllBytes(Path.Combine(binDir, "WowUI.Core.dll"), []);
+            File.WriteAllBytes(Path.Combine(binDir, "WowUI.ArcDesign.dll"), []);
+            File.WriteAllBytes(Path.Combine(binDir, "zh-Hans", "Acme.Strings.resources.dll"), []);
+
+            var found = AssemblyMetadataScanner.DiscoverReferencedAssemblies(projectDir);
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in found) names.Add(Path.GetFileNameWithoutExtension(path));
+
+            Assert.Contains("WowUI.Core", names);
+            Assert.Contains("WowUI.ArcDesign", names);
+            Assert.DoesNotContain("Acme.Strings.resources", names);
+            Assert.True(found.Count < 82, $"Expected the per-project cap to apply, got {found.Count}.");
+        }
+        finally
+        {
+            Directory.Delete(projectDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReadAssemblyMetadata_BaseTypes_AreNamespaceQualified()
+    {
+        var arcDesignDll = typeof(WowUI.ArcDesign.ArcTextarea).Assembly.Location;
+        var file = AssemblyMetadataScanner.ReadAssemblyMetadata(arcDesignDll);
+        Assert.NotNull(file);
+
+        IndexedCSharpType? arcBase = null;
+        foreach (var t in file!.Types)
+        {
+            if (t.Name == "ArcComponentBase") { arcBase = t; break; }
+        }
+        Assert.NotNull(arcBase);
+        Assert.Contains("WowUI.Core.WowComponent", arcBase!.BaseTypes);
+    }
+
     private static List<JsonElement> ParseFramedMessages(byte[] bytes)
     {
         var list = new List<JsonElement>();
