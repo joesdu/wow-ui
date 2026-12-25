@@ -1,6 +1,9 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.ArcDesign;
@@ -98,7 +101,14 @@ public partial class ArcTooltip
     {
         if (_activeOverlays is not null && _openEntry is { IsOpen: true } entry && !_triggerNode.IsNone)
         {
-            EstimateSize(out var w, out var h);
+            var theme = CurrentTheme;
+            var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+            var token = ArcOverlayToken.FromGlobal(in global);
+            MeasureTooltipSize(in token, out var w, out var h, out var maxBubbleW, out _);
+            if (MountedArena is { } arena && !TooltipNode.IsNone && arena.IsAlive(TooltipNode))
+            {
+                LayoutStyleTable.Edit(arena, TooltipNode).MaxWidth = LayoutLength.Px(maxBubbleW);
+            }
             _ = _activeOverlays.RepositionToAnchor(
                 entry,
                 ResolveViewportRect(ViewportRect),
@@ -166,6 +176,7 @@ public partial class ArcTooltip
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = IsVisible;
+            _ = Text;
             if (arena.IsAlive(rootNode)) SyncOverlay();
         }, scheduler));
 
@@ -205,6 +216,7 @@ public partial class ArcTooltip
         {
             ApplyExtendedLayoutTree(arena, TooltipNode, in token);
             StyleResolver.ResolveTree(arena, TooltipNode);
+            RepositionIfOpen();
         }
     }
 
@@ -226,7 +238,7 @@ public partial class ArcTooltip
         var token = ArcOverlayToken.FromGlobal(in global);
         var scopeId = StyleKey.ScopeId;
         var scheduler = _mountedScheduler ?? ReactiveScheduler.Current;
-        EstimateSize(out var w, out var h);
+        MeasureTooltipSize(in token, out var w, out var h, out var maxBubbleW, out var inheritedFontFamily);
 
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Tooltip,
@@ -257,14 +269,33 @@ public partial class ArcTooltip
                 var textNode = c.CreateText(bubble, Text, "arc-tooltip-text");
                 StyleResolver.SetNodeScope(arena, textNode, scopeId);
                 arena.ToggleClass(textNode, ClsText, true);
+                if (!string.IsNullOrWhiteSpace(inheritedFontFamily))
+                {
+                    StyleResolver.SetInlineStyle(arena, textNode, new StyleDeclaration { FontFamily = inheritedFontFamily });
+                }
 
+                var lastText = Text;
+                var lastMaxWidth = MaxWidth;
                 d.Add(new ReactiveEffect(() =>
                 {
-                    if (arena.IsAlive(textNode)) arena.SetText(textNode, Text);
+                    var currentText = Text;
+                    var currentMaxWidth = MaxWidth;
+                    if (arena.IsAlive(textNode)) arena.SetText(textNode, currentText);
+                    if (arena.IsAlive(bubble))
+                    {
+                        SemanticsTree.SetSemantics(arena, bubble, role: AriaRole ?? SemanticsRole.Text, name: AriaLabel ?? currentText);
+                    }
+                    if (!string.Equals(lastText, currentText, StringComparison.Ordinal) || lastMaxWidth != currentMaxWidth)
+                    {
+                        lastText = currentText;
+                        lastMaxWidth = currentMaxWidth;
+                        RepositionIfOpen();
+                    }
                 }, scheduler));
                 d.Add(new ActionDisposable(() => TooltipNode = NodeId.None));
 
                 ApplyExtendedLayoutTree(arena, bubble, in token);
+                LayoutStyleTable.Edit(arena, bubble).MaxWidth = LayoutLength.Px(maxBubbleW);
                 StyleResolver.ResolveTree(arena, bubble);
             },
             onClosed: (entry, reason) =>
@@ -363,10 +394,59 @@ public partial class ArcTooltip
         }
     }
 
-    private void EstimateSize(out float width, out float height)
+    private void MeasureTooltipSize(
+        in ArcOverlayToken token,
+        out float width,
+        out float height,
+        out float maxBubbleWidth,
+        out string? inheritedFontFamily)
     {
-        var len = Text?.Length ?? 0;
-        width = Math.Clamp(len * 7.5f + 20f, 52f, 260f);
-        height = 28f;
+        var text = Text ?? string.Empty;
+        var padX = token.Global.Space2;
+        var padY = token.Global.Space1;
+        var border = token.BorderWidth;
+        var chromeW = (padX * 2f) + (border * 2f);
+        var chromeH = (padY * 2f) + (border * 2f);
+
+        var configuredMax = MaxWidth > 0f && float.IsFinite(MaxWidth) ? MaxWidth : 360f;
+        var viewport = ResolveViewportRect(ViewportRect);
+        var viewportCap = viewport.Width > 32f ? viewport.Width - 16f : configuredMax;
+        maxBubbleWidth = MathF.Max(chromeW + 16f, MathF.Min(configuredMax, viewportCap));
+        // Reserve the same +2px subpixel/shaping headroom inside the wrap limit so lines at MaxWidth do not spill.
+        var maxTextW = MathF.Max(16f, maxBubbleWidth - chromeW - 2f);
+
+        ITextMeasurer measurer = EstimatedTextMeasurer.Instance;
+        inheritedFontFamily = null;
+        if (MountedArena is { } arena)
+        {
+            measurer = NodeImageBinding.TryGetPipeline(arena)?.TextMeasurer
+                ?? InputServicesAmbient.TryGetTextMeasurer(arena)
+                ?? EstimatedTextMeasurer.Instance;
+            if (!_triggerNode.IsNone && arena.IsAlive(_triggerNode))
+            {
+                inheritedFontFamily = StyleResolver.GetComputedStyle(arena, _triggerNode).FontFamily;
+            }
+            if (string.IsNullOrWhiteSpace(inheritedFontFamily) && !RootNode.IsNone && arena.IsAlive(RootNode))
+            {
+                inheritedFontFamily = StyleResolver.GetComputedStyle(arena, RootNode).FontFamily;
+            }
+        }
+
+        var fontSize = token.SmallFontSize > 0f ? token.SmallFontSize : 12f;
+        var lineHeight = token.Global.LeadingBody > 0f ? token.Global.LeadingBody : 1.4f;
+        var weight = token.Global.WeightMedium > 0 ? token.Global.WeightMedium : 500;
+
+        var req = new TextMeasureRequest(
+            text,
+            fontSize,
+            MaxWidth: maxTextW,
+            FontWeight: weight,
+            LineHeight: lineHeight,
+            FontFamily: inheritedFontFamily);
+        var measured = measurer.Measure(in req);
+
+        // Add a small +2px shaping/subpixel margin so single-line content never spuriously wraps onto 2 lines.
+        width = Math.Clamp(MathF.Ceiling(measured.Width + chromeW + 2f), chromeW + 4f, maxBubbleWidth);
+        height = MathF.Max(20f, MathF.Ceiling(measured.Height + chromeH + 2f));
     }
 }

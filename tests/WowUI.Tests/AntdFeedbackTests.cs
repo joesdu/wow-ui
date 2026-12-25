@@ -2,6 +2,7 @@ using WowUI.AntDesign;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 using Xunit;
@@ -544,6 +545,161 @@ public sealed class AntdFeedbackTests
         Assert.Equal(0, clock.ActiveTimerCount);
         Assert.Equal(0, overlays.Count);
         Assert.Equal(baseline, arena.ActiveCount);
+    }
+
+    [Fact]
+    public void AntTooltip_AdaptsWidthToShortMediumCjkMultiLineMaxWidthAndDynamicTitle_WithZeroLeaks()
+    {
+        var scheduler = new ReactiveScheduler();
+        var arena = new NodeArena();
+        var host = arena.CreateNode(ElementTag.Root, "Host");
+        using var overlays = PortalOverlayManager.Create(arena, host);
+        var spy = new SpyTextMeasurer();
+        using var inputReg = InputServicesAmbient.Register(arena, textMeasurer: spy);
+        var baseline = arena.ActiveCount;
+        var cache = new StyleSheetCache();
+        var layout = new FlexLayoutEngine(spy);
+
+        StyleResolver.SetInlineStyle(arena, host, new StyleDeclaration { FontFamily = "MockAntFont" });
+
+        AntTooltip tooltip;
+        using (scheduler.EnterScope())
+        {
+            tooltip = new AntTooltip
+            {
+                OverlayManager = overlays,
+                Title = "OK",
+                Placement = OverlayPlacement.Top,
+                MouseEnterDelay = TimeSpan.Zero,
+                MouseLeaveDelay = TimeSpan.Zero,
+                ViewportRect = new LayoutRect(0f, 0f, 960f, 640f),
+                Open = true,
+                DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+                {
+                    var btn = ctx.CreateElement(ElementTag.Button, "TipBtn");
+                    StyleResolver.SetInlineStyle(arena, btn, new StyleDeclaration { Width = 32f, Height = 32f, Margin = new EdgeInsets(160f, 0f, 0f, 300f) });
+                    ctx.AttachChild(parent, btn, before);
+                }
+            };
+            tooltip.Mount(arena, host);
+            tooltip.ApplyTheme(arena, in LightTheme, cache);
+            scheduler.FlushFrame();
+        }
+        StyleResolver.ResolveTree(arena, host);
+        layout.ComputeLayout(arena, host, 960f, 640f);
+        tooltip.RepositionIfOpen();
+        layout.ComputeLayout(arena, host, 960f, 640f);
+
+        Assert.True(tooltip.Open);
+        Assert.NotNull(tooltip.ActiveOverlay);
+        Assert.Equal("OK", spy.LastRequest.Text);
+        Assert.Equal("MockAntFont", spy.LastRequest.FontFamily);
+        Assert.Equal(LightTheme.Alias.FontSize, spy.LastRequest.FontSize);
+        Assert.Equal(LightTheme.Alias.LineHeight, spy.LastRequest.LineHeight);
+
+        var textNode = arena.GetTopology(tooltip.TooltipNode).FirstChild;
+        Assert.False(textNode.IsNone);
+        Assert.Equal("MockAntFont", StyleResolver.GetComputedStyle(arena, textNode).FontFamily);
+
+        // 1. Short ASCII / CJK tooltips hug tightly without the old 64px floor.
+        var tinyAscii = tooltip.ActiveOverlay!.AssignedRect!.Value;
+        Assert.True(tinyAscii.Width < 46f, $"Short 'OK' AntTooltip should hug tightly, got width={tinyAscii.Width:0.##}.");
+
+        using (scheduler.EnterScope())
+        {
+            tooltip.Title = "设置";
+            scheduler.FlushFrame();
+        }
+        layout.ComputeLayout(arena, host, 960f, 640f);
+        var tinyCjk = tooltip.ActiveOverlay!.AssignedRect!.Value;
+        Assert.True(tinyCjk.Width < 54f, $"Short 2-char CJK AntTooltip should hug tightly, got width={tinyCjk.Width:0.##}.");
+
+        // 2. Medium CJK stays single-line and updates semantics name.
+        using (scheduler.EnterScope())
+        {
+            tooltip.Title = "开启新会话与历史记录";
+            scheduler.FlushFrame();
+        }
+        layout.ComputeLayout(arena, host, 960f, 640f);
+        var mediumCjk = tooltip.ActiveOverlay!.AssignedRect!.Value;
+        Assert.True(mediumCjk.Width > tinyCjk.Width + 80f, $"Medium CJK AntTooltip must expand dynamically (got {mediumCjk.Width:0.##}).");
+        Assert.True(mediumCjk.Height <= 40f, $"Medium CJK AntTooltip must stay single-line (height={mediumCjk.Height:0.##}).");
+        Assert.True(SemanticsTree.TryGetOverride(arena, tooltip.TooltipNode, out var sem));
+        Assert.Equal("开启新会话与历史记录", sem.Name);
+
+        // 3. Multi-line '\n' tooltip expands vertically without clipping.
+        using (scheduler.EnterScope())
+        {
+            tooltip.Title = "第一行较长提示说明内容\n第二行详细补充说明信息";
+            scheduler.FlushFrame();
+        }
+        layout.ComputeLayout(arena, host, 960f, 640f);
+        var multiLine = tooltip.ActiveOverlay!.AssignedRect!.Value;
+        Assert.True(multiLine.Height > mediumCjk.Height + 16f, $"Multi-line AntTooltip must expand vertically ({mediumCjk.Height:0.##} -> {multiLine.Height:0.##}).");
+
+        // 4. Default TooltipToken.MaxWidth (250px) wraps long line; MaxWidth = 360f override allows wider single line.
+        const string nineteenCjk = "这是一段十九个字的中英文单行提示测试文";
+        using (scheduler.EnterScope())
+        {
+            tooltip.Title = nineteenCjk;
+            scheduler.FlushFrame();
+        }
+        var defaultCapped = tooltip.ActiveOverlay!.AssignedRect!.Value;
+        Assert.True(defaultCapped.Width <= 250.5f, $"Default AntTooltip must respect TooltipToken.MaxWidth=250 (got {defaultCapped.Width:0.##}).");
+        Assert.True(defaultCapped.Height > mediumCjk.Height + 16f, $"19-char CJK text should wrap under default 250px cap (height={defaultCapped.Height:0.##}).");
+
+        using (scheduler.EnterScope())
+        {
+            tooltip.MaxWidth = 360f;
+            scheduler.FlushFrame();
+        }
+        var widened = tooltip.ActiveOverlay!.AssignedRect!.Value;
+        Assert.True(widened.Width > 250f && widened.Width <= 360.5f, $"MaxWidth=360 override must expand AntTooltip (got {widened.Width:0.##}).");
+        Assert.True(widened.Height <= 40f, $"19-char CJK text must fit single-line under MaxWidth=360 (height={widened.Height:0.##}).");
+
+        // 5. Token patch / theme font-size change shrinks bubble padding and font metrics immediately.
+        var compactTipTheme = ThemeEngine.Resolve(new ThemeConfig
+        {
+            Algorithms = [ThemeAlgorithm.Dark, ThemeAlgorithm.Compact],
+            Token = new SeedTokenPatch { FontSize = 12f }
+        });
+        var compactTipPatch = new TooltipTokenPatch { PaddingHorizontal = 4f, PaddingVertical = 2f };
+        using (scheduler.EnterScope())
+        {
+            tooltip.ApplyTheme(arena, in compactTipTheme, cache, in compactTipPatch);
+            scheduler.FlushFrame();
+        }
+        var compactRect = tooltip.ActiveOverlay!.AssignedRect!.Value;
+        Assert.True(compactRect.Width < widened.Width, $"Smaller font/padding token must shrink AntTooltip ({widened.Width:0.##} -> {compactRect.Width:0.##}).");
+        Assert.True(compactRect.Height < widened.Height, $"Smaller font/padding token must shrink AntTooltip height ({widened.Height:0.##} -> {compactRect.Height:0.##}).");
+
+        // 6. Explicit PopupWidth with PopupHeight=0 wraps height within PopupWidth.
+        using (scheduler.EnterScope())
+        {
+            tooltip.PopupWidth = 120f;
+            tooltip.PopupHeight = 0f;
+            scheduler.FlushFrame();
+        }
+        var fixedW = tooltip.ActiveOverlay!.AssignedRect!.Value;
+        Assert.Equal(120f, fixedW.Width);
+        Assert.True(fixedW.Height > compactRect.Height + 16f, $"Explicit PopupWidth=120 must wrap height vertically (height={fixedW.Height:0.##}).");
+
+        tooltip.Unmount(arena);
+        tooltip.Dispose();
+        Assert.Equal(0, overlays.Count);
+        Assert.Equal(baseline, arena.ActiveCount);
+    }
+
+    private sealed class SpyTextMeasurer : ITextMeasurer
+    {
+        public bool IsNativeBacked => true;
+        public TextMeasureRequest LastRequest { get; private set; }
+
+        public TextMetrics Measure(in TextMeasureRequest request)
+        {
+            LastRequest = request;
+            return EstimatedTextMeasurer.Instance.Measure(in request);
+        }
     }
 
     [Fact]

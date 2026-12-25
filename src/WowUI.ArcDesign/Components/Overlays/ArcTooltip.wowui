@@ -9,7 +9,8 @@
   string Text = "",
   OverlayPlacement Placement = OverlayPlacement.Top,
   int DelayMs = 150,
-  bool? Visible = null
+  bool? Visible = null,
+  float MaxWidth = 360f
 ) {
   return (
     <div ref={_triggerNode}
@@ -32,6 +33,7 @@
   display: flex;
   flex-direction: row;
   align-items: center;
+  align-self: flex-start;
   background: {token.TooltipBg};
   color: {token.TooltipForeground};
   border-width: {token.BorderWidth};
@@ -39,7 +41,7 @@
   border-radius: {token.TooltipRadius};
   box-shadow: {token.RaisedShadow};
   padding: {token.Global.Space1} {token.Global.Space2};
-  max-width: 260px;
+  max-width: 360px;
 }
 
 .arc-tooltip-text {
@@ -47,5 +49,6 @@
   font-size: {token.SmallFontSize};
   font-weight: {token.Global.WeightMedium};
   line-height: {token.Global.LeadingBody};
+  white-space: pre-wrap;
 }
 </style>

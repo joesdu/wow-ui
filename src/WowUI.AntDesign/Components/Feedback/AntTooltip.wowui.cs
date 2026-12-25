@@ -1,6 +1,9 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -41,7 +44,8 @@ public static class TooltipStyles
         css.Rule(ClassText)
             .Color(t.TextColor)
             .FontSize(t.Alias.FontSize)
-            .LineHeight(t.Alias.LineHeight);
+            .LineHeight(t.Alias.LineHeight)
+            .WhiteSpace(CssWhiteSpace.PreWrap);
 
         return css.Build();
     }
@@ -63,6 +67,12 @@ public sealed partial class AntTooltip : IAntdThemedComponent
     private float _popupHeight;
     private float _offset = 8f;
     private float _maxWidth = 250f;
+    private float? _maxWidthOverride;
+    private float _paddingHorizontal = 8f;
+    private float _paddingVertical = 6f;
+    private float _fontSize = 14f;
+    private float _lineHeight = 22f / 14f;
+    private bool _hasAppliedTheme;
     private ColorRgba? _color;
     private bool _open;
 
@@ -71,6 +81,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
     private Signal<ColorRgba?>? _colorSignal;
 
     private NodeArena? _mountedArena;
+    private NodeId _triggerNode = NodeId.None;
     private ReactiveScheduler? _mountedScheduler;
     private OverlayEntry? _activeOverlay;
     private ITimer? _pendingTimer;
@@ -148,18 +159,40 @@ public sealed partial class AntTooltip : IAntdThemedComponent
         }
     }
 
-    /// <summary>Optional explicit tooltip width in logical pixels (0 = estimated from text length).</summary>
+    /// <summary>Optional explicit tooltip width in logical pixels (0 = measured from text).</summary>
     public float PopupWidth
     {
         get => _popupWidth;
-        set => _popupWidth = float.IsFinite(value) && value >= 0f ? value : 0f;
+        set
+        {
+            _popupWidth = float.IsFinite(value) && value >= 0f ? value : 0f;
+            RepositionIfOpen();
+        }
     }
 
-    /// <summary>Optional explicit tooltip height in logical pixels (0 = default 34px).</summary>
+    /// <summary>Optional explicit tooltip height in logical pixels (0 = measured from text).</summary>
     public float PopupHeight
     {
         get => _popupHeight;
-        set => _popupHeight = float.IsFinite(value) && value >= 0f ? value : 0f;
+        set
+        {
+            _popupHeight = float.IsFinite(value) && value >= 0f ? value : 0f;
+            RepositionIfOpen();
+        }
+    }
+
+    /// <summary>
+    /// Optional explicit maximum tooltip width in logical pixels (when <see langword="null"/>, uses
+    /// <see cref="TooltipToken.MaxWidth"/>, which defaults to 250px).
+    /// </summary>
+    public float? MaxWidth
+    {
+        get => _maxWidthOverride;
+        set
+        {
+            _maxWidthOverride = value is { } v && float.IsFinite(v) && v > 0f ? v : null;
+            RepositionIfOpen();
+        }
     }
 
     /// <summary>Optional custom background color overriding <see cref="TooltipToken.Bg"/>.</summary>
@@ -210,9 +243,16 @@ public sealed partial class AntTooltip : IAntdThemedComponent
     /// <summary>Recomputes anchor placement if the tooltip is currently open.</summary>
     public void RepositionIfOpen()
     {
-        if (OverlayManager is { } manager && _activeOverlay is { IsOpen: true } overlay && !RootNode.IsNone)
+        var anchor = !_triggerNode.IsNone ? _triggerNode : RootNode;
+        if (OverlayManager is { } manager && _activeOverlay is { IsOpen: true } overlay && !anchor.IsNone)
         {
-            ComputeEffectiveSize(out var w, out var h);
+            ComputeEffectiveSize(out var w, out var h, out var maxBubbleW, out _);
+            if (_mountedArena is { } arena && !TooltipNode.IsNone && arena.IsAlive(TooltipNode))
+            {
+                ref var innerExt = ref LayoutStyleTable.Edit(arena, TooltipNode);
+                innerExt.AlignSelf = AlignSelf.Start;
+                innerExt.MaxWidth = LayoutLength.Px(_popupWidth > 0f ? _popupWidth : maxBubbleW);
+            }
             manager.RepositionToAnchor(overlay, _viewportRect, placement: _placement, popupWidth: w, popupHeight: h, offset: _offset, viewportPadding: 8f, autoFlip: true, autoShift: true);
         }
     }
@@ -242,6 +282,11 @@ public sealed partial class AntTooltip : IAntdThemedComponent
         var token = TooltipToken.FromAlias(theme.Alias, in patch);
         _offset = token.ArrowOffset;
         _maxWidth = token.MaxWidth;
+        _paddingHorizontal = token.PaddingHorizontal;
+        _paddingVertical = token.PaddingVertical;
+        _fontSize = token.Alias.FontSize;
+        _lineHeight = token.Alias.LineHeight;
+        _hasAppliedTheme = true;
 
         var handle = cache.GetOrCreate(in theme, StyleKey, in token, patch.GetHash(), TooltipStyles.Generate);
         if (cache.TryGetSheet(handle, out var sheet) && sheet is not null)
@@ -255,6 +300,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
             if (_activeOverlay is { IsOpen: true } overlay && arena.IsAlive(overlay.ContentNode))
             {
                 StyleResolver.ResolveTree(arena, overlay.ContentNode);
+                RepositionIfOpen();
             }
         }
     }
@@ -267,6 +313,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
         var scopeId = StyleKey.ScopeId;
 
         _mountedArena = arena;
+        _triggerNode = trigger;
         _mountedScheduler = scheduler;
         _titleSignal = new Signal<string?>(_title, scheduler);
         _openSignal = new Signal<bool>(_open, scheduler);
@@ -316,6 +363,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
         CancelPendingTimer();
         ClosePortalProgrammatically();
         _mountedArena = null;
+        _triggerNode = NodeId.None;
         _mountedScheduler = null;
         _titleSignal = null;
         _openSignal = null;
@@ -394,7 +442,8 @@ public sealed partial class AntTooltip : IAntdThemedComponent
             return;
         }
 
-        if (OverlayManager is not { } manager || RootNode.IsNone)
+        var anchor = !_triggerNode.IsNone ? _triggerNode : RootNode;
+        if (OverlayManager is not { } manager || anchor.IsNone)
         {
             return;
         }
@@ -402,11 +451,11 @@ public sealed partial class AntTooltip : IAntdThemedComponent
         var arena = _mountedArena ?? manager.Arena;
         var scheduler = _mountedScheduler ?? ReactiveScheduler.Current;
         var scopeId = StyleKey.ScopeId;
-        ComputeEffectiveSize(out var w, out var h);
+        ComputeEffectiveSize(out var w, out var h, out var maxBubbleW, out var inheritedFontFamily);
 
         _activeOverlay = manager.OpenAnchored(
             kind: OverlayKind.Tooltip,
-            anchorNode: RootNode,
+            anchorNode: anchor,
             viewportRect: _viewportRect,
             popupWidth: w,
             popupHeight: h,
@@ -423,6 +472,9 @@ public sealed partial class AntTooltip : IAntdThemedComponent
                 var inner = pctx.CreateElement(ElementTag.Div, "AntTooltipInner");
                 StyleResolver.SetNodeScope(arena, inner, scopeId);
                 arena.ToggleClass(inner, TooltipStyles.ClassInner, true);
+                ref var innerExt = ref LayoutStyleTable.Edit(arena, inner);
+                innerExt.AlignSelf = AlignSelf.Start;
+                innerExt.MaxWidth = LayoutLength.Px(_popupWidth > 0f ? _popupWidth : maxBubbleW);
                 pctx.AttachChild(portalRoot, inner, insertBefore);
                 TooltipNode = inner;
                 SemanticsTree.SetSemantics(
@@ -434,13 +486,28 @@ public sealed partial class AntTooltip : IAntdThemedComponent
                 var textNode = pctx.CreateElement(ElementTag.Text, "AntTooltipText");
                 StyleResolver.SetNodeScope(arena, textNode, scopeId);
                 arena.ToggleClass(textNode, TooltipStyles.ClassText, true);
+                if (!string.IsNullOrWhiteSpace(inheritedFontFamily))
+                {
+                    StyleResolver.SetInlineStyle(arena, textNode, new StyleDeclaration { FontFamily = inheritedFontFamily });
+                }
                 pctx.AttachChild(inner, textNode);
 
+                var lastTitle = _titleSignal!.Peek() ?? string.Empty;
                 pdisp.Add(new ReactiveEffect(() =>
                 {
+                    var currentTitle = _titleSignal!.Value ?? string.Empty;
                     if (arena.IsAlive(textNode))
                     {
-                        arena.SetText(textNode, _titleSignal!.Value ?? string.Empty);
+                        arena.SetText(textNode, currentTitle);
+                    }
+                    if (arena.IsAlive(inner))
+                    {
+                        SemanticsTree.SetSemantics(arena, inner, role: SemanticsRole.Text, name: currentTitle);
+                    }
+                    if (!string.Equals(lastTitle, currentTitle, StringComparison.Ordinal))
+                    {
+                        lastTitle = currentTitle;
+                        RepositionIfOpen();
                     }
                 }, scheduler));
 
@@ -500,18 +567,61 @@ public sealed partial class AntTooltip : IAntdThemedComponent
         TooltipNode = NodeId.None;
     }
 
-    private void ComputeEffectiveSize(out float width, out float height)
+    private void ComputeEffectiveSize(
+        out float width,
+        out float height,
+        out float maxBubbleWidth,
+        out string? inheritedFontFamily)
     {
-        if (_popupWidth > 0f)
+        var chromeW = _paddingHorizontal * 2f;
+        var chromeH = _paddingVertical * 2f;
+        var configuredMax = _maxWidthOverride ?? (_maxWidth > 0f ? _maxWidth : 250f);
+        var viewportCap = _viewportRect.Width > 32f ? _viewportRect.Width - 16f : configuredMax;
+        maxBubbleWidth = MathF.Max(chromeW + 16f, MathF.Min(configuredMax, viewportCap));
+
+        ITextMeasurer measurer = EstimatedTextMeasurer.Instance;
+        inheritedFontFamily = null;
+        var fontSize = _fontSize > 0f ? _fontSize : 14f;
+        var lineHeight = _lineHeight > 0f ? _lineHeight : ComputedStyle.DefaultLineHeight;
+        if (_mountedArena is { } arena)
         {
-            width = _popupWidth;
-        }
-        else
-        {
-            var textLen = (_titleSignal?.Peek() ?? _title)?.Length ?? 0;
-            width = Math.Clamp(textLen * 8f + 20f, 64f, _maxWidth);
+            measurer = NodeImageBinding.TryGetPipeline(arena)?.TextMeasurer
+                ?? InputServicesAmbient.TryGetTextMeasurer(arena)
+                ?? EstimatedTextMeasurer.Instance;
+            var anchor = !_triggerNode.IsNone ? _triggerNode : RootNode;
+            if (!anchor.IsNone && arena.IsAlive(anchor))
+            {
+                var style = StyleResolver.GetComputedStyle(arena, anchor);
+                inheritedFontFamily = style.FontFamily;
+                if (!_hasAppliedTheme)
+                {
+                    if (style.FontSize > 0f) fontSize = style.FontSize;
+                    if (style.LineHeight > 0f) lineHeight = style.LineHeight;
+                }
+            }
         }
 
-        height = _popupHeight > 0f ? _popupHeight : 34f;
+        if (_popupWidth > 0f && _popupHeight > 0f)
+        {
+            width = _popupWidth;
+            height = _popupHeight;
+            return;
+        }
+
+        var text = _titleSignal?.Peek() ?? _title ?? string.Empty;
+        var maxTextW = _popupWidth > 0f
+            ? MathF.Max(16f, _popupWidth - chromeW)
+            : MathF.Max(16f, maxBubbleWidth - chromeW - 2f);
+
+        var req = new TextMeasureRequest(text, fontSize, MaxWidth: maxTextW, LineHeight: lineHeight, FontFamily: inheritedFontFamily);
+        var measured = measurer.Measure(in req);
+
+        // Add a small +2px shaping/subpixel margin so single-line content never spuriously wraps onto 2 lines.
+        width = _popupWidth > 0f
+            ? _popupWidth
+            : Math.Clamp(MathF.Ceiling(measured.Width + chromeW + 2f), chromeW + 4f, maxBubbleWidth);
+        height = _popupHeight > 0f
+            ? _popupHeight
+            : MathF.Max(20f, MathF.Ceiling(measured.Height + chromeH + 2f));
     }
 }
