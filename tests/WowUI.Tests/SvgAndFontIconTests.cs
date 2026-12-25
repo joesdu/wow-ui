@@ -179,7 +179,8 @@ public sealed class SvgAndFontIconTests
             typeof(AliasToken),
             typeof(LayoutStyleTable),
             typeof(DeclarativeComponent),
-            typeof(AntButton)
+            typeof(AntButton),
+            typeof(WowUI.ArcDesign.ArcGlobalToken)
         ];
 
         foreach (var t in anchorTypes)
@@ -1167,6 +1168,173 @@ public sealed class SvgAndFontIconTests
         var generated = Assert.Single(driver.GetRunResult().Results[0].GeneratedSources).SourceText.ToString();
         Assert.Contains("__SetStyleFontFamily", generated, StringComparison.Ordinal);
         Assert.Contains(".FontFamily(\"FluentIcons\")", generated, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FontFamily_BareGenericKeywordsWithArcGlobalToken_EmitStringLiteralsAndCompileWithoutError()
+    {
+        // Regression guard for GitHub Issue #16:
+        // Bare CSS generic font-family keywords (monospace, sans-serif, serif, system-ui, ui-monospace)
+        // in <style token="ArcGlobalToken"> stylesheets must emit string literals rather than token members.
+        const string sharedLess = """
+            @imported-mono: ui-monospace;
+            .imported-mono { font-family: monospace; }
+            .imported-var { font-family: @imported-mono; }
+            """;
+
+        const string lessArcWowui = """
+            @namespace FontFamilyArcRegression;
+            @inherits ArcComponentBase
+            @using WowUI.ArcDesign;
+            @import "./shared-mono.less";
+
+            @component ArcGenericFontLessView {
+                return (
+                    <div class="root">
+                        <text class="code">Mono</text>
+                        <text class="code-nosemi">NoSemi</text>
+                        <text class="code-upper">Upper</text>
+                        <text class="code-imp">Imp</text>
+                        <text class="code-sans">Sans</text>
+                        <text class="code-serif">Serif</text>
+                        <text class="code-sys">Sys</text>
+                        <text class="code-uimono">UiMono</text>
+                        <text class="code-fallback">Fallback</text>
+                        <text class="code-lessvar">LessVar</text>
+                        <text class="code-mixin">Mixin</text>
+                        <text class="code-var">Var</text>
+                        <text class="code-var-fallback">VarFallback</text>
+                        <text class="imported-mono">Imported</text>
+                        <text class="imported-var">ImportedVar</text>
+                        <text style:font-family="monospace">InlineKebab</text>
+                        <text style:fontFamily="ui-monospace">InlineCamel</text>
+                    </div>
+                );
+            }
+
+            <style scoped lang="less" token="ArcGlobalToken">
+            @mono: monospace;
+            .mono-mixin() { font-family: monospace; }
+            .root { display: flex; flex-direction: column; --mono-stack: monospace; }
+            .code { font-family: monospace; color: {token.Foreground}; }
+            .code-nosemi { font-family: monospace }
+            .code-upper { font-family: MONOSPACE; }
+            .code-imp { font-family: monospace !important; }
+            .code-sans { font-family: sans-serif; }
+            .code-serif { font-family: serif; }
+            .code-sys { font-family: system-ui; }
+            .code-uimono { font-family: ui-monospace; }
+            .code-fallback { font-family: Consolas, monospace; }
+            .code-lessvar { font-family: @mono; }
+            .code-mixin { .mono-mixin(); }
+            .code-var { font-family: var(--mono-stack); }
+            .code-var-fallback { font-family: var(--missing-mono, monospace); }
+            .nested {
+              & > .child { font-family: monospace; }
+              &:hover { font-family: serif; }
+            }
+            @media (min-width: 600px) {
+              .code { font-family: sans-serif; }
+            }
+            </style>
+            """;
+
+        const string cssArcWowui = """
+            @namespace FontFamilyArcRegression;
+            @inherits ArcComponentBase
+            @using WowUI.ArcDesign;
+
+            @component ArcGenericFontCssView {
+                return (<text class="code">Css</text>);
+            }
+
+            <style scoped token="ArcGlobalToken">
+            .code { font-family: monospace; color: {token.Foreground}; }
+            </style>
+            """;
+
+        const string legacyArcWowui = """
+            <template>
+                <text class="code">Legacy</text>
+            </template>
+            <style scoped lang="less" token="WowUI.ArcDesign.ArcGlobalToken">
+            .code { font-family: monospace; color: {token.Foreground}; }
+            </style>
+            """;
+
+        const string codeBehind = """
+            using WowUI.ArcDesign;
+            using WowUI.Core;
+            using WowUI.Style;
+
+            namespace FontFamilyArcRegression;
+
+            public partial class ArcGenericFontLessView
+            {
+                protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ArcConfigProvider? config)
+                {
+                    var token = ResolveArcToken(in theme, config, out var patchHash);
+                    ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+                }
+            }
+
+            public partial class ArcGenericFontCssView
+            {
+                protected override void RegisterOwnStyleSheet(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache, ArcConfigProvider? config)
+                {
+                    var token = ResolveArcToken(in theme, config, out var patchHash);
+                    ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+                }
+            }
+            """;
+
+        var comp = CreateTestCompilation(("C:/proj/CodeBehind.cs", codeBehind));
+        GeneratorDriver driver = CreateGeneratorDriver(
+            [
+                new InMemoryAdditionalText("C:/proj/shared-mono.less", sharedLess),
+                new InMemoryAdditionalText("C:/proj/ArcGenericFontLessView.wowui", lessArcWowui),
+                new InMemoryAdditionalText("C:/proj/ArcGenericFontCssView.wowui", cssArcWowui),
+                new InMemoryAdditionalText("C:/proj/ArcGenericFontLegacyView.wowui", legacyArcWowui)
+            ],
+            projectDir: "C:/proj");
+
+        driver = driver.RunGeneratorsAndUpdateCompilation(comp, out var outComp, out var genDiags);
+
+        Assert.Empty(genDiags);
+        var compileErrors = outComp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        Assert.Empty(compileErrors);
+
+        var sources = driver.GetRunResult().Results[0].GeneratedSources;
+        Assert.Equal(3, sources.Length);
+
+        foreach (var src in sources)
+        {
+            var text = src.SourceText.ToString();
+            Assert.Contains(".FontFamily(\"monospace\")", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("FontMono", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("token.Font", text, StringComparison.Ordinal);
+        }
+
+        var lessGenerated = Assert.Single(sources, s => s.HintName.Contains("ArcGenericFontLessView", StringComparison.Ordinal)).SourceText.ToString();
+        Assert.Contains("GenerateStyles(in ArcGlobalToken token)", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains(".FontFamily(\"MONOSPACE\")", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains(".Important().FontFamily(\"monospace\")", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains(".FontFamily(\"sans-serif\")", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains(".FontFamily(\"serif\")", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains(".FontFamily(\"system-ui\")", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains(".FontFamily(\"ui-monospace\")", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains(".FontFamily(\"Consolas, monospace\")", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains(".VarProperty(\"font-family\", \"var(--mono-stack)\")", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains(".VarProperty(\"font-family\", \"var(--missing-mono, monospace)\")", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains("__SetStyleFontFamily(__st0, \"monospace\")", lessGenerated, StringComparison.Ordinal);
+        Assert.Contains("__SetStyleFontFamily(__st1, \"ui-monospace\")", lessGenerated, StringComparison.Ordinal);
+
+        // HotReload evaluator also normalizes bare generic family keywords as literals without token lookup
+        foreach (var keyword in new[] { "monospace", "sans-serif", "serif", "system-ui", "ui-monospace" })
+        {
+            Assert.True(HotReloadStyleEvaluator.TryEvaluateFontFamily(keyword, out var normalized));
+            Assert.Equal(keyword, normalized);
+        }
     }
 
     [Fact]
