@@ -333,7 +333,9 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         "AntComponentBase",
         "ArcComponentBase",
         "AdmComponentBase",
+        "AdmWowComponentBase",
         "XComponentBase",
+        "XDeclarativeComponentBase",
         "ChartComponentBase",
         "Web3ComponentBase"
     };
@@ -1343,14 +1345,19 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     // C# Type & Partial Fragment Resolution
     // =========================================================================
 
-    public IReadOnlyList<IndexedCSharpType> ResolveAllCSharpTypeParts(IndexedWowDocument? fromDoc, string rawTypeName)
+    public IReadOnlyList<IndexedCSharpType> ResolveAllCSharpTypeParts(
+        IndexedWowDocument? fromDoc,
+        string rawTypeName,
+        string? preferredNamespace = null)
     {
         var simple = StripTypeDecorators(rawTypeName);
         if (string.IsNullOrEmpty(simple)) return [];
 
+        // Extract explicit namespace when rawTypeName is already namespace-qualified (e.g. "WowUI.ArcDesign.ArcComponentBase").
+        string? explicitNamespace = ExtractQualifiedNamespace(rawTypeName);
+
         // Resolve @using Alias = Ns.Type;
-        string? explicitNamespace = null;
-        if (fromDoc is not null)
+        if (fromDoc is not null && explicitNamespace is null)
         {
             for (var i = 0; i < fromDoc.Ast.UsingDirectives.Count; i++)
             {
@@ -1388,13 +1395,19 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             if (nestedMatches is not null) return nestedMatches;
         }
 
-        // 2. Workspace .cs files (merge all partial fragments in the chosen namespace!)
+        // 2. Workspace .cs files & metadata assemblies (merge all partial fragments in the chosen namespace!)
         if (_csTypesByName.TryGetValue(simple, out var candidates) && candidates.Count > 0)
         {
             if (explicitNamespace is not null)
             {
                 var exact = FilterByNamespace(candidates, explicitNamespace);
                 if (exact.Count > 0) return exact;
+            }
+
+            if (!string.IsNullOrWhiteSpace(preferredNamespace))
+            {
+                var pref = FilterByNamespace(candidates, preferredNamespace!);
+                if (pref.Count > 0) return pref;
             }
 
             if (fromDoc is not null)
@@ -2436,10 +2449,10 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             }
         }
 
-        var baseTypesQueue = new Queue<string>();
+        var baseTypesQueue = new Queue<(string RawBase, string DeclaringNamespace)>();
         if (!string.IsNullOrWhiteSpace(doc.Ast.BaseType))
         {
-            baseTypesQueue.Enqueue(doc.Ast.BaseType!.Trim());
+            baseTypesQueue.Enqueue((doc.Ast.BaseType!.Trim(), doc.Namespace));
         }
 
         for (var i = 0; i < partials.Count; i++)
@@ -2467,7 +2480,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
 
             for (var b = 0; b < part.BaseTypes.Count; b++)
             {
-                baseTypesQueue.Enqueue(part.BaseTypes[b]);
+                baseTypesQueue.Enqueue((part.BaseTypes[b], part.Namespace));
             }
 
             for (var m = 0; m < part.Members.Count; m++)
@@ -2535,7 +2548,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         var seenReadOnlyNames = new HashSet<string>(StringComparer.Ordinal);
         var staticSlots = new List<IndexedSlot>();
         var seenSlotNames = new HashSet<string>(StringComparer.Ordinal);
-        var baseTypesQueue = new Queue<string>();
+        var baseTypesQueue = new Queue<(string RawBase, string DeclaringNamespace)>();
 
         var hasAbstract = false;
         var hasStatic = false;
@@ -2575,7 +2588,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             }
             for (var b = 0; b < part.BaseTypes.Count; b++)
             {
-                baseTypesQueue.Enqueue(part.BaseTypes[b]);
+                baseTypesQueue.Enqueue((part.BaseTypes[b], part.Namespace));
             }
             for (var m = 0; m < part.Members.Count; m++)
             {
@@ -2633,7 +2646,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     private void CollectInheritedContractMembers(
         IndexedWowDocument? fromDoc,
         string originNamespace,
-        Queue<string> baseTypesQueue,
+        Queue<(string RawBase, string DeclaringNamespace)> baseTypesQueue,
         List<ComponentContractMember> parameters,
         List<ComponentContractMember> readOnlyProps,
         List<IndexedScriptMember> allMembers,
@@ -2653,63 +2666,81 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
             var levelCount = baseTypesQueue.Count;
             for (var l = 0; l < levelCount; l++)
             {
-                var rawBase = baseTypesQueue.Dequeue();
+                var (rawBase, declaringNs) = baseTypesQueue.Dequeue();
                 var simple = StripTypeDecorators(rawBase);
-                if (string.IsNullOrEmpty(simple) || !visited.Add(simple)) continue;
-                if (KnownComponentBaseTypes.Contains(simple)) continue;
+                if (string.IsNullOrEmpty(simple)) continue;
 
-                // Check .wowui base component first
-                foreach (var wowDoc in _byKey.Values)
+                var explicitNs = ExtractQualifiedNamespace(rawBase);
+                var visitKey = explicitNs is not null ? explicitNs + "." + simple : simple;
+                if (!visited.Add(visitKey)) continue;
+
+                var isFrameworkBase = KnownComponentBaseTypes.Contains(simple);
+
+                // Check .wowui base component first (framework component bases are pure C# classes)
+                if (!isFrameworkBase)
                 {
-                    if (string.Equals(wowDoc.ComponentName, simple, StringComparison.Ordinal) &&
-                        (string.IsNullOrEmpty(originNamespace) || string.Equals(wowDoc.Namespace, originNamespace, StringComparison.Ordinal) ||
-                         (fromDoc is not null && fromDoc.Ast.Usings.Contains(wowDoc.Namespace))))
+                    foreach (var wowDoc in _byKey.Values)
                     {
-                        for (var p = 0; p < wowDoc.Params.Count; p++)
+                        if (string.Equals(wowDoc.ComponentName, simple, StringComparison.Ordinal) &&
+                            (string.IsNullOrEmpty(originNamespace)
+                             || string.Equals(wowDoc.Namespace, declaringNs, StringComparison.Ordinal)
+                             || string.Equals(wowDoc.Namespace, originNamespace, StringComparison.Ordinal)
+                             || (fromDoc is not null && fromDoc.Ast.Usings.Contains(wowDoc.Namespace))))
                         {
-                            var pr = wowDoc.Params[p];
-                            if (!seenParamNames.Add(pr.Name)) continue;
-                            ClassifyDelegateType(pr.TypeName, out var isEvent, out var isAsync, out var isSyncAction);
-                            parameters.Add(new ComponentContractMember(
-                                pr.Name,
-                                pr.TypeName,
-                                pr.TypeName.TrimEnd().EndsWith('?'),
-                                IsWritable: true,
-                                isEvent,
-                                isAsync,
-                                isSyncAction,
-                                pr.DefaultExpression,
-                                wowDoc.Uri,
-                                pr.Range,
-                                pr.NameRange,
-                                IsFromParam: true));
+                            for (var p = 0; p < wowDoc.Params.Count; p++)
+                            {
+                                var pr = wowDoc.Params[p];
+                                if (!seenParamNames.Add(pr.Name)) continue;
+                                ClassifyDelegateType(pr.TypeName, out var isEvent, out var isAsync, out var isSyncAction);
+                                parameters.Add(new ComponentContractMember(
+                                    pr.Name,
+                                    pr.TypeName,
+                                    pr.TypeName.TrimEnd().EndsWith('?'),
+                                    IsWritable: true,
+                                    isEvent,
+                                    isAsync,
+                                    isSyncAction,
+                                    pr.DefaultExpression,
+                                    wowDoc.Uri,
+                                    pr.Range,
+                                    pr.NameRange,
+                                    IsFromParam: true));
+                            }
+                            if (!string.IsNullOrWhiteSpace(wowDoc.Ast.BaseType))
+                            {
+                                baseTypesQueue.Enqueue((wowDoc.Ast.BaseType!.Trim(), wowDoc.Namespace));
+                            }
+                            break;
                         }
-                        if (!string.IsNullOrWhiteSpace(wowDoc.Ast.BaseType))
-                        {
-                            baseTypesQueue.Enqueue(wowDoc.Ast.BaseType!.Trim());
-                        }
-                        break;
                     }
                 }
 
-                // Check C# base class fragments
-                var baseParts = ResolveAllCSharpTypeParts(fromDoc, rawBase);
+                // Check C# base class fragments (including framework component bases such as ArcComponentBase /
+                // AntComponentBase / AdmComponentBase so inherited public properties like AriaLabel, AriaHelpText,
+                // AriaRole, AriaHidden, and Config are recognized as valid template parameters).
+                var baseParts = ResolveAllCSharpTypeParts(fromDoc, rawBase, preferredNamespace: declaringNs);
                 for (var p = 0; p < baseParts.Count; p++)
                 {
                     var bp = baseParts[p];
-                    if (!bp.IsMetadata || bp.HasKnownSlotMetadata)
+                    // Framework base classes provide slot infrastructure (DefaultSlot/GetSlot/MountSlot) rather than
+                    // component-level slot contracts; avoid propagating their infrastructure slot heuristics so
+                    // concrete component WOW030 slot checks remain exact.
+                    if (!isFrameworkBase)
                     {
-                        hasKnownSlotMetadata = true;
-                        if (bp.HasDefaultSlot) hasDefaultSlot = true;
-                        if (bp.HasDynamicSlots) hasDynamicSlots = true;
-                    }
-                    if (bp.StaticSlots is not null)
-                    {
-                        for (var s = 0; s < bp.StaticSlots.Count; s++)
+                        if (!bp.IsMetadata || bp.HasKnownSlotMetadata)
                         {
-                            var slot = bp.StaticSlots[s];
-                            if (string.IsNullOrEmpty(slot.Name)) hasDefaultSlot = true;
-                            else if (seenSlotNames.Add(slot.Name!)) staticSlots.Add(slot);
+                            hasKnownSlotMetadata = true;
+                            if (bp.HasDefaultSlot) hasDefaultSlot = true;
+                            if (bp.HasDynamicSlots) hasDynamicSlots = true;
+                        }
+                        if (bp.StaticSlots is not null)
+                        {
+                            for (var s = 0; s < bp.StaticSlots.Count; s++)
+                            {
+                                var slot = bp.StaticSlots[s];
+                                if (string.IsNullOrEmpty(slot.Name)) hasDefaultSlot = true;
+                                else if (seenSlotNames.Add(slot.Name!)) staticSlots.Add(slot);
+                            }
                         }
                     }
 
@@ -2722,7 +2753,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
 
                     for (var b = 0; b < bp.BaseTypes.Count; b++)
                     {
-                        baseTypesQueue.Enqueue(bp.BaseTypes[b]);
+                        baseTypesQueue.Enqueue((bp.BaseTypes[b], bp.Namespace));
                     }
                 }
             }
@@ -3236,6 +3267,7 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
     {
         if (string.IsNullOrWhiteSpace(rawTypeName)) return string.Empty;
         var s = rawTypeName.Trim();
+        if (s.StartsWith("global::", StringComparison.Ordinal)) s = s.Substring(8);
         var lt = s.IndexOf('<');
         if (lt >= 0) s = s.Substring(0, lt);
         var br = s.IndexOf('[');
@@ -3244,6 +3276,22 @@ internal sealed class WorkspaceSymbolIndex : IWowUiExternalFileResolver
         var dot = s.LastIndexOf('.');
         if (dot >= 0 && dot + 1 < s.Length) s = s.Substring(dot + 1);
         return s.Trim();
+    }
+
+    private static string? ExtractQualifiedNamespace(string rawTypeName)
+    {
+        if (string.IsNullOrWhiteSpace(rawTypeName)) return null;
+        var s = rawTypeName.Trim();
+        if (s.StartsWith("global::", StringComparison.Ordinal)) s = s.Substring(8);
+        var lt = s.IndexOf('<');
+        if (lt >= 0) s = s.Substring(0, lt);
+        var br = s.IndexOf('[');
+        if (br >= 0) s = s.Substring(0, br);
+        s = s.TrimEnd('?', ' ');
+        var dot = s.LastIndexOf('.');
+        if (dot <= 0) return null;
+        var ns = s.Substring(0, dot).Trim();
+        return ns.Length > 0 ? ns : null;
     }
 
     // =========================================================================

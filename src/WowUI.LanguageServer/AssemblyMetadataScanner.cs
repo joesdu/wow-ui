@@ -61,11 +61,24 @@ internal static class AssemblyMetadataScanner
             ScanProjectAssetsJson(assetsPath, byAssemblyName);
         }
 
+        // Prioritize WowUI.* and reactive/MVVM libraries before third-party assemblies so large host apps
+        // (with 50+ dependencies in bin/) never drop WowUI metadata assemblies due to MaxAssembliesPerProject.
         var list = new List<string>(Math.Min(byAssemblyName.Count, MaxAssembliesPerProject));
-        foreach (var path in byAssemblyName.Values)
+        foreach (var kv in byAssemblyName)
         {
-            list.Add(path);
-            if (list.Count >= MaxAssembliesPerProject) break;
+            if (kv.Key.StartsWith("WowUI.", StringComparison.OrdinalIgnoreCase))
+            {
+                list.Add(kv.Value);
+                if (list.Count >= MaxAssembliesPerProject) return list;
+            }
+        }
+        foreach (var kv in byAssemblyName)
+        {
+            if (!kv.Key.StartsWith("WowUI.", StringComparison.OrdinalIgnoreCase))
+            {
+                list.Add(kv.Value);
+                if (list.Count >= MaxAssembliesPerProject) break;
+            }
         }
         return list;
     }
@@ -78,6 +91,7 @@ internal static class AssemblyMetadataScanner
             foreach (var dll in Directory.EnumerateFiles(binDir, "*.dll", SearchOption.AllDirectories))
             {
                 var name = Path.GetFileNameWithoutExtension(dll);
+                if (name.EndsWith(".resources", StringComparison.OrdinalIgnoreCase)) continue;
                 if (ownAssemblyNames.Contains(name)) continue;
                 if (!ShouldIndexAssemblyName(name)) continue;
                 if (!byName.ContainsKey(name))
@@ -624,12 +638,16 @@ internal static class AssemblyMetadataScanner
             if (handle.Kind == HandleKind.TypeReference)
             {
                 var tr = reader.GetTypeReference((TypeReferenceHandle)handle);
-                return StripGenericArity(reader.GetString(tr.Name), out _);
+                var simple = StripGenericArity(reader.GetString(tr.Name), out _);
+                var ns = reader.GetString(tr.Namespace);
+                return !string.IsNullOrEmpty(ns) ? $"{ns}.{simple}" : simple;
             }
             if (handle.Kind == HandleKind.TypeDefinition)
             {
                 var td = reader.GetTypeDefinition((TypeDefinitionHandle)handle);
-                return StripGenericArity(reader.GetString(td.Name), out _);
+                var simple = StripGenericArity(reader.GetString(td.Name), out _);
+                var ns = reader.GetString(td.Namespace);
+                return !string.IsNullOrEmpty(ns) ? $"{ns}.{simple}" : simple;
             }
             if (handle.Kind == HandleKind.TypeSpecification)
             {

@@ -1292,6 +1292,99 @@ public sealed class LanguageServerInteropTests
         }
     }
 
+    [Fact]
+    public void FrameworkBaseClassProperties_ArcComponentBaseInheritedAcrossPeAndSubclasses_NoFalseWOW029AndPreservesSlotAndInternalChecks()
+    {
+        var arcDesignDll = typeof(WowUI.ArcDesign.ArcTextarea).Assembly.Location;
+        var wowCoreDll = typeof(WowUI.Core.WowComponent).Assembly.Location;
+        Assert.True(File.Exists(arcDesignDll), $"Expected compiled ArcDesign assembly at {arcDesignDll}.");
+        Assert.True(File.Exists(wowCoreDll), $"Expected compiled WowUI.Core assembly at {wowCoreDll}.");
+
+        var lsp = new WowUiLanguageService();
+        Assert.True(lsp.IndexMetadataAssembly(wowCoreDll));
+        Assert.True(lsp.IndexMetadataAssembly(arcDesignDll));
+
+        // Pure C# subclass of generic ArcSelect<int> (multi-hop: SettingsIndexSelect -> ArcSelect<T> -> ArcComponentBase -> WowComponent)
+        const string selectSubCs = """
+            using WowUI.ArcDesign;
+            namespace Demo.Settings;
+            public sealed class SettingsIndexSelect : ArcSelect<int> { }
+            """;
+        var selectSubUri = VirtualUri("inherited/SettingsIndexSelect.cs");
+        lsp.OpenDocument(selectSubUri, selectSubCs, version: 1);
+
+        // .wowui component inheriting ArcComponentBase with a named slot to confirm WOW030 still works
+        const string customCardWow = """
+            @namespace Demo.Settings;
+            @inherits ArcComponentBase
+            @using WowUI.ArcDesign;
+
+            @component CustomArcCard(string Heading = "") {
+                return (
+                    <div>
+                        <slot name="header" />
+                        <text>{Heading}</text>
+                    </div>
+                );
+            }
+            """;
+        var customCardUri = VirtualUri("inherited/CustomArcCard.wowui");
+        lsp.OpenDocument(customCardUri, customCardWow, version: 1);
+
+        const string pageWow = """
+            @namespace Demo.Settings;
+            @using WowUI.ArcDesign;
+
+            @component HostPage() {
+                return (
+                    <div>
+                        <ArcTextarea Value="hello" AriaLabel="Composer" AriaHelpText="Enter prompt" AriaHidden={false} />
+                        <ArcNumberField Value={1m} AriaLabel="Port" AriaHelpText="TCP port" />
+                        <SettingsIndexSelect Value={0} AriaLabel="Position" AriaHelpText="Tab bar" />
+                        <CustomArcCard Heading="Info" AriaLabel="Card">
+                            <text slot="header">H</text>
+                            <text slot="unknown_slot">Bad</text>
+                        </CustomArcCard>
+                        <ArcTextarea ActiveStyleSheet={null} AriaLabell="Typo" />
+                        <ArcTextarea  />
+                    </div>
+                );
+            }
+            """;
+        var pageUri = VirtualUri("inherited/HostPage.wowui");
+        var diags = lsp.OpenDocument(pageUri, pageWow, version: 1);
+
+        // Valid inherited ArcComponentBase properties produce ZERO WOW029 diagnostics.
+        Assert.DoesNotContain(diags, d => d.Code == "WOW029" && d.Message.Contains("'AriaLabel'", StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => d.Code == "WOW029" && d.Message.Contains("'AriaHelpText'", StringComparison.Ordinal));
+        Assert.DoesNotContain(diags, d => d.Code == "WOW029" && d.Message.Contains("'AriaHidden'", StringComparison.Ordinal));
+
+        // Framework-internal inherited property ActiveStyleSheet is still rejected as WOW029.
+        Assert.Contains(diags, d =>
+            d.Code == "WOW029" &&
+            d.Message.Contains("ActiveStyleSheet", StringComparison.Ordinal) &&
+            d.Message.Contains("Framework-internal", StringComparison.OrdinalIgnoreCase));
+
+        // Genuine typo still produces WOW029 with a suggestion pointing to inherited AriaLabel.
+        Assert.Contains(diags, d =>
+            d.Code == "WOW029" &&
+            d.Message.Contains("Unknown parameter 'AriaLabell' on component 'ArcTextarea'", StringComparison.Ordinal) &&
+            d.Message.Contains("AriaLabel", StringComparison.Ordinal));
+
+        // Traversing ArcComponentBase/WowComponent must NOT break WOW030 named slot validation.
+        Assert.Contains(diags, d =>
+            d.Code == "WOW030" &&
+            d.Message.Contains("unknown_slot", StringComparison.Ordinal));
+
+        // Attribute completion on <ArcTextarea  /> includes inherited ArcComponentBase parameters.
+        var compPos = FindPosition(pageWow, "<ArcTextarea  />", "<ArcTextarea ".Length);
+        var completions = lsp.GetCompletions(pageUri, compPos);
+        Assert.Contains(completions, c => c.Label == "AriaLabel");
+        Assert.Contains(completions, c => c.Label == "AriaHelpText");
+        Assert.Contains(completions, c => c.Label == "Config");
+        Assert.DoesNotContain(completions, c => c.Label == "ActiveStyleSheet");
+    }
+
     private static List<JsonElement> ParseFramedMessages(byte[] bytes)
     {
         var list = new List<JsonElement>();
