@@ -33,9 +33,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build and publish (e.g. v0.1.11 or v0.1.11-preview.1)'
+        description: 'Release tag to build and publish (e.g. v0.1.12 or v0.1.12-preview.1)'
         required: true
-        default: 'v0.1.11'
+        default: 'v0.1.12'
         type: string
       extension_version:
         description: 'Optional 3-part SemVer override for VS and VS Code extensions (defaults to manifest version)'

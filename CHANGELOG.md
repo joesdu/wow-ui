@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-25
+
+Rich-text layout measurement, LiveMarkdown style persistence, geometric list bullets, and native Markdown syntax highlighting for `ArcTextarea`.
+
+### Added
+
+- **Native syntax highlighting & custom inline decorator on `ArcTextarea` (`CTRL-04`)** — added `ArcTextHighlightSpan`, `ArcTextHighlightDecorator`, and `ArcTextSyntaxStyler` in `WowUI.ArcDesign`, plus optional `SyntaxLanguage` and `HighlightDecorator` parameters on `ArcTextarea`. Supports stateful multi-line Markdown (fenced code blocks, ATX headings without hijacking `#/path` prefixes, blockquotes, ordered/unordered lists, bold/italic/strikethrough, inline-code chips, and links), all 10 `ArcSyntaxLanguage` presets, automatic Dark/Light theme updates, and composable custom token overlays while preserving exact caret and selection metrics.
+- **Node-aware rich-text layout hook (`INodeTextMeasurer`)** — `FlexLayoutEngine.NodeTextMeasurer` wired automatically by `RenderFramePipeline` so nodes with per-node `TextParagraphStyle` (`SetNodeTextStyle`) are measured through `IRichTextMeasurer.MeasureRichText` (and per-span wrapped headless `TextBaselineAligner.EstimateRichText`), eliminating vertical overlap on multi-line paragraphs containing inline code spans while keeping plain text on the zero-allocation fast path.
+
+### Fixed
+
+- **`WowUI.LiveMarkdown` style persistence across `StyleResolver.ResolveTree`** — migrated all built-in block, inline, table, math, and Mermaid nodes to `StyleResolver.SetInlineStyle` so global stylesheet updates and theme switches preserve code-block borders/headers, quote/alert accent bars, list layouts, and table rows; also synced `CodeBlock.ContentTextBlock` foreground/font size cleanly across renderer refreshes.
+- **Unordered list bullet alignment** — `ListItemBlockNode` now renders unordered bullets as crisp font-scaled geometric circles centered vertically on line 1 (while keeping `ListItemBlockNode.Marker == "•"` for API compatibility).
+
 ## [0.1.11] - 2026-12-25
 
 LiveMarkdown rendering and Mermaid parity release, alongside the language-server fixes accumulated after 0.1.10.
