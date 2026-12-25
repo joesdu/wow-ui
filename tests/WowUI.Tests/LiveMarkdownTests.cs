@@ -863,6 +863,195 @@ public sealed class LiveMarkdownTests
         renderer.Unmount(arena);
     }
 
+    [Fact]
+    public void CodeBlock_LightDocumentPreservesDarkSyntaxForegroundAfterStyleResolution()
+    {
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var backend = new HeadlessCountingBackend();
+        var scheduler = new ReactiveScheduler();
+        var pipeline = new RenderFramePipeline(arena, scheduler, new FlexLayoutEngine(), backend);
+        using var renderer = new MarkdownRenderer
+        {
+            Markdown = "```csharp\nreturn 1;\n```"
+        };
+        renderer.AttachRenderPipeline(pipeline);
+        _ = renderer.Mount(arena, root);
+        renderer.ApplyTheme(arena, ThemeEngine.Resolve(new ThemeConfig()), new StyleSheetCache());
+
+        var codeBlock = Assert.IsType<CodeBlockNode>(Assert.Single(renderer.DocumentNode.Children));
+        var content = FindArenaNode(arena, codeBlock.Control.NodeId, "CodeBlockContent");
+        Assert.False(content.IsNone);
+        Assert.Equal(codeBlock.Control.ContentTextBlock.NodeId, content);
+        Assert.Equal(0xFFD4D4D4u, codeBlock.Control.ActiveTheme.ForegroundRgba);
+
+        StyleResolver.ResolveTree(arena, root);
+        var rootInlineStyle = StyleResolver.GetInlineStyle(arena, codeBlock.Control.NodeId);
+        Assert.NotNull(rootInlineStyle);
+        Assert.Equal(0xFFD4D4D4u, rootInlineStyle!.Color.Value.Packed);
+        Assert.Equal(0xFFD4D4D4u, arena.GetVisualStyle(codeBlock.Control.NodeId).TextColorRgba);
+        var inlineStyle = StyleResolver.GetInlineStyle(arena, content);
+        Assert.NotNull(inlineStyle);
+        Assert.True(inlineStyle!.Color.HasValue);
+        Assert.Equal(0xFFD4D4D4u, inlineStyle.Color.Value.Packed);
+        var paragraphStyle = pipeline.GetNodeTextStyle(content);
+        Assert.NotNull(paragraphStyle);
+        Assert.NotNull(paragraphStyle!.Spans);
+        Assert.Contains(paragraphStyle.Spans!, run => run.ColorRgba == 0xFFD4D4D4u);
+
+        renderer.CodeBlockColorTheme = CodeBlockThemeName.LightPlus;
+        var lightParagraphStyle = pipeline.GetNodeTextStyle(content);
+        Assert.NotNull(lightParagraphStyle);
+        Assert.NotNull(lightParagraphStyle!.Spans);
+        Assert.Contains(
+            lightParagraphStyle.Spans!,
+            run => run.ColorRgba == SyntaxHighlighting.GetTheme(CodeBlockThemeName.LightPlus).ForegroundRgba);
+
+        renderer.Unmount(arena);
+    }
+
+    [Fact]
+    public void MermaidRendering_ParitiesSourceFallbackAndRendersClassAndErGeometry()
+    {
+        var classDiagram = MermaidParser.Parse("""
+            classDiagram
+              direction LR
+              class Animal {
+                +String name
+                +makeSound()
+              }
+              class Dog
+              Animal <|-- Dog : inherits
+            """);
+        Assert.Equal(MermaidDiagramKind.Class, classDiagram.Kind);
+        Assert.Equal(MermaidDirection.LeftRight, classDiagram.Direction);
+        Assert.Equal(2, classDiagram.Nodes.Count);
+        Assert.Contains("+String name", classDiagram.Nodes[0].Details);
+        Assert.Single(classDiagram.Edges);
+        Assert.Equal("inherits", classDiagram.Edges[0].Label);
+
+        var classVector = MermaidVectorBuilder.Build(classDiagram, MarkdownTheme.Light);
+        Assert.NotNull(classVector.VectorSpec);
+        Assert.True(classVector.DiagramHeight > 80f);
+        Assert.Contains(classVector.Labels, label => label.Text.Contains("+makeSound()", StringComparison.Ordinal));
+        Assert.Contains(classVector.Labels, label => label.IsEdgeLabel && label.Text == "inherits");
+
+        var erDiagram = MermaidParser.Parse("""
+            erDiagram
+              CUSTOMER ||--o{ ORDER : places
+              CUSTOMER {
+                string name PK
+              }
+              ORDER {
+                int id PK
+              }
+            """);
+        Assert.Equal(MermaidDiagramKind.Er, erDiagram.Kind);
+        Assert.Equal(2, erDiagram.Nodes.Count);
+        Assert.Contains("string name PK", erDiagram.Nodes[0].Details);
+        Assert.Equal("places", Assert.Single(erDiagram.Edges).Label);
+        var erVector = MermaidVectorBuilder.Build(erDiagram, MarkdownTheme.Dark);
+        Assert.NotNull(erVector.VectorSpec);
+        Assert.True(erVector.VectorSpec!.Layers.Length >= 2);
+
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var backend = new HeadlessCountingBackend();
+        var scheduler = new ReactiveScheduler();
+        var pipeline = new RenderFramePipeline(arena, scheduler, new FlexLayoutEngine(), backend);
+        using var renderer = new MarkdownRenderer
+        {
+            Markdown = "```mermaid\n" + classDiagramText() + "\n```"
+        };
+        renderer.AttachRenderPipeline(pipeline);
+        _ = renderer.Mount(arena, root);
+        renderer.ApplyTheme(arena, ThemeEngine.Resolve(new ThemeConfig()), new StyleSheetCache());
+        _ = pipeline.TickFrame(root, 900f, 600f, 1f);
+
+        var mermaidNode = Assert.IsType<MermaidBlockNode>(Assert.Single(renderer.DocumentNode.Children));
+        var stage = FindArenaNode(arena, mermaidNode.Control.NodeId, "MermaidStage");
+        var sourceWrap = FindArenaNode(arena, mermaidNode.Control.NodeId, "MermaidSourceWrap");
+        Assert.Equal(LayoutDisplayMode.Flex, LayoutStyleTable.GetStyle(arena, stage).Display);
+        Assert.Equal(LayoutDisplayMode.None, LayoutStyleTable.GetStyle(arena, sourceWrap).Display);
+        Assert.DoesNotContain("classDiagram", renderer.RenderedTextProjection.FullText, StringComparison.Ordinal);
+        Assert.Contains(backend.LastCommands, command => command.Kind == DisplayListCommandKind.DrawPath);
+
+        mermaidNode.ToggleViewMode();
+        Assert.Equal(MermaidViewMode.Code, mermaidNode.ViewMode);
+        Assert.Equal(LayoutDisplayMode.None, LayoutStyleTable.GetStyle(arena, stage).Display);
+        Assert.Equal(LayoutDisplayMode.Flex, LayoutStyleTable.GetStyle(arena, sourceWrap).Display);
+        Assert.Contains("classDiagram", renderer.RenderedTextProjection.FullText, StringComparison.Ordinal);
+
+        renderer.Unmount(arena);
+
+        static string classDiagramText() => "classDiagram\n  class A\n  class B\n  A --> B";
+    }
+
+    [Fact]
+    public void MermaidFlowchart_DirectivesApplySubgraphNodeAndEdgeStyles()
+    {
+        var diagram = MermaidParser.Parse("""
+            flowchart LR
+              subgraph api[API]
+                A[Start] --> B[End]
+              end
+              classDef hot fill:#ff0000,stroke:#000000,stroke-width:3px
+              class B hot
+              style A fill:#00ff00,stroke:#0000ff
+              linkStyle 0 stroke:#ff00ff,stroke-width:4px
+            """);
+
+        Assert.Equal(MermaidDiagramKind.Flowchart, diagram.Kind);
+        var subgraph = Assert.Single(diagram.Subgraphs);
+        Assert.Equal("API", subgraph.Label);
+        Assert.Contains("A", subgraph.NodeIds);
+        Assert.Contains("B", subgraph.NodeIds);
+        Assert.Equal(0xFF00FF00u, Assert.Single(diagram.Nodes, node => node.Id == "A").Style!.FillRgba);
+        Assert.Equal(0xFFFF0000u, Assert.Single(diagram.Nodes, node => node.Id == "B").Style!.FillRgba);
+        Assert.Equal(0xFFFF00FFu, Assert.Single(diagram.Edges).Style!.StrokeRgba);
+        Assert.Equal(4f, diagram.Edges[0].Style!.StrokeWidth);
+
+        var vector = MermaidVectorBuilder.Build(diagram, MarkdownTheme.Light);
+        Assert.Contains(vector.VectorSpec!.Layers, layer =>
+            layer.StrokeRgba == 0xFFFF00FFu && MathF.Abs(layer.StrokeWidth - 4f) < 0.001f);
+        Assert.Contains(vector.VectorSpec.Layers, layer => layer.FillRgba == MarkdownTheme.Light.QuoteBackground.Packed);
+    }
+
+    [Fact]
+    public void MermaidStreamingFence_KeepsSourceVisibleUntilClosed()
+    {
+        using var renderer = new MarkdownRenderer
+        {
+            Markdown = "```mermaid\nflowchart TD\n  A --> B"
+        };
+
+        var mermaidNode = Assert.IsType<MermaidBlockNode>(Assert.Single(renderer.DocumentNode.Children));
+        Assert.False(mermaidNode.IsClosed);
+        Assert.Contains(renderer.EnumerateTextBlocks(), block => block.IsVisible && block.Text.Contains("flowchart TD", StringComparison.Ordinal));
+
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        _ = renderer.Mount(arena, root);
+        var stage = FindArenaNode(arena, mermaidNode.Control.NodeId, "MermaidStage");
+        var sourceWrap = FindArenaNode(arena, mermaidNode.Control.NodeId, "MermaidSourceWrap");
+        Assert.Equal(LayoutDisplayMode.None, LayoutStyleTable.GetStyle(arena, stage).Display);
+        Assert.Equal(LayoutDisplayMode.Flex, LayoutStyleTable.GetStyle(arena, sourceWrap).Display);
+        renderer.Unmount(arena);
+    }
+
+    private static NodeId FindArenaNode(NodeArena arena, NodeId parent, string debugName)
+    {
+        var child = arena.GetTopology(parent).FirstChild;
+        while (!child.IsNone)
+        {
+            if (string.Equals(arena.GetDebugName(child), debugName, StringComparison.Ordinal)) return child;
+            var nested = FindArenaNode(arena, child, debugName);
+            if (!nested.IsNone) return nested;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
+    }
+
     private static byte[] CreateMinimal1x1Bmp()
     {
         // Valid 58-byte 24-bit uncompressed 1x1 BMP (single red pixel)

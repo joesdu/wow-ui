@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Windows.Input;
 using WowUI.Core;
-using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Rendering.Abstractions;
 using WowUI.Style;
@@ -713,6 +712,9 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
         set => _highlightStyles = value;
     }
 
+    /// <summary>Optional rich paragraph style supplied by a specialized text owner such as <see cref="CodeBlock"/>.</summary>
+    internal TextParagraphStyle? ParagraphStyleOverride { get; set; }
+
     /// <summary>Currently applied highlight ranges on this block.</summary>
     public IReadOnlyList<MarkdownTextHighlightEntry> ActiveHighlights => _highlights;
 
@@ -969,7 +971,13 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
 
         if (pipeline is not null)
         {
-            pipeline.SetNodeTextStyle(NodeId, BuildTextParagraphStyle(theme));
+            var paragraphStyle = ParagraphStyleOverride is not null
+                && _highlights.Count == 0
+                && !HasSelection
+                && (_revealVisibleLength < 0 || _revealVisibleLength >= _text.Length)
+                ? ParagraphStyleOverride
+                : BuildTextParagraphStyle(theme);
+            pipeline.SetNodeTextStyle(NodeId, paragraphStyle);
         }
     }
 
@@ -1304,6 +1312,10 @@ public sealed class CodeBlock : MarkdownVisualControl
     private NodeId _copyButtonNode = NodeId.None;
     private NodeId _copyButtonTextNode = NodeId.None;
     private NodeId _bodyNode = NodeId.None;
+    private uint _inlineRootForegroundRgba;
+    private uint _inlineForegroundRgba;
+    private bool _hasInlineRootForeground;
+    private bool _hasInlineForeground;
 
     /// <summary>Creates a new <see cref="CodeBlock"/> control.</summary>
     public CodeBlock(SyntaxHighlighter? highlighter = null)
@@ -1517,6 +1529,14 @@ public sealed class CodeBlock : MarkdownVisualControl
         rootVisual.BackgroundRgba = palette.BackgroundRgba;
         rootVisual.BorderColorRgba = palette.BorderRgba;
         rootVisual.BorderRadius = 8f;
+        if (!_hasInlineRootForeground || _inlineRootForegroundRgba != palette.ForegroundRgba)
+        {
+            var rootInlineStyle = StyleResolver.GetInlineStyle(arena, NodeId) ?? new StyleDeclaration();
+            rootInlineStyle.Color = ColorRgba.FromPacked(palette.ForegroundRgba);
+            StyleResolver.SetInlineStyle(arena, NodeId, rootInlineStyle);
+            _inlineRootForegroundRgba = palette.ForegroundRgba;
+            _hasInlineRootForeground = true;
+        }
 
         if (_headerNode.IsNone || !arena.IsAlive(_headerNode))
         {
@@ -1582,10 +1602,20 @@ public sealed class CodeBlock : MarkdownVisualControl
         ref var codeVisual = ref arena.GetVisualStyle(ContentTextBlock.NodeId);
         codeVisual.FontSize = MathF.Max(11f, theme.BaseFontSize * 0.9f);
         codeVisual.TextColorRgba = palette.ForegroundRgba;
+        if (!_hasInlineForeground || _inlineForegroundRgba != palette.ForegroundRgba)
+        {
+            var inlineStyle = StyleResolver.GetInlineStyle(arena, ContentTextBlock.NodeId) ?? new StyleDeclaration();
+            inlineStyle.Color = ColorRgba.FromPacked(palette.ForegroundRgba);
+            StyleResolver.SetInlineStyle(arena, ContentTextBlock.NodeId, inlineStyle);
+            _inlineForegroundRgba = palette.ForegroundRgba;
+            _hasInlineForeground = true;
+        }
 
+        var highlightedParagraphStyle = BuildHighlightedParagraphStyle(theme);
+        ContentTextBlock.ParagraphStyleOverride = highlightedParagraphStyle;
         if (pipeline is not null)
         {
-            pipeline.SetNodeTextStyle(ContentTextBlock.NodeId, BuildHighlightedParagraphStyle(theme));
+            pipeline.SetNodeTextStyle(ContentTextBlock.NodeId, highlightedParagraphStyle);
         }
     }
 }

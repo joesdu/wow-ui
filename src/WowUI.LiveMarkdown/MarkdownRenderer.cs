@@ -578,6 +578,13 @@ public sealed class MarkdownRenderer : WowComponent, INotifyPropertyChanged, ITh
         }
     }
 
+    internal void NotifyMarkdownVisualContentChanged()
+    {
+        RebuildRenderedTextProjection();
+        RaiseSelectionChanged();
+        _renderPipeline?.RequestFrame();
+    }
+
     internal void NotifyImageLoaded(InlineImage image, MarkdownImageData? data)
     {
         void DispatchOnUi()
