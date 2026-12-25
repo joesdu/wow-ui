@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Sdk Name="WowUI.Sdk" Version="0.1.10" />
+  <Sdk Name="WowUI.Sdk" Version="0.1.11" />
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -8,6 +8,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.ArcDesign" Version="0.1.10" />
+    <PackageReference Include="WowUI.ArcDesign" Version="0.1.11" />
   </ItemGroup>
 </Project>

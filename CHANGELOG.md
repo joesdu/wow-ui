@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-25
+
+LiveMarkdown rendering and Mermaid parity release, alongside the language-server fixes accumulated after 0.1.10.
+
+### Added
+
+- **Native Mermaid diagrams in `WowUI.LiveMarkdown` (`CTRL-03`)** — flowchart `subgraph` groups, `style`, `classDef`, `class`, and `linkStyle` directives (including edge colors/widths), plus structured `classDiagram` and `erDiagram` rendering. Mermaid labels use the mounted pipeline text measurer, and an unfinished streaming fence remains a readable source fallback until closed.
+
 ### Fixed
+
+- **LiveMarkdown visual parity** — dark code-block syntax highlighting is now preserved in light documents and across renderer synchronization, while search, selection, and streaming overlays continue to work.
 
 - **Language server: inherited framework base-class parameters** — `.wowui` diagnostics and completions now recognize public writable properties inherited from framework component bases (`ArcComponentBase`, `AntComponentBase`, `AdmComponentBase`/`AdmWowComponentBase`, `XComponentBase`/`XDeclarativeComponentBase`, `ChartCanvasBase`, `Web3DeclarativeComponentBase`, `LucideIconBase`), such as `AriaLabel`, `AriaHelpText`, `AriaHidden`, and `Config`, instead of reporting false `WOW029` errors. Framework-internal and get-only properties remain rejected, and named-slot `WOW030` checks are unchanged.
 - **Language server: base-type resolution** — namespace-qualified base types resolve only within that namespace, a base reached by both its simple and qualified name contributes its members once, and PE metadata keeps base-type namespaces.

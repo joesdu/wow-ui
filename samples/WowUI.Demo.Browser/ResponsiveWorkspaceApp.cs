@@ -331,7 +331,7 @@ public sealed class ResponsiveWorkspaceApp : WowComponent
         ctx.AttachChild(brand, _brandTextWrap);
         var brandTitle = CreateScopedText(ref ctx, _brandTextWrap, "WowUI Studio", "BrandTitle", ClsBrandTitle);
         _ = brandTitle;
-        var brandSub = CreateScopedText(ref ctx, _brandTextWrap, "Skwasm · v0.1.10", "BrandSub", ClsBrandSub);
+        var brandSub = CreateScopedText(ref ctx, _brandTextWrap, "Skwasm · v0.1.11", "BrandSub", ClsBrandSub);
         _ = brandSub;
 
         var navList = CreateScoped(ref ctx, ElementTag.Div, "NavList", ClsNavList);
