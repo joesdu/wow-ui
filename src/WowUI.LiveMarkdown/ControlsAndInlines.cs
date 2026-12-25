@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Windows.Input;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Rendering.Abstractions;
 using WowUI.Style;
@@ -956,11 +957,31 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
             : _text;
         arena.SetText(NodeId, visibleText);
 
-        ref var visual = ref arena.GetVisualStyle(NodeId);
-        visual.FontSize = FontSize > 0f ? FontSize : theme.BaseFontSize;
-        visual.TextColorRgba = (Foreground ?? theme.Foreground).Packed;
-        visual.Opacity = IsVisible ? Opacity : 0f;
-        visual.TranslateY = TranslateY;
+        var isCodeBlockText = Classes.Contains("md-codeblock-text");
+        var effectiveFontSize = FontSize > 0f ? FontSize : theme.BaseFontSize;
+        var effectiveColor = Foreground ?? theme.Foreground;
+        var textDecl = new StyleDeclaration
+        {
+            WidthLength = CssLength.Percent(100f),
+            FontSize = effectiveFontSize,
+            FontWeight = FontWeight,
+            LineHeight = isCodeBlockText ? 1.45f : theme.BaseLineHeight,
+            WhiteSpace = isCodeBlockText ? CssWhiteSpace.PreWrap : CssWhiteSpace.Normal,
+            Color = effectiveColor,
+            TextAlign = TextAlignment switch
+            {
+                TextAlignment.Center => CssTextAlign.Center,
+                TextAlignment.Right => CssTextAlign.Right,
+                _ => CssTextAlign.Left
+            },
+            Opacity = IsVisible ? Opacity : 0f,
+            TranslateY = TranslateY
+        };
+        if (isCodeBlockText)
+        {
+            textDecl.FontFamily = theme.MonospaceFontFamily;
+        }
+        StyleResolver.SetInlineStyle(arena, NodeId, textDecl);
 
         _lastPipeline = pipeline;
         if (_clickBoundNode != NodeId)
@@ -1312,10 +1333,6 @@ public sealed class CodeBlock : MarkdownVisualControl
     private NodeId _copyButtonNode = NodeId.None;
     private NodeId _copyButtonTextNode = NodeId.None;
     private NodeId _bodyNode = NodeId.None;
-    private uint _inlineRootForegroundRgba;
-    private uint _inlineForegroundRgba;
-    private bool _hasInlineRootForeground;
-    private bool _hasInlineForeground;
 
     /// <summary>Creates a new <see cref="CodeBlock"/> control.</summary>
     public CodeBlock(SyntaxHighlighter? highlighter = null)
@@ -1521,22 +1538,17 @@ public sealed class CodeBlock : MarkdownVisualControl
         }
 
         var palette = ActiveTheme;
-        ref var rootLayout = ref arena.GetLayoutSpec(NodeId);
-        rootLayout.IsFlexRow = false;
-        rootLayout.Border = EdgeInsets.All(1f);
-
-        ref var rootVisual = ref arena.GetVisualStyle(NodeId);
-        rootVisual.BackgroundRgba = palette.BackgroundRgba;
-        rootVisual.BorderColorRgba = palette.BorderRgba;
-        rootVisual.BorderRadius = 8f;
-        if (!_hasInlineRootForeground || _inlineRootForegroundRgba != palette.ForegroundRgba)
+        StyleResolver.SetInlineStyle(arena, NodeId, new StyleDeclaration
         {
-            var rootInlineStyle = StyleResolver.GetInlineStyle(arena, NodeId) ?? new StyleDeclaration();
-            rootInlineStyle.Color = ColorRgba.FromPacked(palette.ForegroundRgba);
-            StyleResolver.SetInlineStyle(arena, NodeId, rootInlineStyle);
-            _inlineRootForegroundRgba = palette.ForegroundRgba;
-            _hasInlineRootForeground = true;
-        }
+            IsFlexRow = false,
+            WidthLength = CssLength.Percent(100f),
+            Border = EdgeInsets.All(1f),
+            BorderColor = ColorRgba.FromPacked(palette.BorderRgba),
+            Background = ColorRgba.FromPacked(palette.BackgroundRgba),
+            BorderRadius = 8f,
+            Color = ColorRgba.FromPacked(palette.ForegroundRgba)
+        });
+        LayoutStyleTable.Edit(arena, NodeId).SetOverflow(OverflowMode.Hidden);
 
         if (_headerNode.IsNone || !arena.IsAlive(_headerNode))
         {
@@ -1570,46 +1582,63 @@ public sealed class CodeBlock : MarkdownVisualControl
             ContentTextBlock.AttachNode(arena, contentNode);
         }
 
-        ref var headerLayout = ref arena.GetLayoutSpec(_headerNode);
-        headerLayout.IsFlexRow = true;
-        headerLayout.JustifyContent = 3; // SpaceBetween
-        headerLayout.AlignItems = 2; // Center
-        headerLayout.Padding = EdgeInsets.Symmetric(6f, 12f);
-        ref var headerVisual = ref arena.GetVisualStyle(_headerNode);
-        headerVisual.BackgroundRgba = palette.HeaderBackgroundRgba;
+        StyleResolver.SetInlineStyle(arena, _headerNode, new StyleDeclaration
+        {
+            IsFlexRow = true,
+            JustifyContent = (byte)JustifyContent.SpaceBetween,
+            AlignItems = (byte)AlignItems.Center,
+            WidthLength = CssLength.Percent(100f),
+            Padding = EdgeInsets.Symmetric(6f, 12f),
+            Background = ColorRgba.FromPacked(palette.HeaderBackgroundRgba),
+            BorderBottom = 1f,
+            BorderBottomColor = ColorRgba.FromPacked(palette.BorderRgba)
+        });
 
         arena.SetText(_langLabelNode, string.IsNullOrEmpty(_language) ? "text" : _language);
-        ref var langVisual = ref arena.GetVisualStyle(_langLabelNode);
-        langVisual.FontSize = 12f;
-        langVisual.TextColorRgba = palette.LineNumberRgba;
+        StyleResolver.SetInlineStyle(arena, _langLabelNode, new StyleDeclaration
+        {
+            FontSize = 12f,
+            Color = ColorRgba.FromPacked(palette.LineNumberRgba)
+        });
 
-        ref var btnLayout = ref arena.GetLayoutSpec(_copyButtonNode);
-        btnLayout.Padding = EdgeInsets.Symmetric(2f, 8f);
-        ref var btnVisual = ref arena.GetVisualStyle(_copyButtonNode);
-        btnVisual.BackgroundRgba = palette.BorderRgba;
-        btnVisual.BorderRadius = 4f;
+        StyleResolver.SetInlineStyle(arena, _copyButtonNode, new StyleDeclaration
+        {
+            IsFlexRow = true,
+            AlignItems = (byte)AlignItems.Center,
+            JustifyContent = (byte)JustifyContent.Center,
+            Padding = EdgeInsets.Symmetric(2f, 8f),
+            Background = ColorRgba.FromPacked(palette.BorderRgba),
+            BorderRadius = 4f,
+            Cursor = CssCursor.Pointer
+        });
 
         arena.SetText(_copyButtonTextNode, IsCopied ? "Copied" : "Copy");
-        ref var btnTextVisual = ref arena.GetVisualStyle(_copyButtonTextNode);
-        btnTextVisual.FontSize = 11f;
-        btnTextVisual.TextColorRgba = palette.ForegroundRgba;
-
-        ref var bodyLayout = ref arena.GetLayoutSpec(_bodyNode);
-        bodyLayout.IsFlexRow = false;
-        bodyLayout.Padding = EdgeInsets.All(12f);
-
-        arena.SetText(ContentTextBlock.NodeId, _code);
-        ref var codeVisual = ref arena.GetVisualStyle(ContentTextBlock.NodeId);
-        codeVisual.FontSize = MathF.Max(11f, theme.BaseFontSize * 0.9f);
-        codeVisual.TextColorRgba = palette.ForegroundRgba;
-        if (!_hasInlineForeground || _inlineForegroundRgba != palette.ForegroundRgba)
+        StyleResolver.SetInlineStyle(arena, _copyButtonTextNode, new StyleDeclaration
         {
-            var inlineStyle = StyleResolver.GetInlineStyle(arena, ContentTextBlock.NodeId) ?? new StyleDeclaration();
-            inlineStyle.Color = ColorRgba.FromPacked(palette.ForegroundRgba);
-            StyleResolver.SetInlineStyle(arena, ContentTextBlock.NodeId, inlineStyle);
-            _inlineForegroundRgba = palette.ForegroundRgba;
-            _hasInlineForeground = true;
-        }
+            FontSize = 11f,
+            Color = ColorRgba.FromPacked(palette.ForegroundRgba)
+        });
+
+        StyleResolver.SetInlineStyle(arena, _bodyNode, new StyleDeclaration
+        {
+            IsFlexRow = false,
+            WidthLength = CssLength.Percent(100f),
+            Padding = EdgeInsets.All(12f)
+        });
+
+        var codeFontSize = MathF.Max(11f, theme.BaseFontSize * 0.9f);
+        ContentTextBlock.FontSize = codeFontSize;
+        ContentTextBlock.Foreground = ColorRgba.FromPacked(palette.ForegroundRgba);
+        arena.SetText(ContentTextBlock.NodeId, _code);
+        StyleResolver.SetInlineStyle(arena, ContentTextBlock.NodeId, new StyleDeclaration
+        {
+            WidthLength = CssLength.Percent(100f),
+            FontSize = codeFontSize,
+            LineHeight = 1.45f,
+            WhiteSpace = CssWhiteSpace.PreWrap,
+            FontFamily = theme.MonospaceFontFamily,
+            Color = ColorRgba.FromPacked(palette.ForegroundRgba)
+        });
 
         var highlightedParagraphStyle = BuildHighlightedParagraphStyle(theme);
         ContentTextBlock.ParagraphStyleOverride = highlightedParagraphStyle;

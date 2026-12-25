@@ -14,7 +14,9 @@
   ArcStatus Status = ArcStatus.Default,
   bool Disabled = false,
   bool ReadOnly = false,
-  Action<string>? OnChange = null
+  Action<string>? OnChange = null,
+  ArcSyntaxLanguage SyntaxLanguage = ArcSyntaxLanguage.PlainText,
+  ArcTextHighlightDecorator? HighlightDecorator = null
 ) {
   return (
     <div class="arc-textarea-root">

@@ -834,12 +834,15 @@ public static class ArcSyntaxHighlighter
 
         if (ws < len && line[ws] == '#')
         {
-            if (ws > 0) AddSpan(spans, line, 0, ws, ArcSyntaxTokenKind.Plain);
             var hEnd = ws;
-            while (hEnd < len && line[hEnd] == '#') hEnd++;
-            AddSpan(spans, line, ws, hEnd - ws, ArcSyntaxTokenKind.Punctuation);
-            if (hEnd < len) AddSpan(spans, line, hEnd, len - hEnd, ArcSyntaxTokenKind.Keyword);
-            return spans;
+            while (hEnd < len && line[hEnd] == '#' && hEnd - ws < 6) hEnd++;
+            if (hEnd == len || line[hEnd] is ' ' or '\t')
+            {
+                if (ws > 0) AddSpan(spans, line, 0, ws, ArcSyntaxTokenKind.Plain);
+                AddSpan(spans, line, ws, hEnd - ws, ArcSyntaxTokenKind.Punctuation);
+                if (hEnd < len) AddSpan(spans, line, hEnd, len - hEnd, ArcSyntaxTokenKind.Keyword);
+                return spans;
+            }
         }
 
         if (ws < len && line[ws] == '>')

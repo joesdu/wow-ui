@@ -4,6 +4,7 @@ using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.ArcDesign;
@@ -17,6 +18,10 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
     private readonly TextEditModel _editModel = new(isMultiline: true);
     private readonly ArcScopedState<bool> _focused = new(false);
     private readonly ArcScopedState<int> _editVersion = new(0);
+    private readonly ArcScopedState<int> _highlightThemeVersion = new(0);
+    private ArcGlobalToken _globalToken;
+    private bool _hasGlobalToken;
+    private bool _ownsSyntaxTextStyle;
     private IClipboard? _clipboard;
     private IImeBridge? _imeBridge;
     private IImeBridge? _attachedImeBridge;
@@ -160,6 +165,7 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
         AttachArena(ctx.Arena);
         _focused.Attach(ref disposables);
         _editVersion.Attach(ref disposables);
+        _highlightThemeVersion.Attach(ref disposables);
         SyncModelFromValue();
     }
 
@@ -208,9 +214,12 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
             disposables.Add(new ReactiveEffect(() =>
             {
                 _ = _editVersion.Value;
+                _ = _highlightThemeVersion.Value;
                 _ = MaxLength;
                 _ = ReadOnly;
                 _ = Disabled;
+                var syntaxLanguage = SyntaxLanguage;
+                var decorator = HighlightDecorator;
                 if (!_editModel.IsComposing) SyncModelFromValue();
                 var raw = _editModel.IsComposing ? _editModel.DisplayText : (Value ?? string.Empty);
                 var showingPlaceholder = string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(Placeholder);
@@ -218,6 +227,7 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
                 if (arena.IsAlive(inputNode))
                 {
                     arena.SetText(inputNode, display);
+                    SyncSyntaxHighlight(arena, inputNode, raw, showingPlaceholder, syntaxLanguage, decorator);
                     ArcTextEditHelper.SyncCaretState(arena, inputNode, _editModel, showingPlaceholder, ReadOnly, forceActivityBump: true);
                     SyncInputSemantics(arena, inputNode);
                 }
@@ -232,6 +242,11 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
                 _imeSubscription = null;
                 if (_focused.Peek()) (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
                 _attachedImeBridge = null;
+                if (_ownsSyntaxTextStyle && arena.IsAlive(inputNode))
+                {
+                    NodeImageBinding.TryGetPipeline(arena)?.SetNodeTextStyle(inputNode, null);
+                    _ownsSyntaxTextStyle = false;
+                }
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
             }));
         }
@@ -246,8 +261,58 @@ public partial class ArcTextarea : IArcFormStatusTarget, IArcFormDisabledTarget
         ArcConfigProvider? config)
     {
         var global = ResolveArcToken(in theme, config, out var patchHash);
+        _globalToken = global;
+        _hasGlobalToken = true;
         var token = ArcFieldToken.FromGlobal(in global);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        _highlightThemeVersion.Value = _highlightThemeVersion.Peek() + 1;
+    }
+
+    private void SyncSyntaxHighlight(
+        NodeArena arena,
+        NodeId inputNode,
+        string raw,
+        bool showingPlaceholder,
+        ArcSyntaxLanguage syntaxLanguage,
+        ArcTextHighlightDecorator? decorator)
+    {
+        var wantsHighlight = syntaxLanguage != ArcSyntaxLanguage.PlainText || decorator is not null;
+        if (!wantsHighlight || showingPlaceholder || string.IsNullOrEmpty(raw))
+        {
+            if (_ownsSyntaxTextStyle)
+            {
+                NodeImageBinding.TryGetPipeline(arena)?.SetNodeTextStyle(inputNode, null);
+                _ownsSyntaxTextStyle = false;
+            }
+            return;
+        }
+
+        if (NodeImageBinding.TryGetPipeline(arena) is not { } pipeline)
+        {
+            return;
+        }
+
+        var currentTheme = CurrentTheme;
+        var token = _hasGlobalToken
+            ? _globalToken
+            : ResolveArcToken(in currentTheme, null, out _);
+        var computed = StyleResolver.GetComputedStyle(arena, inputNode);
+        var fontSize = computed.FontSize > 0f ? computed.FontSize : token.TypeBase;
+        var fontFamily = !string.IsNullOrWhiteSpace(computed.FontFamily)
+            ? computed.FontFamily
+            : (!RootNode.IsNone && arena.IsAlive(RootNode) ? StyleResolver.GetComputedStyle(arena, RootNode).FontFamily : null);
+        var lineHeight = computed.LineHeight > 0f ? computed.LineHeight : 0f;
+
+        var paragraphStyle = ArcTextSyntaxStyler.BuildParagraphStyle(
+            raw,
+            syntaxLanguage,
+            in token,
+            fontSize,
+            lineHeight,
+            fontFamily,
+            decorator);
+        pipeline.SetNodeTextStyle(inputNode, paragraphStyle);
+        _ownsSyntaxTextStyle = true;
     }
 
     protected override void SyncSemantics(NodeArena arena, NodeId rootNode)

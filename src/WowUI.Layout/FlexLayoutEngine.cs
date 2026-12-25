@@ -114,6 +114,7 @@ public sealed class FlexLayoutEngine
 
     private readonly ConditionalWeakTable<NodeArena, ArenaLayoutCache> _caches = new();
     private ITextMeasurer _textMeasurer;
+    private INodeTextMeasurer? _nodeTextMeasurer;
     private uint _passId;
     private uint _measurerEpoch = 1;
     private StylePercentDimensionTable? _activePercentDims;
@@ -137,6 +138,20 @@ public sealed class FlexLayoutEngine
             if (!ReferenceEquals(_textMeasurer, next))
             {
                 _textMeasurer = next;
+                if (++_measurerEpoch == 0) _measurerEpoch = 1;
+            }
+        }
+    }
+
+    /// <summary>Optional node-aware measurer used when a node carries per-node rich typography (e.g. multi-span Markdown).</summary>
+    public INodeTextMeasurer? NodeTextMeasurer
+    {
+        get => _nodeTextMeasurer;
+        set
+        {
+            if (!ReferenceEquals(_nodeTextMeasurer, value))
+            {
+                _nodeTextMeasurer = value;
                 if (++_measurerEpoch == 0) _measurerEpoch = 1;
             }
         }
@@ -2700,6 +2715,22 @@ public sealed class FlexLayoutEngine
                 text = ApplyTextTransformForMeasure(text, textTransform);
             }
         }
+        if (_nodeTextMeasurer is { } nodeMeasurer
+            && nodeMeasurer.TryMeasureNodeText(
+                arena,
+                node,
+                text,
+                visual.FontSize,
+                effectiveMaxWidth,
+                fontFamily,
+                letterSpacing,
+                wordBreak,
+                overflowWrap,
+                out var richMetrics))
+        {
+            return richMetrics;
+        }
+
         var req = new TextMeasureRequest(
             text,
             visual.FontSize,

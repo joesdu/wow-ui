@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
@@ -131,9 +132,14 @@ public sealed class DocumentNode : ContainerBlockNode<MarkdownDocument>
             return;
         }
 
-        ref var layout = ref arena.GetLayoutSpec(Control.NodeId);
-        layout.IsFlexRow = false;
-        layout.Gap = 10f;
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        {
+            IsFlexRow = false,
+            Gap = 10f,
+            WidthLength = CssLength.Percent(100f),
+            FontSize = context.Theme.BaseFontSize,
+            Color = context.Theme.Foreground
+        });
         SyncChildrenToArena(context);
     }
 }
@@ -419,30 +425,41 @@ public sealed class QuoteBlockNode : ContainerBlockNode<MarkdownBlockQuote>
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
-        ref var rootLayout = ref arena.GetLayoutSpec(Control.NodeId);
-        rootLayout.IsFlexRow = true;
-        rootLayout.Gap = 12f;
-        rootLayout.Padding = EdgeInsets.Symmetric(8f, 12f);
-        ref var rootVisual = ref arena.GetVisualStyle(Control.NodeId);
-        rootVisual.BackgroundRgba = context.Theme.QuoteBackground.Packed;
-        rootVisual.BorderRadius = 4f;
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        {
+            IsFlexRow = true,
+            AlignItems = (byte)AlignItems.Stretch,
+            Gap = 12f,
+            WidthLength = CssLength.Percent(100f),
+            Padding = EdgeInsets.Symmetric(8f, 12f),
+            Background = context.Theme.QuoteBackground,
+            BorderRadius = 4f
+        });
 
         if (!_barNode.IsNone && arena.IsAlive(_barNode))
         {
-            ref var barLayout = ref arena.GetLayoutSpec(_barNode);
-            barLayout.HasExplicitWidth = true;
-            barLayout.Width = 4f;
-            ref var barVisual = ref arena.GetVisualStyle(_barNode);
-            barVisual.BackgroundRgba = context.Theme.QuoteBarColor.Packed;
-            barVisual.BorderRadius = 2f;
+            StyleResolver.SetInlineStyle(arena, _barNode, new StyleDeclaration
+            {
+                Width = 4f,
+                Background = context.Theme.QuoteBarColor,
+                BorderRadius = 2f
+            });
+            ref var barExt = ref LayoutStyleTable.Edit(arena, _barNode);
+            barExt.HasFlexShrink = true;
+            barExt.FlexShrink = 0f;
         }
 
         if (!_contentNode.IsNone && arena.IsAlive(_contentNode))
         {
-            ref var contentLayout = ref arena.GetLayoutSpec(_contentNode);
-            contentLayout.IsFlexRow = false;
-            contentLayout.FlexGrow = 1f;
-            contentLayout.Gap = 6f;
+            StyleResolver.SetInlineStyle(arena, _contentNode, new StyleDeclaration
+            {
+                IsFlexRow = false,
+                FlexGrow = 1f,
+                Gap = 6f
+            });
+            ref var contentExt = ref LayoutStyleTable.Edit(arena, _contentNode);
+            contentExt.MinWidth = LayoutLength.Px(0f);
+            contentExt.FlexBasis = LayoutLength.Px(0f);
             SyncChildrenToArena(context, _contentNode);
         }
     }
@@ -521,28 +538,41 @@ public sealed class AlertBlockNode : ContainerBlockNode<MarkdownAlertBlock>
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
         var accent = context.Theme.GetAlertAccent(_kind);
-        ref var rootLayout = ref arena.GetLayoutSpec(Control.NodeId);
-        rootLayout.IsFlexRow = true;
-        rootLayout.Gap = 12f;
-        rootLayout.Padding = EdgeInsets.Symmetric(10f, 14f);
-        ref var rootVisual = ref arena.GetVisualStyle(Control.NodeId);
-        rootVisual.BackgroundRgba = context.Theme.QuoteBackground.Packed;
-        rootVisual.BorderRadius = 6f;
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        {
+            IsFlexRow = true,
+            AlignItems = (byte)AlignItems.Stretch,
+            Gap = 12f,
+            WidthLength = CssLength.Percent(100f),
+            Padding = EdgeInsets.Symmetric(10f, 14f),
+            Background = context.Theme.QuoteBackground,
+            BorderRadius = 6f
+        });
 
         if (!_barNode.IsNone && arena.IsAlive(_barNode))
         {
-            ref var barLayout = ref arena.GetLayoutSpec(_barNode);
-            barLayout.HasExplicitWidth = true;
-            barLayout.Width = 4f;
-            arena.GetVisualStyle(_barNode).BackgroundRgba = accent.Packed;
+            StyleResolver.SetInlineStyle(arena, _barNode, new StyleDeclaration
+            {
+                Width = 4f,
+                Background = accent,
+                BorderRadius = 2f
+            });
+            ref var barExt = ref LayoutStyleTable.Edit(arena, _barNode);
+            barExt.HasFlexShrink = true;
+            barExt.FlexShrink = 0f;
         }
 
         if (!_bodyNode.IsNone && arena.IsAlive(_bodyNode))
         {
-            ref var bodyLayout = ref arena.GetLayoutSpec(_bodyNode);
-            bodyLayout.IsFlexRow = false;
-            bodyLayout.FlexGrow = 1f;
-            bodyLayout.Gap = 6f;
+            StyleResolver.SetInlineStyle(arena, _bodyNode, new StyleDeclaration
+            {
+                IsFlexRow = false,
+                FlexGrow = 1f,
+                Gap = 6f
+            });
+            ref var bodyExt = ref LayoutStyleTable.Edit(arena, _bodyNode);
+            bodyExt.MinWidth = LayoutLength.Px(0f);
+            bodyExt.FlexBasis = LayoutLength.Px(0f);
             _titleBlock.SyncToArena(arena, context.Pipeline, context.Theme);
             SyncChildrenToArena(context, _bodyNode);
         }
@@ -600,7 +630,7 @@ public sealed class ListBlockNode : ContainerBlockNode<MarkdownList>
                 var marker = _ordered
                     ? string.Create(CultureInfo.InvariantCulture, $"{_startIndex + i}.")
                     : "•";
-                itemNode.SetMarker(marker, context);
+                itemNode.SetMarker(marker, _ordered, context);
             }
         }
 
@@ -614,10 +644,13 @@ public sealed class ListBlockNode : ContainerBlockNode<MarkdownList>
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
-        ref var layout = ref arena.GetLayoutSpec(Control.NodeId);
-        layout.IsFlexRow = false;
-        layout.Gap = 4f;
-        layout.Padding = new EdgeInsets(0f, 0f, 0f, 8f);
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        {
+            IsFlexRow = false,
+            Gap = 4f,
+            WidthLength = CssLength.Percent(100f),
+            Padding = new EdgeInsets(0f, 0f, 0f, 8f)
+        });
         SyncChildrenToArena(context);
     }
 }
@@ -626,6 +659,7 @@ public sealed class ListBlockNode : ContainerBlockNode<MarkdownList>
 public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
 {
     private string _marker = "•";
+    private bool _isOrdered;
     private bool _isTask;
     private bool _isChecked;
     private NodeId _markerNode = NodeId.None;
@@ -647,12 +681,13 @@ public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
     /// <summary>True when this task item is checked.</summary>
     public bool IsChecked => _isChecked;
 
-    internal void SetMarker(string marker, MarkdownNodeUpdateContext context)
+    internal void SetMarker(string marker, bool isOrdered, MarkdownNodeUpdateContext context)
     {
+        _isOrdered = isOrdered;
         _marker = _isTask ? (_isChecked ? "☑" : "☐") : marker;
         if (context.Arena is not null && !_markerNode.IsNone && context.Arena.IsAlive(_markerNode))
         {
-            context.Arena.SetText(_markerNode, _marker);
+            SyncMarkerVisual(context.Arena, context);
         }
     }
 
@@ -681,29 +716,87 @@ public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
-        ref var rootLayout = ref arena.GetLayoutSpec(Control.NodeId);
-        rootLayout.IsFlexRow = true;
-        rootLayout.AlignItems = 1; // Start
-        rootLayout.Gap = 8f;
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        {
+            IsFlexRow = true,
+            AlignItems = (byte)AlignItems.Start,
+            Gap = 8f,
+            WidthLength = CssLength.Percent(100f)
+        });
 
         if (!_markerNode.IsNone && arena.IsAlive(_markerNode))
         {
-            arena.SetText(_markerNode, _marker);
-            ref var markerLayout = ref arena.GetLayoutSpec(_markerNode);
-            markerLayout.MinWidth = 18f;
-            ref var markerVisual = ref arena.GetVisualStyle(_markerNode);
-            markerVisual.FontSize = context.Theme.BaseFontSize;
-            markerVisual.TextColorRgba = (_isTask && _isChecked ? context.Theme.CheckboxCheckedBackground : context.Theme.MutedForeground).Packed;
+            SyncMarkerVisual(arena, context);
         }
 
         if (!_contentNode.IsNone && arena.IsAlive(_contentNode))
         {
-            ref var contentLayout = ref arena.GetLayoutSpec(_contentNode);
-            contentLayout.IsFlexRow = false;
-            contentLayout.FlexGrow = 1f;
-            contentLayout.Gap = 4f;
+            StyleResolver.SetInlineStyle(arena, _contentNode, new StyleDeclaration
+            {
+                IsFlexRow = false,
+                FlexGrow = 1f,
+                Gap = 4f
+            });
+            ref var contentExt = ref LayoutStyleTable.Edit(arena, _contentNode);
+            contentExt.MinWidth = LayoutLength.Px(0f);
+            contentExt.FlexBasis = LayoutLength.Px(0f);
             SyncChildrenToArena(context, _contentNode);
         }
+    }
+
+    private void SyncMarkerVisual(NodeArena arena, MarkdownNodeUpdateContext context)
+    {
+        var baseSize = context.Theme.BaseFontSize > 0f ? context.Theme.BaseFontSize : 14f;
+        var baseLineHeight = context.Theme.BaseLineHeight > 0f ? context.Theme.BaseLineHeight : 1.6f;
+        var isGeometricBullet = !_isOrdered && !_isTask;
+
+        if (isGeometricBullet)
+        {
+            // Render a crisp geometric circle centered vertically on line 1 instead of relying on
+            // font-dependent U+2022 glyphs (which render tiny and off-center in CJK fonts).
+            var lineHeightPx = baseSize * baseLineHeight;
+            var dotSize = Math.Clamp(MathF.Round(baseSize * 0.40f), 5f, 7f);
+            var topOffset = MathF.Max(0f, MathF.Round((lineHeightPx - dotSize) * 0.5f));
+            arena.SetText(_markerNode, string.Empty);
+            context.Pipeline?.SetNodeTextStyle(_markerNode, null);
+            StyleResolver.SetInlineStyle(arena, _markerNode, new StyleDeclaration
+            {
+                Width = dotSize,
+                Height = dotSize,
+                BorderRadius = dotSize * 0.5f,
+                Background = context.Theme.MutedForeground,
+                Margin = new EdgeInsets(topOffset, 0f, 0f, 5f)
+            });
+            ref var dotExt = ref LayoutStyleTable.Edit(arena, _markerNode);
+            dotExt.MinWidth = LayoutLength.Px(dotSize);
+            dotExt.MaxWidth = LayoutLength.Px(dotSize);
+            dotExt.MinHeight = LayoutLength.Px(dotSize);
+            dotExt.MaxHeight = LayoutLength.Px(dotSize);
+            dotExt.HasFlexShrink = true;
+            dotExt.FlexShrink = 0f;
+            return;
+        }
+
+        arena.SetText(_markerNode, _marker);
+        StyleResolver.SetInlineStyle(arena, _markerNode, new StyleDeclaration
+        {
+            Width = _isOrdered ? 22f : 18f,
+            FontSize = baseSize,
+            LineHeight = baseLineHeight,
+            Color = _isTask && _isChecked ? context.Theme.CheckboxCheckedBackground : context.Theme.MutedForeground,
+            TextAlign = _isOrdered ? CssTextAlign.Right : CssTextAlign.Center
+        });
+        context.Pipeline?.SetNodeTextStyle(_markerNode, new TextParagraphStyle
+        {
+            LineHeight = baseLineHeight
+        }.CreateImmutableSnapshot());
+        ref var textExt = ref LayoutStyleTable.Edit(arena, _markerNode);
+        textExt.MinWidth = LayoutLength.Auto;
+        textExt.MaxWidth = LayoutLength.Auto;
+        textExt.MinHeight = LayoutLength.Auto;
+        textExt.MaxHeight = LayoutLength.Auto;
+        textExt.HasFlexShrink = true;
+        textExt.FlexShrink = 0f;
     }
 
     private void EnsureStructure(MarkdownNodeUpdateContext context)
@@ -750,11 +843,13 @@ public sealed class ThematicBreakBlockNode : BlockNode<MarkdownThematicBreak>
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
-        ref var layout = ref arena.GetLayoutSpec(Control.NodeId);
-        layout.HasExplicitHeight = true;
-        layout.Height = 1f;
-        layout.Margin = EdgeInsets.Symmetric(6f, 0f);
-        arena.GetVisualStyle(Control.NodeId).BackgroundRgba = context.Theme.DividerColor.Packed;
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        {
+            WidthLength = CssLength.Percent(100f),
+            Height = 1f,
+            Margin = EdgeInsets.Symmetric(6f, 0f),
+            Background = context.Theme.DividerColor
+        });
     }
 }
 
@@ -866,18 +961,21 @@ public sealed class TableNode : BlockNode<MarkdownTable>
             existingChild = next;
         }
 
-        ref var tableLayout = ref arena.GetLayoutSpec(Control.NodeId);
-        tableLayout.IsFlexRow = false;
-        tableLayout.Border = EdgeInsets.All(1f);
-        ref var tableVisual = ref arena.GetVisualStyle(Control.NodeId);
-        tableVisual.BorderColorRgba = context.Theme.TableBorderColor.Packed;
-        tableVisual.BorderRadius = 6f;
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        {
+            IsFlexRow = false,
+            WidthLength = CssLength.Percent(100f),
+            Border = EdgeInsets.All(1f),
+            BorderColor = context.Theme.TableBorderColor,
+            BorderRadius = 6f
+        });
+        LayoutStyleTable.Edit(arena, Control.NodeId).SetOverflow(OverflowMode.Hidden);
 
-        MountTableRow(arena, Control.NodeId, _headerCells, context.Theme.TableHeaderBackground.Packed, context);
+        MountTableRow(arena, Control.NodeId, _headerCells, context.Theme.TableHeaderBackground.Packed, hasBottomBorder: _rowCells.Count > 0, context);
         for (var r = 0; r < _rowCells.Count; r++)
         {
             var bg = (r & 1) == 1 ? context.Theme.TableStripeBackground.Packed : 0u;
-            MountTableRow(arena, Control.NodeId, _rowCells[r], bg, context);
+            MountTableRow(arena, Control.NodeId, _rowCells[r], bg, hasBottomBorder: r + 1 < _rowCells.Count, context);
         }
     }
 
@@ -913,24 +1011,40 @@ public sealed class TableNode : BlockNode<MarkdownTable>
         NodeId tableRoot,
         List<MarkdownTextBlock> cells,
         uint rowBgRgba,
+        bool hasBottomBorder,
         MarkdownNodeUpdateContext context)
     {
         var rowNode = arena.CreateNode(ElementTag.Div, "TableRow");
         arena.AppendChild(tableRoot, rowNode);
-        ref var rowLayout = ref arena.GetLayoutSpec(rowNode);
-        rowLayout.IsFlexRow = true;
-        rowLayout.Border = new EdgeInsets(0f, 0f, 1f, 0f);
-        ref var rowVisual = ref arena.GetVisualStyle(rowNode);
-        rowVisual.BackgroundRgba = rowBgRgba;
-        rowVisual.BorderColorRgba = context.Theme.TableBorderColor.Packed;
+        var rowDecl = new StyleDeclaration
+        {
+            IsFlexRow = true,
+            WidthLength = CssLength.Percent(100f)
+        };
+        if (rowBgRgba != 0u)
+        {
+            rowDecl.Background = ColorRgba.FromPacked(rowBgRgba);
+        }
+        if (hasBottomBorder)
+        {
+            rowDecl.BorderBottom = 1f;
+            rowDecl.BorderBottomColor = context.Theme.TableBorderColor;
+        }
+        StyleResolver.SetInlineStyle(arena, rowNode, rowDecl);
 
         for (var i = 0; i < cells.Count; i++)
         {
             var cellWrap = arena.CreateNode(ElementTag.Div, "TableCellBox");
             arena.AppendChild(rowNode, cellWrap);
-            ref var wrapLayout = ref arena.GetLayoutSpec(cellWrap);
-            wrapLayout.FlexGrow = 1f;
-            wrapLayout.Padding = EdgeInsets.Symmetric(6f, 10f);
+            StyleResolver.SetInlineStyle(arena, cellWrap, new StyleDeclaration
+            {
+                IsFlexRow = false,
+                FlexGrow = 1f,
+                Padding = EdgeInsets.Symmetric(6f, 10f)
+            });
+            ref var cellExt = ref LayoutStyleTable.Edit(arena, cellWrap);
+            cellExt.MinWidth = LayoutLength.Px(0f);
+            cellExt.FlexBasis = LayoutLength.Px(0f);
 
             var textNode = arena.CreateNode(ElementTag.Text, cells[i].DebugName);
             arena.AppendChild(cellWrap, textNode);
@@ -1015,22 +1129,35 @@ public sealed class FootnoteBlockNode : ContainerBlockNode<MarkdownFootnoteDefin
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
-        ref var layout = ref arena.GetLayoutSpec(Control.NodeId);
-        layout.IsFlexRow = true;
-        layout.Gap = 6f;
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        {
+            IsFlexRow = true,
+            Gap = 6f,
+            WidthLength = CssLength.Percent(100f)
+        });
 
         if (!_badgeNode.IsNone && arena.IsAlive(_badgeNode))
         {
             arena.SetText(_badgeNode, string.Create(CultureInfo.InvariantCulture, $"[{_index}]"));
-            ref var visual = ref arena.GetVisualStyle(_badgeNode);
-            visual.FontSize = context.Theme.BaseFontSize * 0.85f;
-            visual.TextColorRgba = context.Theme.MutedForeground.Packed;
+            StyleResolver.SetInlineStyle(arena, _badgeNode, new StyleDeclaration
+            {
+                FontSize = context.Theme.BaseFontSize * 0.85f,
+                Color = context.Theme.MutedForeground
+            });
+            ref var badgeExt = ref LayoutStyleTable.Edit(arena, _badgeNode);
+            badgeExt.HasFlexShrink = true;
+            badgeExt.FlexShrink = 0f;
         }
         if (!_bodyNode.IsNone && arena.IsAlive(_bodyNode))
         {
-            ref var bodyLayout = ref arena.GetLayoutSpec(_bodyNode);
-            bodyLayout.IsFlexRow = false;
-            bodyLayout.FlexGrow = 1f;
+            StyleResolver.SetInlineStyle(arena, _bodyNode, new StyleDeclaration
+            {
+                IsFlexRow = false,
+                FlexGrow = 1f
+            });
+            ref var bodyExt = ref LayoutStyleTable.Edit(arena, _bodyNode);
+            bodyExt.MinWidth = LayoutLength.Px(0f);
+            bodyExt.FlexBasis = LayoutLength.Px(0f);
             SyncChildrenToArena(context, _bodyNode);
         }
     }

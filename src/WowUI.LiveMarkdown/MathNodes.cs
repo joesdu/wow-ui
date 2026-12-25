@@ -1,7 +1,9 @@
 using System.Collections.Immutable;
 using System.Text;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Rendering.Abstractions;
+using WowUI.Style;
 
 namespace WowUI.LiveMarkdown;
 
@@ -575,14 +577,15 @@ public sealed class MathBlockNode : BlockNode<MarkdownMathBlock>
             return;
         }
 
-        ref var box = ref arena.GetLayoutSpec(Control.NodeId);
-        box.IsFlexRow = false;
-        box.AlignItems = 2; // Center
-        box.Padding = EdgeInsets.Symmetric(10f, 16f);
-
-        ref var visual = ref arena.GetVisualStyle(Control.NodeId);
-        visual.BackgroundRgba = context.Theme.QuoteBackground.Packed;
-        visual.BorderRadius = 6f;
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        {
+            IsFlexRow = false,
+            AlignItems = (byte)AlignItems.Center,
+            WidthLength = CssLength.Percent(100f),
+            Padding = EdgeInsets.Symmetric(10f, 16f),
+            Background = context.Theme.QuoteBackground,
+            BorderRadius = 6f
+        });
 
         if (_textBlock.NodeId.IsNone || !arena.IsAlive(_textBlock.NodeId))
         {
@@ -596,10 +599,12 @@ public sealed class MathBlockNode : BlockNode<MarkdownMathBlock>
         {
             _fractionContainer = arena.CreateNode(ElementTag.Div, "MathFractionHint");
             arena.AppendChild(Control.NodeId, _fractionContainer);
-            ref var barLayout = ref arena.GetLayoutSpec(_fractionContainer);
-            barLayout.HasExplicitHeight = true;
-            barLayout.Height = 1f;
-            arena.GetVisualStyle(_fractionContainer).BackgroundRgba = context.Theme.DividerColor.Packed;
+            StyleResolver.SetInlineStyle(arena, _fractionContainer, new StyleDeclaration
+            {
+                WidthLength = CssLength.Percent(100f),
+                Height = 1f,
+                Background = context.Theme.DividerColor
+            });
         }
 
         _textBlock.SyncToArena(arena, context.Pipeline, context.Theme);

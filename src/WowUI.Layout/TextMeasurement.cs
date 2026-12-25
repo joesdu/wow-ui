@@ -1,3 +1,4 @@
+using WowUI.Core;
 using WowUI.Style;
 
 namespace WowUI.Layout;
@@ -34,6 +35,32 @@ public interface ITextMeasurer
 
     /// <summary>Measures text dimensions under the requested font settings and optional max-width wrap constraint.</summary>
     TextMetrics Measure(in TextMeasureRequest request);
+}
+
+/// <summary>
+/// Optional node-aware text measurement hook installed on <see cref="FlexLayoutEngine"/> (typically by
+/// <c>RenderFramePipeline</c>) so nodes carrying rich per-node paragraph styles (multi-span runs, mixed
+/// fonts/weights, custom line-height, or max-lines truncation) are measured with the exact same typography
+/// engine used during rendering.
+/// </summary>
+public interface INodeTextMeasurer
+{
+    /// <summary>
+    /// Attempts to measure <paramref name="node"/> using its attached rich paragraph style.
+    /// Returns <see langword="false"/> when the node has no layout-affecting rich text style so the
+    /// caller can stay on the plain <see cref="ITextMeasurer"/> fast path.
+    /// </summary>
+    bool TryMeasureNodeText(
+        NodeArena arena,
+        NodeId node,
+        string text,
+        float fontSize,
+        float maxWidth,
+        string? fontFamily,
+        float letterSpacing,
+        CssWordBreak wordBreak,
+        CssOverflowWrap overflowWrap,
+        out TextMetrics metrics);
 }
 
 /// <summary>

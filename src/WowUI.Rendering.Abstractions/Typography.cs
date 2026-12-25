@@ -683,12 +683,18 @@ public static class TextBaselineAligner
         if (style?.Spans is { Count: > 0 } spans)
         {
             var effectiveMaxW = float.IsFinite(maxWidth) && maxWidth > 0f ? maxWidth : float.PositiveInfinity;
+            var hasConstraint = float.IsFinite(effectiveMaxW);
             float totalUnwrappedWidth = 0f;
             float maxFontSize = baseSize;
             float maxLineHeightPx = 0f;
             float maxAlphabeticBaseline = 0f;
             float maxIdeographicBaseline = 0f;
             float minIntrinsic = 0f;
+
+            var wrappedLines = 1;
+            float currentLineW = 0f;
+            float longestWrappedLineW = 0f;
+            float currentHardLineW = 0f;
 
             for (var i = 0; i < spans.Count; i++)
             {
@@ -698,33 +704,112 @@ public static class TextBaselineAligner
                 var runSize = span.FontSize > 0f ? span.FontSize : baseSize;
                 var runWeight = span.FontWeight > 0 ? span.FontWeight : baseWeight;
                 var runLineHeight = span.LineHeight > 0f ? span.LineHeight : baseLineHeight;
+                var runFamily = string.IsNullOrEmpty(span.FontFamily) ? style.FontFamily : span.FontFamily;
                 if (runSize > maxFontSize) maxFontSize = runSize;
 
-                var req = new TextMeasureRequest(span.Text, runSize, float.PositiveInfinity, runWeight, runLineHeight, span.FontFamily ?? style.FontFamily);
-                var m = measurer.Measure(in req);
-                totalUnwrappedWidth += m.Width;
-                if (m.MinIntrinsicWidth > minIntrinsic) minIntrinsic = m.MinIntrinsicWidth;
+                // Monospace/inline-code chip runs wrap slightly wider than proportional text on real shaping engines.
+                var isMonoOrChip = span.BackgroundRgba != 0u
+                    || (!string.IsNullOrEmpty(runFamily) && runFamily.Contains("mono", StringComparison.OrdinalIgnoreCase));
+                var widthFactor = isMonoOrChip ? 1.06f : 1.0f;
 
-                var singleLineH = m.LineCount > 0 ? m.Height / m.LineCount : runSize * 1.4f;
+                var req = new TextMeasureRequest(span.Text, runSize, float.PositiveInfinity, runWeight, runLineHeight, runFamily);
+                var m = measurer.Measure(in req);
+                var spanScaledW = m.Width * widthFactor;
+                if (m.MinIntrinsicWidth * widthFactor > minIntrinsic) minIntrinsic = m.MinIntrinsicWidth * widthFactor;
+
+                var singleLineH = m.LineCount > 0 ? m.Height / m.LineCount : runSize * (runLineHeight > 0f ? runLineHeight : 1.4f);
                 if (singleLineH > maxLineHeightPx) maxLineHeightPx = singleLineH;
                 if (m.AlphabeticBaseline > maxAlphabeticBaseline) maxAlphabeticBaseline = m.AlphabeticBaseline;
 
                 var ideo = runSize * 0.95f;
                 if (ideo > maxIdeographicBaseline) maxIdeographicBaseline = ideo;
+
+                var text = span.Text;
+                var pos = 0;
+                while (pos < text.Length)
+                {
+                    if (text[pos] == '\r')
+                    {
+                        pos++;
+                        continue;
+                    }
+                    if (text[pos] == '\n')
+                    {
+                        if (currentHardLineW > totalUnwrappedWidth) totalUnwrappedWidth = currentHardLineW;
+                        currentHardLineW = 0f;
+                        if (currentLineW > longestWrappedLineW) longestWrappedLineW = currentLineW;
+                        currentLineW = 0f;
+                        wrappedLines++;
+                        pos++;
+                        continue;
+                    }
+
+                    var tokenEnd = FindNextRichBreakToken(text, pos);
+                    float tokenW;
+                    if (pos == 0 && tokenEnd == text.Length)
+                    {
+                        tokenW = spanScaledW;
+                    }
+                    else
+                    {
+                        var tokReq = new TextMeasureRequest(
+                            text.Substring(pos, tokenEnd - pos),
+                            runSize,
+                            float.PositiveInfinity,
+                            runWeight,
+                            runLineHeight,
+                            runFamily);
+                        tokenW = measurer.Measure(in tokReq).Width * widthFactor;
+                    }
+
+                    currentHardLineW += tokenW;
+                    if (!hasConstraint)
+                    {
+                        currentLineW += tokenW;
+                    }
+                    else if (tokenW > effectiveMaxW && tokenEnd - pos > 1)
+                    {
+                        var avgCharW = tokenW / (tokenEnd - pos);
+                        for (var k = pos; k < tokenEnd; k++)
+                        {
+                            if (currentLineW > 0f && currentLineW + avgCharW > effectiveMaxW)
+                            {
+                                if (currentLineW > longestWrappedLineW) longestWrappedLineW = currentLineW;
+                                wrappedLines++;
+                                currentLineW = avgCharW;
+                            }
+                            else
+                            {
+                                currentLineW += avgCharW;
+                            }
+                        }
+                    }
+                    else if (currentLineW > 0f && currentLineW + tokenW > effectiveMaxW)
+                    {
+                        if (currentLineW > longestWrappedLineW) longestWrappedLineW = currentLineW;
+                        wrappedLines++;
+                        currentLineW = char.IsWhiteSpace(text[pos]) ? 0f : tokenW;
+                    }
+                    else
+                    {
+                        currentLineW += tokenW;
+                    }
+
+                    pos = tokenEnd;
+                }
             }
 
-            if (maxLineHeightPx <= 0f) maxLineHeightPx = maxFontSize * 1.4f;
+            if (currentHardLineW > totalUnwrappedWidth) totalUnwrappedWidth = currentHardLineW;
+            if (currentLineW > longestWrappedLineW) longestWrappedLineW = currentLineW;
+            if (maxLineHeightPx <= 0f) maxLineHeightPx = maxFontSize * (baseLineHeight > 0f ? baseLineHeight : 1.4f);
             if (maxAlphabeticBaseline <= 0f) maxAlphabeticBaseline = maxFontSize * 0.8f;
             if (maxIdeographicBaseline <= 0f) maxIdeographicBaseline = maxFontSize * 0.95f;
 
-            var combined = TextParagraphStyle.ConcatenateSpans(spans);
-            var fullReq = new TextMeasureRequest(combined, maxFontSize, effectiveMaxW, baseWeight, baseLineHeight, style.FontFamily);
-            var wrapped = measurer.Measure(in fullReq);
-            var rawLines = Math.Max(1, wrapped.LineCount);
+            var rawLines = Math.Max(1, wrappedLines);
             var exceeded = maxLines > 0 && rawLines > maxLines;
             var clampedLines = maxLines > 0 ? (int)Math.Min((uint)rawLines, maxLines) : rawLines;
-            var clampedWidth = float.IsFinite(effectiveMaxW)
-                ? MathF.Min(effectiveMaxW, exceeded && hasEllipsis ? effectiveMaxW : MathF.Min(totalUnwrappedWidth, wrapped.Width > 0f ? wrapped.Width : totalUnwrappedWidth))
+            var clampedWidth = hasConstraint
+                ? MathF.Min(effectiveMaxW, exceeded && hasEllipsis ? effectiveMaxW : MathF.Min(totalUnwrappedWidth, longestWrappedLineW > 0f ? longestWrappedLineW : totalUnwrappedWidth))
                 : totalUnwrappedWidth;
 
             return new RichTextMetrics(
@@ -756,4 +841,27 @@ public static class TextBaselineAligner
             MaxIntrinsicWidth: plain.MaxIntrinsicWidth,
             DidExceedMaxLines: plainExceeded);
     }
+
+    private static int FindNextRichBreakToken(string text, int start)
+    {
+        var first = text[start];
+        if (IsRichWideChar(first)) return start + 1;
+        if (char.IsWhiteSpace(first))
+        {
+            var i = start + 1;
+            while (i < text.Length && text[i] != '\n' && text[i] != '\r' && char.IsWhiteSpace(text[i])) i++;
+            return i;
+        }
+        var j = start + 1;
+        while (j < text.Length && text[j] != '\n' && text[j] != '\r' && !char.IsWhiteSpace(text[j]) && !IsRichWideChar(text[j])) j++;
+        return j;
+    }
+
+    private static bool IsRichWideChar(char c)
+        => c is (>= '\u1100' and <= '\u11FF')
+            or (>= '\u2E80' and <= '\u9FFF')
+            or (>= '\uAC00' and <= '\uD7AF')
+            or (>= '\uF900' and <= '\uFAFF')
+            or (>= '\uFE30' and <= '\uFE4F')
+            or (>= '\uFF00' and <= '\uFFEF');
 }

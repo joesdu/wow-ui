@@ -2315,16 +2315,17 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
             return;
         }
 
-        ref var rootLayout = ref arena.GetLayoutSpec(Control.NodeId);
-        rootLayout.IsFlexRow = false;
-        rootLayout.Gap = 8f;
-        rootLayout.Padding = EdgeInsets.All(10f);
-        rootLayout.Border = EdgeInsets.All(1f);
-
-        ref var rootVisual = ref arena.GetVisualStyle(Control.NodeId);
-        rootVisual.BackgroundRgba = context.Theme.QuoteBackground.Packed;
-        rootVisual.BorderColorRgba = context.Theme.TableBorderColor.Packed;
-        rootVisual.BorderRadius = 8f;
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        {
+            IsFlexRow = false,
+            Gap = 8f,
+            WidthLength = CssLength.Percent(100f),
+            Padding = EdgeInsets.All(10f),
+            Border = EdgeInsets.All(1f),
+            BorderColor = context.Theme.TableBorderColor,
+            Background = context.Theme.QuoteBackground,
+            BorderRadius = 8f
+        });
 
         EnsureChrome(arena);
 
@@ -2334,9 +2335,11 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
                 ? $"mermaid · {Diagram.Kind} ({Diagram.NodeIds.Count})"
                 : "mermaid";
         arena.SetText(_headerTitleNode, titleText);
-        ref var titleVisual = ref arena.GetVisualStyle(_headerTitleNode);
-        titleVisual.FontSize = 12f;
-        titleVisual.TextColorRgba = context.Theme.MutedForeground.Packed;
+        StyleResolver.SetInlineStyle(arena, _headerTitleNode, new StyleDeclaration
+        {
+            FontSize = 12f,
+            Color = context.Theme.MutedForeground
+        });
 
         arena.SetText(_toggleBtnTextNode, _viewMode == MermaidViewMode.Diagram ? "Code" : "Diagram");
         arena.SetText(_copyBtnTextNode, IsCopied ? "Copied" : "Copy");
@@ -2350,8 +2353,6 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
         // Display:none is required here: a zero-sized parent still lets text paint outside its box.
         var showSource = _viewMode == MermaidViewMode.Code || !_isClosed || Diagram?.VectorSpec is null;
         _sourceBlock.IsVisible = showSource;
-        ref var stageLayout = ref arena.GetLayoutSpec(_stageNode);
-        ref var srcLayout = ref arena.GetLayoutSpec(_sourceWrapNode);
         LayoutStyleTable.Edit(arena, _stageNode).Display = showSource ? LayoutDisplayMode.None : LayoutDisplayMode.Flex;
         LayoutStyleTable.Edit(arena, _sourceWrapNode).Display = showSource ? LayoutDisplayMode.Flex : LayoutDisplayMode.None;
 
@@ -2359,30 +2360,33 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
         {
             DestroyChildren(arena, _labelLayerNode);
             VectorPathTable.TryGetFor(arena)?.Clear(arena, _canvasNode);
-            stageLayout.HasExplicitWidth = true;
-            stageLayout.HasExplicitHeight = true;
-            stageLayout.Width = 0f;
-            stageLayout.Height = 0f;
-            srcLayout.HasExplicitHeight = false;
-            srcLayout.Padding = EdgeInsets.All(8f);
+            StyleResolver.SetInlineStyle(arena, _stageNode, new StyleDeclaration { Width = 0f, Height = 0f });
+            StyleResolver.SetInlineStyle(arena, _sourceWrapNode, new StyleDeclaration
+            {
+                WidthLength = CssLength.Percent(100f),
+                Padding = EdgeInsets.All(8f)
+            });
             _sourceBlock.SyncToArena(arena, context.Pipeline, context.Theme);
         }
         else if (Diagram is { } info)
         {
-            srcLayout.HasExplicitHeight = true;
-            srcLayout.Height = 0f;
-            srcLayout.Padding = EdgeInsets.Zero;
-            stageLayout.HasExplicitWidth = true;
-            stageLayout.HasExplicitHeight = true;
-            stageLayout.Width = info.DiagramWidth;
-            stageLayout.Height = info.DiagramHeight;
+            StyleResolver.SetInlineStyle(arena, _sourceWrapNode, new StyleDeclaration
+            {
+                Height = 0f,
+                Padding = EdgeInsets.Zero
+            });
+            StyleResolver.SetInlineStyle(arena, _stageNode, new StyleDeclaration
+            {
+                Width = info.DiagramWidth,
+                Height = info.DiagramHeight
+            });
             LayoutStyleTable.Edit(arena, _stageNode).Position = PositionType.Relative;
 
-            ref var canvasLayout = ref arena.GetLayoutSpec(_canvasNode);
-            canvasLayout.HasExplicitWidth = true;
-            canvasLayout.HasExplicitHeight = true;
-            canvasLayout.Width = info.DiagramWidth;
-            canvasLayout.Height = info.DiagramHeight;
+            StyleResolver.SetInlineStyle(arena, _canvasNode, new StyleDeclaration
+            {
+                Width = info.DiagramWidth,
+                Height = info.DiagramHeight
+            });
 
             if (info.VectorSpec is not null)
             {
@@ -2405,19 +2409,24 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
 
         _headerBarNode = arena.CreateNode(ElementTag.Div, "MermaidHeader");
         arena.AppendChild(Control.NodeId, _headerBarNode);
-        ref var hdrLayout = ref arena.GetLayoutSpec(_headerBarNode);
-        hdrLayout.IsFlexRow = true;
-        hdrLayout.JustifyContent = 3; // SpaceBetween
-        hdrLayout.AlignItems = 2; // Center
+        StyleResolver.SetInlineStyle(arena, _headerBarNode, new StyleDeclaration
+        {
+            IsFlexRow = true,
+            JustifyContent = (byte)JustifyContent.SpaceBetween,
+            AlignItems = (byte)AlignItems.Center,
+            WidthLength = CssLength.Percent(100f)
+        });
 
         _headerTitleNode = arena.CreateNode(ElementTag.Text, "MermaidTitle");
         arena.AppendChild(_headerBarNode, _headerTitleNode);
 
         var actionsNode = arena.CreateNode(ElementTag.Div, "MermaidActions");
         arena.AppendChild(_headerBarNode, actionsNode);
-        ref var actLayout = ref arena.GetLayoutSpec(actionsNode);
-        actLayout.IsFlexRow = true;
-        actLayout.Gap = 6f;
+        StyleResolver.SetInlineStyle(arena, actionsNode, new StyleDeclaration
+        {
+            IsFlexRow = true,
+            Gap = 6f
+        });
 
         _toggleBtnNode = arena.CreateNode(ElementTag.Button, "MermaidToggleBtn");
         arena.AppendChild(actionsNode, _toggleBtnNode);
@@ -2488,9 +2497,11 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
 
             var fontSize = overlay.IsEdgeLabel ? 11f * _zoom : 12f * _zoom;
             var estWidth = MathF.Max(20f, overlay.Text.Length * fontSize * 0.58f);
-            ref var visual = ref arena.GetVisualStyle(labelNode);
-            visual.FontSize = Math.Clamp(fontSize, 9f, 24f);
-            visual.TextColorRgba = (overlay.IsEdgeLabel ? theme.MutedForeground : theme.Foreground).Packed;
+            StyleResolver.SetInlineStyle(arena, labelNode, new StyleDeclaration
+            {
+                FontSize = Math.Clamp(fontSize, 9f, 24f),
+                Color = overlay.IsEdgeLabel ? theme.MutedForeground : theme.Foreground
+            });
 
             ref var ext = ref LayoutStyleTable.Edit(arena, labelNode);
             ext.Position = PositionType.Absolute;
@@ -2502,17 +2513,21 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
     private static void StyleActionButton(NodeArena arena, NodeId btnNode, NodeId textNode, MarkdownTheme theme)
     {
         if (btnNode.IsNone || !arena.IsAlive(btnNode)) return;
-        ref var layout = ref arena.GetLayoutSpec(btnNode);
-        layout.Padding = EdgeInsets.Symmetric(2f, 8f);
-        ref var visual = ref arena.GetVisualStyle(btnNode);
-        visual.BackgroundRgba = theme.TableBorderColor.Packed;
-        visual.BorderRadius = 4f;
+        StyleResolver.SetInlineStyle(arena, btnNode, new StyleDeclaration
+        {
+            Padding = EdgeInsets.Symmetric(2f, 8f),
+            Background = theme.TableBorderColor,
+            BorderRadius = 4f,
+            Cursor = CssCursor.Pointer
+        });
 
         if (!textNode.IsNone && arena.IsAlive(textNode))
         {
-            ref var tVisual = ref arena.GetVisualStyle(textNode);
-            tVisual.FontSize = 11f;
-            tVisual.TextColorRgba = theme.Foreground.Packed;
+            StyleResolver.SetInlineStyle(arena, textNode, new StyleDeclaration
+            {
+                FontSize = 11f,
+                Color = theme.Foreground
+            });
         }
     }
 

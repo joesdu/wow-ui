@@ -1039,6 +1039,144 @@ public sealed class LiveMarkdownTests
         renderer.Unmount(arena);
     }
 
+    [Fact]
+    public void StyleResolverResolveTree_PreservesLiveMarkdownLayoutsGeometricBulletsAndNoRichTextOverlap()
+    {
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var backend = new HeadlessCountingBackend();
+        var scheduler = new ReactiveScheduler();
+        var layout = new FlexLayoutEngine();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+
+        using var renderer = new MarkdownRenderer
+        {
+            Markdown = """
+                我先确认当前 SSH 会话和部署目录结构，再读取各目录中的部署说明与脚本清单，核对系统版本、现有服务和依赖后按说明执行。说明确认了：PolarDB-X 服务端口是 `4886`，Docker 离线安装由 `deploy/deploy.sh` 启动，建表脚本带 `DROP TABLE IF EXISTS`。SQL 执行顺序为 `2_createdb.sql`、`3_*_mysql.sql`、`4_*_init.sql`、`3_*_mysql_update.sql`、`4_dldb_init_update.sql` 和 `5_translation_upsert.sql`，两个 `4_ed_com_*.sql` 同样执行。
+
+                我现在开始写入目录并安装 `/opt/polardbx_engine` 与 `/deeplogic-polardbx-engine`，配置 `/etc/systemd/system` 与 `/etc/nginx/conf.d`。
+
+                ```ini
+                ExecStart=/bin/sh -c 'exec mysqld_safe'
+                ExecStop=/bin/sh -c 'exec mysqladmin shutdown'
+                ```
+
+                > Quoted hint with `TMOUT=180`
+
+                > [!TIP] Verified
+                > All services healthy.
+
+                - First bullet item with `HTTP 200`
+                - Second bullet item
+
+                1. First ordered item
+                2. Second ordered item
+
+                - [x] Done task
+
+                | Service | Status |
+                | --- | --- |
+                | nginx | active |
+                """
+        };
+        renderer.AttachRenderPipeline(pipeline);
+        _ = renderer.Mount(arena, root);
+        var darkTheme = ThemeEngine.Resolve(new ThemeConfig { Algorithms = [ThemeAlgorithm.Dark] });
+        renderer.ApplyTheme(arena, in darkTheme, new StyleSheetCache());
+
+        // Simulate global stylesheet registration + full StyleResolver.ResolveTree (must not wipe LiveMarkdown styles!)
+        var globalSheet = new StyleSheetBuilder(scopeId: 0);
+        globalSheet.Rule(".unrelated-host-rule").Padding(2f);
+        var sheet = globalSheet.Build();
+        StyleResolver.AddGlobalStyleSheet(arena, sheet);
+        try
+        {
+            StyleResolver.ResolveTree(arena, root);
+            _ = pipeline.TickFrame(root, 440f, 1600f, 1f);
+
+            // 1. Consecutive top-level blocks must maintain positive vertical gap with zero overlap
+            var doc = renderer.RootNode;
+            var blockBoxes = new List<LayoutRect>();
+            for (var c = arena.GetTopology(doc).FirstChild; !c.IsNone; c = arena.GetTopology(c).NextSibling)
+            {
+                blockBoxes.Add(arena.GetBoxModel(c).BorderBox);
+            }
+            Assert.True(blockBoxes.Count >= 8, $"Expected >=8 top-level blocks, got {blockBoxes.Count}.");
+            Assert.True(blockBoxes[0].Height > 120f, $"Long CJK + inline-code paragraph must expand vertically via INodeTextMeasurer (height={blockBoxes[0].Height:0.##}).");
+            for (var i = 1; i < blockBoxes.Count; i++)
+            {
+                var gap = blockBoxes[i].Y - (blockBoxes[i - 1].Y + blockBoxes[i - 1].Height);
+                Assert.True(gap >= 8f, $"Markdown block {i} overlapped or collapsed against block {i - 1} (gap={gap:0.##}).");
+            }
+
+            // 2. Code block preserves border, radius, and horizontal header
+            var codeBlock = FindArenaNode(arena, doc, "CodeBlock");
+            Assert.False(codeBlock.IsNone);
+            Assert.Equal(1f, arena.GetLayoutSpec(codeBlock).Border.Top, precision: 2);
+            Assert.True(arena.GetVisualStyle(codeBlock).BorderRadius > 0f);
+            var codeHeader = FindArenaNode(arena, codeBlock, "CodeBlockHeader");
+            Assert.True(arena.GetLayoutSpec(codeHeader).IsFlexRow);
+            var langBox = arena.GetBoxModel(FindArenaNode(arena, codeHeader, "CodeBlockLang")).BorderBox;
+            var copyBox = arena.GetBoxModel(FindArenaNode(arena, codeHeader, "CodeBlockCopyButton")).BorderBox;
+            Assert.True(copyBox.X > langBox.X + langBox.Width, "Copy button must sit to the right of language label.");
+            Assert.True(MathF.Abs(copyBox.Y - langBox.Y) < 8f, "Language label and Copy button must align on one row.");
+
+            // 3. Blockquote and Alert preserve horizontal bar layout
+            var quote = FindArenaNode(arena, doc, "BlockQuote");
+            Assert.True(arena.GetLayoutSpec(quote).IsFlexRow);
+            var quoteBar = FindArenaNode(arena, quote, "QuoteBar");
+            Assert.True(arena.GetBoxModel(quoteBar).BorderBox.Height > 10f);
+
+            var alert = FindArenaNode(arena, doc, "AlertBlock");
+            Assert.True(arena.GetLayoutSpec(alert).IsFlexRow);
+            var alertBar = FindArenaNode(arena, alert, "AlertBar");
+            Assert.True(arena.GetBoxModel(alertBar).BorderBox.Height > 10f);
+
+            // 4. Unordered list item keeps API Marker == "•" while rendering a crisp centered circular dot
+            var unorderedList = Assert.IsType<ListBlockNode>(renderer.DocumentNode.Children[5]);
+            var firstBulletItem = Assert.IsType<ListItemBlockNode>(unorderedList.Children[0]);
+            Assert.Equal("•", firstBulletItem.Marker);
+            Assert.True(arena.GetLayoutSpec(firstBulletItem.Control.NodeId).IsFlexRow);
+            var bulletNode = FindArenaNode(arena, firstBulletItem.Control.NodeId, "ListMarker");
+            var contentNode = FindArenaNode(arena, firstBulletItem.Control.NodeId, "ListItemContent");
+            var bulletBox = arena.GetBoxModel(bulletNode).BorderBox;
+            var contentBox = arena.GetBoxModel(contentNode).BorderBox;
+            Assert.Equal(string.Empty, arena.GetText(bulletNode));
+            Assert.True(bulletBox.Width >= 5f, $"Bullet circle width must be >= 5px (actual={bulletBox.Width}).");
+            Assert.Equal(bulletBox.Width, bulletBox.Height, precision: 2);
+            Assert.True(arena.GetVisualStyle(bulletNode).BorderRadius >= 2.5f);
+            Assert.True(contentBox.X >= bulletBox.X + bulletBox.Width);
+            var bulletCenterY = bulletBox.Y + bulletBox.Height * 0.5f;
+            var line1CenterY = contentBox.Y + (renderer.Theme.BaseFontSize * renderer.Theme.BaseLineHeight * 0.5f);
+            Assert.True(MathF.Abs(bulletCenterY - line1CenterY) <= 2.5f,
+                $"Bullet circle center ({bulletCenterY:0.##}) must align vertically with first line center ({line1CenterY:0.##}).");
+
+            // 5. Ordered and task lists preserve text markers and horizontal alignment
+            var orderedList = Assert.IsType<ListBlockNode>(renderer.DocumentNode.Children[6]);
+            var orderedItem = Assert.IsType<ListItemBlockNode>(orderedList.Children[0]);
+            Assert.Equal("1.", orderedItem.Marker);
+            Assert.Equal("1.", arena.GetText(FindArenaNode(arena, orderedItem.Control.NodeId, "ListMarker")));
+            Assert.True(arena.GetLayoutSpec(orderedItem.Control.NodeId).IsFlexRow);
+
+            var taskList = Assert.IsType<ListBlockNode>(renderer.DocumentNode.Children[7]);
+            var taskItem = Assert.IsType<ListItemBlockNode>(taskList.Children[0]);
+            Assert.Equal("☑", taskItem.Marker);
+            Assert.Equal("☑", arena.GetText(FindArenaNode(arena, taskItem.Control.NodeId, "ListMarker")));
+
+            // 6. Table preserves border and horizontal rows
+            var table = FindArenaNode(arena, doc, "Table");
+            Assert.Equal(1f, arena.GetLayoutSpec(table).Border.Top, precision: 2);
+            var tableRow = FindArenaNode(arena, table, "TableRow");
+            Assert.True(arena.GetLayoutSpec(tableRow).IsFlexRow);
+        }
+        finally
+        {
+            StyleResolver.RemoveGlobalStyleSheet(arena, sheet);
+        }
+
+        renderer.Unmount(arena);
+    }
+
     private static NodeId FindArenaNode(NodeArena arena, NodeId parent, string debugName)
     {
         var child = arena.GetTopology(parent).FirstChild;

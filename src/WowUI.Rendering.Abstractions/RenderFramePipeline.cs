@@ -30,7 +30,7 @@ public readonly record struct NodeImageSpec(
 /// 6-stage 120fps on-demand frame pipeline: Input -> ReactiveFlush -> Style -> Layout -> Paint(DisplayList) -> GPU Submit.
 /// When no node, overlay, viewport, or animation is dirty, recording and GPU submission are skipped completely.
 /// </summary>
-public sealed class RenderFramePipeline : IAnimationTransformSink
+public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeasurer
 {
     private const DirtyFlags ClearAfterRenderMask = DirtyFlags.Style | DirtyFlags.Paint | DirtyFlags.Compositor | DirtyFlags.SubtreeDirty;
     private const DirtyFlags BoundaryInvalidateMask = DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint | DirtyFlags.SubtreeDirty;
@@ -915,6 +915,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
         {
             _layout.TextMeasurer = backendMeasurer;
         }
+        _layout.NodeTextMeasurer = this;
 
         if (animations is not null)
         {
@@ -2922,6 +2923,64 @@ public sealed class RenderFramePipeline : IAnimationTransformSink
             (TextAlignment.Right, true) => s_alignRightMiddle,
             _ => null
         };
+    }
+
+    bool INodeTextMeasurer.TryMeasureNodeText(
+        NodeArena arena,
+        NodeId node,
+        string text,
+        float fontSize,
+        float maxWidth,
+        string? fontFamily,
+        float letterSpacing,
+        CssWordBreak wordBreak,
+        CssOverflowWrap overflowWrap,
+        out TextMetrics metrics)
+    {
+        if (_nodeTextStyles.Count == 0
+            || !ReferenceEquals(arena, _arena)
+            || !_nodeTextStyles.TryGetValue(node.RawValue, out var style))
+        {
+            metrics = default;
+            return false;
+        }
+
+        var affectsMetrics = (style.Spans is { Count: > 0 })
+            || style.LineHeight > 0f
+            || style.FontWeight > 0
+            || style.MaxLines > 0u
+            || !string.IsNullOrEmpty(style.FontFamily)
+            || style.FontFallbackChain is { Count: > 0 }
+            || style.LetterSpacing != 0f
+            || style.WordBreak != CssWordBreak.Normal
+            || style.OverflowWrap != CssOverflowWrap.Normal;
+        if (!affectsMetrics)
+        {
+            metrics = default;
+            return false;
+        }
+
+        if (string.IsNullOrEmpty(style.FontFamily) && !string.IsNullOrEmpty(fontFamily))
+        {
+            style = ApplyNodeFontFamily(style, fontFamily);
+        }
+
+        _ = letterSpacing;
+        _ = wordBreak;
+        _ = overflowWrap;
+        var effectiveMaxW = float.IsFinite(maxWidth) && maxWidth > 0f ? MathF.Ceiling(maxWidth) : float.PositiveInfinity;
+        var rich = _backend.RichTextMeasurer is { } richMeasurer
+            ? richMeasurer.MeasureRichText(text, fontSize, effectiveMaxW, style)
+            : TextBaselineAligner.EstimateRichText(text, fontSize, effectiveMaxW, style, _layout.TextMeasurer);
+
+        metrics = new TextMetrics(
+            Width: rich.Width,
+            Height: rich.Height,
+            AlphabeticBaseline: rich.AlphabeticBaseline,
+            LineCount: Math.Max(1, rich.LineCount),
+            MinIntrinsicWidth: rich.MinIntrinsicWidth,
+            MaxIntrinsicWidth: rich.MaxIntrinsicWidth);
+        return true;
     }
 
     private bool TryMeasureNodeAlphabeticBaseline(NodeId node, out float alphabeticBaseline)
