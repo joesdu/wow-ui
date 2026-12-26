@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-26
+
+Tooltip dynamic text-measured sizing, `ArcAvatar` image binding without initials overlap, and `ArcPasswordField` toggle button tooltip, accessibility, and cursor support.
+
+### Added
+
+- **Toggle tooltip, accessibility label, and cursor states on `ArcPasswordField` (`FIX-20`, Issue #19)** — added optional `ToggleTooltip`, `ShowPasswordTooltip`, `HidePasswordTooltip`, and `ToggleAriaLabel` parameters (plus `ToggleNode` and `EffectiveToggleTooltip`). When a tooltip string is provided, the toggle button is wrapped in `ArcTooltip` (suppressed while `Disabled`); `SemanticsTree` now exposes a non-anonymous `SemanticsRole.Button` label (`ToggleAriaLabel` → `EffectiveToggleTooltip` → `"Show password"`/`"Hide password"`), and `.arc-password-toggle` sets `cursor: pointer` (`cursor: not-allowed` when disabled).
+- **Optional `MaxWidth` override on `AntTooltip` (`FIX-19`, Issue #17)** — preserves Ant Design v5 `TooltipToken.MaxWidth` (`250f`) by default while allowing callers to override `MaxWidth` per instance, and triggers live re-measurement/repositioning on `MaxWidth`, `PopupWidth`, and `PopupHeight` updates.
+
+### Fixed
+
+- **Dynamic text-measured sizing for `ArcTooltip` and `AntTooltip` (`FIX-19`, Issue #17)** — replaced fixed character-count width estimates (`52px`/`64px` floors and narrow Latin assumptions) with real `ITextMeasurer` shaping (`RenderFramePipeline.TextMeasurer` → `InputServicesAmbient` → `EstimatedTextMeasurer`) using font size, weight, line height, and inherited font family plus `+2px` anti-wrap headroom (including inside the wrap cap). Added `white-space: pre-wrap` and `align-self: flex-start`, dynamic `Text`/`Title` re-measurement/repositioning and semantics updates, theme/token refresh sizing (preserving custom `MaxWidth` on `ArcTooltip`), empty-text close/reopen on `ArcTooltip`, and fixed `AntTooltip` mounted initially with `Open = true` (previously skipped in `OnBuilt` because `RootNode` was still `NodeId.None`).
+- **`ArcAvatar.ImageUrl` image binding and fallback layering (`FIX-20`, Issue #18)** — replaced the no-op `arena.SetText(_imageNode, ...)` with `NodeImageBinding.BindSource(arena, imageNode, src, ImageFit.Cover, onLoaded: ..., onError: ...)` supporting registered `ImageKey` entries, async URI loading, and deferred pipeline attachment; unbinds on clear/node swap/unmount, clears stale image pixels when switching to a new uncached URL, and hides `Icon`/`ResolvedInitials` fallback content once `IsImageLoaded` becomes true.
+
 ## [0.1.12] - 2026-12-25
 
 Rich-text layout measurement, LiveMarkdown style persistence, geometric list bullets, and native Markdown syntax highlighting for `ArcTextarea`.
