@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Collections;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
@@ -11,27 +13,90 @@ namespace WowUI.LiveMarkdown;
 /// </summary>
 public sealed class MarkdownStreamingParser
 {
+    private const int MaxNestingDepth = 64;
+
     private readonly record struct SourceLine(string Text, int StartOffset, int RawLength);
     private readonly record struct CachedTopLevelBlock(MarkdownBlock Block, int StartLine, int EndLineExclusive);
+
+    private sealed class ListWithOptionalTailView<T>(List<T> backing) : IReadOnlyList<T>
+    {
+        private bool _hasTail;
+        private T _tail = default!;
+
+        public void SetTail(T tail)
+        {
+            _hasTail = true;
+            _tail = tail;
+        }
+
+        public void ClearTail()
+        {
+            _hasTail = false;
+            _tail = default!;
+        }
+
+        public int Count => backing.Count + (_hasTail ? 1 : 0);
+
+        public T this[int index]
+        {
+            get
+            {
+                if ((uint)index < (uint)backing.Count)
+                {
+                    return backing[index];
+                }
+                if (_hasTail && index == backing.Count)
+                {
+                    return _tail;
+                }
+                throw new ArgumentOutOfRangeException(nameof(index));
+            }
+        }
+
+        public IEnumerator<T> GetEnumerator()
+        {
+            for (var i = 0; i < backing.Count; i++) yield return backing[i];
+            if (_hasTail) yield return _tail;
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 
     private readonly StringBuilder _source = new();
     private readonly StringBuilder _partial = new();
     private readonly List<SourceLine> _lines = new();
+    private readonly List<string> _lineTexts = new();
+    private readonly List<int> _lineOffsets = new();
+    private readonly ListWithOptionalTailView<SourceLine> _linesView;
+    private readonly ListWithOptionalTailView<string> _lineTextsView;
+    private readonly ListWithOptionalTailView<int> _lineOffsetsView;
+
     private readonly List<CachedTopLevelBlock> _cachedBlocks = new();
+    private readonly Dictionary<string, MarkdownLinkDefinition> _committedLinkDefs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, MarkdownLinkDefinition> _linkDefs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, MarkdownFootnoteDefinition> _footnotes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _footnoteIndices = new(StringComparer.OrdinalIgnoreCase);
+
+    private int _refScanLineCursor;
+    private bool _refScanInFence;
+    private char _refScanFenceChar;
+    private int _refScanFenceLen;
+
+    private IReadOnlyDictionary<string, MarkdownLinkDefinition> _cachedLinkDefsDict = MarkdownDocument.Empty.LinkDefinitions;
+    private IReadOnlyDictionary<string, MarkdownFootnoteDefinition> _cachedFootnotesDict = MarkdownDocument.Empty.Footnotes;
 
     private MarkdownPipeline _pipeline;
     private MarkdownDocument _document = MarkdownDocument.Empty;
     private int _partialStartOffset;
     private long _sourceVersion;
-    private bool _hasDynamicDefinitions;
 
     /// <summary>Initializes a new streaming parser using <paramref name="pipeline"/> (or <see cref="MarkdownPipeline.Default"/>).</summary>
     public MarkdownStreamingParser(MarkdownPipeline? pipeline = null)
     {
         _pipeline = pipeline ?? MarkdownPipeline.Default;
+        _linesView = new ListWithOptionalTailView<SourceLine>(_lines);
+        _lineTextsView = new ListWithOptionalTailView<string>(_lineTexts);
+        _lineOffsetsView = new ListWithOptionalTailView<int>(_lineOffsets);
     }
 
     /// <summary>Active parsing pipeline configuration.</summary>
@@ -47,7 +112,8 @@ public sealed class MarkdownStreamingParser
             }
             _pipeline = value;
             _cachedBlocks.Clear();
-            Publish(new MarkdownSourceSpan(0, _source.Length), allowPrefixReuse: false);
+            ResetRefScanState();
+            Publish(new MarkdownSourceSpan(0, _source.Length), allowPrefixReuse: false, knownFullSource: null);
         }
     }
 
@@ -73,26 +139,39 @@ public sealed class MarkdownStreamingParser
         {
             return;
         }
+        AppendChunkCore(chunk.AsSpan(), _source.Length == 0 ? chunk : null);
+    }
+
+    /// <summary>Appends a streaming character span and incrementally publishes an updated document snapshot.</summary>
+    public void AppendChunk(ReadOnlySpan<char> chunk)
+    {
+        if (chunk.IsEmpty)
+        {
+            return;
+        }
+        AppendChunkCore(chunk, knownFullSource: null);
+    }
+
+    internal void AppendChunkCore(ReadOnlySpan<char> chunk, string? knownFullSource)
+    {
+        if (chunk.IsEmpty)
+        {
+            return;
+        }
 
         var changeStart = _source.Length;
         _source.Append(chunk);
         AppendLinesIncremental(chunk, changeStart);
-        Publish(new MarkdownSourceSpan(changeStart, chunk.Length), allowPrefixReuse: true);
+        Publish(new MarkdownSourceSpan(changeStart, chunk.Length), allowPrefixReuse: true, knownFullSource);
     }
 
-    /// <summary>Flushes any trailing partial line and publishes the finalized document snapshot.</summary>
+    /// <summary>
+    /// Publishes the finalized document snapshot for the accumulated stream without breaking subsequent
+    /// <see cref="AppendChunk(string?)"/> continuations on an unterminated trailing line.
+    /// </summary>
     public void Complete()
     {
-        if (_partial.Length != 0)
-        {
-            var raw = _partial.ToString();
-            var trimmed = raw.EndsWith('\r') ? raw[..^1] : raw;
-            _lines.Add(new SourceLine(trimmed, _partialStartOffset, raw.Length));
-            _partial.Clear();
-            _partialStartOffset = _source.Length;
-        }
-
-        Publish(new MarkdownSourceSpan(_source.Length, 0), allowPrefixReuse: true);
+        Publish(new MarkdownSourceSpan(_source.Length, 0), allowPrefixReuse: true, knownFullSource: null);
     }
 
     /// <summary>Resets the parser state and optionally parses <paramref name="source"/> from scratch.</summary>
@@ -101,23 +180,27 @@ public sealed class MarkdownStreamingParser
         _source.Clear();
         _partial.Clear();
         _lines.Clear();
+        _lineTexts.Clear();
+        _lineOffsets.Clear();
         _cachedBlocks.Clear();
         _linkDefs.Clear();
         _footnotes.Clear();
         _footnoteIndices.Clear();
+        ResetRefScanState();
+        _cachedLinkDefsDict = MarkdownDocument.Empty.LinkDefinitions;
+        _cachedFootnotesDict = MarkdownDocument.Empty.Footnotes;
         _partialStartOffset = 0;
-        _hasDynamicDefinitions = false;
         ReusedPrefixBlockCount = 0;
 
         if (!string.IsNullOrEmpty(source))
         {
             _source.Append(source);
-            AppendLinesIncremental(source, 0);
-            Publish(new MarkdownSourceSpan(0, source.Length), allowPrefixReuse: false);
+            AppendLinesIncremental(source.AsSpan(), 0);
+            Publish(new MarkdownSourceSpan(0, source.Length), allowPrefixReuse: false, knownFullSource: source);
         }
         else
         {
-            Publish(MarkdownSourceSpan.Empty, allowPrefixReuse: false);
+            Publish(MarkdownSourceSpan.Empty, allowPrefixReuse: false, knownFullSource: string.Empty);
         }
     }
 
@@ -131,7 +214,10 @@ public sealed class MarkdownStreamingParser
             && change.StartIndex == _source.Length
             && change.NewString.Length == change.StartIndex + change.Length)
         {
-            AppendChunk(change.NewString.Substring(change.StartIndex, change.Length));
+            if (change.Length > 0)
+            {
+                AppendChunkCore(change.NewString.AsSpan(change.StartIndex, change.Length), knownFullSource: change.NewString);
+            }
             return;
         }
 
@@ -151,7 +237,7 @@ public sealed class MarkdownStreamingParser
             {
                 break;
             }
-            AppendChunk(new string(chars, 0, count));
+            AppendChunk(chars.AsSpan(0, count));
         }
         Complete();
     }
@@ -167,76 +253,128 @@ public sealed class MarkdownStreamingParser
         Complete();
     }
 
-    private void AppendLinesIncremental(string chunk, int chunkStartOffset)
+    private void ResetRefScanState()
+    {
+        _committedLinkDefs.Clear();
+        _refScanLineCursor = 0;
+        _refScanInFence = false;
+        _refScanFenceChar = '\0';
+        _refScanFenceLen = 0;
+    }
+
+    private void AppendLinesIncremental(ReadOnlySpan<char> chunk, int chunkStartOffset)
     {
         if (_partial.Length == 0)
         {
             _partialStartOffset = chunkStartOffset;
         }
 
+        // Fast path: 90%+ of LLM streaming tokens contain no newline — zero string allocations!
+        var firstNewline = chunk.IndexOf('\n');
+        if (firstNewline < 0)
+        {
+            _partial.Append(chunk);
+            return;
+        }
+
         var lineStart = _partialStartOffset;
-        _partial.Append(chunk);
-        var combined = _partial.ToString();
-        var pos = 0;
 
-        for (var i = 0; i < combined.Length; i++)
+        // Complete the active partial line up to firstNewline
+        var firstRawLen = _partial.Length + firstNewline + 1;
+        string firstLineText;
+        if (_partial.Length == 0)
         {
-            if (combined[i] != '\n')
+            var firstContentLen = firstNewline > 0 && chunk[firstNewline - 1] == '\r' ? firstNewline - 1 : firstNewline;
+            firstLineText = firstContentLen == 0 ? string.Empty : new string(chunk.Slice(0, firstContentLen));
+        }
+        else
+        {
+            if (firstNewline > 0)
             {
-                continue;
+                var sliceLen = chunk[firstNewline - 1] == '\r' ? firstNewline - 1 : firstNewline;
+                if (sliceLen > 0) _partial.Append(chunk.Slice(0, sliceLen));
+            }
+            else if (_partial[^1] == '\r')
+            {
+                _partial.Length--;
+            }
+            firstLineText = _partial.Length == 0 ? string.Empty : _partial.ToString();
+            _partial.Clear();
+        }
+
+        AddCommittedLine(firstLineText, lineStart, firstRawLen);
+        lineStart += firstRawLen;
+
+        // Scan any additional lines directly inside chunk without touching StringBuilder
+        var pos = firstNewline + 1;
+        while (pos < chunk.Length)
+        {
+            var relNl = chunk.Slice(pos).IndexOf('\n');
+            if (relNl < 0)
+            {
+                _partial.Append(chunk.Slice(pos));
+                break;
             }
 
-            var rawLen = i - pos + 1;
-            var contentLen = rawLen - 1;
-            if (contentLen > 0 && combined[pos + contentLen - 1] == '\r')
-            {
-                contentLen--;
-            }
-
-            var text = combined.Substring(pos, contentLen);
-            _lines.Add(new SourceLine(text, lineStart, rawLen));
+            var rawLen = relNl + 1;
+            var contentLen = relNl > 0 && chunk[pos + relNl - 1] == '\r' ? relNl - 1 : relNl;
+            var lineText = contentLen == 0 ? string.Empty : new string(chunk.Slice(pos, contentLen));
+            AddCommittedLine(lineText, lineStart, rawLen);
             lineStart += rawLen;
-            pos = i + 1;
+            pos += rawLen;
         }
 
-        _partial.Clear();
         _partialStartOffset = lineStart;
-        if (pos < combined.Length)
-        {
-            _partial.Append(combined.AsSpan(pos));
-        }
     }
 
-    private void Publish(MarkdownSourceSpan changeSpan, bool allowPrefixReuse)
+    private void AddCommittedLine(string text, int startOffset, int rawLength)
     {
-        var allLines = new List<SourceLine>(_lines.Count + (_partial.Length > 0 ? 1 : 0));
-        allLines.AddRange(_lines);
+        _lines.Add(new SourceLine(text, startOffset, rawLength));
+        _lineTexts.Add(text);
+        _lineOffsets.Add(startOffset);
+    }
+
+    private void Publish(MarkdownSourceSpan changeSpan, bool allowPrefixReuse, string? knownFullSource)
+    {
         if (_partial.Length > 0)
         {
-            var raw = _partial.ToString();
-            var trimmed = raw.EndsWith('\r') ? raw[..^1] : raw;
-            allLines.Add(new SourceLine(trimmed, _partialStartOffset, raw.Length));
+            var rawLen = _partial.Length;
+            var hasTrailingCr = _partial[rawLen - 1] == '\r';
+            var trimmed = hasTrailingCr
+                ? (rawLen == 1 ? string.Empty : _partial.ToString(0, rawLen - 1))
+                : _partial.ToString();
+            _linesView.SetTail(new SourceLine(trimmed, _partialStartOffset, rawLen));
+            _lineTextsView.SetTail(trimmed);
+            _lineOffsetsView.SetTail(_partialStartOffset);
+        }
+        else
+        {
+            _linesView.ClearTail();
+            _lineTextsView.ClearTail();
+            _lineOffsetsView.ClearTail();
         }
 
-        var lineTexts = new string[allLines.Count];
-        var lineOffsets = new int[allLines.Count];
-        for (var i = 0; i < allLines.Count; i++)
+        var totalLineCount = _linesView.Count;
+
+        // Incrementally scan only newly committed lines for reference link definitions
+        AdvanceCommittedReferenceScan();
+        MarkdownLinkDefinition? partialLinkDef = null;
+        if (_partial.Length > 0 && !_refScanInFence)
         {
-            lineTexts[i] = allLines[i].Text;
-            lineOffsets[i] = allLines[i].StartOffset;
+            var tailLine = _linesView[totalLineCount - 1];
+            if (!TryFence(tailLine.Text, out _, out _, out _, out _)
+                && TryParseLinkDefinition(tailLine.Text, tailLine.StartOffset, out var pDef)
+                && !_committedLinkDefs.ContainsKey(pDef.Label))
+            {
+                partialLinkDef = pDef;
+            }
         }
 
-        // Scan for link reference definitions & footnote definitions across the document.
-        var previousDefCount = _linkDefs.Count + _footnotes.Count;
-        var currentLinkDefs = new Dictionary<string, MarkdownLinkDefinition>(StringComparer.OrdinalIgnoreCase);
-        var currentFootnotes = new Dictionary<string, MarkdownFootnoteDefinition>(StringComparer.OrdinalIgnoreCase);
-        var currentFootnoteIndices = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        CollectReferenceDefinitions(allLines, _pipeline, currentLinkDefs);
-
-        var definitionsChanged = currentLinkDefs.Count != _linkDefs.Count || _hasDynamicDefinitions;
-        if (!definitionsChanged && currentLinkDefs.Count > 0)
+        var effectiveLinkDefCount = _committedLinkDefs.Count + (partialLinkDef is not null ? 1 : 0);
+        var definitionsChanged = effectiveLinkDefCount != _linkDefs.Count;
+        if (!definitionsChanged && effectiveLinkDefCount > 0)
         {
-            foreach (var kv in currentLinkDefs)
+            foreach (var kv in _committedLinkDefs)
             {
                 if (!_linkDefs.TryGetValue(kv.Key, out var prev) || prev != kv.Value)
                 {
@@ -244,31 +382,48 @@ public sealed class MarkdownStreamingParser
                     break;
                 }
             }
+            if (!definitionsChanged && partialLinkDef is not null)
+            {
+                if (!_linkDefs.TryGetValue(partialLinkDef.Label, out var prev) || prev != partialLinkDef)
+                {
+                    definitionsChanged = true;
+                }
+            }
         }
+
+        Dictionary<string, MarkdownLinkDefinition> activeLinkDefs;
+        if (!definitionsChanged)
+        {
+            activeLinkDefs = _linkDefs;
+        }
+        else
+        {
+            activeLinkDefs = new Dictionary<string, MarkdownLinkDefinition>(effectiveLinkDefCount, StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in _committedLinkDefs) activeLinkDefs[kv.Key] = kv.Value;
+            if (partialLinkDef is not null) activeLinkDefs.TryAdd(partialLinkDef.Label, partialLinkDef);
+        }
+
+        var currentFootnotes = new Dictionary<string, MarkdownFootnoteDefinition>(StringComparer.OrdinalIgnoreCase);
+        var currentFootnoteIndices = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         var startLine = 0;
         var reusedBlocks = 0;
         var newCached = new List<CachedTopLevelBlock>(_cachedBlocks.Count + 4);
         var blocks = ImmutableArray.CreateBuilder<MarkdownBlock>(_cachedBlocks.Count + 4);
 
-        if (allowPrefixReuse && !definitionsChanged && _cachedBlocks.Count > 0 && allLines.Count > 0)
+        if (allowPrefixReuse && !definitionsChanged && _cachedBlocks.Count > 0 && totalLineCount > 0)
         {
-            // Keep finalized prefix blocks whose end line is strictly separated from the trailing active region.
-            // A top-level block is immutable once at least one subsequent block or blank line follows it,
-            // AND it is not an unclosed code/mermaid/math block.
             for (var c = 0; c < _cachedBlocks.Count; c++)
             {
                 var entry = _cachedBlocks[c];
-                if (entry.EndLineExclusive >= allLines.Count)
+                if (entry.EndLineExclusive >= totalLineCount)
                 {
                     break;
                 }
 
-                // Never reuse the very last block if there is no separating blank line or subsequent block after it,
-                // because incoming lines could turn a paragraph into a Setext heading, table, or continued block.
-                var hasFollowingSeparator = entry.EndLineExclusive < allLines.Count
-                    && (string.IsNullOrWhiteSpace(allLines[entry.EndLineExclusive].Text)
-                        || (c + 1 < _cachedBlocks.Count && _cachedBlocks[c + 1].EndLineExclusive < allLines.Count));
+                var hasFollowingSeparator = entry.EndLineExclusive < totalLineCount
+                    && (string.IsNullOrWhiteSpace(_linesView[entry.EndLineExclusive].Text)
+                        || (c + 1 < _cachedBlocks.Count && _cachedBlocks[c + 1].EndLineExclusive < totalLineCount));
 
                 if (!hasFollowingSeparator || IsUnclosedBlock(entry.Block))
                 {
@@ -288,20 +443,19 @@ public sealed class MarkdownStreamingParser
             }
         }
 
-        // If any new footnote definition appears in the newly parsed suffix, ensure full consistency.
         var ctx = new BlockParseContext(
             _pipeline,
-            currentLinkDefs,
+            activeLinkDefs,
             currentFootnotes,
             currentFootnoteIndices,
-            allLines,
-            lineTexts,
-            lineOffsets);
+            _linesView,
+            _lineTextsView,
+            _lineOffsetsView,
+            depth: 0);
 
-        var suffixEntries = ParseBlocksWithLines(ctx, startLine, allLines.Count, isTopLevel: true);
+        var suffixEntries = ParseBlocksWithLines(ctx, startLine, totalLineCount);
         if (reusedBlocks > 0 && currentFootnotes.Count != _footnotes.Count)
         {
-            // A new footnote definition arrived; reparse cleanly from line 0 so earlier footnote refs get exact indices.
             reusedBlocks = 0;
             newCached.Clear();
             blocks.Clear();
@@ -309,13 +463,14 @@ public sealed class MarkdownStreamingParser
             currentFootnoteIndices.Clear();
             ctx = new BlockParseContext(
                 _pipeline,
-                currentLinkDefs,
+                activeLinkDefs,
                 currentFootnotes,
                 currentFootnoteIndices,
-                allLines,
-                lineTexts,
-                lineOffsets);
-            suffixEntries = ParseBlocksWithLines(ctx, 0, allLines.Count, isTopLevel: true);
+                _linesView,
+                _lineTextsView,
+                _lineOffsetsView,
+                depth: 0);
+            suffixEntries = ParseBlocksWithLines(ctx, 0, totalLineCount);
         }
 
         for (var i = 0; i < suffixEntries.Count; i++)
@@ -326,32 +481,84 @@ public sealed class MarkdownStreamingParser
 
         _cachedBlocks.Clear();
         _cachedBlocks.AddRange(newCached);
-        _linkDefs.Clear();
-        foreach (var kv in currentLinkDefs) _linkDefs[kv.Key] = kv.Value;
-        _footnotes.Clear();
-        foreach (var kv in currentFootnotes) _footnotes[kv.Key] = kv.Value;
+
+        if (definitionsChanged || !ReferenceEquals(activeLinkDefs, _linkDefs))
+        {
+            _linkDefs.Clear();
+            foreach (var kv in activeLinkDefs) _linkDefs[kv.Key] = kv.Value;
+            _cachedLinkDefsDict = _linkDefs.Count == 0
+                ? MarkdownDocument.Empty.LinkDefinitions
+                : _linkDefs.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase);
+        }
+
+        var footnotesChanged = !AreFootnotesEqual(currentFootnotes, _footnotes);
+        if (footnotesChanged)
+        {
+            _footnotes.Clear();
+            foreach (var kv in currentFootnotes) _footnotes[kv.Key] = kv.Value;
+            _cachedFootnotesDict = _footnotes.Count == 0
+                ? MarkdownDocument.Empty.Footnotes
+                : _footnotes.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase);
+        }
+
         _footnoteIndices.Clear();
         foreach (var kv in currentFootnoteIndices) _footnoteIndices[kv.Key] = kv.Value;
-        _hasDynamicDefinitions = currentLinkDefs.Count != previousDefCount && currentLinkDefs.Count > 0;
 
         ReusedPrefixBlockCount = reusedBlocks;
         LastChangeSpan = changeSpan;
         _sourceVersion++;
 
-        var fullSource = _source.ToString();
+        var fullSource = knownFullSource ?? _source.ToString();
         _document = new MarkdownDocument(blocks.ToImmutable(), fullSource)
         {
             Span = new MarkdownSourceSpan(0, fullSource.Length),
             SourceVersion = _sourceVersion,
-            LinkDefinitions = currentLinkDefs.Count == 0
-                ? MarkdownDocument.Empty.LinkDefinitions
-                : currentLinkDefs.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase),
-            Footnotes = currentFootnotes.Count == 0
-                ? MarkdownDocument.Empty.Footnotes
-                : currentFootnotes.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase)
+            LinkDefinitions = _cachedLinkDefsDict,
+            Footnotes = _cachedFootnotesDict
         };
 
         DocumentChanged?.Invoke(_document);
+    }
+
+    private void AdvanceCommittedReferenceScan()
+    {
+        while (_refScanLineCursor < _lines.Count)
+        {
+            var line = _lines[_refScanLineCursor++];
+            if (_refScanInFence)
+            {
+                if (IsClosingFence(line.Text, _refScanFenceChar, _refScanFenceLen))
+                {
+                    _refScanInFence = false;
+                }
+                continue;
+            }
+
+            if (TryFence(line.Text, out var fChar, out var fLen, out _, out _))
+            {
+                _refScanInFence = true;
+                _refScanFenceChar = fChar;
+                _refScanFenceLen = fLen;
+                continue;
+            }
+
+            if (TryParseLinkDefinition(line.Text, line.StartOffset, out var def))
+            {
+                _committedLinkDefs.TryAdd(def.Label, def);
+            }
+        }
+    }
+
+    private static bool AreFootnotesEqual(
+        Dictionary<string, MarkdownFootnoteDefinition> a,
+        Dictionary<string, MarkdownFootnoteDefinition> b)
+    {
+        if (a.Count != b.Count) return false;
+        foreach (var kv in a)
+        {
+            if (!b.TryGetValue(kv.Key, out var other) || other != kv.Value) return false;
+        }
+        return true;
     }
 
     private static bool IsUnclosedBlock(MarkdownBlock block) => block switch
@@ -362,51 +569,24 @@ public sealed class MarkdownStreamingParser
         _ => false
     };
 
-    private static void CollectReferenceDefinitions(
-        List<SourceLine> lines,
-        MarkdownPipeline pipeline,
-        Dictionary<string, MarkdownLinkDefinition> linkDefs)
-    {
-        var i = 0;
-        while (i < lines.Count)
-        {
-            var text = lines[i].Text;
-            if (TryFence(text, out var fenceChar, out var fenceLen, out _, out _))
-            {
-                i++;
-                while (i < lines.Count && !IsClosingFence(lines[i].Text, fenceChar, fenceLen))
-                {
-                    i++;
-                }
-                if (i < lines.Count) i++;
-                continue;
-            }
-
-            if (TryParseLinkDefinition(text, lines[i].StartOffset, out var def))
-            {
-                linkDefs.TryAdd(def.Label, def);
-            }
-            i++;
-        }
-        _ = pipeline;
-    }
-
     private sealed class BlockParseContext(
         MarkdownPipeline pipeline,
         Dictionary<string, MarkdownLinkDefinition> linkDefs,
         Dictionary<string, MarkdownFootnoteDefinition> footnotes,
         Dictionary<string, int> footnoteIndices,
         IReadOnlyList<SourceLine> lines,
-        string[] lineTexts,
-        int[] lineOffsets)
+        IReadOnlyList<string> lineTexts,
+        IReadOnlyList<int> lineOffsets,
+        int depth)
     {
         public MarkdownPipeline Pipeline { get; } = pipeline;
         public Dictionary<string, MarkdownLinkDefinition> LinkDefinitions { get; } = linkDefs;
         public Dictionary<string, MarkdownFootnoteDefinition> Footnotes { get; } = footnotes;
         public Dictionary<string, int> FootnoteIndices { get; } = footnoteIndices;
         public IReadOnlyList<SourceLine> Lines { get; } = lines;
-        public string[] LineTexts { get; } = lineTexts;
-        public int[] LineOffsets { get; } = lineOffsets;
+        public IReadOnlyList<string> LineTexts { get; } = lineTexts;
+        public IReadOnlyList<int> LineOffsets { get; } = lineOffsets;
+        public int Depth { get; } = depth;
 
         public int GetOrAssignFootnoteIndex(string label)
         {
@@ -422,14 +602,32 @@ public sealed class MarkdownStreamingParser
     private static List<CachedTopLevelBlock> ParseBlocksWithLines(
         BlockParseContext ctx,
         int start,
-        int end,
-        bool isTopLevel)
+        int end)
     {
         var result = new List<CachedTopLevelBlock>();
         var lines = ctx.Lines;
         var pipeline = ctx.Pipeline;
-        var i = start;
 
+        if (ctx.Depth >= MaxNestingDepth)
+        {
+            if (start < end)
+            {
+                var flatSb = new StringBuilder();
+                for (var k = start; k < end; k++)
+                {
+                    if (k > start) flatSb.Append('\n');
+                    flatSb.Append(lines[k].Text);
+                }
+                var span = ComputeLineRangeSpan(lines, start, end);
+                result.Add(new CachedTopLevelBlock(
+                    new MarkdownParagraph(ImmutableArray.Create<MarkdownInline>(new MarkdownText(flatSb.ToString()) { Span = span })) { Span = span },
+                    start,
+                    end));
+            }
+            return result;
+        }
+
+        var i = start;
         while (i < end)
         {
             var line = lines[i];
@@ -489,7 +687,7 @@ public sealed class MarkdownStreamingParser
                     var cur = lines[i];
                     if (string.IsNullOrWhiteSpace(cur.Text))
                     {
-                        if (i + 1 < end && (cur.Text.Length == 0) && HasIndent(lines[i + 1].Text, 2))
+                        if (i + 1 < end && cur.Text.Length == 0 && HasIndent(lines[i + 1].Text, 2))
                         {
                             bodyLines.Add(new SourceLine(string.Empty, cur.StartOffset, cur.RawLength));
                             i++;
@@ -568,8 +766,9 @@ public sealed class MarkdownStreamingParser
                 continue;
             }
 
-            // 4. Display Math block ($$...$$)
-            if (pipeline.EnableMathematics && TryDisplayMathOpen(line.Text, out var singleLineLatex, out var mathInlineClosed))
+            // 4. Display Math block ($$...$$ or \[...\])
+            if (pipeline.EnableMathematics
+                && TryDisplayMathOpen(line.Text, pipeline.EnableBracketMathematics, ctx.LinkDefinitions, out var singleLineLatex, out var mathInlineClosed, out var closeToken))
             {
                 var blockStart = i;
                 if (mathInlineClosed)
@@ -594,16 +793,16 @@ public sealed class MarkdownStreamingParser
                 while (i < end)
                 {
                     var trimmed = lines[i].Text.Trim();
-                    if (trimmed.Equals("$$", StringComparison.Ordinal))
+                    if (trimmed.Equals(closeToken, StringComparison.Ordinal))
                     {
                         closed = true;
                         i++;
                         break;
                     }
-                    if (trimmed.EndsWith("$$", StringComparison.Ordinal) && trimmed.Length > 2)
+                    if (trimmed.EndsWith(closeToken, StringComparison.Ordinal) && trimmed.Length > closeToken.Length)
                     {
                         if (mathBody.Length > 0) mathBody.Append('\n');
-                        mathBody.Append(trimmed[..^2].TrimEnd());
+                        mathBody.Append(trimmed[..^closeToken.Length].TrimEnd());
                         closed = true;
                         i++;
                         break;
@@ -652,7 +851,7 @@ public sealed class MarkdownStreamingParser
                 continue;
             }
 
-            // 7. Blockquote & GitHub Alert (> ...) — bug-free handling of blank lines!
+            // 7. Blockquote & GitHub Alert (> ...)
             if (TryStripBlockQuotePrefix(line.Text, out _, out _))
             {
                 var blockStart = i;
@@ -694,7 +893,7 @@ public sealed class MarkdownStreamingParser
                 continue;
             }
 
-            // 8. Ordered / Unordered List (with nested sublists, StartIndex, loose/tight, task items)
+            // 8. Ordered / Unordered List
             if (TryListMarker(line.Text, out var ordered, out var firstOrderNumber, out var listIndent, out var markerWidth, out _))
             {
                 var blockStart = i;
@@ -744,8 +943,6 @@ public sealed class MarkdownStreamingParser
                         var nextLine = lines[i];
                         if (string.IsNullOrWhiteSpace(nextLine.Text))
                         {
-                            // Peek ahead: if next non-blank line is indented for this item, keep blank line inside item;
-                            // if it starts a sibling list item, mark list as loose and stop this item.
                             var look = i + 1;
                             while (look < end && string.IsNullOrWhiteSpace(lines[look].Text))
                             {
@@ -805,7 +1002,7 @@ public sealed class MarkdownStreamingParser
                 continue;
             }
 
-            // 9. GFM Pipe Table (exact Left / Center / Right / None alignment + escaped pipe support)
+            // 9. GFM Pipe Table (exact Left / Center / Right / None alignment + escaped pipe + multi-backtick code spans)
             if (pipeline.EnableTables
                 && i + 1 < end
                 && line.Text.Contains('|')
@@ -834,7 +1031,7 @@ public sealed class MarkdownStreamingParser
                 var rows = ImmutableArray.CreateBuilder<IReadOnlyList<IReadOnlyList<MarkdownInline>>>();
                 while (i < end && !string.IsNullOrWhiteSpace(lines[i].Text) && lines[i].Text.Contains('|'))
                 {
-                    if (StartsInterruptingBlock(lines[i].Text, pipeline))
+                    if (StartsInterruptingBlock(lines[i].Text, pipeline, ctx.LinkDefinitions))
                     {
                         break;
                     }
@@ -948,7 +1145,7 @@ public sealed class MarkdownStreamingParser
                             break;
                         }
 
-                        if (StartsInterruptingBlock(cur.Text, pipeline))
+                        if (StartsInterruptingBlock(cur.Text, pipeline, ctx.LinkDefinitions))
                         {
                             break;
                         }
@@ -979,7 +1176,6 @@ public sealed class MarkdownStreamingParser
             }
         }
 
-        _ = isTopLevel;
         return result;
     }
 
@@ -990,12 +1186,17 @@ public sealed class MarkdownStreamingParser
             return ImmutableArray<MarkdownBlock>.Empty;
         }
 
-        var texts = new string[subLines.Count];
-        var offsets = new int[subLines.Count];
-        for (var i = 0; i < subLines.Count; i++)
+        string[] texts = Array.Empty<string>();
+        int[] offsets = Array.Empty<int>();
+        if (parentCtx.Pipeline.CustomBlockParsers.Length > 0)
         {
-            texts[i] = subLines[i].Text;
-            offsets[i] = subLines[i].StartOffset;
+            texts = new string[subLines.Count];
+            offsets = new int[subLines.Count];
+            for (var i = 0; i < subLines.Count; i++)
+            {
+                texts[i] = subLines[i].Text;
+                offsets[i] = subLines[i].StartOffset;
+            }
         }
 
         var subCtx = new BlockParseContext(
@@ -1005,9 +1206,10 @@ public sealed class MarkdownStreamingParser
             parentCtx.FootnoteIndices,
             subLines,
             texts,
-            offsets);
+            offsets,
+            parentCtx.Depth + 1);
 
-        var entries = ParseBlocksWithLines(subCtx, 0, subLines.Count, isTopLevel: false);
+        var entries = ParseBlocksWithLines(subCtx, 0, subLines.Count);
         var builder = ImmutableArray.CreateBuilder<MarkdownBlock>(entries.Count);
         for (var i = 0; i < entries.Count; i++)
         {
@@ -1029,9 +1231,12 @@ public sealed class MarkdownStreamingParser
         return new MarkdownSourceSpan(first.StartOffset, Math.Max(0, endOffset - first.StartOffset));
     }
 
-    private static bool StartsInterruptingBlock(string line, MarkdownPipeline pipeline)
+    private static bool StartsInterruptingBlock(
+        string line,
+        MarkdownPipeline pipeline,
+        Dictionary<string, MarkdownLinkDefinition> linkDefs)
         => TryFence(line, out _, out _, out _, out _)
-           || (pipeline.EnableMathematics && TryDisplayMathOpen(line, out _, out _))
+           || (pipeline.EnableMathematics && TryDisplayMathOpen(line, pipeline.EnableBracketMathematics, linkDefs, out _, out _, out _))
            || TryHeading(line, out _, out _, out _)
            || IsRule(line)
            || TryStripBlockQuotePrefix(line, out _, out _)
@@ -1120,7 +1325,6 @@ public sealed class MarkdownStreamingParser
         if (len < 3) return false;
 
         var info = line[pos..].Trim();
-        // CommonMark rule: backtick info strings cannot contain backticks (those are inline code spans!)
         if (ch == '`' && info.Contains('`'))
         {
             return false;
@@ -1129,8 +1333,8 @@ public sealed class MarkdownStreamingParser
         fenceChar = ch;
         fenceLen = len;
         infoString = info;
-        var spaceIdx = info.IndexOfAny([' ', '\t']);
-        language = spaceIdx < 0 ? info : info[..spaceIdx];
+        var cutIdx = info.IndexOfAny([' ', '\t', '{']);
+        language = cutIdx < 0 ? info : info[..cutIdx];
         return true;
     }
 
@@ -1145,33 +1349,66 @@ public sealed class MarkdownStreamingParser
         return pos == line.Length;
     }
 
-    private static bool TryDisplayMathOpen(string line, out string initialLatex, out bool closedOnSameLine)
+    private static bool TryDisplayMathOpen(
+        string line,
+        bool enableBracketMath,
+        Dictionary<string, MarkdownLinkDefinition> linkDefs,
+        out string initialLatex,
+        out bool closedOnSameLine,
+        out string closeToken)
     {
         initialLatex = string.Empty;
         closedOnSameLine = false;
+        closeToken = "$$";
 
         var trimmed = line.Trim();
-        if (!trimmed.StartsWith("$$", StringComparison.Ordinal))
+        if (trimmed.StartsWith("$$", StringComparison.Ordinal))
         {
-            return false;
-        }
+            var rest = trimmed[2..];
+            if (rest.Length == 0)
+            {
+                return true;
+            }
 
-        var rest = trimmed[2..];
-        if (rest.Length == 0)
-        {
+            if (rest.EndsWith("$$", StringComparison.Ordinal) && rest.Length >= 2)
+            {
+                initialLatex = rest[..^2].Trim();
+                closedOnSameLine = true;
+                return true;
+            }
+
+            initialLatex = rest.Trim();
             return true;
         }
 
-        if (rest.EndsWith("$$", StringComparison.Ordinal) && rest.Length >= 2)
+        if (enableBracketMath && trimmed.StartsWith(@"\[", StringComparison.Ordinal))
         {
-            initialLatex = rest[..^2].Trim();
-            closedOnSameLine = true;
-            return true;
+            closeToken = @"\]";
+            var rest = trimmed[2..];
+            if (rest.Length == 0)
+            {
+                return true;
+            }
+
+            if (rest.EndsWith(@"\]", StringComparison.Ordinal) && rest.Length > 2)
+            {
+                var body = rest[..^2].Trim();
+                if (body.Length > 0 && !linkDefs.ContainsKey(body) && LooksLikeMathBody(body))
+                {
+                    initialLatex = body;
+                    closedOnSameLine = true;
+                    return true;
+                }
+            }
         }
 
-        initialLatex = rest.Trim();
-        return true;
+        return false;
     }
+
+    private static readonly SearchValues<char> MathIndicatorChars = SearchValues.Create(@"\=^_+-*/<>");
+
+    private static bool LooksLikeMathBody(ReadOnlySpan<char> body)
+        => body.IndexOfAny(MathIndicatorChars) >= 0;
 
     private static bool IsRule(string line)
     {
@@ -1230,34 +1467,41 @@ public sealed class MarkdownStreamingParser
             return false;
         }
 
-        var token = trimmed[2..close].Trim();
+        var token = trimmed.AsSpan(2, close - 2).Trim();
         var customTitle = close + 1 < trimmed.Length ? trimmed[(close + 1)..].Trim() : string.Empty;
 
-        switch (token.ToUpperInvariant())
+        if (token.Equals("NOTE", StringComparison.OrdinalIgnoreCase))
         {
-            case "NOTE":
-                kind = MarkdownAlertKind.Note;
-                title = customTitle.Length > 0 ? customTitle : "Note";
-                return true;
-            case "TIP":
-                kind = MarkdownAlertKind.Tip;
-                title = customTitle.Length > 0 ? customTitle : "Tip";
-                return true;
-            case "IMPORTANT":
-                kind = MarkdownAlertKind.Important;
-                title = customTitle.Length > 0 ? customTitle : "Important";
-                return true;
-            case "WARNING":
-                kind = MarkdownAlertKind.Warning;
-                title = customTitle.Length > 0 ? customTitle : "Warning";
-                return true;
-            case "CAUTION":
-                kind = MarkdownAlertKind.Caution;
-                title = customTitle.Length > 0 ? customTitle : "Caution";
-                return true;
-            default:
-                return false;
+            kind = MarkdownAlertKind.Note;
+            title = customTitle.Length > 0 ? customTitle : "Note";
+            return true;
         }
+        if (token.Equals("TIP", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = MarkdownAlertKind.Tip;
+            title = customTitle.Length > 0 ? customTitle : "Tip";
+            return true;
+        }
+        if (token.Equals("IMPORTANT", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = MarkdownAlertKind.Important;
+            title = customTitle.Length > 0 ? customTitle : "Important";
+            return true;
+        }
+        if (token.Equals("WARNING", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = MarkdownAlertKind.Warning;
+            title = customTitle.Length > 0 ? customTitle : "Warning";
+            return true;
+        }
+        if (token.Equals("CAUTION", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = MarkdownAlertKind.Caution;
+            title = customTitle.Length > 0 ? customTitle : "Caution";
+            return true;
+        }
+
+        return false;
     }
 
     private static bool TryListMarker(
@@ -1343,7 +1587,6 @@ public sealed class MarkdownStreamingParser
         var pos = 0;
         while (pos < line.Length && pos < 3 && line[pos] == ' ') pos++;
         if (pos >= line.Length || line[pos] != '[') return false;
-        // Do not mistake footnote definition [^id]: for a link definition.
         if (pos + 1 < line.Length && line[pos + 1] == '^') return false;
 
         var close = line.IndexOf("]:", pos + 1, StringComparison.Ordinal);
@@ -1361,7 +1604,7 @@ public sealed class MarkdownStreamingParser
         {
             var closeAngle = rest.IndexOf('>');
             if (closeAngle <= 1) return false;
-            destination = rest[1..closeAngle];
+            destination = UnescapeMarkdownString(rest[1..closeAngle]);
             var after = rest[(closeAngle + 1)..].Trim();
             if (after.Length >= 2)
             {
@@ -1373,11 +1616,11 @@ public sealed class MarkdownStreamingParser
             var space = rest.IndexOfAny([' ', '\t']);
             if (space < 0)
             {
-                destination = rest;
+                destination = UnescapeMarkdownString(rest);
             }
             else
             {
-                destination = rest[..space];
+                destination = UnescapeMarkdownString(rest[..space]);
                 var after = rest[(space + 1)..].Trim();
                 if (after.Length >= 2)
                 {
@@ -1398,9 +1641,35 @@ public sealed class MarkdownStreamingParser
             || (raw[0] == '\'' && raw[^1] == '\'')
             || (raw[0] == '(' && raw[^1] == ')'))
         {
-            return raw[1..^1];
+            return UnescapeMarkdownString(raw[1..^1]);
         }
         return null;
+    }
+
+    private static string UnescapeMarkdownString(string raw)
+    {
+        if (string.IsNullOrEmpty(raw) || (!raw.Contains('\\') && !raw.Contains('&')))
+        {
+            return raw;
+        }
+
+        var sb = new StringBuilder(raw.Length);
+        for (var i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] == '\\' && i + 1 < raw.Length && MarkdownInlineParser.IsAsciiPunctuation(raw[i + 1]))
+            {
+                sb.Append(raw[++i]);
+                continue;
+            }
+            if (raw[i] == '&' && MarkdownInlineParser.TryDecodeHtmlEntity(raw, i, raw.Length, out var decoded, out var next))
+            {
+                sb.Append(decoded);
+                i = next - 1;
+                continue;
+            }
+            sb.Append(raw[i]);
+        }
+        return sb.ToString();
     }
 
     private readonly record struct TableCellSlice(string Text, int RelativeOffset);
@@ -1460,7 +1729,7 @@ public sealed class MarkdownStreamingParser
         if (end > start && line[end - 1] == '|' && (end - 2 < start || line[end - 2] != '\\')) end--;
 
         var cellStart = start;
-        var inCode = false;
+        var codeTicks = 0;
         var sb = new StringBuilder();
 
         void EmitCell(int rawStart)
@@ -1477,19 +1746,40 @@ public sealed class MarkdownStreamingParser
         for (var i = start; i < end; i++)
         {
             var c = line[i];
+            if (codeTicks == 0 && c == '\\' && i + 1 < end)
+            {
+                if (line[i + 1] == '|')
+                {
+                    sb.Append('|');
+                    i++;
+                    continue;
+                }
+                if (line[i + 1] == '`')
+                {
+                    sb.Append('\\').Append('`');
+                    i++;
+                    continue;
+                }
+            }
+
             if (c == '`')
             {
-                inCode = !inCode;
-                sb.Append(c);
+                var tickRun = 1;
+                while (i + tickRun < end && line[i + tickRun] == '`') tickRun++;
+                sb.Append('`', tickRun);
+                if (codeTicks == 0)
+                {
+                    codeTicks = tickRun;
+                }
+                else if (tickRun == codeTicks)
+                {
+                    codeTicks = 0;
+                }
+                i += tickRun - 1;
                 continue;
             }
-            if (!inCode && c == '\\' && i + 1 < end && line[i + 1] == '|')
-            {
-                sb.Append('|');
-                i++;
-                continue;
-            }
-            if (!inCode && c == '|')
+
+            if (codeTicks == 0 && c == '|')
             {
                 EmitCell(cellStart);
                 cellStart = i + 1;
@@ -1514,7 +1804,7 @@ public sealed class MarkdownStreamingParser
         while (idx < trimmed.Length && char.IsAsciiLetter(trimmed[idx])) idx++;
         if (idx == nameStart) return false;
 
-        var tag = trimmed[nameStart..idx];
+        var tag = trimmed.AsSpan(nameStart, idx - nameStart);
         return tag.Equals("div", StringComparison.OrdinalIgnoreCase)
                || tag.Equals("section", StringComparison.OrdinalIgnoreCase)
                || tag.Equals("article", StringComparison.OrdinalIgnoreCase)
@@ -1569,13 +1859,39 @@ public sealed class MarkdownStreamingParser
 
     private static class MarkdownInlineParser
     {
+        private static readonly Dictionary<string, string> NamedHtmlEntities = new(StringComparer.Ordinal)
+        {
+            ["amp"] = "&", ["AMP"] = "&",
+            ["lt"] = "<", ["LT"] = "<",
+            ["gt"] = ">", ["GT"] = ">",
+            ["quot"] = "\"", ["QUOT"] = "\"",
+            ["apos"] = "'",
+            ["nbsp"] = "\u00A0",
+            ["copy"] = "©", ["COPY"] = "©",
+            ["reg"] = "®", ["REG"] = "®",
+            ["trade"] = "™",
+            ["mdash"] = "—",
+            ["ndash"] = "–",
+            ["hellip"] = "…",
+            ["lsquo"] = "‘", ["rsquo"] = "’",
+            ["ldquo"] = "“", ["rdquo"] = "”",
+            ["bull"] = "•", ["middot"] = "·",
+            ["sect"] = "§", ["para"] = "¶",
+            ["deg"] = "°", ["plusmn"] = "±",
+            ["times"] = "×", ["divide"] = "÷",
+            ["le"] = "≤", ["ge"] = "≥", ["ne"] = "≠", ["approx"] = "≈",
+            ["rarr"] = "→", ["larr"] = "←", ["uarr"] = "↑", ["darr"] = "↓", ["harr"] = "↔",
+            ["rArr"] = "⇒", ["lArr"] = "⇐", ["hArr"] = "⇔",
+            ["infin"] = "∞"
+        };
+
         public static ImmutableArray<MarkdownInline> Parse(string text, int baseOffset, BlockParseContext ctx)
         {
             if (string.IsNullOrEmpty(text))
             {
                 return ImmutableArray<MarkdownInline>.Empty;
             }
-            return ParseRange(text, 0, text.Length, baseOffset, ctx).ToImmutableArray();
+            return ParseRange(text, 0, text.Length, baseOffset, ctx, depth: 0).ToImmutableArray();
         }
 
         private static List<MarkdownInline> ParseRange(
@@ -1583,8 +1899,14 @@ public sealed class MarkdownStreamingParser
             int start,
             int end,
             int baseOffset,
-            BlockParseContext ctx)
+            BlockParseContext ctx,
+            int depth)
         {
+            if (depth >= MaxNestingDepth)
+            {
+                return [new MarkdownText(text[start..end]) { Span = new MarkdownSourceSpan(baseOffset + start, Math.Max(0, end - start)) }];
+            }
+
             var result = new List<MarkdownInline>();
             var plain = new StringBuilder();
             var plainStart = start;
@@ -1604,6 +1926,12 @@ public sealed class MarkdownStreamingParser
             {
                 if (plain.Length == 0) plainStart = index;
                 plain.Append(c);
+            }
+
+            void AppendPlainString(string s, int index)
+            {
+                if (plain.Length == 0) plainStart = index;
+                plain.Append(s);
             }
 
             for (var i = start; i < end; i++)
@@ -1655,7 +1983,23 @@ public sealed class MarkdownStreamingParser
                     continue;
                 }
 
-                // 2. Backslash escapes (\*, \_, \`, \\, \<newline> hard break)
+                // 2. LaTeX inline \( ... \) delimiter (checked before generic backslash escape!)
+                if (pipeline.EnableBracketMathematics
+                    && ch == '\\'
+                    && i + 1 < end
+                    && text[i + 1] == '('
+                    && TryBracketInlineMath(text, i, end, out var bracketLatex, out var bracketMathNext))
+                {
+                    FlushPlain(i);
+                    result.Add(new MarkdownMathInline(bracketLatex)
+                    {
+                        Span = new MarkdownSourceSpan(baseOffset + i, bracketMathNext - i)
+                    });
+                    i = bracketMathNext - 1;
+                    continue;
+                }
+
+                // 3. Backslash escapes (\*, \_, \`, \\, \<newline> hard break)
                 if (ch == '\\' && i + 1 < end)
                 {
                     var next = text[i + 1];
@@ -1677,7 +2021,15 @@ public sealed class MarkdownStreamingParser
                     }
                 }
 
-                // 3. Multi-backtick code span (`code` or ``code with ` tick``)
+                // 4. HTML character entities (&amp;, &lt;, &#123;, &#x1F600;)
+                if (ch == '&' && TryDecodeHtmlEntity(text, i, end, out var entityDecoded, out var entityNext))
+                {
+                    AppendPlainString(entityDecoded, i);
+                    i = entityNext - 1;
+                    continue;
+                }
+
+                // 5. Multi-backtick code span (`code` or ``code with ` tick``)
                 if (ch == '`' && TryCodeSpan(text, i, end, out var codeContent, out var codeNext))
                 {
                     FlushPlain(i);
@@ -1689,7 +2041,7 @@ public sealed class MarkdownStreamingParser
                     continue;
                 }
 
-                // 4. Inline LaTeX Math ($...$)
+                // 6. Inline LaTeX Math ($...$)
                 if (pipeline.EnableMathematics && ch == '$' && TryInlineMath(text, i, end, out var latex, out var mathNext))
                 {
                     FlushPlain(i);
@@ -1701,8 +2053,8 @@ public sealed class MarkdownStreamingParser
                     continue;
                 }
 
-                // 5. Image (![alt](dest "title") or ![alt][ref])
-                if (ch == '!' && i + 1 < end && text[i + 1] == '[' && TryLinkOrImage(text, i + 1, end, isImage: true, baseOffset, ctx, out var imageInline, out var imageNext))
+                // 7. Image (![alt](dest "title") or ![alt][ref])
+                if (ch == '!' && i + 1 < end && text[i + 1] == '[' && TryLinkOrImage(text, i + 1, end, isImage: true, baseOffset, ctx, depth + 1, out var imageInline, out var imageNext))
                 {
                     FlushPlain(i);
                     result.Add(imageInline with { Span = new MarkdownSourceSpan(baseOffset + i, imageNext - i) });
@@ -1710,7 +2062,7 @@ public sealed class MarkdownStreamingParser
                     continue;
                 }
 
-                // 6. Footnote reference ([^label])
+                // 8. Footnote reference ([^label])
                 if (pipeline.EnableFootnotes && ch == '[' && i + 2 < end && text[i + 1] == '^' && TryFootnoteReference(text, i, end, out var fnLabel, out var fnNext))
                 {
                     FlushPlain(i);
@@ -1723,8 +2075,8 @@ public sealed class MarkdownStreamingParser
                     continue;
                 }
 
-                // 7. Link ([label](dest "title") or [label][ref])
-                if (ch == '[' && TryLinkOrImage(text, i, end, isImage: false, baseOffset, ctx, out var linkInline, out var linkNext))
+                // 9. Link ([label](dest "title") or [label][ref])
+                if (ch == '[' && TryLinkOrImage(text, i, end, isImage: false, baseOffset, ctx, depth + 1, out var linkInline, out var linkNext))
                 {
                     FlushPlain(i);
                     result.Add(linkInline with { Span = new MarkdownSourceSpan(baseOffset + i, linkNext - i) });
@@ -1732,7 +2084,7 @@ public sealed class MarkdownStreamingParser
                     continue;
                 }
 
-                // 8. Angle-bracket autolink (<https://...>, <user@host>) or inline HTML (<kbd>, <br/>, etc.)
+                // 10. Angle-bracket autolink (<https://...>, <user@host>) or inline HTML (<kbd>, <br/>, etc.)
                 if (ch == '<')
                 {
                     var closeAngle = text.IndexOf('>', i + 1);
@@ -1776,7 +2128,7 @@ public sealed class MarkdownStreamingParser
                     }
                 }
 
-                // 9. GFM bare URL / email autolinks (https://..., www...., user@domain.tld)
+                // 11. GFM bare URL / email autolinks (https://..., www...., user@domain.tld) with CJK punctuation stops
                 if (pipeline.EnableAutoLinks && CanStartBareAutoLink(text, start, i) && TryBareAutoLink(text, i, end, out var bareUrl, out var bareDisplay, out var bareIsEmail, out var bareNext))
                 {
                     FlushPlain(i);
@@ -1790,13 +2142,13 @@ public sealed class MarkdownStreamingParser
                     continue;
                 }
 
-                // 10. Combined strong + emphasis (***text*** or ___text___)
+                // 12. Combined strong + emphasis (***text*** or ___text___)
                 if ((ch == '*' || ch == '_')
                     && CanOpenDelimiter(text, start, end, i, ch, 3)
                     && TryFindClosingDelimiter(text, i + 3, end, ch, 3, out var tripleClose))
                 {
                     FlushPlain(i);
-                    var innerInlines = ParseRange(text, i + 3, tripleClose, baseOffset, ctx).ToImmutableArray();
+                    var innerInlines = ParseRange(text, i + 3, tripleClose, baseOffset, ctx, depth + 1).ToImmutableArray();
                     var span = new MarkdownSourceSpan(baseOffset + i, tripleClose + 3 - i);
                     var em = new MarkdownEmphasis(innerInlines) { Span = span };
                     result.Add(new MarkdownStrong(ImmutableArray.Create<MarkdownInline>(em)) { Span = span });
@@ -1804,13 +2156,13 @@ public sealed class MarkdownStreamingParser
                     continue;
                 }
 
-                // 11. Strong (**text** or __text__)
+                // 13. Strong (**text** or __text__, including nested **bold *and italic***)
                 if ((ch == '*' || ch == '_')
                     && CanOpenDelimiter(text, start, end, i, ch, 2)
                     && TryFindClosingDelimiter(text, i + 2, end, ch, 2, out var strongClose))
                 {
                     FlushPlain(i);
-                    var innerInlines = ParseRange(text, i + 2, strongClose, baseOffset, ctx).ToImmutableArray();
+                    var innerInlines = ParseRange(text, i + 2, strongClose, baseOffset, ctx, depth + 1).ToImmutableArray();
                     result.Add(new MarkdownStrong(innerInlines)
                     {
                         Span = new MarkdownSourceSpan(baseOffset + i, strongClose + 2 - i)
@@ -1819,7 +2171,7 @@ public sealed class MarkdownStreamingParser
                     continue;
                 }
 
-                // 12. Strikethrough (~~text~~)
+                // 14. Strikethrough (~~text~~)
                 if (pipeline.EnableStrikethrough
                     && ch == '~'
                     && i + 2 < end
@@ -1827,7 +2179,7 @@ public sealed class MarkdownStreamingParser
                     && TryFindClosingDelimiter(text, i + 2, end, '~', 2, out var strikeClose))
                 {
                     FlushPlain(i);
-                    var innerInlines = ParseRange(text, i + 2, strikeClose, baseOffset, ctx).ToImmutableArray();
+                    var innerInlines = ParseRange(text, i + 2, strikeClose, baseOffset, ctx, depth + 1).ToImmutableArray();
                     result.Add(new MarkdownStrikethrough(innerInlines)
                     {
                         Span = new MarkdownSourceSpan(baseOffset + i, strikeClose + 2 - i)
@@ -1836,13 +2188,13 @@ public sealed class MarkdownStreamingParser
                     continue;
                 }
 
-                // 13. Emphasis (*text* or _text_ with intraword underscore protection)
+                // 15. Emphasis (*text* or _text_ with intraword underscore protection & nested *italic **and bold***)
                 if ((ch == '*' || ch == '_')
                     && CanOpenDelimiter(text, start, end, i, ch, 1)
                     && TryFindClosingDelimiter(text, i + 1, end, ch, 1, out var emClose))
                 {
                     FlushPlain(i);
-                    var innerInlines = ParseRange(text, i + 1, emClose, baseOffset, ctx).ToImmutableArray();
+                    var innerInlines = ParseRange(text, i + 1, emClose, baseOffset, ctx, depth + 1).ToImmutableArray();
                     result.Add(new MarkdownEmphasis(innerInlines)
                     {
                         Span = new MarkdownSourceSpan(baseOffset + i, emClose + 1 - i)
@@ -1858,9 +2210,106 @@ public sealed class MarkdownStreamingParser
             return result;
         }
 
-        private static bool IsAsciiPunctuation(char c) => c is '!' or '"' or '#' or '$' or '%' or '&' or '\'' or '(' or ')'
+        internal static bool IsAsciiPunctuation(char c) => c is '!' or '"' or '#' or '$' or '%' or '&' or '\'' or '(' or ')'
             or '*' or '+' or ',' or '-' or '.' or '/' or ':' or ';' or '<' or '=' or '>' or '?' or '@'
             or '[' or '\\' or ']' or '^' or '_' or '`' or '{' or '|' or '}' or '~';
+
+        internal static bool TryDecodeHtmlEntity(string text, int index, int end, out string decoded, out int next)
+        {
+            decoded = string.Empty;
+            next = index;
+            if (index + 3 >= end || text[index] != '&')
+            {
+                return false;
+            }
+
+            var maxScan = Math.Min(end, index + 14);
+            var semi = -1;
+            for (var i = index + 1; i < maxScan; i++)
+            {
+                var c = text[i];
+                if (c == ';')
+                {
+                    semi = i;
+                    break;
+                }
+                if (!(char.IsAsciiLetterOrDigit(c) || (i == index + 1 && c == '#')))
+                {
+                    return false;
+                }
+            }
+
+            if (semi <= index + 1)
+            {
+                return false;
+            }
+
+            var body = text.AsSpan(index + 1, semi - index - 1);
+            if (body[0] == '#')
+            {
+                uint codePoint;
+                bool ok;
+                if (body.Length >= 2 && (body[1] == 'x' || body[1] == 'X'))
+                {
+                    ok = uint.TryParse(body[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out codePoint);
+                }
+                else
+                {
+                    ok = uint.TryParse(body[1..], NumberStyles.None, CultureInfo.InvariantCulture, out codePoint);
+                }
+
+                if (!ok)
+                {
+                    return false;
+                }
+
+                decoded = codePoint != 0 && Rune.TryCreate((int)codePoint, out var rune)
+                    ? rune.ToString()
+                    : "\uFFFD";
+                next = semi + 1;
+                return true;
+            }
+
+            if (NamedHtmlEntities.TryGetValue(text[(index + 1)..semi], out var named))
+            {
+                decoded = named;
+                next = semi + 1;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool TryBracketInlineMath(string text, int index, int end, out string latex, out int next)
+        {
+            latex = string.Empty;
+            next = index;
+            if (index + 4 > end || text[index] != '\\' || text[index + 1] != '(')
+            {
+                return false;
+            }
+
+            for (var i = index + 2; i + 1 < end; i++)
+            {
+                if (text[i] == '\n')
+                {
+                    return false;
+                }
+                if (text[i] == '\\' && text[i + 1] == ')')
+                {
+                    var body = text[(index + 2)..i].Trim();
+                    if (body.Length == 0)
+                    {
+                        return false;
+                    }
+                    latex = body;
+                    next = i + 2;
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         private static bool TryCodeSpan(string text, int index, int end, out string code, out int next)
         {
@@ -1899,7 +2348,6 @@ public sealed class MarkdownStreamingParser
         {
             latex = string.Empty;
             next = index;
-            // Avoid double-dollar inside inline and avoid currency like "$ 100"
             if (index + 1 >= end || text[index + 1] == '$' || char.IsWhiteSpace(text[index + 1]))
             {
                 return false;
@@ -1926,7 +2374,6 @@ public sealed class MarkdownStreamingParser
                     {
                         return false;
                     }
-                    // Currency guard: "$10 and $20" — if immediately followed by digit, treat as currency
                     if (i + 1 < end && char.IsAsciiDigit(text[i + 1]))
                     {
                         return false;
@@ -1960,23 +2407,31 @@ public sealed class MarkdownStreamingParser
             bool isImage,
             int baseOffset,
             BlockParseContext ctx,
+            int depth,
             out MarkdownInline inline,
             out int next)
         {
             inline = new MarkdownText(string.Empty);
             next = openBracket;
 
-            // Match nested brackets inside link label (e.g., [![alt](img.png)](url))
-            var depth = 0;
+            var bracketDepth = 0;
             var closeBracket = -1;
             for (var i = openBracket; i < end; i++)
             {
                 if (text[i] == '\\' && i + 1 < end) { i++; continue; }
-                if (text[i] == '[') depth++;
+                if (text[i] == '`')
+                {
+                    if (TryCodeSpan(text, i, end, out _, out var codeNext))
+                    {
+                        i = codeNext - 1;
+                        continue;
+                    }
+                }
+                if (text[i] == '[') bracketDepth++;
                 else if (text[i] == ']')
                 {
-                    depth--;
-                    if (depth == 0)
+                    bracketDepth--;
+                    if (bracketDepth == 0)
                     {
                         closeBracket = i;
                         break;
@@ -2023,7 +2478,7 @@ public sealed class MarkdownStreamingParser
                 {
                     var target = text[(closeBracket + 2)..closeParen].Trim();
                     ParseDestinationAndTitle(target, out var destination, out var title);
-                    inline = CreateLinkOrImageInline(isImage, labelRaw, destination, title, openBracket + 1, baseOffset, ctx);
+                    inline = CreateLinkOrImageInline(isImage, labelRaw, destination, title, openBracket + 1, baseOffset, ctx, depth);
                     next = closeParen + 1;
                     return true;
                 }
@@ -2049,7 +2504,7 @@ public sealed class MarkdownStreamingParser
 
             if (!string.IsNullOrEmpty(refKey) && ctx.LinkDefinitions.TryGetValue(refKey, out var def))
             {
-                inline = CreateLinkOrImageInline(isImage, labelRaw, def.Destination, def.Title, openBracket + 1, baseOffset, ctx);
+                inline = CreateLinkOrImageInline(isImage, labelRaw, def.Destination, def.Title, openBracket + 1, baseOffset, ctx, depth);
                 next = afterRef;
                 return true;
             }
@@ -2064,14 +2519,15 @@ public sealed class MarkdownStreamingParser
             string? title,
             int labelStartIndex,
             int baseOffset,
-            BlockParseContext ctx)
+            BlockParseContext ctx,
+            int depth)
         {
             if (isImage)
             {
-                return new MarkdownImage(labelRaw, destination, title);
+                return new MarkdownImage(UnescapeMarkdownString(labelRaw), destination, title);
             }
 
-            var children = ParseRange(labelRaw, 0, labelRaw.Length, baseOffset + labelStartIndex, ctx).ToImmutableArray();
+            var children = ParseRange(labelRaw, 0, labelRaw.Length, baseOffset + labelStartIndex, ctx, depth + 1).ToImmutableArray();
             var plainText = ExtractPlainText(children);
             return new MarkdownLink(plainText, destination, title) { Children = children };
         }
@@ -2114,27 +2570,87 @@ public sealed class MarkdownStreamingParser
 
             if (target[0] == '<')
             {
-                var closeAngle = target.IndexOf('>');
+                var isBracketedData = target.AsSpan(1).TrimStart().StartsWith("data:", StringComparison.OrdinalIgnoreCase);
+                var closeAngle = isBracketedData ? FindOuterDataAngleClose(target) : target.IndexOf('>');
                 if (closeAngle > 0)
                 {
-                    destination = target[1..closeAngle];
+                    var rawInner = target[1..closeAngle];
+                    destination = isBracketedData ? rawInner.Trim() : UnescapeMarkdownString(rawInner);
                     var rest = target[(closeAngle + 1)..].Trim();
                     title = UnquoteTitle(rest);
                     return;
                 }
             }
 
-            var split = target.IndexOfAny([' ', '\t']);
+            if (target.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                SplitDataUriAndOptionalTitle(target, out destination, out title);
+                return;
+            }
+
+            // Scan destination respecting backslash-escaped spaces/parentheses
+            var split = -1;
+            for (var i = 0; i < target.Length; i++)
+            {
+                if (target[i] == '\\' && i + 1 < target.Length)
+                {
+                    i++;
+                    continue;
+                }
+                if (target[i] is ' ' or '\t')
+                {
+                    split = i;
+                    break;
+                }
+            }
+
             if (split < 0)
             {
-                destination = target;
+                destination = UnescapeMarkdownString(target);
             }
             else
             {
-                destination = target[..split];
+                destination = UnescapeMarkdownString(target[..split]);
                 var rest = target[(split + 1)..].Trim();
-                title = UnquoteTitle(rest) ?? (rest.Length > 0 ? rest.Trim('"') : null);
+                title = UnquoteTitle(rest) ?? (rest.Length > 0 ? UnescapeMarkdownString(rest.Trim('"')) : null);
             }
+        }
+
+        private static int FindOuterDataAngleClose(string target)
+        {
+            // Support <data:image/svg+xml,<svg>...</svg>> "Optional Title"
+            var lastAngle = target.LastIndexOf('>');
+            if (lastAngle <= 0) return -1;
+            var tail = target[(lastAngle + 1)..].Trim();
+            if (tail.Length == 0 || UnquoteTitle(tail) is not null)
+            {
+                return lastAngle;
+            }
+            return target.IndexOf('>');
+        }
+
+        private static void SplitDataUriAndOptionalTitle(string target, out string destination, out string? title)
+        {
+            title = null;
+            // Check for a trailing quoted title after whitespace (e.g. data:image/png;base64,AAA "Badge")
+            // while never splitting inside raw <svg attr="val">...</svg> markup!
+            if (target.Length >= 4 && (target[^1] == '"' || target[^1] == '\''))
+            {
+                var quote = target[^1];
+                var openQuote = target.LastIndexOf(quote, target.Length - 2);
+                if (openQuote > 6 && (target[openQuote - 1] is ' ' or '\t'))
+                {
+                    var beforeTitle = target[..openQuote].TrimEnd();
+                    if (!beforeTitle.Contains('<') || beforeTitle.EndsWith("</svg>", StringComparison.OrdinalIgnoreCase) || beforeTitle.EndsWith("/>", StringComparison.Ordinal))
+                    {
+                        destination = beforeTitle;
+                        title = UnescapeMarkdownString(target[(openQuote + 1)..^1]);
+                        return;
+                    }
+                }
+            }
+
+            destination = target;
         }
 
         private static bool IsAngleAutoLink(string inner, out bool isEmail)
@@ -2173,7 +2689,14 @@ public sealed class MarkdownStreamingParser
         }
 
         private static bool CanStartBareAutoLink(string text, int start, int index)
-            => index == start || char.IsWhiteSpace(text[index - 1]) || text[index - 1] is '(' or '[' or '*' or '_' or '~';
+            => index == start
+               || char.IsWhiteSpace(text[index - 1])
+               || text[index - 1] is '(' or '[' or '*' or '_' or '~' or '（' or '【' or '《' or '“' or '‘' or '「' or '『' or '：' or '，';
+
+        private static bool IsCjkUrlTerminator(char c)
+            => c is '，' or '。' or '！' or '？' or '；' or '：' or '、'
+                or '（' or '）' or '【' or '】' or '《' or '》'
+                or '“' or '”' or '‘' or '’' or '「' or '」' or '『' or '』' or '〈' or '〉';
 
         private static bool TryBareAutoLink(
             string text,
@@ -2196,30 +2719,40 @@ public sealed class MarkdownStreamingParser
 
             if (!isHttp && !isWww)
             {
-                return false;
+                return TryBareEmailAutoLink(text, index, end, out destination, out displayText, out isEmail, out next);
             }
 
             var pos = index;
-            while (pos < end && !char.IsWhiteSpace(text[pos]) && text[pos] != '<' && text[pos] != '>')
+            while (pos < end
+                && !char.IsWhiteSpace(text[pos])
+                && text[pos] is not ('<' or '>' or '"')
+                && !IsCjkUrlTerminator(text[pos]))
             {
+                // Stop before CJK ideographs directly following an ASCII URL without spaces (e.g. "访问https://wowui.dev了解")
+                if (text[pos] >= 0x4E00 && text[pos] <= 0x9FFF)
+                {
+                    break;
+                }
                 pos++;
             }
 
-            // Trim trailing punctuation per GFM autolink spec
-            while (pos > index && text[pos - 1] is '.' or ',' or '!' or '?' or ';' or ':' or '\'' or '"')
+            // Trim trailing ASCII punctuation per GFM autolink spec
+            while (pos > index && text[pos - 1] is '.' or ',' or '!' or '?' or ';' or ':' or '\'' or '"' or '*' or '_' or '~')
             {
                 pos--;
             }
 
-            // Balance trailing ')'
-            while (pos > index && text[pos - 1] == ')')
+            // Balance trailing ')' and ']'
+            while (pos > index && (text[pos - 1] == ')' || text[pos - 1] == ']'))
             {
+                var closeChar = text[pos - 1];
+                var openChar = closeChar == ')' ? '(' : '[';
                 var openCount = 0;
                 var closeCount = 0;
                 for (var k = index; k < pos; k++)
                 {
-                    if (text[k] == '(') openCount++;
-                    else if (text[k] == ')') closeCount++;
+                    if (text[k] == openChar) openCount++;
+                    else if (text[k] == closeChar) closeCount++;
                 }
                 if (closeCount > openCount) pos--;
                 else break;
@@ -2238,6 +2771,81 @@ public sealed class MarkdownStreamingParser
             return true;
         }
 
+        private static bool TryBareEmailAutoLink(
+            string text,
+            int index,
+            int end,
+            out string destination,
+            out string displayText,
+            out bool isEmail,
+            out int next)
+        {
+            destination = string.Empty;
+            displayText = string.Empty;
+            isEmail = false;
+            next = index;
+
+            if (!char.IsAsciiLetterOrDigit(text[index]))
+            {
+                return false;
+            }
+            if (index > 0 && (char.IsLetterOrDigit(text[index - 1]) || text[index - 1] is '/' or ':' or '@' or '.'))
+            {
+                return false;
+            }
+
+            var p = index;
+            while (p < end && (char.IsAsciiLetterOrDigit(text[p]) || text[p] is '.' or '_' or '%' or '+' or '-')) p++;
+            if (p == index || p >= end || text[p] != '@' || text[p - 1] == '.')
+            {
+                return false;
+            }
+
+            var domainStart = p + 1;
+            p = domainStart;
+            var lastDot = -1;
+            while (p < end && (char.IsAsciiLetterOrDigit(text[p]) || text[p] is '.' or '-'))
+            {
+                if (text[p] == '.')
+                {
+                    if (p == domainStart || text[p - 1] == '.') break;
+                    lastDot = p;
+                }
+                p++;
+            }
+
+            // Trim trailing '.' or '-'
+            while (p > domainStart && text[p - 1] is '.' or '-')
+            {
+                if (p - 1 == lastDot)
+                {
+                    lastDot = text.LastIndexOf('.', p - 2, p - 1 - domainStart);
+                }
+                p--;
+            }
+
+            if (lastDot <= domainStart || p - lastDot - 1 < 2)
+            {
+                return false;
+            }
+
+            // Require TLD to be pure ASCII letters (avoids matching semver like package@1.2.3)
+            for (var t = lastDot + 1; t < p; t++)
+            {
+                if (!char.IsAsciiLetter(text[t]))
+                {
+                    return false;
+                }
+            }
+
+            var email = text[index..p];
+            displayText = email;
+            destination = "mailto:" + email;
+            isEmail = true;
+            next = p;
+            return true;
+        }
+
         private static bool CanOpenDelimiter(string text, int start, int end, int index, char ch, int count)
         {
             if (index + count >= end) return false;
@@ -2245,9 +2853,7 @@ public sealed class MarkdownStreamingParser
             {
                 if (text[index + k] != ch) return false;
             }
-            // Reject if immediately followed by whitespace
             if (char.IsWhiteSpace(text[index + count])) return false;
-            // CommonMark intraword underscore protection: foo_bar_baz is NOT emphasis!
             if (ch == '_' && index > start && char.IsLetterOrDigit(text[index - 1]))
             {
                 return false;
@@ -2275,33 +2881,80 @@ public sealed class MarkdownStreamingParser
                 }
                 if (text[i] != ch) continue;
 
-                var match = true;
-                for (var k = 1; k < count; k++)
+                var runLen = 1;
+                while (i + runLen < end && text[i + runLen] == ch) runLen++;
+                if (runLen < count)
                 {
-                    if (text[i + k] != ch) { match = false; break; }
+                    i += runLen - 1;
+                    continue;
                 }
-                if (!match) continue;
 
                 // Must not be empty and must not be preceded by whitespace
-                if (i == searchStart || char.IsWhiteSpace(text[i - 1])) continue;
-
-                // CommonMark intraword underscore protection on closing delimiter
-                if (ch == '_' && i + count < end && char.IsLetterOrDigit(text[i + count]))
+                if (i == searchStart || char.IsWhiteSpace(text[i - 1]))
                 {
+                    i += runLen - 1;
                     continue;
                 }
 
-                // For single marker, don't prematurely match the first char of a double marker unless closing
-                if (count == 1 && i + 1 < end && text[i + 1] == ch && (i + 2 >= end || text[i + 2] != ch))
+                // CommonMark intraword underscore protection on closing delimiter
+                if (ch == '_' && i + runLen < end && char.IsLetterOrDigit(text[i + runLen]))
                 {
-                    i++;
+                    i += runLen - 1;
                     continue;
+                }
+
+                // For single marker, skip an exact double marker inside (*italic **bold** still italic*)
+                if (count == 1 && runLen == 2)
+                {
+                    i += 1;
+                    continue;
+                }
+
+                // Smart triple-run alignment:
+                // 1) "**bold *and italic***": outer count == 2 sees "***" (runLen >= 3) while inner has an unclosed single '*'
+                //    -> leave the first '*' inside to close '*and italic*', consuming the trailing '**'!
+                if (count == 2 && runLen >= 3 && HasUnmatchedInnerMarker(text, searchStart, i, ch, innerCount: 1))
+                {
+                    closeIndex = i + runLen - 2;
+                    return true;
+                }
+
+                // 2) "*italic **and bold***": outer count == 1 sees "***" (runLen >= 3) while inner has an unclosed '**'
+                //    -> leave the first '**' inside to close '**and bold**', consuming the final '*'!
+                if (count == 1 && runLen >= 3 && HasUnmatchedInnerMarker(text, searchStart, i, ch, innerCount: 2))
+                {
+                    closeIndex = i + runLen - 1;
+                    return true;
                 }
 
                 closeIndex = i;
                 return true;
             }
             return false;
+        }
+
+        private static bool HasUnmatchedInnerMarker(string text, int start, int limit, char ch, int innerCount)
+        {
+            var parity = 0;
+            for (var i = start; i < limit; i++)
+            {
+                if (text[i] == '\\' && i + 1 < limit) { i++; continue; }
+                if (text[i] == '`' && TryCodeSpan(text, i, limit, out _, out var codeNext))
+                {
+                    i = codeNext - 1;
+                    continue;
+                }
+                if (text[i] != ch) continue;
+
+                var run = 1;
+                while (i + run < limit && text[i + run] == ch) run++;
+                if (run == innerCount)
+                {
+                    parity ^= 1;
+                }
+                i += run - 1;
+            }
+            return parity == 1;
         }
     }
 }
@@ -2377,9 +3030,10 @@ public sealed class MarkdownEditor : IDisposable
         _syncing = true;
         try
         {
-            _parser.AppendChunk(chunk);
-            Text.SetText(_parser.Document.Source);
             _builder.Append(chunk);
+            var full = _builder.ToString();
+            _parser.AppendChunkCore(chunk.AsSpan(), knownFullSource: full);
+            Text.SetText(full);
         }
         finally
         {
@@ -2422,8 +3076,17 @@ public sealed class MarkdownEditor : IDisposable
         _syncing = true;
         try
         {
-            _parser.Reset(Text.Text);
-            _builder.SetText(Text.Text);
+            var next = Text.Text;
+            var prev = _parser.Document.Source;
+            if (prev.Length > 0 && next.Length > prev.Length && next.AsSpan().StartsWith(prev, StringComparison.Ordinal))
+            {
+                _parser.AppendChunkCore(next.AsSpan(prev.Length), knownFullSource: next);
+            }
+            else
+            {
+                _parser.Reset(next);
+            }
+            _builder.SetText(next);
         }
         finally
         {

@@ -324,6 +324,7 @@ public sealed class MarkdownPipeline
         bool enableHtml,
         bool enableIndentedCodeBlocks,
         bool enableSetextHeadings,
+        bool enableBracketMathematics,
         ImmutableArray<MarkdownCustomBlockParser> customBlockParsers,
         ImmutableArray<MarkdownCustomInlineParser> customInlineParsers)
     {
@@ -338,6 +339,7 @@ public sealed class MarkdownPipeline
         EnableHtml = enableHtml;
         EnableIndentedCodeBlocks = enableIndentedCodeBlocks;
         EnableSetextHeadings = enableSetextHeadings;
+        EnableBracketMathematics = enableMathematics && enableBracketMathematics;
         CustomBlockParsers = customBlockParsers;
         CustomInlineParsers = customInlineParsers;
     }
@@ -375,6 +377,9 @@ public sealed class MarkdownPipeline
     /// <summary>Enables Setext underline headings (<c>===</c> / <c>---</c>).</summary>
     public bool EnableSetextHeadings { get; }
 
+    /// <summary>Enables LaTeX <c>\(...\)</c> inline and <c>\[...\]</c> display math delimiters when <see cref="EnableMathematics"/> is active.</summary>
+    public bool EnableBracketMathematics { get; }
+
     /// <summary>Registered custom block parsers executed before built-in block rules.</summary>
     public ImmutableArray<MarkdownCustomBlockParser> CustomBlockParsers { get; }
 
@@ -408,6 +413,7 @@ public sealed class MarkdownPipelineBuilder
     private bool _enableHtml = true;
     private bool _enableIndentedCodeBlocks = true;
     private bool _enableSetextHeadings = true;
+    private bool _enableBracketMathematics = true;
     private List<MarkdownCustomBlockParser>? _customBlockParsers;
     private List<MarkdownCustomInlineParser>? _customInlineParsers;
 
@@ -425,6 +431,7 @@ public sealed class MarkdownPipelineBuilder
         _enableHtml = true;
         _enableIndentedCodeBlocks = true;
         _enableSetextHeadings = true;
+        _enableBracketMathematics = true;
         return this;
     }
 
@@ -442,6 +449,7 @@ public sealed class MarkdownPipelineBuilder
         _enableHtml = true;
         _enableIndentedCodeBlocks = true;
         _enableSetextHeadings = true;
+        _enableBracketMathematics = false;
         return this;
     }
 
@@ -460,8 +468,11 @@ public sealed class MarkdownPipelineBuilder
     /// <summary>Enables or disables Mermaid fenced diagram recognition.</summary>
     public MarkdownPipelineBuilder UseMermaid(bool enabled = true) { _enableMermaid = enabled; return this; }
 
-    /// <summary>Enables or disables LaTeX inline and block mathematics (<c>$...$</c>, <c>$$...$$</c>).</summary>
+    /// <summary>Enables or disables LaTeX inline and block mathematics (<c>$...$</c>, <c>$$...$$</c>, <c>\(...\)</c>, <c>\[...\]</c>).</summary>
     public MarkdownPipelineBuilder UseMathematics(bool enabled = true) { _enableMathematics = enabled; return this; }
+
+    /// <summary>Enables or disables LaTeX <c>\(...\)</c> and <c>\[...\]</c> math delimiters alongside <c>$...$</c>.</summary>
+    public MarkdownPipelineBuilder UseBracketMathematics(bool enabled = true) { _enableBracketMathematics = enabled; return this; }
 
     /// <summary>Enables or disables GitHub-style blockquote alerts (<c>&gt; [!NOTE]</c>, etc.).</summary>
     public MarkdownPipelineBuilder UseAlerts(bool enabled = true) { _enableAlerts = enabled; return this; }
@@ -509,6 +520,7 @@ public sealed class MarkdownPipelineBuilder
         _enableHtml,
         _enableIndentedCodeBlocks,
         _enableSetextHeadings,
+        _enableBracketMathematics,
         _customBlockParsers is { Count: > 0 } bp ? bp.ToImmutableArray() : ImmutableArray<MarkdownCustomBlockParser>.Empty,
         _customInlineParsers is { Count: > 0 } ip ? ip.ToImmutableArray() : ImmutableArray<MarkdownCustomInlineParser>.Empty);
 }

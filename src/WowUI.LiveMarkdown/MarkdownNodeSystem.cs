@@ -40,6 +40,7 @@ public sealed class MarkdownNodeHooks
 {
     private readonly Lock _lock = new();
     private readonly List<IHookEntry> _entries = new();
+    private volatile IHookEntry[] _cachedSnapshot = Array.Empty<IHookEntry>();
 
     private interface IHookEntry
     {
@@ -151,10 +152,10 @@ public sealed class MarkdownNodeHooks
     }
 
     /// <summary>Number of currently active hook registrations.</summary>
-    public int Count
-    {
-        get { lock (_lock) { return _entries.Count; } }
-    }
+    public int Count => _cachedSnapshot.Length;
+
+    /// <summary>True when at least one hook is currently registered (zero-lock fast check).</summary>
+    internal bool HasHooks => _cachedSnapshot.Length > 0;
 
     /// <summary>
     /// Registers lifecycle callbacks for <typeparamref name="TNode"/> and all derived node subclasses.
@@ -171,13 +172,14 @@ public sealed class MarkdownNodeHooks
         lock (_lock)
         {
             _entries.Add(entry);
+            _cachedSnapshot = _entries.ToArray();
         }
         return new HookRegistration(this, entry);
     }
 
     internal void InvokeInitialize(MarkdownNode node, MarkdownRenderer? renderer, MarkdownSyntaxNode? syntax)
     {
-        var snapshot = Snapshot();
+        var snapshot = _cachedSnapshot;
         for (var i = 0; i < snapshot.Length; i++)
         {
             snapshot[i].OnInitialize(node, renderer, syntax);
@@ -186,7 +188,7 @@ public sealed class MarkdownNodeHooks
 
     internal void InvokeBeforeUpdate(MarkdownNode node, MarkdownRenderer? renderer, MarkdownSyntaxNode syntax)
     {
-        var snapshot = Snapshot();
+        var snapshot = _cachedSnapshot;
         for (var i = 0; i < snapshot.Length; i++)
         {
             snapshot[i].OnBeforeUpdate(node, renderer, syntax);
@@ -195,7 +197,7 @@ public sealed class MarkdownNodeHooks
 
     internal void InvokeAfterUpdate(MarkdownNode node, MarkdownRenderer? renderer, MarkdownSyntaxNode syntax, NodeUpdateResult result)
     {
-        var snapshot = Snapshot();
+        var snapshot = _cachedSnapshot;
         for (var i = 0; i < snapshot.Length; i++)
         {
             snapshot[i].OnAfterUpdate(node, renderer, syntax, result);
@@ -204,7 +206,7 @@ public sealed class MarkdownNodeHooks
 
     internal void InvokeCleanup(MarkdownNode node, MarkdownRenderer? renderer)
     {
-        var snapshot = Snapshot();
+        var snapshot = _cachedSnapshot;
         for (var i = 0; i < snapshot.Length; i++)
         {
             snapshot[i].OnCleanup(node, renderer);
@@ -217,18 +219,14 @@ public sealed class MarkdownNodeHooks
         lock (_lock)
         {
             removed = _entries.Remove(entry);
+            if (removed)
+            {
+                _cachedSnapshot = _entries.Count == 0 ? Array.Empty<IHookEntry>() : _entries.ToArray();
+            }
         }
         if (removed)
         {
             entry.DisposeCleanupAll();
-        }
-    }
-
-    private IHookEntry[] Snapshot()
-    {
-        lock (_lock)
-        {
-            return _entries.Count == 0 ? Array.Empty<IHookEntry>() : _entries.ToArray();
         }
     }
 }
@@ -236,6 +234,12 @@ public sealed class MarkdownNodeHooks
 /// <summary>Fluent registry editor passed to <see cref="MarkdownNode.Edit"/>.</summary>
 public sealed class MarkdownNodeRegistryBuilder
 {
+    private static class SyntaxTypeCache<TNode>
+        where TNode : MarkdownNode, new()
+    {
+        public static readonly Type TargetSyntaxType = new TNode().TargetSyntaxType;
+    }
+
     private readonly Dictionary<Type, (Type NodeType, Func<MarkdownNode> Factory)> _factories;
 
     internal MarkdownNodeRegistryBuilder(Dictionary<Type, (Type NodeType, Func<MarkdownNode> Factory)> factories)
@@ -245,8 +249,7 @@ public sealed class MarkdownNodeRegistryBuilder
     public MarkdownNodeRegistryBuilder Register<TNode>()
         where TNode : MarkdownNode, new()
     {
-        var prototype = new TNode();
-        _factories[prototype.TargetSyntaxType] = (typeof(TNode), static () => new TNode());
+        _factories[SyntaxTypeCache<TNode>.TargetSyntaxType] = (typeof(TNode), static () => new TNode());
         return this;
     }
 
@@ -254,12 +257,19 @@ public sealed class MarkdownNodeRegistryBuilder
     public MarkdownNodeRegistryBuilder Unregister<TNode>()
         where TNode : MarkdownNode, new()
     {
-        var prototype = new TNode();
-        if (_factories.TryGetValue(prototype.TargetSyntaxType, out var existing) && existing.NodeType == typeof(TNode))
+        var targetType = SyntaxTypeCache<TNode>.TargetSyntaxType;
+        if (_factories.TryGetValue(targetType, out var existing) && existing.NodeType == typeof(TNode))
         {
-            _factories.Remove(prototype.TargetSyntaxType);
+            _factories.Remove(targetType);
         }
         return this;
+    }
+
+    internal void RegisterDirect<TNode, TSyntax>()
+        where TNode : MarkdownNode, new()
+        where TSyntax : MarkdownSyntaxNode
+    {
+        _factories[typeof(TSyntax)] = (typeof(TNode), static () => new TNode());
     }
 
     /// <summary>Removes all registered node mappings.</summary>
@@ -317,8 +327,8 @@ public sealed class MarkdownNodeUpdateContext
     /// <summary>Optional mounted WowUI <see cref="NodeArena"/>.</summary>
     public NodeArena? Arena => Renderer.MountedArena;
 
-    /// <summary>Optional attached <see cref="RenderFramePipeline"/> for rich text spans and GPU images.</summary>
-    public RenderFramePipeline? Pipeline => Renderer.RenderPipeline;
+    /// <summary>Optional attached or ambient <see cref="RenderFramePipeline"/> for rich text spans and GPU images.</summary>
+    public RenderFramePipeline? Pipeline => Renderer.EffectivePipeline;
 
     /// <summary>Base path for resolving relative image URLs.</summary>
     public string? ImageBasePath => Renderer.ImageBasePath;
@@ -330,7 +340,7 @@ public sealed class MarkdownNodeUpdateContext
     public SyntaxHighlighter SyntaxHighlighter => Renderer.SyntaxHighlighter;
 
     /// <summary>Active code block theme preset.</summary>
-    public CodeBlockThemeName CodeBlockColorTheme => Renderer.CodeBlockColorTheme;
+    public CodeBlockThemeName CodeBlockColorTheme => Renderer.EffectiveCodeBlockColorTheme;
 
     /// <summary>Active custom code block theme name.</summary>
     public string? CodeBlockCustomColorTheme => Renderer.CodeBlockCustomColorTheme;
@@ -353,6 +363,8 @@ public abstract class MarkdownNode
 {
     private static readonly Lock RegistryLock = new();
     private static readonly Dictionary<Type, (Type NodeType, Func<MarkdownNode> Factory)> NodeFactories = CreateDefaultFactories();
+    private static volatile Dictionary<Type, (Type NodeType, Func<MarkdownNode> Factory)> RegistrySnapshot =
+        new(NodeFactories);
 
     private bool _hooksInitialized;
 
@@ -381,92 +393,86 @@ public abstract class MarkdownNode
         {
             var builder = new MarkdownNodeRegistryBuilder(NodeFactories);
             configure(builder);
+            RegistrySnapshot = new Dictionary<Type, (Type NodeType, Func<MarkdownNode> Factory)>(NodeFactories);
         }
     }
 
-    /// <summary>Returns <see langword="true"/> when a node factory is currently registered for <paramref name="syntaxType"/>.</summary>
+    /// <summary>Returns <see langword="true"/> when a node factory is currently registered for <paramref name="syntaxType"/> (or one of its base syntax types).</summary>
     public static bool IsRegisteredFor(Type syntaxType)
     {
         ArgumentNullException.ThrowIfNull(syntaxType);
-        lock (RegistryLock)
-        {
-            return NodeFactories.ContainsKey(syntaxType);
-        }
+        return TryResolveEntry(RegistrySnapshot, syntaxType, out _);
     }
 
     /// <summary>Creates the registered <see cref="MarkdownNode"/> for <paramref name="syntax"/>, or <see langword="null"/> if unregistered.</summary>
     public static MarkdownNode? CreateForSyntax(MarkdownSyntaxNode syntax)
     {
         ArgumentNullException.ThrowIfNull(syntax);
-        Func<MarkdownNode>? factory = null;
-        lock (RegistryLock)
-        {
-            var type = syntax.GetType();
-            while (type is not null && type != typeof(object))
-            {
-                if (NodeFactories.TryGetValue(type, out var entry))
-                {
-                    factory = entry.Factory;
-                    break;
-                }
-                type = type.BaseType;
-            }
-        }
-        return factory?.Invoke();
+        return TryResolveEntry(RegistrySnapshot, syntax.GetType(), out var entry) ? entry.Factory() : null;
     }
 
     internal static bool MatchesRegisteredType(MarkdownNode existing, MarkdownSyntaxNode syntax)
     {
-        lock (RegistryLock)
+        if (TryResolveEntry(RegistrySnapshot, syntax.GetType(), out var entry))
         {
-            var type = syntax.GetType();
-            while (type is not null && type != typeof(object))
-            {
-                if (NodeFactories.TryGetValue(type, out var entry))
-                {
-                    return existing.GetType() == entry.NodeType;
-                }
-                type = type.BaseType;
-            }
+            return existing.GetType() == entry.NodeType;
         }
         return existing.TargetSyntaxType.IsAssignableFrom(syntax.GetType());
     }
 
+    private static bool TryResolveEntry(
+        Dictionary<Type, (Type NodeType, Func<MarkdownNode> Factory)> snapshot,
+        Type syntaxType,
+        out (Type NodeType, Func<MarkdownNode> Factory) entry)
+    {
+        var type = syntaxType;
+        while (type is not null && type != typeof(object) && type != typeof(MarkdownSyntaxNode))
+        {
+            if (snapshot.TryGetValue(type, out entry))
+            {
+                return true;
+            }
+            type = type.BaseType;
+        }
+        entry = default;
+        return false;
+    }
+
     internal static void RegisterBuiltInDefaults(MarkdownNodeRegistryBuilder b)
     {
-        // Blocks
-        b.Register<ParagraphBlockNode>();
-        b.Register<HeadingBlockNode>();
-        b.Register<CodeBlockNode>();
-        b.Register<MermaidBlockNode>();
-        b.Register<QuoteBlockNode>();
-        b.Register<AlertBlockNode>();
-        b.Register<ListBlockNode>();
-        b.Register<ListItemBlockNode>();
-        b.Register<ThematicBreakBlockNode>();
-        b.Register<TableNode>();
-        b.Register<HtmlBlockNode>();
-        b.Register<FootnoteBlockNode>();
-        b.Register<MathBlockNode>();
+        // Blocks (zero prototype instantiation at startup)
+        b.RegisterDirect<ParagraphBlockNode, MarkdownParagraph>();
+        b.RegisterDirect<HeadingBlockNode, MarkdownHeading>();
+        b.RegisterDirect<CodeBlockNode, MarkdownCodeBlock>();
+        b.RegisterDirect<MermaidBlockNode, MarkdownMermaidBlock>();
+        b.RegisterDirect<QuoteBlockNode, MarkdownBlockQuote>();
+        b.RegisterDirect<AlertBlockNode, MarkdownAlertBlock>();
+        b.RegisterDirect<ListBlockNode, MarkdownList>();
+        b.RegisterDirect<ListItemBlockNode, MarkdownListItem>();
+        b.RegisterDirect<ThematicBreakBlockNode, MarkdownThematicBreak>();
+        b.RegisterDirect<TableNode, MarkdownTable>();
+        b.RegisterDirect<HtmlBlockNode, MarkdownHtmlBlock>();
+        b.RegisterDirect<FootnoteBlockNode, MarkdownFootnoteDefinition>();
+        b.RegisterDirect<MathBlockNode, MarkdownMathBlock>();
 
         // Inlines
-        b.Register<LiteralInlineNode>();
-        b.Register<EmphasisInlineNode>();
-        b.Register<StrongInlineNode>();
-        b.Register<StrikethroughInlineNode>();
-        b.Register<CodeInlineNode>();
-        b.Register<LinkInlineNode>();
-        b.Register<AutolinkInlineNode>();
-        b.Register<ImageInlineNode>();
-        b.Register<LineBreakInlineNode>();
-        b.Register<HtmlInlineNode>();
-        b.Register<FootnoteInlineNode>();
-        b.Register<MathInlineNode>();
+        b.RegisterDirect<LiteralInlineNode, MarkdownText>();
+        b.RegisterDirect<EmphasisInlineNode, MarkdownEmphasis>();
+        b.RegisterDirect<StrongInlineNode, MarkdownStrong>();
+        b.RegisterDirect<StrikethroughInlineNode, MarkdownStrikethrough>();
+        b.RegisterDirect<CodeInlineNode, MarkdownCodeSpan>();
+        b.RegisterDirect<LinkInlineNode, MarkdownLink>();
+        b.RegisterDirect<AutolinkInlineNode, MarkdownAutoLink>();
+        b.RegisterDirect<ImageInlineNode, MarkdownImage>();
+        b.RegisterDirect<LineBreakInlineNode, MarkdownLineBreak>();
+        b.RegisterDirect<HtmlInlineNode, MarkdownHtmlInline>();
+        b.RegisterDirect<FootnoteInlineNode, MarkdownFootnoteReference>();
+        b.RegisterDirect<MathInlineNode, MarkdownMathInline>();
     }
 
     private static Dictionary<Type, (Type NodeType, Func<MarkdownNode> Factory)> CreateDefaultFactories()
     {
-        var map = new Dictionary<Type, (Type, Func<MarkdownNode>)>();
+        var map = new Dictionary<Type, (Type, Func<MarkdownNode>)>(28);
         RegisterBuiltInDefaults(new MarkdownNodeRegistryBuilder(map));
         return map;
     }
@@ -490,15 +496,18 @@ public abstract class MarkdownNode
         ArgumentNullException.ThrowIfNull(context);
         context.CancellationToken.ThrowIfCancellationRequested();
 
+        var hasGlobalHooks = GlobalHooks.HasHooks;
+        var hasRendererHooks = context.Renderer.NodeHooks.HasHooks;
+
         if (!_hooksInitialized)
         {
             _hooksInitialized = true;
-            GlobalHooks.InvokeInitialize(this, context.Renderer, syntax);
-            context.Renderer.NodeHooks.InvokeInitialize(this, context.Renderer, syntax);
+            if (hasGlobalHooks) GlobalHooks.InvokeInitialize(this, context.Renderer, syntax);
+            if (hasRendererHooks) context.Renderer.NodeHooks.InvokeInitialize(this, context.Renderer, syntax);
         }
 
-        GlobalHooks.InvokeBeforeUpdate(this, context.Renderer, syntax);
-        context.Renderer.NodeHooks.InvokeBeforeUpdate(this, context.Renderer, syntax);
+        if (hasGlobalHooks) GlobalHooks.InvokeBeforeUpdate(this, context.Renderer, syntax);
+        if (hasRendererHooks) context.Renderer.NodeHooks.InvokeBeforeUpdate(this, context.Renderer, syntax);
 
         SourceSpan = syntax.Span;
         var result = UpdateUntypedCore(syntax, context);
@@ -508,8 +517,8 @@ public abstract class MarkdownNode
         }
         IsDirty = false;
 
-        GlobalHooks.InvokeAfterUpdate(this, context.Renderer, syntax, result);
-        context.Renderer.NodeHooks.InvokeAfterUpdate(this, context.Renderer, syntax, result);
+        if (hasGlobalHooks) GlobalHooks.InvokeAfterUpdate(this, context.Renderer, syntax, result);
+        if (hasRendererHooks) context.Renderer.NodeHooks.InvokeAfterUpdate(this, context.Renderer, syntax, result);
         return result;
     }
 
@@ -517,8 +526,8 @@ public abstract class MarkdownNode
     public void Cleanup(MarkdownRenderer? renderer)
     {
         CleanupCore(renderer);
-        GlobalHooks.InvokeCleanup(this, renderer);
-        renderer?.NodeHooks.InvokeCleanup(this, renderer);
+        if (GlobalHooks.HasHooks) GlobalHooks.InvokeCleanup(this, renderer);
+        if (renderer is not null && renderer.NodeHooks.HasHooks) renderer.NodeHooks.InvokeCleanup(this, renderer);
         _hooksInitialized = false;
     }
 
@@ -527,6 +536,21 @@ public abstract class MarkdownNode
     /// Works identically before and after mounting to <see cref="NodeArena"/>.
     /// </summary>
     public virtual IEnumerable<MarkdownTextBlock> EnumerateTextBlocks() => Array.Empty<MarkdownTextBlock>();
+
+    /// <summary>
+    /// Zero-iterator-allocation traversal collecting owned <see cref="MarkdownTextBlock"/> controls into <paramref name="destination"/>.
+    /// Falls back to <see cref="EnumerateTextBlocks"/> for custom user <see cref="MarkdownNode"/> subclasses.
+    /// </summary>
+    internal virtual void CollectTextBlocks(List<MarkdownTextBlock> destination, bool includeHidden = false)
+    {
+        foreach (var tb in EnumerateTextBlocks())
+        {
+            if (includeHidden || tb.IsVisible)
+            {
+                destination.Add(tb);
+            }
+        }
+    }
 
     /// <summary>Untyped dispatch implemented by generic base classes (<see cref="BlockNode{TSyntax}"/> / <see cref="InlineNode{TSyntax}"/>).</summary>
     protected abstract NodeUpdateResult UpdateUntypedCore(MarkdownSyntaxNode syntax, MarkdownNodeUpdateContext context);
@@ -554,6 +578,8 @@ public abstract class BlockNode : MarkdownNode
     public NodeId EnsureMounted(NodeArena arena, NodeId parent, NodeId insertBefore, MarkdownNodeUpdateContext context)
     {
         ArgumentNullException.ThrowIfNull(arena);
+        var needsSync = context.ForceVisualSync;
+
         if (Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId))
         {
             var created = arena.CreateNode(Control.Tag, Control.DebugName);
@@ -562,21 +588,26 @@ public abstract class BlockNode : MarkdownNode
             {
                 arena.InsertBefore(parent, created, insertBefore);
             }
+            needsSync = true;
         }
         else if (!parent.IsNone)
         {
-            var curParent = arena.GetTopology(Control.NodeId).Parent;
-            if (curParent.IsNone)
+            var topo = arena.GetTopology(Control.NodeId);
+            if (topo.Parent.IsNone)
             {
                 arena.InsertBefore(parent, Control.NodeId, insertBefore);
+                needsSync = true;
             }
-            else if (curParent == parent)
+            else if (topo.Parent == parent && topo.NextSibling != insertBefore)
             {
                 arena.MoveBefore(parent, Control.NodeId, insertBefore);
             }
         }
 
-        SyncArena(context);
+        if (needsSync)
+        {
+            SyncArena(context);
+        }
         return Control.NodeId;
     }
 
@@ -598,15 +629,28 @@ public abstract class BlockNode : MarkdownNode
     /// <inheritdoc />
     public override IEnumerable<MarkdownTextBlock> EnumerateTextBlocks()
     {
-        if (Control is MarkdownTextBlock tb)
+        if (Control.IsVisible && Control is MarkdownTextBlock tb)
         {
             yield return tb;
         }
     }
 
     /// <inheritdoc />
+    internal override void CollectTextBlocks(List<MarkdownTextBlock> destination, bool includeHidden = false)
+    {
+        if ((includeHidden || Control.IsVisible) && Control is MarkdownTextBlock tb)
+        {
+            destination.Add(tb);
+        }
+    }
+
+    /// <inheritdoc />
     protected override void CleanupCore(MarkdownRenderer? renderer)
     {
+        if (Control is MarkdownTextBlock tb)
+        {
+            renderer?.UnwireTextBlockEvents(tb);
+        }
         var arena = Control.AttachedArena ?? renderer?.MountedArena;
         if (arena is not null && !Control.NodeId.IsNone && arena.IsAlive(Control.NodeId))
         {
@@ -672,6 +716,7 @@ public abstract class ContainerBlockNode<TSyntax> : BlockNode<TSyntax>
         var anyChanged = false;
         var arena = context.Arena;
         var hostNode = containerNodeOverride ?? Control.NodeId;
+        var hasAliveHost = arena is not null && !hostNode.IsNone && arena.IsAlive(hostNode);
         var childSlot = 0;
 
         for (var s = 0; s < childSyntaxes.Count; s++)
@@ -685,9 +730,11 @@ public abstract class ContainerBlockNode<TSyntax> : BlockNode<TSyntax>
             }
 
             BlockNode node;
+            var wasReused = false;
             if (childSlot < _children.Count && MatchesRegisteredType(_children[childSlot], childSyntax))
             {
                 node = _children[childSlot];
+                wasReused = true;
             }
             else
             {
@@ -709,19 +756,27 @@ public abstract class ContainerBlockNode<TSyntax> : BlockNode<TSyntax>
                 anyChanged = true;
             }
 
-            if (arena is not null && !hostNode.IsNone && arena.IsAlive(hostNode))
+            if (hasAliveHost)
             {
-                var nextSibling = NodeId.None;
-                for (var n = childSlot + 1; n < _children.Count; n++)
+                var alreadyMountedInOrder = wasReused
+                    && !node.Control.NodeId.IsNone
+                    && arena!.IsAlive(node.Control.NodeId)
+                    && arena.GetTopology(node.Control.NodeId).Parent == hostNode;
+
+                if (!alreadyMountedInOrder || context.ForceVisualSync)
                 {
-                    var cand = _children[n].Control.NodeId;
-                    if (!cand.IsNone && arena.IsAlive(cand) && arena.GetTopology(cand).Parent == hostNode)
+                    var nextSibling = NodeId.None;
+                    for (var n = childSlot + 1; n < _children.Count; n++)
                     {
-                        nextSibling = cand;
-                        break;
+                        var cand = _children[n].Control.NodeId;
+                        if (!cand.IsNone && arena!.IsAlive(cand) && arena.GetTopology(cand).Parent == hostNode)
+                        {
+                            nextSibling = cand;
+                            break;
+                        }
                     }
+                    _ = node.EnsureMounted(arena!, hostNode, nextSibling, context);
                 }
-                _ = node.EnsureMounted(arena, hostNode, nextSibling, context);
             }
 
             var childResult = node.Update(childSyntax, context);
@@ -775,6 +830,24 @@ public abstract class ContainerBlockNode<TSyntax> : BlockNode<TSyntax>
             foreach (var tb in _children[i].EnumerateTextBlocks())
             {
                 yield return tb;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    internal override void CollectTextBlocks(List<MarkdownTextBlock> destination, bool includeHidden = false)
+    {
+        if (!includeHidden && !Control.IsVisible)
+        {
+            return;
+        }
+
+        for (var i = 0; i < _children.Count; i++)
+        {
+            var child = _children[i];
+            if (includeHidden || child.Control.IsVisible)
+            {
+                child.CollectTextBlocks(destination, includeHidden);
             }
         }
     }

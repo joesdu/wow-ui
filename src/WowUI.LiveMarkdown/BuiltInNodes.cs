@@ -28,7 +28,6 @@ internal sealed class InlineNodeCollectionHost
             var syntax = syntaxes[i];
             if (!MarkdownNode.IsRegisteredFor(syntax.GetType()))
             {
-                // Fallback when a built-in inline node was explicitly unregistered: preserve readable plain text
                 if (syntax is MarkdownText fallbackText)
                 {
                     output.Add(new RunInline(fallbackText.Value) { SourceSpan = fallbackText.Span });
@@ -105,6 +104,11 @@ internal sealed class InlineNodeCollectionHost
 /// <summary>Root container node owning all top-level Markdown blocks inside a <see cref="MarkdownRenderer"/>.</summary>
 public sealed class DocumentNode : ContainerBlockNode<MarkdownDocument>
 {
+    private NodeId _styledRootNode = NodeId.None;
+    private MarkdownTheme? _styledTheme;
+    private float _styledGap = -1f;
+    private EdgeInsets _styledPadding;
+
     /// <summary>Creates a new root <see cref="DocumentNode"/>.</summary>
     public DocumentNode()
         : base(new MarkdownVisualControl(ElementTag.Div, "MarkdownDocument"))
@@ -115,12 +119,11 @@ public sealed class DocumentNode : ContainerBlockNode<MarkdownDocument>
     /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownDocument syntax, MarkdownNodeUpdateContext context)
     {
-        var result = UpdateChildren(syntax.Blocks, context);
         if (context.Arena is not null)
         {
-            SyncArena(context);
+            EnsureRootStyled(context.Arena, context);
         }
-        return result;
+        return UpdateChildren(syntax.Blocks, context);
     }
 
     /// <inheritdoc />
@@ -132,25 +135,59 @@ public sealed class DocumentNode : ContainerBlockNode<MarkdownDocument>
             return;
         }
 
-        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+        EnsureRootStyled(arena, context);
+        SyncChildrenToArena(context);
+    }
+
+    private void EnsureRootStyled(NodeArena arena, MarkdownNodeUpdateContext context)
+    {
+        if (Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId))
+        {
+            return;
+        }
+
+        var gap = context.Renderer.BlockGap;
+        var padding = context.Renderer.Padding ?? EdgeInsets.Zero;
+        if (!context.ForceVisualSync
+            && _styledRootNode == Control.NodeId
+            && ReferenceEquals(_styledTheme, context.Theme)
+            && _styledGap.Equals(gap)
+            && _styledPadding == padding)
+        {
+            return;
+        }
+
+        _styledRootNode = Control.NodeId;
+        _styledTheme = context.Theme;
+        _styledGap = gap;
+        _styledPadding = padding;
+
+        var decl = new StyleDeclaration
         {
             IsFlexRow = false,
-            Gap = 10f,
+            Gap = gap,
             WidthLength = CssLength.Percent(100f),
             FontSize = context.Theme.BaseFontSize,
             Color = context.Theme.Foreground
-        });
-        SyncChildrenToArena(context);
+        };
+        if (context.Renderer.Padding.HasValue)
+        {
+            decl.Padding = padding;
+        }
+        StyleResolver.SetInlineStyle(arena, Control.NodeId, decl);
+        Control.ApplyArenaVisibility(arena);
     }
 }
 
-/// <summary>Block node rendering a <see cref="MarkdownParagraph"/> into a <see cref="MarkdownTextBlock"/> (plus async inline images).</summary>
+/// <summary>Block node rendering a <see cref="MarkdownParagraph"/> into a <see cref="MarkdownTextBlock"/> (plus non-overlapping async images).</summary>
 public sealed class ParagraphBlockNode : BlockNode<MarkdownParagraph>
 {
     private readonly InlineNodeCollectionHost _inlineHost = new();
     private readonly List<MarkdownInlineElement> _inlineBuffer = new();
+    private readonly List<NodeId> _imageChildNodes = new();
     private readonly MarkdownTextBlock _textBlock;
     private MarkdownParagraph? _lastSyntax;
+    private NodeId _proseChildNode = NodeId.None;
 
     /// <summary>Creates a new <see cref="ParagraphBlockNode"/>.</summary>
     public ParagraphBlockNode()
@@ -181,76 +218,206 @@ public sealed class ParagraphBlockNode : BlockNode<MarkdownParagraph>
         _lastSyntax = syntax;
         _textBlock.HighlightStyles = context.HighlightStyles;
         _textBlock.SetInlines(_inlineBuffer, syntax.Span);
+        if (context.ForceVisualSync)
+        {
+            _textBlock.ForceMarkDirty();
+        }
         SyncArena(context);
         return NodeUpdateResult.Applied;
     }
-
-    private readonly List<NodeId> _imageChildNodes = new();
 
     /// <inheritdoc />
     protected override void SyncArenaCore(MarkdownNodeUpdateContext context)
     {
         var arena = context.Arena;
-        if (arena is null) return;
-        _textBlock.SyncToArena(arena, context.Pipeline, context.Theme);
-        SyncLoadedImages(arena, context.Pipeline);
+        if (arena is null || _textBlock.NodeId.IsNone || !arena.IsAlive(_textBlock.NodeId))
+        {
+            return;
+        }
+
+        SyncTextAndLoadedImages(arena, context.Pipeline, context.Theme);
     }
 
-    internal void SyncLoadedImages(NodeArena arena, RenderFramePipeline? pipeline)
+    internal void SyncLoadedImages(NodeArena arena, RenderFramePipeline? pipeline, MarkdownTheme? themeOverride = null)
     {
         if (_textBlock.NodeId.IsNone || !arena.IsAlive(_textBlock.NodeId))
         {
             return;
         }
+        _textBlock.ForceMarkDirty();
+        SyncTextAndLoadedImages(arena, pipeline, themeOverride ?? MarkdownTheme.Light);
+    }
 
-        // Remove stale image nodes before syncing current loaded inline images
+    private void SyncTextAndLoadedImages(NodeArena arena, RenderFramePipeline? pipeline, MarkdownTheme theme)
+    {
+        var hasLoadedImage = false;
+        for (var i = 0; i < _textBlock.Inlines.Count; i++)
+        {
+            if (ContainsLoadedImage(_textBlock.Inlines[i]))
+            {
+                hasLoadedImage = true;
+                break;
+            }
+        }
+
+        // Remove previous image nodes cleanly
         for (var i = _imageChildNodes.Count - 1; i >= 0; i--)
         {
             var id = _imageChildNodes[i];
             if (arena.IsAlive(id))
             {
+                pipeline?.ClearNodeImage(id);
+                VectorPathTable.TryGetFor(arena)?.Clear(arena, id);
                 arena.DestroySubtree(id);
             }
         }
         _imageChildNodes.Clear();
 
-        for (var i = 0; i < _textBlock.Inlines.Count; i++)
+        // Fast path (99.9% of paragraphs): pure leaf ElementTag.Text with zero child nodes
+        if (!hasLoadedImage)
         {
-            if (_textBlock.Inlines[i] is not InlineImage img || img.ImageData is not { } data)
+            if (!_proseChildNode.IsNone)
             {
-                continue;
+                if (arena.IsAlive(_proseChildNode))
+                {
+                    pipeline?.SetNodeTextStyle(_proseChildNode, null);
+                    arena.DestroySubtree(_proseChildNode);
+                }
+                _proseChildNode = NodeId.None;
+            }
+            if (_textBlock.IsHostingImageOnlyStack)
+            {
+                _textBlock.IsHostingImageOnlyStack = false;
+                _textBlock.InvalidateAppliedInlineStyle();
             }
 
-            if (data.IsSvg && data.VectorSpec is not null)
+            _textBlock.SyncToArena(arena, pipeline, theme);
+            return;
+        }
+
+        // Loaded image(s) present: turn _textBlock.NodeId into a clean vertical Flex stack
+        // so prose text and loaded raster/SVG images never paint on top of each other at (0, 0).
+        _textBlock.InvalidateAppliedInlineStyle();
+        arena.SetText(_textBlock.NodeId, string.Empty);
+        pipeline?.SetNodeTextStyle(_textBlock.NodeId, null);
+        StyleResolver.SetInlineStyle(arena, _textBlock.NodeId, new StyleDeclaration
+        {
+            IsFlexRow = false,
+            Gap = 8f,
+            WidthLength = CssLength.Percent(100f)
+        });
+        _textBlock.ApplyArenaVisibility(arena);
+
+        var proseText = _textBlock.BuildTextExcludingLoadedImages();
+        if (!string.IsNullOrWhiteSpace(proseText))
+        {
+            _textBlock.IsHostingImageOnlyStack = false;
+            if (_proseChildNode.IsNone || !arena.IsAlive(_proseChildNode))
             {
-                var pathNode = arena.CreateNode(ElementTag.Path, "MarkdownSvgImage");
-                arena.AppendChild(_textBlock.NodeId, pathNode);
-                ref var layout = ref arena.GetLayoutSpec(pathNode);
-                layout.HasExplicitWidth = true;
-                layout.HasExplicitHeight = true;
-                layout.Width = MathF.Max(16f, data.IntrinsicWidth);
-                layout.Height = MathF.Max(16f, data.IntrinsicHeight);
-                VectorPathTable.For(arena).Set(arena, pathNode, data.VectorSpec);
-                _imageChildNodes.Add(pathNode);
+                _proseChildNode = arena.CreateNode(ElementTag.Text, "ParagraphText");
+                arena.AppendChild(_textBlock.NodeId, _proseChildNode);
             }
-            else if (data.Bitmap is not null)
+            _textBlock.SyncToArena(arena, pipeline, theme, targetNodeOverride: _proseChildNode, omitLoadedImageAlt: true);
+        }
+        else
+        {
+            _textBlock.IsHostingImageOnlyStack = true;
+            if (!_proseChildNode.IsNone)
             {
-                var imgNode = arena.CreateNode(ElementTag.Image, "MarkdownImage");
-                arena.AppendChild(_textBlock.NodeId, imgNode);
-                ref var layout = ref arena.GetLayoutSpec(imgNode);
-                layout.HasExplicitWidth = true;
-                layout.HasExplicitHeight = true;
-                layout.Width = data.IntrinsicWidth;
-                layout.Height = data.IntrinsicHeight;
-                pipeline?.SetNodeImage(imgNode, data.Key, data.Bitmap, ImageFit.Contain);
-                _imageChildNodes.Add(imgNode);
+                if (arena.IsAlive(_proseChildNode))
+                {
+                    pipeline?.SetNodeTextStyle(_proseChildNode, null);
+                    arena.DestroySubtree(_proseChildNode);
+                }
+                _proseChildNode = NodeId.None;
             }
         }
+
+        MountImagesRecursive(_textBlock.Inlines, arena, pipeline);
+    }
+
+    private void MountImagesRecursive(IReadOnlyList<MarkdownInlineElement> elements, NodeArena arena, RenderFramePipeline? pipeline)
+    {
+        for (var i = 0; i < elements.Count; i++)
+        {
+            switch (elements[i])
+            {
+                case InlineImage { ImageData: { } data } img:
+                    MountSingleLoadedImage(arena, pipeline, img, data);
+                    break;
+                case SpanInline span:
+                    MountImagesRecursive(span.Children, arena, pipeline);
+                    break;
+                case Link link:
+                    MountImagesRecursive(link.Children, arena, pipeline);
+                    break;
+            }
+        }
+    }
+
+    private void MountSingleLoadedImage(NodeArena arena, RenderFramePipeline? pipeline, InlineImage img, MarkdownImageData data)
+    {
+        var w = MathF.Max(16f, data.IntrinsicWidth);
+        var h = MathF.Max(16f, data.IntrinsicHeight);
+
+        if (data.IsSvg && data.VectorSpec is not null)
+        {
+            var pathNode = arena.CreateNode(ElementTag.Path, "MarkdownSvgImage");
+            arena.AppendChild(_textBlock.NodeId, pathNode);
+            StyleResolver.SetInlineStyle(arena, pathNode, new StyleDeclaration
+            {
+                Width = w,
+                Height = h
+            });
+            LayoutStyleTable.Edit(arena, pathNode).MaxWidth = LayoutLength.Percent(100f);
+            VectorPathTable.For(arena).Set(arena, pathNode, data.VectorSpec);
+            if (!string.IsNullOrEmpty(img.AltText))
+            {
+                SemanticsTree.SetSemantics(arena, pathNode, role: SemanticsRole.Group, name: img.AltText);
+            }
+            _imageChildNodes.Add(pathNode);
+        }
+        else if (data.Bitmap is not null)
+        {
+            var imgNode = arena.CreateNode(ElementTag.Image, "MarkdownImage");
+            arena.AppendChild(_textBlock.NodeId, imgNode);
+            StyleResolver.SetInlineStyle(arena, imgNode, new StyleDeclaration
+            {
+                Width = data.IntrinsicWidth,
+                Height = data.IntrinsicHeight
+            });
+            LayoutStyleTable.Edit(arena, imgNode).MaxWidth = LayoutLength.Percent(100f);
+            pipeline?.SetNodeImage(imgNode, data.Key, data.Bitmap, ImageFit.Contain);
+            if (!string.IsNullOrEmpty(img.AltText))
+            {
+                SemanticsTree.SetSemantics(arena, imgNode, role: SemanticsRole.Group, name: img.AltText);
+            }
+            _imageChildNodes.Add(imgNode);
+        }
+    }
+
+    private static bool ContainsLoadedImage(MarkdownInlineElement element) => element switch
+    {
+        InlineImage img => img.IsLoaded,
+        SpanInline span => ContainsLoadedImageInList(span.Children),
+        Link link => ContainsLoadedImageInList(link.Children),
+        _ => false
+    };
+
+    private static bool ContainsLoadedImageInList(IReadOnlyList<MarkdownInlineElement> list)
+    {
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (ContainsLoadedImage(list[i])) return true;
+        }
+        return false;
     }
 
     /// <inheritdoc />
     protected override void CleanupCore(MarkdownRenderer? renderer)
     {
+        _proseChildNode = NodeId.None;
+        _imageChildNodes.Clear();
         _inlineHost.Cleanup(renderer);
         base.CleanupCore(renderer);
     }
@@ -259,6 +426,8 @@ public sealed class ParagraphBlockNode : BlockNode<MarkdownParagraph>
 /// <summary>Block node rendering ATX and Setext headings (H1–H6) with semantic scale and level classes.</summary>
 public sealed class HeadingBlockNode : BlockNode<MarkdownHeading>
 {
+    private static readonly string[] HeadingClasses = ["", "md-h1", "md-h2", "md-h3", "md-h4", "md-h5", "md-h6"];
+
     private readonly InlineNodeCollectionHost _inlineHost = new();
     private readonly List<MarkdownInlineElement> _inlineBuffer = new();
     private readonly MarkdownTextBlock _textBlock;
@@ -288,25 +457,30 @@ public sealed class HeadingBlockNode : BlockNode<MarkdownHeading>
             return NodeUpdateResult.Unchanged;
         }
 
-        var changed = _inlineHost.Update(syntax.Inlines, context, _inlineBuffer) || _lastLevel != syntax.Level;
+        var clampedLevel = Math.Clamp(syntax.Level, 1, 6);
+        var changed = _inlineHost.Update(syntax.Inlines, context, _inlineBuffer) || _lastLevel != clampedLevel;
         if (!changed && _lastSyntax is not null && !context.ForceVisualSync)
         {
             _lastSyntax = syntax;
             return NodeUpdateResult.Unchanged;
         }
 
-        if (_lastLevel > 0 && _lastLevel != syntax.Level)
+        if (_lastLevel > 0 && _lastLevel != clampedLevel)
         {
-            _textBlock.Classes.Remove(string.Create(CultureInfo.InvariantCulture, $"md-h{_lastLevel}"));
+            _textBlock.Classes.Remove(HeadingClasses[_lastLevel]);
         }
 
-        _lastLevel = Math.Clamp(syntax.Level, 1, 6);
+        _lastLevel = clampedLevel;
         _lastSyntax = syntax;
-        _textBlock.Classes.Add(string.Create(CultureInfo.InvariantCulture, $"md-h{_lastLevel}"));
+        _textBlock.Classes.Add(HeadingClasses[_lastLevel]);
         _textBlock.FontSize = GetHeadingFontSize(_lastLevel, context.Theme.BaseFontSize);
         _textBlock.FontWeight = _lastLevel <= 2 ? 700 : 600;
         _textBlock.HighlightStyles = context.HighlightStyles;
         _textBlock.SetInlines(_inlineBuffer, syntax.Span);
+        if (context.ForceVisualSync)
+        {
+            _textBlock.ForceMarkDirty();
+        }
         SyncArena(context);
         return NodeUpdateResult.Applied;
     }
@@ -315,6 +489,10 @@ public sealed class HeadingBlockNode : BlockNode<MarkdownHeading>
     protected override void SyncArenaCore(MarkdownNodeUpdateContext context)
     {
         if (context.Arena is null) return;
+        if (_lastLevel > 0)
+        {
+            _textBlock.FontSize = GetHeadingFontSize(_lastLevel, context.Theme.BaseFontSize);
+        }
         _textBlock.SyncToArena(context.Arena, context.Pipeline, context.Theme);
     }
 
@@ -360,6 +538,15 @@ public sealed class CodeBlockNode : BlockNode<MarkdownCodeBlock>
     }
 
     /// <inheritdoc />
+    internal override void CollectTextBlocks(List<MarkdownTextBlock> destination, bool includeHidden = false)
+    {
+        if ((includeHidden || _codeBlock.IsVisible) && (includeHidden || _codeBlock.ContentTextBlock.IsVisible))
+        {
+            destination.Add(_codeBlock.ContentTextBlock);
+        }
+    }
+
+    /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownCodeBlock syntax, MarkdownNodeUpdateContext context)
     {
         var themeChanged = _codeBlock.ColorTheme != context.CodeBlockColorTheme
@@ -392,7 +579,20 @@ public sealed class CodeBlockNode : BlockNode<MarkdownCodeBlock>
     protected override void SyncArenaCore(MarkdownNodeUpdateContext context)
     {
         if (context.Arena is null) return;
-        _codeBlock.EnsureAndSyncArena(context.Arena, context.Pipeline, context.Theme);
+        _codeBlock.ColorTheme = context.CodeBlockColorTheme;
+        _codeBlock.CustomColorTheme = context.CodeBlockCustomColorTheme;
+        _codeBlock.ShowLineNumbers = context.ShowCodeBlockLineNumbers;
+        _codeBlock.Clipboard = context.Renderer.Clipboard;
+        _codeBlock.CopyCommand = context.Renderer.CodeBlockCopyCommand;
+        _codeBlock.EnsureAndSyncArena(context.Arena, context.Pipeline, context.Theme, forceSync: context.ForceVisualSync);
+    }
+
+    /// <inheritdoc />
+    protected override void CleanupCore(MarkdownRenderer? renderer)
+    {
+        renderer?.UnwireCodeBlockEvents(_codeBlock);
+        renderer?.UnwireTextBlockEvents(_codeBlock.ContentTextBlock);
+        base.CleanupCore(renderer);
     }
 }
 
@@ -401,6 +601,7 @@ public sealed class QuoteBlockNode : ContainerBlockNode<MarkdownBlockQuote>
 {
     private NodeId _barNode = NodeId.None;
     private NodeId _contentNode = NodeId.None;
+    private MarkdownTheme? _styledTheme;
 
     /// <summary>Creates a new <see cref="QuoteBlockNode"/>.</summary>
     public QuoteBlockNode()
@@ -412,19 +613,31 @@ public sealed class QuoteBlockNode : ContainerBlockNode<MarkdownBlockQuote>
     /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownBlockQuote syntax, MarkdownNodeUpdateContext context)
     {
-        EnsureStructure(context);
-        var res = UpdateChildren(syntax.Blocks, context, _contentNode.IsNone ? null : _contentNode);
-        SyncArena(context);
-        return res;
+        var created = EnsureStructure(context);
+        if (context.Arena is not null && (created || context.ForceVisualSync || !ReferenceEquals(_styledTheme, context.Theme)))
+        {
+            StyleChrome(context.Arena, context.Theme);
+        }
+        return UpdateChildren(syntax.Blocks, context, _contentNode.IsNone ? null : _contentNode);
     }
 
     /// <inheritdoc />
     protected override void SyncArenaCore(MarkdownNodeUpdateContext context)
     {
-        EnsureStructure(context);
+        _ = EnsureStructure(context);
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
+        StyleChrome(arena, context.Theme);
+        if (!_contentNode.IsNone && arena.IsAlive(_contentNode))
+        {
+            SyncChildrenToArena(context, _contentNode);
+        }
+    }
+
+    private void StyleChrome(NodeArena arena, MarkdownTheme theme)
+    {
+        _styledTheme = theme;
         StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
         {
             IsFlexRow = true,
@@ -432,21 +645,23 @@ public sealed class QuoteBlockNode : ContainerBlockNode<MarkdownBlockQuote>
             Gap = 12f,
             WidthLength = CssLength.Percent(100f),
             Padding = EdgeInsets.Symmetric(8f, 12f),
-            Background = context.Theme.QuoteBackground,
+            Background = theme.QuoteBackground,
             BorderRadius = 4f
         });
+        Control.ApplyArenaVisibility(arena);
 
         if (!_barNode.IsNone && arena.IsAlive(_barNode))
         {
             StyleResolver.SetInlineStyle(arena, _barNode, new StyleDeclaration
             {
                 Width = 4f,
-                Background = context.Theme.QuoteBarColor,
+                Background = theme.QuoteBarColor,
                 BorderRadius = 2f
             });
             ref var barExt = ref LayoutStyleTable.Edit(arena, _barNode);
             barExt.HasFlexShrink = true;
             barExt.FlexShrink = 0f;
+            SemanticsTree.SetSemantics(arena, _barNode, isHidden: true);
         }
 
         if (!_contentNode.IsNone && arena.IsAlive(_contentNode))
@@ -460,21 +675,31 @@ public sealed class QuoteBlockNode : ContainerBlockNode<MarkdownBlockQuote>
             ref var contentExt = ref LayoutStyleTable.Edit(arena, _contentNode);
             contentExt.MinWidth = LayoutLength.Px(0f);
             contentExt.FlexBasis = LayoutLength.Px(0f);
-            SyncChildrenToArena(context, _contentNode);
         }
     }
 
-    private void EnsureStructure(MarkdownNodeUpdateContext context)
+    private bool EnsureStructure(MarkdownNodeUpdateContext context)
     {
         var arena = context.Arena;
-        if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
+        if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return false;
         if (_barNode.IsNone || !arena.IsAlive(_barNode))
         {
             _barNode = arena.CreateNode(ElementTag.Span, "QuoteBar");
             arena.AppendChild(Control.NodeId, _barNode);
             _contentNode = arena.CreateNode(ElementTag.Div, "QuoteContent");
             arena.AppendChild(Control.NodeId, _contentNode);
+            return true;
         }
+        return false;
+    }
+
+    /// <inheritdoc />
+    protected override void CleanupCore(MarkdownRenderer? renderer)
+    {
+        _barNode = NodeId.None;
+        _contentNode = NodeId.None;
+        _styledTheme = null;
+        base.CleanupCore(renderer);
     }
 }
 
@@ -483,8 +708,11 @@ public sealed class AlertBlockNode : ContainerBlockNode<MarkdownAlertBlock>
 {
     private readonly MarkdownTextBlock _titleBlock;
     private MarkdownAlertKind _kind;
+    private bool _hasKind;
     private NodeId _barNode = NodeId.None;
     private NodeId _bodyNode = NodeId.None;
+    private MarkdownTheme? _styledTheme;
+    private MarkdownAlertKind _styledKind;
 
     /// <summary>Creates a new <see cref="AlertBlockNode"/>.</summary>
     public AlertBlockNode()
@@ -505,7 +733,7 @@ public sealed class AlertBlockNode : ContainerBlockNode<MarkdownAlertBlock>
     public override IEnumerable<MarkdownTextBlock> EnumerateTextBlocks()
     {
         if (!Control.IsVisible) yield break;
-        yield return _titleBlock;
+        if (_titleBlock.IsVisible) yield return _titleBlock;
         foreach (var tb in base.EnumerateTextBlocks())
         {
             yield return tb;
@@ -513,31 +741,67 @@ public sealed class AlertBlockNode : ContainerBlockNode<MarkdownAlertBlock>
     }
 
     /// <inheritdoc />
+    internal override void CollectTextBlocks(List<MarkdownTextBlock> destination, bool includeHidden = false)
+    {
+        if (!includeHidden && !Control.IsVisible) return;
+        if (includeHidden || _titleBlock.IsVisible)
+        {
+            destination.Add(_titleBlock);
+        }
+        base.CollectTextBlocks(destination, includeHidden);
+    }
+
+    /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownAlertBlock syntax, MarkdownNodeUpdateContext context)
     {
-        var oldClass = $"md-alert-{_kind.ToString().ToLowerInvariant()}";
-        Control.Classes.Remove(oldClass);
-        _kind = syntax.Kind;
-        Control.Classes.Add($"md-alert-{_kind.ToString().ToLowerInvariant()}");
+        if (!_hasKind || _kind != syntax.Kind)
+        {
+            if (_hasKind) Control.Classes.Remove(GetAlertKindClass(_kind));
+            _kind = syntax.Kind;
+            _hasKind = true;
+            Control.Classes.Add(GetAlertKindClass(_kind));
+        }
 
         _titleBlock.HighlightStyles = context.HighlightStyles;
         _titleBlock.Foreground = context.Theme.GetAlertAccent(_kind);
         _titleBlock.SetPlainText(syntax.Title, syntax.Span);
 
-        EnsureStructure(context);
+        var created = EnsureStructure(context);
+        if (context.Arena is not null)
+        {
+            if (created || context.ForceVisualSync || !ReferenceEquals(_styledTheme, context.Theme) || _styledKind != _kind)
+            {
+                StyleChrome(context.Arena, context.Theme);
+            }
+            _titleBlock.SyncToArena(context.Arena, context.Pipeline, context.Theme);
+        }
+
         _ = UpdateChildren(syntax.Blocks, context, _bodyNode.IsNone ? null : _bodyNode);
-        SyncArena(context);
         return NodeUpdateResult.Applied;
     }
 
     /// <inheritdoc />
     protected override void SyncArenaCore(MarkdownNodeUpdateContext context)
     {
-        EnsureStructure(context);
+        _ = EnsureStructure(context);
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
-        var accent = context.Theme.GetAlertAccent(_kind);
+        StyleChrome(arena, context.Theme);
+        if (!_bodyNode.IsNone && arena.IsAlive(_bodyNode))
+        {
+            _titleBlock.Foreground = context.Theme.GetAlertAccent(_kind);
+            _titleBlock.SyncToArena(arena, context.Pipeline, context.Theme);
+            SyncChildrenToArena(context, _bodyNode);
+        }
+    }
+
+    private void StyleChrome(NodeArena arena, MarkdownTheme theme)
+    {
+        _styledTheme = theme;
+        _styledKind = _kind;
+        var accent = theme.GetAlertAccent(_kind);
+
         StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
         {
             IsFlexRow = true,
@@ -545,9 +809,10 @@ public sealed class AlertBlockNode : ContainerBlockNode<MarkdownAlertBlock>
             Gap = 12f,
             WidthLength = CssLength.Percent(100f),
             Padding = EdgeInsets.Symmetric(10f, 14f),
-            Background = context.Theme.QuoteBackground,
+            Background = theme.QuoteBackground,
             BorderRadius = 6f
         });
+        Control.ApplyArenaVisibility(arena);
 
         if (!_barNode.IsNone && arena.IsAlive(_barNode))
         {
@@ -560,6 +825,7 @@ public sealed class AlertBlockNode : ContainerBlockNode<MarkdownAlertBlock>
             ref var barExt = ref LayoutStyleTable.Edit(arena, _barNode);
             barExt.HasFlexShrink = true;
             barExt.FlexShrink = 0f;
+            SemanticsTree.SetSemantics(arena, _barNode, isHidden: true);
         }
 
         if (!_bodyNode.IsNone && arena.IsAlive(_bodyNode))
@@ -573,15 +839,13 @@ public sealed class AlertBlockNode : ContainerBlockNode<MarkdownAlertBlock>
             ref var bodyExt = ref LayoutStyleTable.Edit(arena, _bodyNode);
             bodyExt.MinWidth = LayoutLength.Px(0f);
             bodyExt.FlexBasis = LayoutLength.Px(0f);
-            _titleBlock.SyncToArena(arena, context.Pipeline, context.Theme);
-            SyncChildrenToArena(context, _bodyNode);
         }
     }
 
-    private void EnsureStructure(MarkdownNodeUpdateContext context)
+    private bool EnsureStructure(MarkdownNodeUpdateContext context)
     {
         var arena = context.Arena;
-        if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
+        if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return false;
         if (_barNode.IsNone || !arena.IsAlive(_barNode))
         {
             _barNode = arena.CreateNode(ElementTag.Span, "AlertBar");
@@ -591,7 +855,28 @@ public sealed class AlertBlockNode : ContainerBlockNode<MarkdownAlertBlock>
             var titleNode = arena.CreateNode(ElementTag.Text, "AlertTitle");
             arena.AppendChild(_bodyNode, titleNode);
             _titleBlock.AttachNode(arena, titleNode);
+            return true;
         }
+        return false;
+    }
+
+    private static string GetAlertKindClass(MarkdownAlertKind kind) => kind switch
+    {
+        MarkdownAlertKind.Tip => "md-alert-tip",
+        MarkdownAlertKind.Important => "md-alert-important",
+        MarkdownAlertKind.Warning => "md-alert-warning",
+        MarkdownAlertKind.Caution => "md-alert-caution",
+        _ => "md-alert-note"
+    };
+
+    /// <inheritdoc />
+    protected override void CleanupCore(MarkdownRenderer? renderer)
+    {
+        renderer?.UnwireTextBlockEvents(_titleBlock);
+        _barNode = NodeId.None;
+        _bodyNode = NodeId.None;
+        _styledTheme = null;
+        base.CleanupCore(renderer);
     }
 }
 
@@ -600,6 +885,7 @@ public sealed class ListBlockNode : ContainerBlockNode<MarkdownList>
 {
     private bool _ordered;
     private int _startIndex = 1;
+    private bool _styledListRoot;
 
     /// <summary>Creates a new <see cref="ListBlockNode"/>.</summary>
     public ListBlockNode()
@@ -617,10 +903,16 @@ public sealed class ListBlockNode : ContainerBlockNode<MarkdownList>
     /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownList syntax, MarkdownNodeUpdateContext context)
     {
+        var metaChanged = _ordered != syntax.Ordered || _startIndex != syntax.StartIndex;
         _ordered = syntax.Ordered;
         _startIndex = syntax.StartIndex;
         Control.Classes.Set("md-list-ordered", _ordered);
         Control.Classes.Set("md-list-unordered", !_ordered);
+
+        if (context.Arena is not null && (!_styledListRoot || context.ForceVisualSync))
+        {
+            StyleListRoot(context.Arena);
+        }
 
         var result = UpdateChildren(syntax.Items, context);
         for (var i = 0; i < Children.Count; i++)
@@ -628,14 +920,13 @@ public sealed class ListBlockNode : ContainerBlockNode<MarkdownList>
             if (Children[i] is ListItemBlockNode itemNode)
             {
                 var marker = _ordered
-                    ? string.Create(CultureInfo.InvariantCulture, $"{_startIndex + i}.")
+                    ? FormatOrdinalMarker(_startIndex + i)
                     : "•";
                 itemNode.SetMarker(marker, _ordered, context);
             }
         }
 
-        SyncArena(context);
-        return result;
+        return metaChanged ? NodeUpdateResult.Applied : result;
     }
 
     /// <inheritdoc />
@@ -644,6 +935,14 @@ public sealed class ListBlockNode : ContainerBlockNode<MarkdownList>
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
+        StyleListRoot(arena);
+        SyncChildrenToArena(context);
+    }
+
+    private void StyleListRoot(NodeArena arena)
+    {
+        if (Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
+        _styledListRoot = true;
         StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
         {
             IsFlexRow = false,
@@ -651,11 +950,27 @@ public sealed class ListBlockNode : ContainerBlockNode<MarkdownList>
             WidthLength = CssLength.Percent(100f),
             Padding = new EdgeInsets(0f, 0f, 0f, 8f)
         });
-        SyncChildrenToArena(context);
+        Control.ApplyArenaVisibility(arena);
+        SemanticsTree.SetSemantics(arena, Control.NodeId, role: SemanticsRole.List);
+    }
+
+    private static readonly string[] CommonOrdinals =
+        ["0.", "1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9.", "10.", "11.", "12.", "13.", "14.", "15.", "16.", "17.", "18.", "19.", "20."];
+
+    private static string FormatOrdinalMarker(int number)
+        => (uint)number < (uint)CommonOrdinals.Length
+            ? CommonOrdinals[number]
+            : string.Create(CultureInfo.InvariantCulture, $"{number}.");
+
+    /// <inheritdoc />
+    protected override void CleanupCore(MarkdownRenderer? renderer)
+    {
+        _styledListRoot = false;
+        base.CleanupCore(renderer);
     }
 }
 
-/// <summary>Block node rendering a single <see cref="MarkdownListItem"/> including optional GFM task checkbox.</summary>
+/// <summary>Block node rendering a single <see cref="MarkdownListItem"/> including optional interactive GFM task checkbox.</summary>
 public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
 {
     private string _marker = "•";
@@ -664,6 +979,14 @@ public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
     private bool _isChecked;
     private NodeId _markerNode = NodeId.None;
     private NodeId _contentNode = NodeId.None;
+    private MarkdownRenderer? _boundRenderer;
+
+    private string? _appliedMarker;
+    private bool _appliedOrdered;
+    private bool _appliedTask;
+    private bool _appliedChecked;
+    private bool _appliedInteractive;
+    private MarkdownTheme? _appliedTheme;
 
     /// <summary>Creates a new <see cref="ListItemBlockNode"/>.</summary>
     public ListItemBlockNode()
@@ -687,13 +1010,15 @@ public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
         _marker = _isTask ? (_isChecked ? "☑" : "☐") : marker;
         if (context.Arena is not null && !_markerNode.IsNone && context.Arena.IsAlive(_markerNode))
         {
-            SyncMarkerVisual(context.Arena, context);
+            SyncMarkerVisualIfNeeded(context.Arena, context, force: context.ForceVisualSync);
         }
     }
 
     /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownListItem syntax, MarkdownNodeUpdateContext context)
     {
+        _boundRenderer = context.Renderer;
+        var stateChanged = _isTask != syntax.IsTask || _isChecked != syntax.IsChecked;
         _isTask = syntax.IsTask;
         _isChecked = syntax.IsChecked;
         Control.Classes.Set("md-task-item", _isTask);
@@ -703,19 +1028,44 @@ public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
             _marker = _isChecked ? "☑" : "☐";
         }
 
-        EnsureStructure(context);
+        var created = EnsureStructure(context);
+        if (context.Arena is not null)
+        {
+            if (created || context.ForceVisualSync)
+            {
+                StyleItemChrome(context.Arena);
+            }
+            SyncMarkerVisualIfNeeded(context.Arena, context, force: created || context.ForceVisualSync || stateChanged);
+            SyncSemantics(context.Arena);
+        }
+
         var res = UpdateChildren(syntax.Blocks, context, _contentNode.IsNone ? null : _contentNode);
-        SyncArena(context);
-        return res;
+        return stateChanged ? NodeUpdateResult.Applied : res;
     }
 
     /// <inheritdoc />
     protected override void SyncArenaCore(MarkdownNodeUpdateContext context)
     {
-        EnsureStructure(context);
+        _boundRenderer = context.Renderer;
+        _ = EnsureStructure(context);
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
+        StyleItemChrome(arena);
+        if (!_markerNode.IsNone && arena.IsAlive(_markerNode))
+        {
+            SyncMarkerVisualIfNeeded(arena, context, force: true);
+        }
+        SyncSemantics(arena);
+
+        if (!_contentNode.IsNone && arena.IsAlive(_contentNode))
+        {
+            SyncChildrenToArena(context, _contentNode);
+        }
+    }
+
+    private void StyleItemChrome(NodeArena arena)
+    {
         StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
         {
             IsFlexRow = true,
@@ -723,11 +1073,7 @@ public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
             Gap = 8f,
             WidthLength = CssLength.Percent(100f)
         });
-
-        if (!_markerNode.IsNone && arena.IsAlive(_markerNode))
-        {
-            SyncMarkerVisual(arena, context);
-        }
+        Control.ApplyArenaVisibility(arena);
 
         if (!_contentNode.IsNone && arena.IsAlive(_contentNode))
         {
@@ -740,20 +1086,51 @@ public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
             ref var contentExt = ref LayoutStyleTable.Edit(arena, _contentNode);
             contentExt.MinWidth = LayoutLength.Px(0f);
             contentExt.FlexBasis = LayoutLength.Px(0f);
-            SyncChildrenToArena(context, _contentNode);
         }
     }
 
-    private void SyncMarkerVisual(NodeArena arena, MarkdownNodeUpdateContext context)
+    private void SyncSemantics(NodeArena arena)
     {
+        if (Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
+        if (_isTask)
+        {
+            SemanticsTree.SetSemantics(arena, Control.NodeId, role: SemanticsRole.CheckBox, isChecked: _isChecked);
+        }
+        else
+        {
+            SemanticsTree.SetSemantics(arena, Control.NodeId, role: SemanticsRole.ListItem);
+        }
+    }
+
+    private void SyncMarkerVisualIfNeeded(NodeArena arena, MarkdownNodeUpdateContext context, bool force)
+    {
+        var interactive = _isTask && context.Renderer.IsTaskCheckboxInteractive;
+        if (!force
+            && ReferenceEquals(_appliedTheme, context.Theme)
+            && _appliedOrdered == _isOrdered
+            && _appliedTask == _isTask
+            && _appliedChecked == _isChecked
+            && _appliedInteractive == interactive
+            && string.Equals(_appliedMarker, _marker, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _appliedTheme = context.Theme;
+        _appliedOrdered = _isOrdered;
+        _appliedTask = _isTask;
+        _appliedChecked = _isChecked;
+        _appliedInteractive = interactive;
+        _appliedMarker = _marker;
+
         var baseSize = context.Theme.BaseFontSize > 0f ? context.Theme.BaseFontSize : 14f;
         var baseLineHeight = context.Theme.BaseLineHeight > 0f ? context.Theme.BaseLineHeight : 1.6f;
         var isGeometricBullet = !_isOrdered && !_isTask;
 
+        SemanticsTree.SetSemantics(arena, _markerNode, isHidden: true);
+
         if (isGeometricBullet)
         {
-            // Render a crisp geometric circle centered vertically on line 1 instead of relying on
-            // font-dependent U+2022 glyphs (which render tiny and off-center in CJK fonts).
             var lineHeightPx = baseSize * baseLineHeight;
             var dotSize = Math.Clamp(MathF.Round(baseSize * 0.40f), 5f, 7f);
             var topOffset = MathF.Max(0f, MathF.Round((lineHeightPx - dotSize) * 0.5f));
@@ -778,14 +1155,19 @@ public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
         }
 
         arena.SetText(_markerNode, _marker);
-        StyleResolver.SetInlineStyle(arena, _markerNode, new StyleDeclaration
+        var decl = new StyleDeclaration
         {
             Width = _isOrdered ? 22f : 18f,
             FontSize = baseSize,
             LineHeight = baseLineHeight,
             Color = _isTask && _isChecked ? context.Theme.CheckboxCheckedBackground : context.Theme.MutedForeground,
             TextAlign = _isOrdered ? CssTextAlign.Right : CssTextAlign.Center
-        });
+        };
+        if (interactive)
+        {
+            decl.Cursor = CssCursor.Pointer;
+        }
+        StyleResolver.SetInlineStyle(arena, _markerNode, decl);
         context.Pipeline?.SetNodeTextStyle(_markerNode, new TextParagraphStyle
         {
             LineHeight = baseLineHeight
@@ -799,17 +1181,42 @@ public sealed class ListItemBlockNode : ContainerBlockNode<MarkdownListItem>
         textExt.FlexShrink = 0f;
     }
 
-    private void EnsureStructure(MarkdownNodeUpdateContext context)
+    private bool EnsureStructure(MarkdownNodeUpdateContext context)
     {
         var arena = context.Arena;
-        if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
+        if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return false;
         if (_markerNode.IsNone || !arena.IsAlive(_markerNode))
         {
             _markerNode = arena.CreateNode(ElementTag.Text, "ListMarker");
             arena.AppendChild(Control.NodeId, _markerNode);
+            arena.AddEventListener(_markerNode, EventKind.Click, OnMarkerClicked);
             _contentNode = arena.CreateNode(ElementTag.Div, "ListItemContent");
             arena.AppendChild(Control.NodeId, _contentNode);
+            return true;
         }
+        return false;
+    }
+
+    private void OnMarkerClicked(RoutedEvent e)
+    {
+        if (!_isTask || e.PointerButton != 0 || _boundRenderer is null || !_boundRenderer.IsTaskCheckboxInteractive)
+        {
+            return;
+        }
+        e.PreventDefault();
+        e.StopPropagation();
+        _boundRenderer.HandleTaskItemToggle(this);
+    }
+
+    /// <inheritdoc />
+    protected override void CleanupCore(MarkdownRenderer? renderer)
+    {
+        _boundRenderer = null;
+        _markerNode = NodeId.None;
+        _contentNode = NodeId.None;
+        _appliedTheme = null;
+        _appliedMarker = null;
+        base.CleanupCore(renderer);
     }
 }
 
@@ -850,17 +1257,30 @@ public sealed class ThematicBreakBlockNode : BlockNode<MarkdownThematicBreak>
             Margin = EdgeInsets.Symmetric(6f, 0f),
             Background = context.Theme.DividerColor
         });
+        Control.ApplyArenaVisibility(arena);
     }
 }
 
-/// <summary>Block node rendering GFM pipe tables with column alignment, zebra rows, and searchable cell text blocks.</summary>
+/// <summary>Block node rendering GFM pipe tables with column alignment, zebra rows, incremental row/cell Arena reuse, and searchable cell text blocks.</summary>
 public sealed class TableNode : BlockNode<MarkdownTable>
 {
+    private sealed class MountedTableRow
+    {
+        public NodeId RowNode = NodeId.None;
+        public readonly List<NodeId> CellBoxes = new(4);
+        public uint AppliedBgRgba = uint.MaxValue;
+        public bool AppliedBottomBorder;
+        public ColorRgba AppliedBorderColor;
+    }
+
     private readonly List<MarkdownTextBlock> _headerCells = new();
     private readonly List<List<MarkdownTextBlock>> _rowCells = new();
     private readonly List<InlineNodeCollectionHost> _inlineHosts = new();
     private readonly List<MarkdownInlineElement> _inlineScratch = new();
+    private readonly MountedTableRow _mountedHeader = new();
+    private readonly List<MountedTableRow> _mountedBodyRows = new();
     private MarkdownTable? _lastSyntax;
+    private MarkdownTheme? _styledTableTheme;
 
     /// <summary>Creates a new <see cref="TableNode"/>.</summary>
     public TableNode()
@@ -882,11 +1302,35 @@ public sealed class TableNode : BlockNode<MarkdownTable>
     public override IEnumerable<MarkdownTextBlock> EnumerateTextBlocks()
     {
         if (!Control.IsVisible) yield break;
-        for (var i = 0; i < _headerCells.Count; i++) yield return _headerCells[i];
+        for (var i = 0; i < _headerCells.Count; i++)
+        {
+            if (_headerCells[i].IsVisible) yield return _headerCells[i];
+        }
         for (var r = 0; r < _rowCells.Count; r++)
         {
             var row = _rowCells[r];
-            for (var c = 0; c < row.Count; c++) yield return row[c];
+            for (var c = 0; c < row.Count; c++)
+            {
+                if (row[c].IsVisible) yield return row[c];
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    internal override void CollectTextBlocks(List<MarkdownTextBlock> destination, bool includeHidden = false)
+    {
+        if (!includeHidden && !Control.IsVisible) return;
+        for (var i = 0; i < _headerCells.Count; i++)
+        {
+            if (includeHidden || _headerCells[i].IsVisible) destination.Add(_headerCells[i]);
+        }
+        for (var r = 0; r < _rowCells.Count; r++)
+        {
+            var row = _rowCells[r];
+            for (var c = 0; c < row.Count; c++)
+            {
+                if (includeHidden || row[c].IsVisible) destination.Add(row[c]);
+            }
         }
     }
 
@@ -902,39 +1346,60 @@ public sealed class TableNode : BlockNode<MarkdownTable>
         var hostCursor = 0;
 
         // Reconcile header cells
-        ResizeTextBlockList(_headerCells, syntax.Headers.Count, "TableHeaderCell", isHeader: true);
+        ResizeTextBlockList(_headerCells, syntax.Headers.Count, "TableHeaderCell", isHeader: true, context.Renderer);
         for (var c = 0; c < syntax.Headers.Count; c++)
         {
             var host = GetOrCreateHost(hostCursor++);
-            host.Update(syntax.Headers[c], context, _inlineScratch);
+            var changed = host.Update(syntax.Headers[c], context, _inlineScratch);
             var cell = _headerCells[c];
+            var align = MapAlignment(c < syntax.ColumnAlignments.Count ? syntax.ColumnAlignments[c] : MarkdownTableAlignment.None);
+            var cellSpan = ComputeCellSpan(syntax.Headers[c], syntax.Span);
             cell.FontWeight = 700;
-            cell.TextAlignment = MapAlignment(c < syntax.ColumnAlignments.Count ? syntax.ColumnAlignments[c] : MarkdownTableAlignment.None);
+            cell.TextAlignment = align;
             cell.HighlightStyles = context.HighlightStyles;
-            cell.SetInlines(_inlineScratch, syntax.Span);
+            if (changed || context.ForceVisualSync || cell.Inlines.Count != _inlineScratch.Count || cell.SourceSpan != cellSpan)
+            {
+                cell.SetInlines(_inlineScratch, cellSpan);
+            }
         }
 
         // Reconcile body rows
-        while (_rowCells.Count > syntax.Rows.Count) _rowCells.RemoveAt(_rowCells.Count - 1);
-        while (_rowCells.Count < syntax.Rows.Count) _rowCells.Add(new List<MarkdownTextBlock>(syntax.Headers.Count));
+        while (_rowCells.Count > syntax.Rows.Count)
+        {
+            var lastRowIdx = _rowCells.Count - 1;
+            var removedRow = _rowCells[lastRowIdx];
+            for (var c = 0; c < removedRow.Count; c++)
+            {
+                context.Renderer.UnwireTextBlockEvents(removedRow[c]);
+            }
+            _rowCells.RemoveAt(lastRowIdx);
+        }
+        while (_rowCells.Count < syntax.Rows.Count)
+        {
+            _rowCells.Add(new List<MarkdownTextBlock>(syntax.Headers.Count));
+        }
 
         for (var r = 0; r < syntax.Rows.Count; r++)
         {
             var srcRow = syntax.Rows[r];
             var dstRow = _rowCells[r];
-            ResizeTextBlockList(dstRow, srcRow.Count, "TableCell", isHeader: false);
+            ResizeTextBlockList(dstRow, srcRow.Count, "TableCell", isHeader: false, context.Renderer);
             for (var c = 0; c < srcRow.Count; c++)
             {
                 var host = GetOrCreateHost(hostCursor++);
-                host.Update(srcRow[c], context, _inlineScratch);
+                var changed = host.Update(srcRow[c], context, _inlineScratch);
                 var cell = dstRow[c];
-                cell.TextAlignment = MapAlignment(c < syntax.ColumnAlignments.Count ? syntax.ColumnAlignments[c] : MarkdownTableAlignment.None);
+                var align = MapAlignment(c < syntax.ColumnAlignments.Count ? syntax.ColumnAlignments[c] : MarkdownTableAlignment.None);
+                var cellSpan = ComputeCellSpan(srcRow[c], syntax.Span);
+                cell.TextAlignment = align;
                 cell.HighlightStyles = context.HighlightStyles;
-                cell.SetInlines(_inlineScratch, syntax.Span);
+                if (changed || context.ForceVisualSync || cell.Inlines.Count != _inlineScratch.Count || cell.SourceSpan != cellSpan)
+                {
+                    cell.SetInlines(_inlineScratch, cellSpan);
+                }
             }
         }
 
-        // Cleanup excess inline hosts
         while (_inlineHosts.Count > hostCursor)
         {
             var last = _inlineHosts.Count - 1;
@@ -952,40 +1417,79 @@ public sealed class TableNode : BlockNode<MarkdownTable>
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
 
-        // Rebuild table rows cleanly into Arena
-        var existingChild = arena.GetTopology(Control.NodeId).FirstChild;
-        while (!existingChild.IsNone)
+        if (context.ForceVisualSync || !ReferenceEquals(_styledTableTheme, context.Theme))
         {
-            var next = arena.GetTopology(existingChild).NextSibling;
-            arena.DestroySubtree(existingChild);
-            existingChild = next;
+            _styledTableTheme = context.Theme;
+            StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
+            {
+                IsFlexRow = false,
+                WidthLength = CssLength.Percent(100f),
+                Border = EdgeInsets.All(1f),
+                BorderColor = context.Theme.TableBorderColor,
+                BorderRadius = 6f
+            });
+            LayoutStyleTable.Edit(arena, Control.NodeId).SetOverflow(OverflowMode.Hidden);
+        }
+        Control.ApplyArenaVisibility(arena);
+
+        // Reconcile header row in place
+        ReconcileTableRow(
+            arena,
+            Control.NodeId,
+            _mountedHeader,
+            _headerCells,
+            context.Theme.TableHeaderBackground.Packed,
+            hasBottomBorder: _rowCells.Count > 0,
+            context);
+
+        // Trim obsolete body rows
+        while (_mountedBodyRows.Count > _rowCells.Count)
+        {
+            var lastIdx = _mountedBodyRows.Count - 1;
+            var obsolete = _mountedBodyRows[lastIdx];
+            _mountedBodyRows.RemoveAt(lastIdx);
+            if (!obsolete.RowNode.IsNone && arena.IsAlive(obsolete.RowNode))
+            {
+                arena.DestroySubtree(obsolete.RowNode);
+            }
         }
 
-        StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
-        {
-            IsFlexRow = false,
-            WidthLength = CssLength.Percent(100f),
-            Border = EdgeInsets.All(1f),
-            BorderColor = context.Theme.TableBorderColor,
-            BorderRadius = 6f
-        });
-        LayoutStyleTable.Edit(arena, Control.NodeId).SetOverflow(OverflowMode.Hidden);
-
-        MountTableRow(arena, Control.NodeId, _headerCells, context.Theme.TableHeaderBackground.Packed, hasBottomBorder: _rowCells.Count > 0, context);
+        // Reconcile body rows in place
         for (var r = 0; r < _rowCells.Count; r++)
         {
+            MountedTableRow mountedRow;
+            if (r < _mountedBodyRows.Count)
+            {
+                mountedRow = _mountedBodyRows[r];
+            }
+            else
+            {
+                mountedRow = new MountedTableRow();
+                _mountedBodyRows.Add(mountedRow);
+            }
+
             var bg = (r & 1) == 1 ? context.Theme.TableStripeBackground.Packed : 0u;
-            MountTableRow(arena, Control.NodeId, _rowCells[r], bg, hasBottomBorder: r + 1 < _rowCells.Count, context);
+            ReconcileTableRow(arena, Control.NodeId, mountedRow, _rowCells[r], bg, hasBottomBorder: r + 1 < _rowCells.Count, context);
         }
     }
 
     /// <inheritdoc />
     protected override void CleanupCore(MarkdownRenderer? renderer)
     {
+        for (var i = 0; i < _headerCells.Count; i++) renderer?.UnwireTextBlockEvents(_headerCells[i]);
+        for (var r = 0; r < _rowCells.Count; r++)
+        {
+            var row = _rowCells[r];
+            for (var c = 0; c < row.Count; c++) renderer?.UnwireTextBlockEvents(row[c]);
+        }
         for (var i = 0; i < _inlineHosts.Count; i++) _inlineHosts[i].Cleanup(renderer);
         _inlineHosts.Clear();
         _headerCells.Clear();
         _rowCells.Clear();
+        _mountedHeader.RowNode = NodeId.None;
+        _mountedHeader.CellBoxes.Clear();
+        _mountedBodyRows.Clear();
+        _styledTableTheme = null;
         base.CleanupCore(renderer);
     }
 
@@ -995,9 +1499,28 @@ public sealed class TableNode : BlockNode<MarkdownTable>
         return _inlineHosts[index];
     }
 
-    private static void ResizeTextBlockList(List<MarkdownTextBlock> list, int count, string debugName, bool isHeader)
+    private static MarkdownSourceSpan ComputeCellSpan(IReadOnlyList<MarkdownInline> inlines, MarkdownSourceSpan fallback)
     {
-        while (list.Count > count) list.RemoveAt(list.Count - 1);
+        if (inlines.Count == 0) return fallback;
+        var first = inlines[0].Span;
+        var last = inlines[^1].Span;
+        if (first.IsEmpty && last.IsEmpty) return fallback;
+        return MarkdownSourceSpan.Union(first, last);
+    }
+
+    private static void ResizeTextBlockList(
+        List<MarkdownTextBlock> list,
+        int count,
+        string debugName,
+        bool isHeader,
+        MarkdownRenderer renderer)
+    {
+        while (list.Count > count)
+        {
+            var last = list.Count - 1;
+            renderer.UnwireTextBlockEvents(list[last]);
+            list.RemoveAt(last);
+        }
         while (list.Count < count)
         {
             var tb = new MarkdownTextBlock(debugName);
@@ -1006,50 +1529,95 @@ public sealed class TableNode : BlockNode<MarkdownTable>
         }
     }
 
-    private static void MountTableRow(
+    private static void ReconcileTableRow(
         NodeArena arena,
         NodeId tableRoot,
+        MountedTableRow mounted,
         List<MarkdownTextBlock> cells,
         uint rowBgRgba,
         bool hasBottomBorder,
         MarkdownNodeUpdateContext context)
     {
-        var rowNode = arena.CreateNode(ElementTag.Div, "TableRow");
-        arena.AppendChild(tableRoot, rowNode);
-        var rowDecl = new StyleDeclaration
+        var createdRow = false;
+        if (mounted.RowNode.IsNone || !arena.IsAlive(mounted.RowNode))
         {
-            IsFlexRow = true,
-            WidthLength = CssLength.Percent(100f)
-        };
-        if (rowBgRgba != 0u)
-        {
-            rowDecl.Background = ColorRgba.FromPacked(rowBgRgba);
+            createdRow = true;
+            mounted.RowNode = arena.CreateNode(ElementTag.Div, "TableRow");
+            arena.AppendChild(tableRoot, mounted.RowNode);
+            mounted.CellBoxes.Clear();
         }
-        if (hasBottomBorder)
-        {
-            rowDecl.BorderBottom = 1f;
-            rowDecl.BorderBottomColor = context.Theme.TableBorderColor;
-        }
-        StyleResolver.SetInlineStyle(arena, rowNode, rowDecl);
 
+        if (createdRow
+            || context.ForceVisualSync
+            || mounted.AppliedBgRgba != rowBgRgba
+            || mounted.AppliedBottomBorder != hasBottomBorder
+            || mounted.AppliedBorderColor != context.Theme.TableBorderColor)
+        {
+            mounted.AppliedBgRgba = rowBgRgba;
+            mounted.AppliedBottomBorder = hasBottomBorder;
+            mounted.AppliedBorderColor = context.Theme.TableBorderColor;
+
+            var rowDecl = new StyleDeclaration
+            {
+                IsFlexRow = true,
+                WidthLength = CssLength.Percent(100f)
+            };
+            if (rowBgRgba != 0u)
+            {
+                rowDecl.Background = ColorRgba.FromPacked(rowBgRgba);
+            }
+            if (hasBottomBorder)
+            {
+                rowDecl.BorderBottom = 1f;
+                rowDecl.BorderBottomColor = context.Theme.TableBorderColor;
+            }
+            StyleResolver.SetInlineStyle(arena, mounted.RowNode, rowDecl);
+        }
+
+        // Remove excess cell boxes
+        while (mounted.CellBoxes.Count > cells.Count)
+        {
+            var lastIdx = mounted.CellBoxes.Count - 1;
+            var boxNode = mounted.CellBoxes[lastIdx];
+            mounted.CellBoxes.RemoveAt(lastIdx);
+            if (!boxNode.IsNone && arena.IsAlive(boxNode))
+            {
+                arena.DestroySubtree(boxNode);
+            }
+        }
+
+        // Mount or update cells
         for (var i = 0; i < cells.Count; i++)
         {
-            var cellWrap = arena.CreateNode(ElementTag.Div, "TableCellBox");
-            arena.AppendChild(rowNode, cellWrap);
-            StyleResolver.SetInlineStyle(arena, cellWrap, new StyleDeclaration
+            var cell = cells[i];
+            if (i >= mounted.CellBoxes.Count || mounted.CellBoxes[i].IsNone || !arena.IsAlive(mounted.CellBoxes[i]))
             {
-                IsFlexRow = false,
-                FlexGrow = 1f,
-                Padding = EdgeInsets.Symmetric(6f, 10f)
-            });
-            ref var cellExt = ref LayoutStyleTable.Edit(arena, cellWrap);
-            cellExt.MinWidth = LayoutLength.Px(0f);
-            cellExt.FlexBasis = LayoutLength.Px(0f);
+                var cellWrap = arena.CreateNode(ElementTag.Div, "TableCellBox");
+                arena.AppendChild(mounted.RowNode, cellWrap);
+                StyleResolver.SetInlineStyle(arena, cellWrap, new StyleDeclaration
+                {
+                    IsFlexRow = false,
+                    FlexGrow = 1f,
+                    Padding = EdgeInsets.Symmetric(6f, 10f)
+                });
+                ref var cellExt = ref LayoutStyleTable.Edit(arena, cellWrap);
+                cellExt.MinWidth = LayoutLength.Px(0f);
+                cellExt.FlexBasis = LayoutLength.Px(0f);
 
-            var textNode = arena.CreateNode(ElementTag.Text, cells[i].DebugName);
-            arena.AppendChild(cellWrap, textNode);
-            cells[i].AttachNode(arena, textNode);
-            cells[i].SyncToArena(arena, context.Pipeline, context.Theme);
+                var textNode = arena.CreateNode(ElementTag.Text, cell.DebugName);
+                arena.AppendChild(cellWrap, textNode);
+                cell.AttachNode(arena, textNode);
+                cell.ForceMarkDirty();
+
+                if (i < mounted.CellBoxes.Count) mounted.CellBoxes[i] = cellWrap;
+                else mounted.CellBoxes.Add(cellWrap);
+            }
+            else if (context.ForceVisualSync)
+            {
+                cell.ForceMarkDirty();
+            }
+
+            cell.SyncToArena(arena, context.Pipeline, context.Theme);
         }
     }
 
@@ -1094,6 +1662,7 @@ public sealed class HtmlBlockNode : BlockNode<MarkdownHtmlBlock>
     protected override void SyncArenaCore(MarkdownNodeUpdateContext context)
     {
         if (context.Arena is null) return;
+        _textBlock.Foreground = context.Theme.MutedForeground;
         _textBlock.SyncToArena(context.Arena, context.Pipeline, context.Theme);
     }
 }
@@ -1104,6 +1673,8 @@ public sealed class FootnoteBlockNode : ContainerBlockNode<MarkdownFootnoteDefin
     private NodeId _badgeNode = NodeId.None;
     private NodeId _bodyNode = NodeId.None;
     private int _index;
+    private int _styledIndex = -1;
+    private MarkdownTheme? _styledTheme;
 
     /// <summary>Creates a new <see cref="FootnoteBlockNode"/>.</summary>
     public FootnoteBlockNode()
@@ -1115,19 +1686,36 @@ public sealed class FootnoteBlockNode : ContainerBlockNode<MarkdownFootnoteDefin
     /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownFootnoteDefinition syntax, MarkdownNodeUpdateContext context)
     {
+        var indexChanged = _index != syntax.Index;
         _index = syntax.Index;
-        EnsureStructure(context);
+        var created = EnsureStructure(context);
+        if (context.Arena is not null
+            && (created || context.ForceVisualSync || indexChanged || !ReferenceEquals(_styledTheme, context.Theme) || _styledIndex != _index))
+        {
+            StyleChrome(context.Arena, context.Theme);
+        }
         var res = UpdateChildren(syntax.Blocks, context, _bodyNode.IsNone ? null : _bodyNode);
-        SyncArena(context);
-        return res;
+        return indexChanged ? NodeUpdateResult.Applied : res;
     }
 
     /// <inheritdoc />
     protected override void SyncArenaCore(MarkdownNodeUpdateContext context)
     {
-        EnsureStructure(context);
+        _ = EnsureStructure(context);
         var arena = context.Arena;
         if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
+
+        StyleChrome(arena, context.Theme);
+        if (!_bodyNode.IsNone && arena.IsAlive(_bodyNode))
+        {
+            SyncChildrenToArena(context, _bodyNode);
+        }
+    }
+
+    private void StyleChrome(NodeArena arena, MarkdownTheme theme)
+    {
+        _styledTheme = theme;
+        _styledIndex = _index;
 
         StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
         {
@@ -1135,14 +1723,15 @@ public sealed class FootnoteBlockNode : ContainerBlockNode<MarkdownFootnoteDefin
             Gap = 6f,
             WidthLength = CssLength.Percent(100f)
         });
+        Control.ApplyArenaVisibility(arena);
 
         if (!_badgeNode.IsNone && arena.IsAlive(_badgeNode))
         {
             arena.SetText(_badgeNode, string.Create(CultureInfo.InvariantCulture, $"[{_index}]"));
             StyleResolver.SetInlineStyle(arena, _badgeNode, new StyleDeclaration
             {
-                FontSize = context.Theme.BaseFontSize * 0.85f,
-                Color = context.Theme.MutedForeground
+                FontSize = theme.BaseFontSize * 0.85f,
+                Color = theme.MutedForeground
             });
             ref var badgeExt = ref LayoutStyleTable.Edit(arena, _badgeNode);
             badgeExt.HasFlexShrink = true;
@@ -1158,21 +1747,31 @@ public sealed class FootnoteBlockNode : ContainerBlockNode<MarkdownFootnoteDefin
             ref var bodyExt = ref LayoutStyleTable.Edit(arena, _bodyNode);
             bodyExt.MinWidth = LayoutLength.Px(0f);
             bodyExt.FlexBasis = LayoutLength.Px(0f);
-            SyncChildrenToArena(context, _bodyNode);
         }
     }
 
-    private void EnsureStructure(MarkdownNodeUpdateContext context)
+    private bool EnsureStructure(MarkdownNodeUpdateContext context)
     {
         var arena = context.Arena;
-        if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return;
+        if (arena is null || Control.NodeId.IsNone || !arena.IsAlive(Control.NodeId)) return false;
         if (_badgeNode.IsNone || !arena.IsAlive(_badgeNode))
         {
             _badgeNode = arena.CreateNode(ElementTag.Text, "FootnoteIndex");
             arena.AppendChild(Control.NodeId, _badgeNode);
             _bodyNode = arena.CreateNode(ElementTag.Div, "FootnoteBody");
             arena.AppendChild(Control.NodeId, _bodyNode);
+            return true;
         }
+        return false;
+    }
+
+    /// <inheritdoc />
+    protected override void CleanupCore(MarkdownRenderer? renderer)
+    {
+        _badgeNode = NodeId.None;
+        _bodyNode = NodeId.None;
+        _styledTheme = null;
+        base.CleanupCore(renderer);
     }
 }
 
@@ -1191,6 +1790,7 @@ public sealed class LiteralInlineNode : InlineNode<MarkdownText>
     {
         if (string.Equals(_lastValue, syntax.Value, StringComparison.Ordinal) && _run is not null)
         {
+            _run.SourceSpan = syntax.Span;
             return NodeUpdateResult.Unchanged;
         }
         _lastValue = syntax.Value;
@@ -1223,8 +1823,12 @@ public sealed class EmphasisInlineNode : InlineNode<MarkdownEmphasis>
     {
         var changed = _childHost.Update(syntax.Children, context, _buffer);
         _span.SourceSpan = syntax.Span;
-        _span.SetChildren(_buffer);
-        return changed ? NodeUpdateResult.Applied : NodeUpdateResult.Unchanged;
+        if (changed || _span.Children.Count != _buffer.Count)
+        {
+            _span.SetChildren(_buffer);
+            return NodeUpdateResult.Applied;
+        }
+        return NodeUpdateResult.Unchanged;
     }
 
     /// <inheritdoc />
@@ -1246,8 +1850,12 @@ public sealed class StrongInlineNode : InlineNode<MarkdownStrong>
     {
         var changed = _childHost.Update(syntax.Children, context, _buffer);
         _span.SourceSpan = syntax.Span;
-        _span.SetChildren(_buffer);
-        return changed ? NodeUpdateResult.Applied : NodeUpdateResult.Unchanged;
+        if (changed || _span.Children.Count != _buffer.Count)
+        {
+            _span.SetChildren(_buffer);
+            return NodeUpdateResult.Applied;
+        }
+        return NodeUpdateResult.Unchanged;
     }
 
     /// <inheritdoc />
@@ -1269,8 +1877,12 @@ public sealed class StrikethroughInlineNode : InlineNode<MarkdownStrikethrough>
     {
         var changed = _childHost.Update(syntax.Children, context, _buffer);
         _span.SourceSpan = syntax.Span;
-        _span.SetChildren(_buffer);
-        return changed ? NodeUpdateResult.Applied : NodeUpdateResult.Unchanged;
+        if (changed || _span.Children.Count != _buffer.Count)
+        {
+            _span.SetChildren(_buffer);
+            return NodeUpdateResult.Applied;
+        }
+        return NodeUpdateResult.Unchanged;
     }
 
     /// <inheritdoc />
@@ -1288,6 +1900,7 @@ public sealed class CodeInlineNode : InlineNode<MarkdownCodeSpan>
     {
         if (string.Equals(_lastCode, syntax.Code, StringComparison.Ordinal) && _code is not null)
         {
+            _code.SourceSpan = syntax.Span;
             return NodeUpdateResult.Unchanged;
         }
         _lastCode = syntax.Code;
@@ -1323,6 +1936,7 @@ public sealed class LinkInlineNode : InlineNode<MarkdownLink>
 
         if (_link is not null && !childrenChanged && !metaChanged)
         {
+            _link.SourceSpan = syntax.Span;
             return NodeUpdateResult.Unchanged;
         }
 
@@ -1362,16 +1976,21 @@ public sealed class AutolinkInlineNode : InlineNode<MarkdownAutoLink>
 {
     private Link? _link;
     private string? _lastDestination;
+    private string? _lastDisplay;
 
     /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownAutoLink syntax, MarkdownNodeUpdateContext context)
     {
-        if (string.Equals(_lastDestination, syntax.Destination, StringComparison.Ordinal) && _link is not null)
+        if (string.Equals(_lastDestination, syntax.Destination, StringComparison.Ordinal)
+            && string.Equals(_lastDisplay, syntax.DisplayText, StringComparison.Ordinal)
+            && _link is not null)
         {
+            _link.SourceSpan = syntax.Span;
             return NodeUpdateResult.Unchanged;
         }
 
         _lastDestination = syntax.Destination;
+        _lastDisplay = syntax.DisplayText;
         var rawHref = syntax.IsEmail && !syntax.Destination.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
             ? "mailto:" + syntax.Destination
             : syntax.Destination;
@@ -1402,6 +2021,7 @@ public sealed class ImageInlineNode : InlineNode<MarkdownImage>, IDisposable
 {
     private InlineImage? _image;
     private string? _lastDestination;
+    private string? _lastBasePath;
     private string? _lastAlt;
     private CancellationTokenSource? _loadCts;
 
@@ -1411,14 +2031,17 @@ public sealed class ImageInlineNode : InlineNode<MarkdownImage>, IDisposable
     /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownImage syntax, MarkdownNodeUpdateContext context)
     {
-        var destChanged = !string.Equals(_lastDestination, syntax.Destination, StringComparison.Ordinal);
+        var destChanged = !string.Equals(_lastDestination, syntax.Destination, StringComparison.Ordinal)
+            || !string.Equals(_lastBasePath, context.ImageBasePath, StringComparison.Ordinal);
         var altChanged = !string.Equals(_lastAlt, syntax.AltText, StringComparison.Ordinal);
         if (_image is not null && !destChanged && !altChanged)
         {
+            _image.SourceSpan = syntax.Span;
             return NodeUpdateResult.Unchanged;
         }
 
         _lastDestination = syntax.Destination;
+        _lastBasePath = context.ImageBasePath;
         _lastAlt = syntax.AltText;
 
         if (_image is null)
@@ -1436,6 +2059,8 @@ public sealed class ImageInlineNode : InlineNode<MarkdownImage>, IDisposable
 
         if (destChanged)
         {
+            _image.ImageData = null;
+            _image.HasError = false;
             _image.ResolvedUri = MarkdownAsyncImageLoader.ResolveUri(syntax.Destination, context.ImageBasePath);
             StartAsyncLoad(syntax.Destination, context);
         }
@@ -1465,14 +2090,10 @@ public sealed class ImageInlineNode : InlineNode<MarkdownImage>, IDisposable
         MarkdownRenderer renderer,
         CancellationToken cancellationToken)
     {
+        MarkdownImageData? data;
         try
         {
-            var data = await loader.LoadImageAsync(destination, basePath, cancellationToken).ConfigureAwait(false);
-            if (!cancellationToken.IsCancellationRequested)
-            {
-                ApplyLoadedData(target, data, renderer);
-            }
-            return data;
+            data = await loader.LoadImageAsync(destination, basePath, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -1480,19 +2101,23 @@ public sealed class ImageInlineNode : InlineNode<MarkdownImage>, IDisposable
         }
         catch
         {
-            if (!cancellationToken.IsCancellationRequested)
-            {
-                target.HasError = true;
-            }
+            data = null;
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
             return null;
         }
+
+        ApplyLoadedData(target, data, renderer);
+        return data;
     }
 
     private static void ApplyLoadedData(InlineImage target, MarkdownImageData? data, MarkdownRenderer renderer)
     {
         target.ImageData = data;
         target.HasError = data is null;
-        if (data?.Bitmap is not null && renderer.RenderPipeline is { } pipeline)
+        if (data?.Bitmap is not null && renderer.EffectivePipeline is { } pipeline)
         {
             _ = pipeline.Images.Register(data.Key, data.Bitmap);
             pipeline.RequestFrame();
@@ -1516,14 +2141,20 @@ public sealed class ImageInlineNode : InlineNode<MarkdownImage>, IDisposable
 /// <summary>Inline node rendering soft and hard <see cref="MarkdownLineBreak"/> elements.</summary>
 public sealed class LineBreakInlineNode : InlineNode<MarkdownLineBreak>
 {
+    private LineBreakInline? _inline;
     private bool? _lastHard;
 
     /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownLineBreak syntax, MarkdownNodeUpdateContext context)
     {
-        if (_lastHard == syntax.IsHard) return NodeUpdateResult.Unchanged;
+        if (_lastHard == syntax.IsHard && _inline is not null)
+        {
+            _inline.SourceSpan = syntax.Span;
+            return NodeUpdateResult.Unchanged;
+        }
         _lastHard = syntax.IsHard;
-        SetInline(new LineBreakInline(syntax.IsHard) { SourceSpan = syntax.Span });
+        _inline = new LineBreakInline(syntax.IsHard) { SourceSpan = syntax.Span };
+        SetInline(_inline);
         return NodeUpdateResult.Applied;
     }
 }
@@ -1531,14 +2162,28 @@ public sealed class LineBreakInlineNode : InlineNode<MarkdownLineBreak>
 /// <summary>Inline node rendering raw <see cref="MarkdownHtmlInline"/> safely as text.</summary>
 public sealed class HtmlInlineNode : InlineNode<MarkdownHtmlInline>
 {
+    private RunInline? _run;
     private string? _lastHtml;
 
     /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownHtmlInline syntax, MarkdownNodeUpdateContext context)
     {
-        if (string.Equals(_lastHtml, syntax.Html, StringComparison.Ordinal)) return NodeUpdateResult.Unchanged;
+        if (string.Equals(_lastHtml, syntax.Html, StringComparison.Ordinal) && _run is not null)
+        {
+            _run.SourceSpan = syntax.Span;
+            return NodeUpdateResult.Unchanged;
+        }
         _lastHtml = syntax.Html;
-        SetInline(new RunInline(syntax.Html) { SourceSpan = syntax.Span });
+        if (_run is null)
+        {
+            _run = new RunInline(syntax.Html) { SourceSpan = syntax.Span };
+            SetInline(_run);
+        }
+        else
+        {
+            _run.Text = syntax.Html;
+            _run.SourceSpan = syntax.Span;
+        }
         return NodeUpdateResult.Applied;
     }
 }
@@ -1546,19 +2191,24 @@ public sealed class HtmlInlineNode : InlineNode<MarkdownHtmlInline>
 /// <summary>Inline node rendering footnote references (<c>[^1]</c>).</summary>
 public sealed class FootnoteInlineNode : InlineNode<MarkdownFootnoteReference>
 {
+    private RunInline? _run;
     private int _lastIndex;
 
     /// <inheritdoc />
     protected override NodeUpdateResult UpdateCore(MarkdownFootnoteReference syntax, MarkdownNodeUpdateContext context)
     {
-        if (_lastIndex == syntax.Index) return NodeUpdateResult.Unchanged;
+        if (_lastIndex == syntax.Index && _run is not null)
+        {
+            _run.SourceSpan = syntax.Span;
+            return NodeUpdateResult.Unchanged;
+        }
         _lastIndex = syntax.Index;
-        var run = new RunInline(string.Create(CultureInfo.InvariantCulture, $"[{syntax.Index}]"))
+        _run = new RunInline(string.Create(CultureInfo.InvariantCulture, $"[{syntax.Index}]"))
         {
             SourceSpan = syntax.Span
         };
-        run.Classes.Add("md-footnote-ref");
-        SetInline(run);
+        _run.Classes.Add("md-footnote-ref");
+        SetInline(_run);
         return NodeUpdateResult.Applied;
     }
 }

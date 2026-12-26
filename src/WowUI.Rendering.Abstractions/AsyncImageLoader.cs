@@ -240,17 +240,28 @@ public sealed class AsyncImageLoader
         }
     }
 
+    /// <summary>
+    /// Fetches raw bytes over HTTP/HTTPS using the platform's default Native-AOT-friendly transport
+    /// (OS-native <c>winhttp.dll</c> on Windows to avoid rooting <c>SocketsHttpHandler</c>, and a shared
+    /// pooled <see cref="HttpClient"/> on other platforms).
+    /// </summary>
+    public static ValueTask<byte[]> FetchDefaultHttpBytesAsync(Uri uri, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        if (OperatingSystem.IsWindows())
+        {
+            return WinHttpImageFetcher.FetchBytesAsync(uri, cancellationToken);
+        }
+        return new ValueTask<byte[]>(NonWindowsHttpClientHolder.Shared.GetByteArrayAsync(uri, cancellationToken));
+    }
+
     private ValueTask<byte[]> FetchHttpBytesAsync(Uri uri, CancellationToken cancellationToken)
     {
         if (_httpFetcher is not null)
         {
             return _httpFetcher(uri, cancellationToken);
         }
-        if (OperatingSystem.IsWindows())
-        {
-            return WinHttpImageFetcher.FetchBytesAsync(uri, cancellationToken);
-        }
-        return new ValueTask<byte[]>(NonWindowsHttpClientHolder.Shared.GetByteArrayAsync(uri, cancellationToken));
+        return FetchDefaultHttpBytesAsync(uri, cancellationToken);
     }
 
     private static byte[] DecodeDataUriBytes(string dataUri)

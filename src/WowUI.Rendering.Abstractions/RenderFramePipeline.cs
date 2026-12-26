@@ -925,8 +925,13 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         _imageLoader = loader;
     }
 
-    internal void PostToUiThread(Action action)
+    /// <summary>Returns <see langword="true"/> when the calling thread owns this pipeline's <see cref="ReactiveScheduler"/>.</summary>
+    public bool CheckUiAccess() => _reactive.CheckAccess();
+
+    /// <summary>Executes <paramref name="action"/> immediately on the UI thread, or queues it for the next frame flush and wakes the loop.</summary>
+    public void PostToUiThread(Action action)
     {
+        ArgumentNullException.ThrowIfNull(action);
         if (_reactive.CheckAccess())
         {
             action();

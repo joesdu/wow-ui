@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text;
 using System.Windows.Input;
 using WowUI.Core;
 using WowUI.Layout;
@@ -43,11 +44,11 @@ public enum MermaidDirection : byte
 /// <summary>Geometric node shape parsed from Mermaid syntax.</summary>
 public enum MermaidNodeShape : byte
 {
-    /// <summary>Rectangle (<c>A[Label]</c>).</summary>
+    /// <summary>Rectangle (<c>A[Label]</c> or <c>A[[Subroutine]]</c>).</summary>
     Rect = 0,
     /// <summary>Rounded / stadium box (<c>A(Label)</c> or <c>A([Label])</c>).</summary>
     Round = 1,
-    /// <summary>Decision diamond (<c>A{Label}</c>).</summary>
+    /// <summary>Decision diamond / hexagon (<c>A{Label}</c> or <c>A{{Label}}</c>).</summary>
     Diamond = 2,
     /// <summary>Circle (<c>A((Label))</c> or state <c>[*]</c>).</summary>
     Circle = 3,
@@ -140,7 +141,7 @@ public sealed record MermaidDiagramInfo(
 }
 
 /// <summary>
-/// Pure C#, zero-reflection Mermaid DSL parser supporting <c>flowchart</c>/<c>graph</c> (TD/TB/LR/RL/BT),
+/// Pure C#, zero-reflection Mermaid DSL parser supporting <c>flowchart</c>/<c>graph</c> (TD/TB/LR/RL/BT, nested subgraphs, <c>&amp;</c> chains),
 /// <c>sequenceDiagram</c>, <c>stateDiagram</c>/<c>stateDiagram-v2</c>, <c>classDiagram</c>, <c>erDiagram</c>,
 /// and <c>pie</c> charts.
 /// </summary>
@@ -160,7 +161,10 @@ public static class MermaidParser
                 ImmutableArray<MermaidEdge>.Empty);
         }
 
-        var lines = content.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        var normalized = content.Contains('\r')
+            ? content.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')
+            : content;
+        var lines = normalized.Split('\n');
         var kind = MermaidDiagramKind.Unknown;
         var direction = MermaidDirection.TopDown;
         string? title = null;
@@ -175,7 +179,7 @@ public static class MermaidParser
         var subgraphIds = new List<string>(2);
         var subgraphLabels = new List<string>(2);
         var subgraphNodes = new List<List<string>>(2);
-        string? activeSubgraphId = null;
+        var activeSubgraphStack = new Stack<int>();
         string? activeStructuredNodeId = null;
 
         for (var i = 0; i < lines.Length; i++)
@@ -253,7 +257,7 @@ public static class MermaidParser
                     if (TryParseFlowchartDirective(
                         raw,
                         ref direction,
-                        ref activeSubgraphId,
+                        activeSubgraphStack,
                         subgraphIds,
                         subgraphLabels,
                         subgraphNodes,
@@ -265,10 +269,17 @@ public static class MermaidParser
                         break;
                     }
 
-                    ParseFlowchartLine(raw, nodes, nodeIndex, edges);
-                    if (activeSubgraphId is not null)
+                    var discovered = ParseFlowchartLine(raw, nodes, nodeIndex, edges);
+                    if (activeSubgraphStack.Count > 0 && discovered.Count > 0)
                     {
-                        CollectFlowNodeIds(raw, subgraphNodes[subgraphIds.IndexOf(activeSubgraphId)], nodes, nodeIndex);
+                        foreach (var sgIdx in activeSubgraphStack)
+                        {
+                            var sgList = subgraphNodes[sgIdx];
+                            for (var d = 0; d < discovered.Count; d++)
+                            {
+                                if (!ContainsOrdinal(sgList, discovered[d])) sgList.Add(discovered[d]);
+                            }
+                        }
                     }
                     break;
             }
@@ -307,7 +318,7 @@ public static class MermaidParser
     private static bool TryParseFlowchartDirective(
         string line,
         ref MermaidDirection direction,
-        ref string? activeSubgraphId,
+        Stack<int> activeSubgraphStack,
         List<string> subgraphIds,
         List<string> subgraphLabels,
         List<List<string>> subgraphNodes,
@@ -322,7 +333,8 @@ public static class MermaidParser
             return true;
         }
 
-        if (line.StartsWith("subgraph", StringComparison.OrdinalIgnoreCase))
+        if (line.Equals("subgraph", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("subgraph ", StringComparison.OrdinalIgnoreCase))
         {
             var rest = line.Length > 8 ? line[8..].Trim() : string.Empty;
             var id = rest;
@@ -340,21 +352,27 @@ public static class MermaidParser
                 if (space > 0)
                 {
                     id = rest[..space].Trim();
-                    label = rest[(space + 1)..].Trim();
+                    label = TrimQuotes(rest[(space + 1)..]);
+                }
+                else
+                {
+                    id = TrimQuotes(rest);
+                    label = id;
                 }
             }
             if (id.Length == 0) id = $"subgraph-{subgraphIds.Count + 1}";
             if (label.Length == 0) label = id;
+            var newIndex = subgraphIds.Count;
             subgraphIds.Add(id);
             subgraphLabels.Add(label);
             subgraphNodes.Add(new List<string>(4));
-            activeSubgraphId = id;
+            activeSubgraphStack.Push(newIndex);
             return true;
         }
 
         if (line.Equals("end", StringComparison.OrdinalIgnoreCase))
         {
-            activeSubgraphId = null;
+            if (activeSubgraphStack.Count > 0) activeSubgraphStack.Pop();
             return true;
         }
 
@@ -415,27 +433,6 @@ public static class MermaidParser
         }
 
         return false;
-    }
-
-    private static void CollectFlowNodeIds(
-        string line,
-        List<string> target,
-        List<MermaidNode> nodes,
-        Dictionary<string, int> nodeIndex)
-    {
-        var statements = line.Split(';', StringSplitOptions.RemoveEmptyEntries);
-        for (var statementIndex = 0; statementIndex < statements.Length; statementIndex++)
-        {
-            var statement = statements[statementIndex].Trim();
-            var pos = 0;
-            while (TryReadFlowNode(statement, ref pos, out var id, out _, out _, out _))
-            {
-                if (nodeIndex.ContainsKey(id) && !ContainsOrdinal(target, id)) target.Add(id);
-                SkipSpaces(statement, ref pos);
-                if (!TryReadFlowArrow(statement, ref pos, out _, out _, out _)) break;
-                SkipSpaces(statement, ref pos);
-            }
-        }
     }
 
     private static bool ContainsOrdinal(List<string> values, string value)
@@ -537,6 +534,8 @@ public static class MermaidParser
             "green" => 0xFF52C41Au,
             "blue" => 0xFF1677FFu,
             "purple" => 0xFF722ED1u,
+            "cyan" or "teal" => 0xFF13C2C2u,
+            "gray" or "grey" => 0xFF8C8C8Cu,
             "white" => 0xFFFFFFFFu,
             "black" => 0xFF000000u,
             _ => 0u
@@ -596,7 +595,7 @@ public static class MermaidParser
             if (asIdx > 0)
             {
                 var label = TrimQuotes(rest[..asIdx]);
-                var id = rest[(asIdx + 4)..].Trim();
+                var id = rest[(asIdx + 4)..].Trim().TrimEnd('{').Trim();
                 if (id.Length > 0)
                 {
                     RegisterNode(id, label, MermaidNodeShape.Round, true, nodes, nodeIndex);
@@ -663,12 +662,12 @@ public static class MermaidParser
             if (asIdx > 0)
             {
                 var id = rest[..asIdx].Trim();
-                var label = rest[(asIdx + 4)..].Trim();
+                var label = TrimQuotes(rest[(asIdx + 4)..]);
                 RegisterNode(id, label, MermaidNodeShape.Participant, true, nodes, nodeIndex);
             }
             else if (rest.Length > 0)
             {
-                RegisterNode(rest, rest, MermaidNodeShape.Participant, false, nodes, nodeIndex);
+                RegisterNode(rest, TrimQuotes(rest), MermaidNodeShape.Participant, false, nodes, nodeIndex);
             }
             return;
         }
@@ -677,9 +676,12 @@ public static class MermaidParser
             || line.StartsWith("loop", StringComparison.OrdinalIgnoreCase)
             || line.StartsWith("alt", StringComparison.OrdinalIgnoreCase)
             || line.StartsWith("else", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("opt", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("par", StringComparison.OrdinalIgnoreCase)
             || line.Equals("end", StringComparison.OrdinalIgnoreCase)
             || line.StartsWith("activate ", StringComparison.OrdinalIgnoreCase)
-            || line.StartsWith("deactivate ", StringComparison.OrdinalIgnoreCase))
+            || line.StartsWith("deactivate ", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("autonumber", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -901,7 +903,7 @@ public static class MermaidParser
         var colon = right.IndexOf(':');
         if (colon >= 0)
         {
-            edgeLabel = right[(colon + 1)..].Trim();
+            edgeLabel = TrimQuotes(right[(colon + 1)..]);
             right = right[..colon];
         }
 
@@ -916,9 +918,14 @@ public static class MermaidParser
         if (parts.Length == 0) return string.Empty;
         var candidate = fromSide ? parts[0] : parts[^1];
         candidate = candidate.Trim('|', '{', '}');
-        if (candidate.StartsWith("o{", StringComparison.OrdinalIgnoreCase))
+        if (candidate.StartsWith("o{", StringComparison.OrdinalIgnoreCase)
+            || candidate.StartsWith("o|", StringComparison.OrdinalIgnoreCase))
         {
             candidate = candidate[2..];
+        }
+        else if (candidate.StartsWith('o') && candidate.Length > 1 && !char.IsLetter(candidate[1]))
+        {
+            candidate = candidate[1..].Trim('|', '{', '}');
         }
         return candidate;
     }
@@ -992,43 +999,36 @@ public static class MermaidParser
         nodes[nodeIndexValue] = node with { Details = details.ToImmutableArray() };
     }
 
-    private static void ParseFlowchartLine(
+    private static List<string> ParseFlowchartLine(
         string line,
         List<MermaidNode> nodes,
         Dictionary<string, int> nodeIndex,
         List<MermaidEdge> edges)
     {
-        if (line.StartsWith("subgraph", StringComparison.OrdinalIgnoreCase)
-            || line.Equals("end", StringComparison.OrdinalIgnoreCase)
-            || line.StartsWith("style ", StringComparison.OrdinalIgnoreCase)
-            || line.StartsWith("classDef ", StringComparison.OrdinalIgnoreCase)
-            || line.StartsWith("class ", StringComparison.OrdinalIgnoreCase)
-            || line.StartsWith("linkStyle ", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
+        var discovered = new List<string>(4);
         var statements = line.Split(';', StringSplitOptions.RemoveEmptyEntries);
         for (var s = 0; s < statements.Length; s++)
         {
-            ParseFlowchartChain(statements[s].Trim(), nodes, nodeIndex, edges);
+            ParseFlowchartChain(statements[s].Trim(), nodes, nodeIndex, edges, discovered);
         }
+        return discovered;
     }
 
     private static void ParseFlowchartChain(
         string stmt,
         List<MermaidNode> nodes,
         Dictionary<string, int> nodeIndex,
-        List<MermaidEdge> edges)
+        List<MermaidEdge> edges,
+        List<string> discoveredIds)
     {
         if (stmt.Length == 0) return;
 
         var pos = 0;
-        if (!TryReadFlowNode(stmt, ref pos, out var prevId, out var prevLabel, out var prevShape, out var prevExplicit))
+        var prevGroup = ReadFlowNodeGroup(stmt, ref pos, nodes, nodeIndex, discoveredIds);
+        if (prevGroup.Count == 0)
         {
             return;
         }
-        RegisterNode(prevId, prevLabel, prevShape, prevExplicit, nodes, nodeIndex);
 
         while (pos < stmt.Length)
         {
@@ -1041,15 +1041,48 @@ public static class MermaidParser
             }
 
             SkipSpaces(stmt, ref pos);
-            if (!TryReadFlowNode(stmt, ref pos, out var nextId, out var nextLabel, out var nextShape, out var nextExplicit))
+            var nextGroup = ReadFlowNodeGroup(stmt, ref pos, nodes, nodeIndex, discoveredIds);
+            if (nextGroup.Count == 0)
             {
                 break;
             }
 
-            RegisterNode(nextId, nextLabel, nextShape, nextExplicit, nodes, nodeIndex);
-            edges.Add(new MermaidEdge(prevId, nextId, edgeLabel, dashed, thick));
-            prevId = nextId;
+            for (var p = 0; p < prevGroup.Count; p++)
+            {
+                for (var n = 0; n < nextGroup.Count; n++)
+                {
+                    edges.Add(new MermaidEdge(prevGroup[p], nextGroup[n], edgeLabel, dashed, thick));
+                }
+            }
+            prevGroup = nextGroup;
         }
+    }
+
+    private static List<string> ReadFlowNodeGroup(
+        string stmt,
+        ref int pos,
+        List<MermaidNode> nodes,
+        Dictionary<string, int> nodeIndex,
+        List<string> discoveredIds)
+    {
+        var group = new List<string>(2);
+        while (TryReadFlowNode(stmt, ref pos, out var id, out var label, out var shape, out var hasExplicit, out var inlineClass))
+        {
+            RegisterNode(id, label, shape, hasExplicit, nodes, nodeIndex);
+            if (!ContainsOrdinal(discoveredIds, id)) discoveredIds.Add(id);
+            group.Add(id);
+            _ = inlineClass;
+
+            SkipSpaces(stmt, ref pos);
+            if (pos < stmt.Length && stmt[pos] == '&')
+            {
+                pos++;
+                SkipSpaces(stmt, ref pos);
+                continue;
+            }
+            break;
+        }
+        return group;
     }
 
     private static bool TryReadFlowNode(
@@ -1058,8 +1091,10 @@ public static class MermaidParser
         out string id,
         out string label,
         out MermaidNodeShape shape,
-        out bool hasExplicitLabel)
+        out bool hasExplicitLabel,
+        out string? inlineClass)
     {
+        inlineClass = null;
         SkipSpaces(text, ref pos);
         var idStart = pos;
         while (pos < text.Length && IsNodeIdChar(text[pos])) pos++;
@@ -1113,6 +1148,28 @@ public static class MermaidParser
                 pos = end + 2;
             }
         }
+        else if (text[pos] == '[' && pos + 1 < text.Length && text[pos + 1] == '[')
+        {
+            var end = text.IndexOf("]]", pos + 2, StringComparison.Ordinal);
+            if (end >= 0)
+            {
+                label = TrimQuotes(text[(pos + 2)..end]);
+                shape = MermaidNodeShape.Rect;
+                hasExplicitLabel = true;
+                pos = end + 2;
+            }
+        }
+        else if (text[pos] == '{' && pos + 1 < text.Length && text[pos + 1] == '{')
+        {
+            var end = text.IndexOf("}}", pos + 2, StringComparison.Ordinal);
+            if (end >= 0)
+            {
+                label = TrimQuotes(text[(pos + 2)..end]);
+                shape = MermaidNodeShape.Diamond;
+                hasExplicitLabel = true;
+                pos = end + 2;
+            }
+        }
         else if (text[pos] == '[')
         {
             var end = text.IndexOf(']', pos + 1);
@@ -1147,6 +1204,15 @@ public static class MermaidParser
             }
         }
 
+        // Optional inline class shorthand :::className
+        if (pos + 3 < text.Length && text.AsSpan(pos).StartsWith(":::", StringComparison.Ordinal))
+        {
+            pos += 3;
+            var clsStart = pos;
+            while (pos < text.Length && IsNodeIdChar(text[pos])) pos++;
+            if (pos > clsStart) inlineClass = text[clsStart..pos];
+        }
+
         return true;
     }
 
@@ -1161,12 +1227,17 @@ public static class MermaidParser
         var rem = text.AsSpan(pos);
         int arrowLen;
 
-        if (rem.StartsWith("-.->", StringComparison.Ordinal))
+        if (rem.StartsWith("-.->", StringComparison.Ordinal) || rem.StartsWith("<-->", StringComparison.Ordinal))
         {
             arrowLen = 4;
+            dashed = rem[1] == '.';
+        }
+        else if (rem.StartsWith("-.-", StringComparison.Ordinal))
+        {
+            arrowLen = 3;
             dashed = true;
         }
-        else if (rem.StartsWith("==>", StringComparison.Ordinal))
+        else if (rem.StartsWith("==>", StringComparison.Ordinal) || rem.StartsWith("===", StringComparison.Ordinal))
         {
             arrowLen = 3;
             thick = true;
@@ -1185,6 +1256,18 @@ public static class MermaidParser
             if (endArrow > pos + 3)
             {
                 label = text[(pos + 3)..endArrow].Trim();
+                pos = endArrow + 3;
+                return true;
+            }
+            return false;
+        }
+        else if (rem.StartsWith("-. ", StringComparison.Ordinal))
+        {
+            var endArrow = text.IndexOf(".->", pos + 3, StringComparison.Ordinal);
+            if (endArrow > pos + 3)
+            {
+                label = text[(pos + 3)..endArrow].Trim();
+                dashed = true;
                 pos = endArrow + 3;
                 return true;
             }
@@ -1217,17 +1300,31 @@ public static class MermaidParser
         List<MermaidNode> nodes,
         Dictionary<string, int> nodeIndex)
     {
+        var normalizedLabel = NormalizeHtmlLineBreaks(label);
         if (nodeIndex.TryGetValue(id, out var existingIdx))
         {
             if (hasExplicitLabel)
             {
-                nodes[existingIdx] = new MermaidNode(id, label, shape);
+                var existing = nodes[existingIdx];
+                nodes[existingIdx] = existing with { Label = normalizedLabel, Shape = shape };
             }
             return;
         }
 
         nodeIndex[id] = nodes.Count;
-        nodes.Add(new MermaidNode(id, label, shape));
+        nodes.Add(new MermaidNode(id, normalizedLabel, shape));
+    }
+
+    private static string NormalizeHtmlLineBreaks(string label)
+    {
+        if (!label.Contains("<br", StringComparison.OrdinalIgnoreCase))
+        {
+            return label;
+        }
+        return label
+            .Replace("<br/>", "\n", StringComparison.OrdinalIgnoreCase)
+            .Replace("<br />", "\n", StringComparison.OrdinalIgnoreCase)
+            .Replace("<br>", "\n", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void SkipSpaces(string s, ref int pos)
@@ -1288,7 +1385,7 @@ public static class MermaidVectorBuilder
         return diagram.Kind switch
         {
             MermaidDiagramKind.Pie => BuildPie(diagram, theme, clampedZoom),
-            MermaidDiagramKind.Sequence => BuildSequence(diagram, theme, clampedZoom),
+            MermaidDiagramKind.Sequence => BuildSequence(diagram, theme, clampedZoom, measurer),
             MermaidDiagramKind.Class or MermaidDiagramKind.Er => BuildStructuredDiagram(diagram, theme, clampedZoom, measurer),
             _ => BuildFlowchart(diagram, theme, clampedZoom, measurer)
         };
@@ -1323,8 +1420,10 @@ public static class MermaidVectorBuilder
                 MathF.Max(11f, theme.BaseFontSize * 0.85f),
                 float.PositiveInfinity,
                 LineHeight: 1.3f));
-            nodeWidth = MathF.Max(nodeWidth, Math.Clamp(measured.Width + 28f, NodeWidth, 260f));
-            nodeHeight = MathF.Max(nodeHeight, MathF.Max(NodeHeight, measured.Height + 16f));
+            var shapeExtraW = nodes[i].Shape == MermaidNodeShape.Diamond ? 44f : 28f;
+            var shapeExtraH = nodes[i].Shape == MermaidNodeShape.Diamond ? 24f : 16f;
+            nodeWidth = MathF.Max(nodeWidth, Math.Clamp(measured.Width + shapeExtraW, NodeWidth, 280f));
+            nodeHeight = MathF.Max(nodeHeight, MathF.Max(NodeHeight, measured.Height + shapeExtraH));
         }
 
         // Cycle-safe topological layering
@@ -1456,7 +1555,7 @@ public static class MermaidVectorBuilder
                 maxY = MathF.Max(maxY, centers[idx].Y + nodeHeight * 0.5f);
             }
             if (!found) continue;
-            const float subgraphPadding = 14f;
+            var subgraphPadding = MathF.Max(10f, 16f - subgraphIndex * 2f);
             var subgraphPath = VectorPath.CreateBuilder(8);
             AppendRoundedRect(subgraphPath, minX - subgraphPadding, minY - subgraphPadding, maxX - minX + subgraphPadding * 2f, maxY - minY + subgraphPadding * 2f, 8f);
             subgraphLayers.Add(new VectorPathLayer(
@@ -1470,7 +1569,7 @@ public static class MermaidVectorBuilder
                 1f,
                 StrokeCap: VectorStrokeCap.Round,
                 StrokeJoin: VectorStrokeJoin.Round));
-            labels.Add(new MermaidLabelOverlay(subgraph.Label, ((minX + maxX) * 0.5f) * zoom, (minY - 4f) * zoom, IsEdgeLabel: false));
+            labels.Add(new MermaidLabelOverlay(subgraph.Label, ((minX + maxX) * 0.5f) * zoom, MathF.Max(8f, minY - subgraphPadding + 9f) * zoom, IsEdgeLabel: false));
         }
 
         for (var e = 0; e < edges.Count; e++)
@@ -1610,8 +1709,8 @@ public static class MermaidVectorBuilder
                 float.PositiveInfinity,
                 LineHeight: 1.3f));
             metrics[i] = new MermaidNodeMetrics(
-                Math.Clamp(measured.Width + 28f, 112f, 260f),
-                MathF.Max(40f, measured.Height + 16f));
+                Math.Clamp(measured.Width + 28f, 112f, 280f),
+                MathF.Max(40f, measured.Height + 18f));
         }
 
         var layer = new int[count];
@@ -1661,7 +1760,7 @@ public static class MermaidVectorBuilder
                 }
             }
             axisSizes[l] = axis;
-            crossSizes[l] = cross + MathF.Max(0, bucket.Count - 1) * (isHorizontal ? VerticalGap : HorizontalGap);
+            crossSizes[l] = cross + Math.Max(0, bucket.Count - 1) * (isHorizontal ? VerticalGap : HorizontalGap);
         }
 
         var axisOffsets = new float[maxLayer + 1];
@@ -1675,18 +1774,8 @@ public static class MermaidVectorBuilder
 
         var crossExtent = Padding * 2f;
         for (var l = 0; l <= maxLayer; l++) crossExtent = MathF.Max(crossExtent, Padding * 2f + crossSizes[l]);
-        var viewW = isHorizontal ? Padding * 2f + totalAxis - Padding : crossExtent;
-        var viewH = isHorizontal ? crossExtent : Padding * 2f + totalAxis - Padding;
-        if (!isHorizontal)
-        {
-            viewW = crossExtent;
-            viewH = Padding + totalAxis;
-        }
-        else
-        {
-            viewW = Padding + totalAxis;
-            viewH = crossExtent;
-        }
+        var viewW = isHorizontal ? Padding + totalAxis : crossExtent;
+        var viewH = isHorizontal ? crossExtent : Padding + totalAxis;
 
         var centers = new (float X, float Y)[count];
         var labels = new List<MermaidLabelOverlay>(count + edges.Count);
@@ -1769,7 +1858,7 @@ public static class MermaidVectorBuilder
     private static string BuildStructuredNodeLabel(MermaidNode node)
     {
         if (node.Details.Count == 0) return node.Label;
-        var builder = new System.Text.StringBuilder(node.Label.Length + node.Details.Count * 12);
+        var builder = new StringBuilder(node.Label.Length + node.Details.Count * 12);
         builder.Append(node.Label);
         for (var i = 0; i < node.Details.Count; i++)
         {
@@ -1778,7 +1867,7 @@ public static class MermaidVectorBuilder
         return builder.ToString();
     }
 
-    private static MermaidDiagramInfo BuildSequence(MermaidDiagram diagram, MarkdownTheme theme, float zoom)
+    private static MermaidDiagramInfo BuildSequence(MermaidDiagram diagram, MarkdownTheme theme, float zoom, ITextMeasurer textMeasurer)
     {
         var participants = diagram.Nodes;
         var messages = diagram.Edges;
@@ -1793,7 +1882,15 @@ public static class MermaidVectorBuilder
             };
         }
 
-        const float colWidth = 128f;
+        var boxWidth = 96f;
+        var labelFontSize = MathF.Max(11f, theme.BaseFontSize * 0.85f);
+        for (var i = 0; i < pCount; i++)
+        {
+            var measured = textMeasurer.Measure(new TextMeasureRequest(participants[i].Label, labelFontSize, float.PositiveInfinity, LineHeight: 1.3f));
+            boxWidth = MathF.Max(boxWidth, Math.Clamp(measured.Width + 24f, 96f, 220f));
+        }
+
+        var colWidth = MathF.Max(128f, boxWidth + 32f);
         const float headerHeight = 36f;
         const float rowHeight = 42f;
         var viewW = Padding * 2f + pCount * colWidth;
@@ -1818,7 +1915,7 @@ public static class MermaidVectorBuilder
             nodeIds.Add(participants[i].Id);
             var cx = Padding + i * colWidth + colWidth * 0.5f;
             colCenters[i] = cx;
-            AppendRoundedRect(shapeBuilder, cx - 48f, boxTop, 96f, headerHeight, 6f);
+            AppendRoundedRect(shapeBuilder, cx - boxWidth * 0.5f, boxTop, boxWidth, headerHeight, 6f);
             AppendDashedLine(edgeBuilder, cx, lifelineTop, cx, lifelineBottom, 5f, 4f);
             labels.Add(new MermaidLabelOverlay(participants[i].Label, cx * zoom, (boxTop + headerHeight * 0.5f) * zoom, IsEdgeLabel: false));
         }
@@ -2042,9 +2139,6 @@ public static class MermaidVectorBuilder
         return new NodeVectorPathSpec(layers.ToArray());
     }
 
-    private static float ComputeShapeEdgePadding(MermaidNodeShape shape, float ux, float uy)
-        => ComputeShapeEdgePadding(shape, ux, uy, NodeWidth, NodeHeight);
-
     private static float ComputeShapeEdgePadding(MermaidNodeShape shape, float ux, float uy, float width, float height)
     {
         var halfW = width * 0.5f;
@@ -2148,7 +2242,7 @@ public static class MermaidVectorBuilder
 /// <summary>
 /// Production-grade Mermaid diagram block node (<c>```mermaid</c>) supporting native GPU vector rendering
 /// for <c>flowchart</c>/<c>graph</c>, <c>sequenceDiagram</c>, <c>stateDiagram</c>, <c>classDiagram</c>,
-/// <c>erDiagram</c>, and <c>pie</c> charts, complete with positioned text overlays, Diagram/Code toggle,
+/// <c>erDiagram</c>, and <c>pie</c> charts, complete with accurately measured text overlays, Diagram/Code toggle,
 /// zoom controls, streaming-source fallback, and clipboard copy.
 /// </summary>
 public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
@@ -2160,6 +2254,7 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
     private float _zoom = 1f;
     private MermaidViewMode _viewMode = MermaidViewMode.Diagram;
     private MarkdownTheme _lastTheme = MarkdownTheme.Light;
+    private ITextMeasurer? _lastMeasurer;
     private MarkdownNodeUpdateContext? _lastContext;
 
     private NodeId _headerBarNode = NodeId.None;
@@ -2170,6 +2265,7 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
     private NodeId _zoomInBtnNode = NodeId.None;
     private NodeId _copyBtnNode = NodeId.None;
     private NodeId _copyBtnTextNode = NodeId.None;
+    private NodeId _stageViewportNode = NodeId.None;
     private NodeId _stageNode = NodeId.None;
     private NodeId _canvasNode = NodeId.None;
     private NodeId _labelLayerNode = NodeId.None;
@@ -2180,7 +2276,10 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
         : base(new MarkdownVisualControl(ElementTag.Div, "MermaidBlock"))
     {
         Control.Classes.Add("md-mermaid");
-        _sourceBlock = new MarkdownTextBlock("MermaidSource");
+        _sourceBlock = new MarkdownTextBlock("MermaidSource")
+        {
+            SuppressDisplayCollapse = true
+        };
         _sourceBlock.Classes.Add("md-mermaid-source");
     }
 
@@ -2219,15 +2318,15 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
             var clamped = Math.Clamp(float.IsFinite(value) ? value : 1f, 0.25f, 3f);
             if (MathF.Abs(_zoom - clamped) < 0.0001f) return;
             _zoom = clamped;
-            RebuildDiagram(_lastTheme, _lastContext?.Pipeline?.TextMeasurer);
+            RebuildDiagram(_lastTheme, ResolveTextMeasurer(_lastContext));
             if (_lastContext is not null) SyncArena(_lastContext);
         }
     }
 
-    /// <summary>True immediately after a successful copy operation.</summary>
+    /// <summary>True immediately after a successful copy operation (resets when <see cref="Code"/> changes).</summary>
     public bool IsCopied { get; private set; }
 
-    /// <summary>Optional clipboard implementation.</summary>
+    /// <summary>Optional clipboard implementation (falls back to <see cref="InputServicesAmbient"/>).</summary>
     public IClipboard? Clipboard { get; set; }
 
     /// <summary>Optional copy command.</summary>
@@ -2253,18 +2352,21 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
         if (args.Handled)
         {
             IsCopied = true;
+            SyncCopyLabel();
             return true;
         }
         if (CopyCommand is not null && CopyCommand.CanExecute(args))
         {
             CopyCommand.Execute(args);
             IsCopied = true;
+            SyncCopyLabel();
             return true;
         }
-        var target = clipboardOverride ?? Clipboard;
+        var target = clipboardOverride ?? Clipboard ?? InputServicesAmbient.TryGetClipboard(Control.AttachedArena);
         if (target is not null && target.SetText(_code))
         {
             IsCopied = true;
+            SyncCopyLabel();
             return true;
         }
         return false;
@@ -2274,7 +2376,16 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
     public override IEnumerable<MarkdownTextBlock> EnumerateTextBlocks()
     {
         if (!Control.IsVisible) yield break;
-        yield return _sourceBlock;
+        if (_sourceBlock.IsVisible) yield return _sourceBlock;
+    }
+
+    /// <inheritdoc />
+    internal override void CollectTextBlocks(List<MarkdownTextBlock> destination, bool includeHidden = false)
+    {
+        if ((includeHidden || Control.IsVisible) && (includeHidden || _sourceBlock.IsVisible))
+        {
+            destination.Add(_sourceBlock);
+        }
     }
 
     /// <inheritdoc />
@@ -2296,11 +2407,17 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
             return NodeUpdateResult.Unchanged;
         }
 
+        if (!string.Equals(_code, syntax.Code, StringComparison.Ordinal))
+        {
+            IsCopied = false;
+        }
         _code = syntax.Code;
         _lastRenderedCode = syntax.Code;
         _sourceBlock.HighlightStyles = context.HighlightStyles;
         _sourceBlock.SetPlainText(syntax.Code, syntax.Span);
-        RebuildDiagram(context.Theme, context.Pipeline?.TextMeasurer);
+        var measurer = ResolveTextMeasurer(context);
+        _lastMeasurer = measurer;
+        RebuildDiagram(context.Theme, measurer);
         _sourceBlock.IsVisible = _viewMode == MermaidViewMode.Code || !_isClosed || Diagram?.VectorSpec is null;
         SyncArena(context);
         return NodeUpdateResult.Applied;
@@ -2315,6 +2432,15 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
             return;
         }
 
+        _lastContext = context;
+        var activeMeasurer = ResolveTextMeasurer(context);
+        if (Diagram is null || _lastTheme != context.Theme || !ReferenceEquals(_lastMeasurer, activeMeasurer))
+        {
+            _lastTheme = context.Theme;
+            _lastMeasurer = activeMeasurer;
+            RebuildDiagram(context.Theme, activeMeasurer);
+        }
+
         StyleResolver.SetInlineStyle(arena, Control.NodeId, new StyleDeclaration
         {
             IsFlexRow = false,
@@ -2326,6 +2452,8 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
             Background = context.Theme.QuoteBackground,
             BorderRadius = 8f
         });
+        LayoutStyleTable.Edit(arena, Control.NodeId).SetOverflow(OverflowMode.Hidden);
+        Control.ApplyArenaVisibility(arena);
 
         EnsureChrome(arena);
 
@@ -2342,7 +2470,10 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
         });
 
         arena.SetText(_toggleBtnTextNode, _viewMode == MermaidViewMode.Diagram ? "Code" : "Diagram");
-        arena.SetText(_copyBtnTextNode, IsCopied ? "Copied" : "Copy");
+        SemanticsTree.SetSemantics(arena, _toggleBtnNode, role: SemanticsRole.Button, name: _viewMode == MermaidViewMode.Diagram ? "Show Mermaid code" : "Show Mermaid diagram");
+        SemanticsTree.SetSemantics(arena, _zoomOutBtnNode, role: SemanticsRole.Button, name: "Zoom out Mermaid diagram");
+        SemanticsTree.SetSemantics(arena, _zoomInBtnNode, role: SemanticsRole.Button, name: "Zoom in Mermaid diagram");
+        SyncCopyLabel();
 
         StyleActionButton(arena, _toggleBtnNode, _toggleBtnTextNode, context.Theme);
         StyleActionButton(arena, _zoomOutBtnNode, NodeId.None, context.Theme);
@@ -2350,16 +2481,19 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
         StyleActionButton(arena, _copyBtnNode, _copyBtnTextNode, context.Theme);
 
         // Keep the source as a real fallback while streaming or when the user selects Code.
-        // Display:none is required here: a zero-sized parent still lets text paint outside its box.
         var showSource = _viewMode == MermaidViewMode.Code || !_isClosed || Diagram?.VectorSpec is null;
         _sourceBlock.IsVisible = showSource;
+        LayoutStyleTable.Edit(arena, _stageViewportNode).Display = showSource ? LayoutDisplayMode.None : LayoutDisplayMode.Flex;
         LayoutStyleTable.Edit(arena, _stageNode).Display = showSource ? LayoutDisplayMode.None : LayoutDisplayMode.Flex;
         LayoutStyleTable.Edit(arena, _sourceWrapNode).Display = showSource ? LayoutDisplayMode.Flex : LayoutDisplayMode.None;
+        SemanticsTree.SetSemantics(arena, _stageViewportNode, isHidden: showSource);
+        SemanticsTree.SetSemantics(arena, _sourceWrapNode, isHidden: !showSource);
 
         if (showSource)
         {
             DestroyChildren(arena, _labelLayerNode);
             VectorPathTable.TryGetFor(arena)?.Clear(arena, _canvasNode);
+            StyleResolver.SetInlineStyle(arena, _stageViewportNode, new StyleDeclaration { Width = 0f, Height = 0f });
             StyleResolver.SetInlineStyle(arena, _stageNode, new StyleDeclaration { Width = 0f, Height = 0f });
             StyleResolver.SetInlineStyle(arena, _sourceWrapNode, new StyleDeclaration
             {
@@ -2375,32 +2509,62 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
                 Height = 0f,
                 Padding = EdgeInsets.Zero
             });
+            StyleResolver.SetInlineStyle(arena, _stageViewportNode, new StyleDeclaration
+            {
+                IsFlexRow = false,
+                WidthLength = CssLength.Percent(100f)
+            });
+            ref var vpExt = ref LayoutStyleTable.Edit(arena, _stageViewportNode);
+            vpExt.OverflowX = OverflowMode.Scroll;
+            vpExt.OverflowY = OverflowMode.Hidden;
+
             StyleResolver.SetInlineStyle(arena, _stageNode, new StyleDeclaration
             {
                 Width = info.DiagramWidth,
                 Height = info.DiagramHeight
             });
-            LayoutStyleTable.Edit(arena, _stageNode).Position = PositionType.Relative;
+            ref var stageExt = ref LayoutStyleTable.Edit(arena, _stageNode);
+            stageExt.Position = PositionType.Relative;
+            stageExt.HasFlexShrink = true;
+            stageExt.FlexShrink = 0f;
 
             StyleResolver.SetInlineStyle(arena, _canvasNode, new StyleDeclaration
             {
                 Width = info.DiagramWidth,
                 Height = info.DiagramHeight
             });
+            SemanticsTree.SetSemantics(arena, _canvasNode, role: SemanticsRole.Group, name: titleText);
 
             if (info.VectorSpec is not null)
             {
                 VectorPathTable.For(arena).Set(arena, _canvasNode, info.VectorSpec);
             }
 
-            SyncLabelOverlays(arena, info, context.Theme);
+            SyncLabelOverlays(arena, info, context.Theme, ResolveTextMeasurer(context) ?? EstimatedTextMeasurer.Instance);
         }
     }
+
+    private static ITextMeasurer? ResolveTextMeasurer(MarkdownNodeUpdateContext? context)
+        => context?.Pipeline?.TextMeasurer ?? InputServicesAmbient.TryGetTextMeasurer(context?.Arena);
 
     private void RebuildDiagram(MarkdownTheme theme, ITextMeasurer? textMeasurer = null)
     {
         var parsed = MermaidParser.Parse(_code);
         Diagram = MermaidVectorBuilder.Build(parsed, theme, _zoom, textMeasurer);
+    }
+
+    private void SyncCopyLabel()
+    {
+        var arena = Control.AttachedArena;
+        if (arena is null) return;
+        if (!_copyBtnTextNode.IsNone && arena.IsAlive(_copyBtnTextNode))
+        {
+            arena.SetText(_copyBtnTextNode, IsCopied ? "Copied" : "Copy");
+        }
+        if (!_copyBtnNode.IsNone && arena.IsAlive(_copyBtnNode))
+        {
+            SemanticsTree.SetSemantics(arena, _copyBtnNode, role: SemanticsRole.Button, name: IsCopied ? "Copied Mermaid source" : "Copy Mermaid source");
+        }
     }
 
     private void EnsureChrome(NodeArena arena)
@@ -2452,17 +2616,13 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
         arena.AppendChild(actionsNode, _copyBtnNode);
         _copyBtnTextNode = arena.CreateNode(ElementTag.Text, "MermaidCopyLabel");
         arena.AppendChild(_copyBtnNode, _copyBtnTextNode);
-        arena.BindEvent(_copyBtnNode, EventKind.Click, () =>
-        {
-            _ = Copy();
-            if (arena.IsAlive(_copyBtnTextNode))
-            {
-                arena.SetText(_copyBtnTextNode, IsCopied ? "Copied" : "Copy");
-            }
-        });
+        arena.BindEvent(_copyBtnNode, EventKind.Click, () => _ = Copy());
+
+        _stageViewportNode = arena.CreateNode(ElementTag.Div, "MermaidStageViewport");
+        arena.AppendChild(Control.NodeId, _stageViewportNode);
 
         _stageNode = arena.CreateNode(ElementTag.Div, "MermaidStage");
-        arena.AppendChild(Control.NodeId, _stageNode);
+        arena.AppendChild(_stageViewportNode, _stageNode);
         LayoutStyleTable.Edit(arena, _stageNode).Position = PositionType.Relative;
 
         _canvasNode = arena.CreateNode(ElementTag.Path, "MermaidCanvas");
@@ -2482,7 +2642,7 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
         _sourceBlock.AttachNode(arena, srcTextNode);
     }
 
-    private void SyncLabelOverlays(NodeArena arena, MermaidDiagramInfo info, MarkdownTheme theme)
+    private void SyncLabelOverlays(NodeArena arena, MermaidDiagramInfo info, MarkdownTheme theme, ITextMeasurer textMeasurer)
     {
         DestroyChildren(arena, _labelLayerNode);
         for (var i = 0; i < info.Labels.Count; i++)
@@ -2495,18 +2655,39 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
             arena.SetText(labelNode, overlay.Text);
             arena.AppendChild(_labelLayerNode, labelNode);
 
-            var fontSize = overlay.IsEdgeLabel ? 11f * _zoom : 12f * _zoom;
-            var estWidth = MathF.Max(20f, overlay.Text.Length * fontSize * 0.58f);
-            StyleResolver.SetInlineStyle(arena, labelNode, new StyleDeclaration
+            var clampedFontSize = Math.Clamp(overlay.IsEdgeLabel ? 11f * _zoom : 12f * _zoom, 9f, 24f);
+            var isMultiline = overlay.Text.Contains('\n');
+            var measured = textMeasurer.Measure(new TextMeasureRequest(
+                overlay.Text,
+                clampedFontSize,
+                float.PositiveInfinity,
+                LineHeight: 1.3f));
+            var padX = overlay.IsEdgeLabel ? 5f : 0f;
+            var padY = overlay.IsEdgeLabel ? 1f : 0f;
+            var boxWidth = MathF.Max(20f, MathF.Ceiling(measured.Width) + 6f + padX * 2f);
+            var boxHeight = MathF.Max(clampedFontSize * 1.25f, MathF.Ceiling(measured.Height) + padY * 2f);
+
+            var labelDecl = new StyleDeclaration
             {
-                FontSize = Math.Clamp(fontSize, 9f, 24f),
+                Width = boxWidth,
+                FontSize = clampedFontSize,
+                LineHeight = 1.3f,
+                WhiteSpace = isMultiline ? CssWhiteSpace.PreWrap : CssWhiteSpace.NoWrap,
+                TextAlign = isMultiline ? CssTextAlign.Left : CssTextAlign.Center,
                 Color = overlay.IsEdgeLabel ? theme.MutedForeground : theme.Foreground
-            });
+            };
+            if (overlay.IsEdgeLabel)
+            {
+                labelDecl.Background = theme.QuoteBackground;
+                labelDecl.Padding = EdgeInsets.Symmetric(padY, padX);
+                labelDecl.BorderRadius = 4f;
+            }
+            StyleResolver.SetInlineStyle(arena, labelNode, labelDecl);
 
             ref var ext = ref LayoutStyleTable.Edit(arena, labelNode);
             ext.Position = PositionType.Absolute;
-            ext.InsetLeft = LayoutLength.Px(MathF.Max(0f, overlay.X - estWidth * 0.5f));
-            ext.InsetTop = LayoutLength.Px(MathF.Max(0f, overlay.Y - fontSize * 0.65f));
+            ext.InsetLeft = LayoutLength.Px(MathF.Max(0f, overlay.X - boxWidth * 0.5f));
+            ext.InsetTop = LayoutLength.Px(MathF.Max(0f, overlay.Y - boxHeight * 0.5f));
         }
     }
 
@@ -2541,5 +2722,27 @@ public sealed class MermaidBlockNode : BlockNode<MarkdownMermaidBlock>
             arena.DestroySubtree(child);
             child = next;
         }
+    }
+
+    /// <inheritdoc />
+    protected override void CleanupCore(MarkdownRenderer? renderer)
+    {
+        renderer?.UnwireMermaidBlockEvents(this);
+        renderer?.UnwireTextBlockEvents(_sourceBlock);
+        _lastContext = null;
+        _headerBarNode = NodeId.None;
+        _headerTitleNode = NodeId.None;
+        _toggleBtnNode = NodeId.None;
+        _toggleBtnTextNode = NodeId.None;
+        _zoomOutBtnNode = NodeId.None;
+        _zoomInBtnNode = NodeId.None;
+        _copyBtnNode = NodeId.None;
+        _copyBtnTextNode = NodeId.None;
+        _stageViewportNode = NodeId.None;
+        _stageNode = NodeId.None;
+        _canvasNode = NodeId.None;
+        _labelLayerNode = NodeId.None;
+        _sourceWrapNode = NodeId.None;
+        base.CleanupCore(renderer);
     }
 }

@@ -109,7 +109,15 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
 
         var start = _builder.Length;
         _builder.Append(value);
-        NotifyChanged(start, value.Length, ObservableStringChangeKind.Append);
+        if (start == 0)
+        {
+            _cachedString = value;
+            NotifyChanged(0, value.Length, ObservableStringChangeKind.Append, preserveCached: true);
+        }
+        else
+        {
+            NotifyChanged(start, value.Length, ObservableStringChangeKind.Append);
+        }
         return this;
     }
 
@@ -171,6 +179,19 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
         return this;
     }
 
+    /// <summary>Inserts a character span at <paramref name="index"/> and raises <see cref="Changed"/>.</summary>
+    public ObservableStringBuilder Insert(int index, ReadOnlySpan<char> value)
+    {
+        if (value.IsEmpty)
+        {
+            return this;
+        }
+
+        _builder.Insert(index, value);
+        NotifyChanged(index, value.Length, ObservableStringChangeKind.Insert);
+        return this;
+    }
+
     /// <summary>Removes <paramref name="length"/> characters starting at <paramref name="startIndex"/>.</summary>
     public ObservableStringBuilder Remove(int startIndex, int length)
     {
@@ -181,6 +202,25 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
 
         _builder.Remove(startIndex, length);
         NotifyChanged(startIndex, length, ObservableStringChangeKind.Remove);
+        return this;
+    }
+
+    /// <summary>Replaces a specific range <c>[startIndex, startIndex + length)</c> with <paramref name="replacement"/>.</summary>
+    public ObservableStringBuilder ReplaceRange(int startIndex, int length, ReadOnlySpan<char> replacement)
+    {
+        if (length == 0 && replacement.IsEmpty)
+        {
+            return this;
+        }
+        if (length > 0)
+        {
+            _builder.Remove(startIndex, length);
+        }
+        if (!replacement.IsEmpty)
+        {
+            _builder.Insert(startIndex, replacement);
+        }
+        NotifyChanged(startIndex, replacement.Length, ObservableStringChangeKind.Replace);
         return this;
     }
 
@@ -200,22 +240,44 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
         return this;
     }
 
-    /// <summary>Replaces the entire buffer with <paramref name="value"/> in a single notification.</summary>
+    /// <summary>
+    /// Replaces the buffer with <paramref name="value"/> in a single notification, automatically taking the
+    /// O(1) incremental <see cref="ObservableStringChangeKind.Append"/> fast path when <paramref name="value"/>
+    /// extends the existing content by a non-empty suffix.
+    /// </summary>
     public ObservableStringBuilder SetText(string? value)
     {
         var next = value ?? string.Empty;
-        if (string.Equals(_cachedString, next, StringComparison.Ordinal))
+        var prevLen = _builder.Length;
+
+        if (next.Length == prevLen)
         {
+            if (prevLen == 0 || (_cachedString is not null
+                    ? string.Equals(_cachedString, next, StringComparison.Ordinal)
+                    : MatchesBuilderPrefix(next.AsSpan())))
+            {
+                _cachedString ??= next;
+                return this;
+            }
+        }
+        else if (prevLen > 0 && next.Length > prevLen && MatchesBuilderPrefix(next.AsSpan(0, prevLen)))
+        {
+            var appendLen = next.Length - prevLen;
+            _builder.Append(next.AsSpan(prevLen, appendLen));
+            _cachedString = next;
+            NotifyChanged(prevLen, appendLen, ObservableStringChangeKind.Append, preserveCached: true);
             return this;
         }
 
-        _builder.Clear();
-        if (next.Length > 0)
+        if (next.Length == 0)
         {
-            _builder.Append(next);
+            return Clear();
         }
+
+        _builder.Clear();
+        _builder.Append(next);
         _cachedString = next;
-        NotifyChanged(0, next.Length, next.Length == 0 ? ObservableStringChangeKind.Clear : ObservableStringChangeKind.Replace, preserveCached: true);
+        NotifyChanged(0, next.Length, ObservableStringChangeKind.Replace, preserveCached: true);
         return this;
     }
 
@@ -258,6 +320,36 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
         return _cachedString;
     }
 
+    internal bool MatchesBuilderPrefix(ReadOnlySpan<char> prefix)
+    {
+        if (prefix.Length > _builder.Length)
+        {
+            return false;
+        }
+        if (_cachedString is not null)
+        {
+            return _cachedString.AsSpan(0, prefix.Length).SequenceEqual(prefix);
+        }
+
+        var offset = 0;
+        foreach (var chunk in _builder.GetChunks())
+        {
+            var span = chunk.Span;
+            var remaining = prefix.Length - offset;
+            if (remaining <= 0)
+            {
+                break;
+            }
+            var compareLen = Math.Min(span.Length, remaining);
+            if (!span.Slice(0, compareLen).SequenceEqual(prefix.Slice(offset, compareLen)))
+            {
+                return false;
+            }
+            offset += compareLen;
+        }
+        return offset == prefix.Length;
+    }
+
     private void NotifyChanged(
         int startIndex,
         int length,
@@ -284,9 +376,14 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
             {
                 _batchStartIndex = Math.Min(_batchStartIndex, startIndex);
                 _batchEndIndex = Math.Max(_batchEndIndex, startIndex + length);
-                if (kind != ObservableStringChangeKind.Append)
+                if (kind == ObservableStringChangeKind.Clear && _builder.Length == 0)
                 {
-                    _batchKind = kind == ObservableStringChangeKind.Clear ? kind : ObservableStringChangeKind.Replace;
+                    _batchStartIndex = 0;
+                    _batchKind = ObservableStringChangeKind.Clear;
+                }
+                else if (_batchKind != ObservableStringChangeKind.Append || kind != ObservableStringChangeKind.Append)
+                {
+                    _batchKind = ObservableStringChangeKind.Replace;
                 }
             }
             return;
@@ -306,8 +403,17 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
         if (_batchDepth == 0 && _batchDirty)
         {
             _batchDirty = false;
-            var start = _batchStartIndex == int.MaxValue ? 0 : _batchStartIndex;
-            var length = Math.Max(0, _batchEndIndex - start);
+            var currentLen = _builder.Length;
+            var start = _batchStartIndex == int.MaxValue ? 0 : Math.Clamp(_batchStartIndex, 0, currentLen);
+            int length;
+            if (_batchKind is ObservableStringChangeKind.Clear or ObservableStringChangeKind.Remove)
+            {
+                length = Math.Max(0, _batchEndIndex - start);
+            }
+            else
+            {
+                length = Math.Clamp(_batchEndIndex - start, 0, Math.Max(0, currentLen - start));
+            }
             RaiseNotifications(start, length, _batchKind);
         }
     }

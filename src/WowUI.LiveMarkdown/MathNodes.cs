@@ -37,13 +37,15 @@ public sealed record LatexMatrixExpr(
 /// </summary>
 public static class LatexMathFormatter
 {
+    private const int MaxParseDepth = 64;
+
     private static readonly Dictionary<string, string> Symbols = new(StringComparer.Ordinal)
     {
         // Lowercase Greek
         ["alpha"] = "α", ["beta"] = "β", ["gamma"] = "γ", ["delta"] = "δ", ["epsilon"] = "ε",
         ["varepsilon"] = "ε", ["zeta"] = "ζ", ["eta"] = "η", ["theta"] = "θ", ["vartheta"] = "ϑ",
         ["iota"] = "ι", ["kappa"] = "κ", ["lambda"] = "λ", ["mu"] = "μ", ["nu"] = "ν",
-        ["xi"] = "ξ", ["pi"] = "π", ["varpi"] = "ϖ", ["rho"] = "ρ", ["sigma"] = "σ",
+        ["xi"] = "ξ", ["pi"] = "π", ["varpi"] = "ϖ", ["rho"] = "ρ", ["varrho"] = "ϱ", ["sigma"] = "σ",
         ["varsigma"] = "ς", ["tau"] = "τ", ["upsilon"] = "υ", ["phi"] = "φ", ["varphi"] = "ϕ",
         ["chi"] = "χ", ["psi"] = "ψ", ["omega"] = "ω",
         // Uppercase Greek
@@ -52,33 +54,39 @@ public static class LatexMathFormatter
         // Big operators & calculus
         ["sum"] = "∑", ["prod"] = "∏", ["coprod"] = "∐", ["int"] = "∫", ["iint"] = "∬",
         ["iiint"] = "∭", ["oint"] = "∮", ["partial"] = "∂", ["nabla"] = "∇", ["infty"] = "∞",
-        ["lim"] = "lim", ["sin"] = "sin", ["cos"] = "cos", ["tan"] = "tan", ["log"] = "log",
-        ["ln"] = "ln", ["exp"] = "exp", ["min"] = "min", ["max"] = "max", ["det"] = "det",
+        ["lim"] = "lim", ["sin"] = "sin", ["cos"] = "cos", ["tan"] = "tan", ["cot"] = "cot",
+        ["sec"] = "sec", ["csc"] = "csc", ["arcsin"] = "arcsin", ["arccos"] = "arccos", ["arctan"] = "arctan",
+        ["sinh"] = "sinh", ["cosh"] = "cosh", ["tanh"] = "tanh", ["log"] = "log", ["ln"] = "ln",
+        ["exp"] = "exp", ["min"] = "min", ["max"] = "max", ["sup"] = "sup", ["inf"] = "inf",
+        ["det"] = "det", ["dim"] = "dim", ["ker"] = "ker", ["arg"] = "arg", ["gcd"] = "gcd", ["bmod"] = " mod ",
         // Binary operators & relations
         ["pm"] = "±", ["mp"] = "∓", ["times"] = "×", ["div"] = "÷", ["cdot"] = "·", ["ast"] = "∗",
-        ["star"] = "⋆", ["circ"] = "∘", ["bullet"] = "•", ["oplus"] = "⊕", ["otimes"] = "⊗",
+        ["star"] = "⋆", ["circ"] = "∘", ["bullet"] = "•", ["oplus"] = "⊕", ["otimes"] = "⊗", ["odot"] = "⊙",
         ["leq"] = "≤", ["le"] = "≤", ["geq"] = "≥", ["ge"] = "≥", ["neq"] = "≠", ["ne"] = "≠",
         ["approx"] = "≈", ["equiv"] = "≡", ["sim"] = "∼", ["simeq"] = "≃", ["cong"] = "≅",
-        ["propto"] = "∝", ["ll"] = "≪", ["gg"] = "≫", ["perp"] = "⊥", ["parallel"] = "∥",
+        ["propto"] = "∝", ["ll"] = "≪", ["gg"] = "≫", ["perp"] = "⊥", ["parallel"] = "∥", ["mid"] = "∣",
         // Set theory & logic
         ["in"] = "∈", ["notin"] = "∉", ["ni"] = "∋", ["subset"] = "⊂", ["subseteq"] = "⊆",
         ["supset"] = "⊃", ["supseteq"] = "⊇", ["cup"] = "∪", ["cap"] = "∩", ["setminus"] = "∖",
         ["emptyset"] = "∅", ["varnothing"] = "∅", ["forall"] = "∀", ["exists"] = "∃",
-        ["nexists"] = "∄", ["neg"] = "¬", ["lnot"] = "¬", ["land"] = "∧", ["lor"] = "∨",
-        ["therefore"] = "∴", ["because"] = "∵",
+        ["nexists"] = "∄", ["neg"] = "¬", ["lnot"] = "¬", ["land"] = "∧", ["wedge"] = "∧",
+        ["lor"] = "∨", ["vee"] = "∨", ["therefore"] = "∴", ["because"] = "∵",
         // Arrows
         ["to"] = "→", ["rightarrow"] = "→", ["leftarrow"] = "←", ["leftrightarrow"] = "↔",
-        ["Rightarrow"] = "⇒", ["Leftarrow"] = "⇐", ["Leftrightarrow"] = "⇔", ["iff"] = "⇔",
-        ["implies"] = "⇒", ["mapsto"] = "↦", ["uparrow"] = "↑", ["downarrow"] = "↓",
+        ["longrightarrow"] = "⟶", ["longleftarrow"] = "⟵", ["longleftrightarrow"] = "⟷",
+        ["Rightarrow"] = "⇒", ["Leftarrow"] = "⇐", ["Leftrightarrow"] = "⇔",
+        ["Longrightarrow"] = "⟹", ["Longleftarrow"] = "⟸", ["Longleftrightarrow"] = "⟺",
+        ["iff"] = "⇔", ["implies"] = "⇒", ["mapsto"] = "↦", ["uparrow"] = "↑", ["downarrow"] = "↓",
         // Punctuation, dots, misc
         ["dots"] = "…", ["ldots"] = "…", ["cdots"] = "⋯", ["vdots"] = "⋮", ["ddots"] = "⋱",
         ["prime"] = "′", ["degree"] = "°", ["angle"] = "∠", ["hbar"] = "ℏ", ["ell"] = "ℓ",
         ["Re"] = "ℜ", ["Im"] = "ℑ", ["aleph"] = "ℵ", ["quad"] = "  ", ["qquad"] = "    ",
-        [","] = " ", [";"] = " ", ["!"] = "", [" "] = " ", ["%"] = "%", ["$"] = "$",
+        [","] = " ", [";"] = " ", [":"] = " ", ["!"] = "", [" "] = " ", ["%"] = "%", ["$"] = "$",
         ["{"] = "{", ["}"] = "}", ["_"] = "_", ["&"] = "&", ["#"] = "#",
         ["langle"] = "⟨", ["rangle"] = "⟩", ["lfloor"] = "⌊", ["rfloor"] = "⌋",
-        ["lceil"] = "⌈", ["rceil"] = "⌉", ["vert"] = "|", ["Vert"] = "‖",
-        ["mathbbR"] = "ℝ", ["mathbbN"] = "ℕ", ["mathbbZ"] = "ℤ", ["mathbbQ"] = "ℚ", ["mathbbC"] = "ℂ"
+        ["lceil"] = "⌈", ["rceil"] = "⌉", ["vert"] = "|", ["Vert"] = "‖", ["|"] = "‖",
+        ["mathbbR"] = "ℝ", ["mathbbN"] = "ℕ", ["mathbbZ"] = "ℤ", ["mathbbQ"] = "ℚ", ["mathbbC"] = "ℂ", ["mathbbE"] = "𝔼", ["mathbbP"] = "ℙ",
+        ["mathcalO"] = "𝒪", ["mathcalL"] = "ℒ", ["mathcalH"] = "ℋ", ["mathcalF"] = "ℱ", ["mathcalN"] = "𝒩"
     };
 
     private static readonly Dictionary<char, char> Superscripts = new()
@@ -113,7 +121,7 @@ public static class LatexMathFormatter
         }
 
         var pos = 0;
-        return ParseSequence(latex, ref pos, stopAt: '\0');
+        return ParseSequence(latex, ref pos, stopAt: '\0', depth: 0);
     }
 
     /// <summary>Converts a LaTeX math expression into clean, copyable Unicode mathematical typography.</summary>
@@ -124,13 +132,36 @@ public static class LatexMathFormatter
             return string.Empty;
         }
         var expr = Parse(latex);
-        var sb = new StringBuilder(latex.Length);
+        return FormatToUnicode(expr, latex.Length);
+    }
+
+    internal static string FormatToUnicode(LatexMathExpr expr, int estimatedCapacity = 32)
+    {
+        var sb = new StringBuilder(Math.Max(16, estimatedCapacity));
         FormatExpr(expr, sb);
         return sb.ToString();
     }
 
-    private static LatexMathExpr ParseSequence(string src, ref int pos, char stopAt)
+    private static LatexMathExpr ParseSequence(string src, ref int pos, char stopAt, int depth)
     {
+        if (depth >= MaxParseDepth)
+        {
+            var tailStart = pos;
+            if (stopAt == '\0')
+            {
+                pos = src.Length;
+                return new LatexSymbolExpr(src[tailStart..]);
+            }
+            var stopIdx = src.IndexOf(stopAt, pos);
+            if (stopIdx < 0)
+            {
+                pos = src.Length;
+                return new LatexSymbolExpr(src[tailStart..]);
+            }
+            pos = stopIdx + 1;
+            return new LatexSymbolExpr(src[tailStart..stopIdx]);
+        }
+
         var items = new List<LatexMathExpr>();
         while (pos < src.Length)
         {
@@ -150,23 +181,23 @@ public static class LatexMathFormatter
                 break;
             }
 
-            var atom = ParseAtom(src, ref pos);
+            var atom = ParseAtom(src, ref pos, depth + 1);
             LatexMathExpr? sub = null;
             LatexMathExpr? sup = null;
 
             while (pos < src.Length)
             {
                 SkipWhitespace(src, ref pos);
-                if (pos >= src.Length) break;
+                if (pos >= src.Length || (stopAt != '\0' && src[pos] == stopAt)) break;
                 if (src[pos] == '_')
                 {
                     pos++;
-                    sub = ParseGroupOrSingle(src, ref pos);
+                    sub = ParseGroupOrSingle(src, ref pos, stopAt, depth + 1);
                 }
                 else if (src[pos] == '^')
                 {
                     pos++;
-                    sup = ParseGroupOrSingle(src, ref pos);
+                    sup = ParseGroupOrSingle(src, ref pos, stopAt, depth + 1);
                 }
                 else
                 {
@@ -180,28 +211,28 @@ public static class LatexMathFormatter
         return items.Count == 1 ? items[0] : new LatexSequenceExpr(items.ToImmutableArray());
     }
 
-    private static LatexMathExpr ParseGroupOrSingle(string src, ref int pos)
+    private static LatexMathExpr ParseGroupOrSingle(string src, ref int pos, char outerStopAt, int depth)
     {
         SkipWhitespace(src, ref pos);
-        if (pos >= src.Length)
+        if (pos >= src.Length || (outerStopAt != '\0' && src[pos] == outerStopAt) || src[pos] == '}')
         {
             return new LatexSymbolExpr(string.Empty);
         }
         if (src[pos] == '{')
         {
             pos++;
-            return ParseSequence(src, ref pos, stopAt: '}');
+            return ParseSequence(src, ref pos, stopAt: '}', depth + 1);
         }
-        return ParseAtom(src, ref pos);
+        return ParseAtom(src, ref pos, depth + 1);
     }
 
-    private static LatexMathExpr ParseAtom(string src, ref int pos)
+    private static LatexMathExpr ParseAtom(string src, ref int pos, int depth)
     {
         var c = src[pos];
         if (c == '{')
         {
             pos++;
-            return ParseSequence(src, ref pos, stopAt: '}');
+            return ParseSequence(src, ref pos, stopAt: '}', depth + 1);
         }
 
         if (c == '\\')
@@ -220,11 +251,24 @@ public static class LatexMathFormatter
             while (pos < src.Length && char.IsAsciiLetter(src[pos])) pos++;
             var cmd = src[cmdStart..pos];
 
-            if (cmd is "frac" or "dfrac" or "tfrac")
+            if (cmd is "frac" or "dfrac" or "tfrac" or "cfrac")
             {
-                var num = ParseGroupOrSingle(src, ref pos);
-                var den = ParseGroupOrSingle(src, ref pos);
+                var num = ParseGroupOrSingle(src, ref pos, '\0', depth + 1);
+                var den = ParseGroupOrSingle(src, ref pos, '\0', depth + 1);
                 return new LatexFractionExpr(num, den);
+            }
+
+            if (cmd == "binom")
+            {
+                var top = ParseGroupOrSingle(src, ref pos, '\0', depth + 1);
+                var bot = ParseGroupOrSingle(src, ref pos, '\0', depth + 1);
+                var sb = new StringBuilder();
+                sb.Append("C(");
+                FormatExpr(top, sb);
+                sb.Append(", ");
+                FormatExpr(bot, sb);
+                sb.Append(')');
+                return new LatexSymbolExpr(sb.ToString());
             }
 
             if (cmd == "sqrt")
@@ -234,55 +278,71 @@ public static class LatexMathFormatter
                 if (pos < src.Length && src[pos] == '[')
                 {
                     pos++;
-                    degree = ParseSequence(src, ref pos, stopAt: ']');
+                    degree = ParseSequence(src, ref pos, stopAt: ']', depth + 1);
                 }
-                var rad = ParseGroupOrSingle(src, ref pos);
+                var rad = ParseGroupOrSingle(src, ref pos, '\0', depth + 1);
                 return new LatexRootExpr(rad, degree);
             }
 
             if (cmd == "begin")
             {
-                return ParseEnvironment(src, ref pos);
+                return ParseEnvironment(src, ref pos, depth + 1);
             }
 
-            if (cmd is "left" or "right")
+            if (cmd is "left" or "right" or "bigl" or "bigr" or "Bigl" or "Bigr")
             {
                 SkipWhitespace(src, ref pos);
                 if (pos < src.Length)
                 {
                     if (src[pos] == '.') { pos++; return new LatexSymbolExpr(string.Empty); }
-                    if (src[pos] == '\\') return ParseAtom(src, ref pos);
+                    if (src[pos] == '\\') return ParseAtom(src, ref pos, depth + 1);
                     return new LatexSymbolExpr(src[pos++].ToString());
                 }
                 return new LatexSymbolExpr(string.Empty);
             }
 
-            if (cmd is "text" or "textrm" or "mathrm" or "operatorname" or "mathbf" or "mathit")
+            // Text-mode commands MUST preserve literal spaces inside {...}
+            if (cmd is "text" or "textrm" or "textbf" or "textit" or "texttt" or "mbox" or "operatorname")
             {
-                return ParseGroupOrSingle(src, ref pos);
+                return new LatexSymbolExpr(ReadBraceVerbatimText(src, ref pos));
             }
 
-            if (cmd == "mathbb")
+            if (cmd is "mathrm" or "mathbf" or "mathit" or "mathsf" or "mathtt" or "boldsymbol" or "bm")
             {
-                var arg = ParseGroupOrSingle(src, ref pos);
+                return ParseGroupOrSingle(src, ref pos, '\0', depth + 1);
+            }
+
+            if (cmd is "mathbb" or "mathcal")
+            {
+                var arg = ParseGroupOrSingle(src, ref pos, '\0', depth + 1);
                 var sb = new StringBuilder();
                 FormatExpr(arg, sb);
-                var key = "mathbb" + sb.ToString().Trim();
+                var key = cmd + sb.ToString().Trim();
                 return new LatexSymbolExpr(Symbols.TryGetValue(key, out var bb) ? bb : sb.ToString());
             }
 
-            if (cmd is "hat" or "bar" or "vec" or "tilde" or "dot" or "overline")
+            if (cmd == "pmod")
             {
-                var arg = ParseGroupOrSingle(src, ref pos);
+                var arg = ParseGroupOrSingle(src, ref pos, '\0', depth + 1);
+                var sb = new StringBuilder(" (mod ");
+                FormatExpr(arg, sb);
+                sb.Append(')');
+                return new LatexSymbolExpr(sb.ToString());
+            }
+
+            if (cmd is "hat" or "bar" or "vec" or "tilde" or "dot" or "ddot" or "overline" or "widehat" or "widetilde")
+            {
+                var arg = ParseGroupOrSingle(src, ref pos, '\0', depth + 1);
                 var sb = new StringBuilder();
                 FormatExpr(arg, sb);
                 var accent = cmd switch
                 {
-                    "hat" => "\u0302",
+                    "hat" or "widehat" => "\u0302",
                     "bar" or "overline" => "\u0304",
                     "vec" => "\u20D7",
-                    "tilde" => "\u0303",
+                    "tilde" or "widetilde" => "\u0303",
                     "dot" => "\u0307",
+                    "ddot" => "\u0308",
                     _ => string.Empty
                 };
                 return new LatexSymbolExpr(sb.Append(accent).ToString());
@@ -304,7 +364,46 @@ public static class LatexMathFormatter
         return new LatexSymbolExpr(c.ToString(), IsOperator: isBinaryOp, IsItalic: char.IsAsciiLetter(c));
     }
 
-    private static LatexMatrixExpr ParseEnvironment(string src, ref int pos)
+    private static string ReadBraceVerbatimText(string src, ref int pos)
+    {
+        SkipWhitespace(src, ref pos);
+        if (pos >= src.Length) return string.Empty;
+        if (src[pos] != '{')
+        {
+            return src[pos++].ToString();
+        }
+
+        pos++;
+        var sb = new StringBuilder();
+        var braceDepth = 1;
+        while (pos < src.Length && braceDepth > 0)
+        {
+            var ch = src[pos++];
+            if (ch == '\\' && pos < src.Length)
+            {
+                var next = src[pos++];
+                sb.Append(next);
+                continue;
+            }
+            if (ch == '{')
+            {
+                braceDepth++;
+                sb.Append(ch);
+            }
+            else if (ch == '}')
+            {
+                braceDepth--;
+                if (braceDepth > 0) sb.Append(ch);
+            }
+            else
+            {
+                sb.Append(ch);
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static LatexMatrixExpr ParseEnvironment(string src, ref int pos, int depth)
     {
         var envName = ReadBraceRaw(src, ref pos);
         var (leftDelim, rightDelim) = envName switch
@@ -331,7 +430,11 @@ public static class LatexMathFormatter
             var cols = ImmutableArray.CreateBuilder<LatexMathExpr>(rawCols.Length);
             for (var c = 0; c < rawCols.Length; c++)
             {
-                cols.Add(Parse(rawCols[c].Trim()));
+                var cellPos = 0;
+                var cellSrc = rawCols[c].Trim();
+                cols.Add(cellSrc.Length == 0
+                    ? new LatexSequenceExpr(ImmutableArray<LatexMathExpr>.Empty)
+                    : ParseSequence(cellSrc, ref cellPos, '\0', depth + 1));
             }
             rows.Add(cols.MoveToImmutable());
         }
@@ -469,7 +572,7 @@ public static class LatexMathFormatter
 }
 
 /// <summary>
-/// Inline LaTeX math node (<c>$E=mc^2$</c>) aligned with <c>LiveMarkdown.Avalonia.Math.MathInlineNode</c>.
+/// Inline LaTeX math node (<c>$E=mc^2$</c> or <c>\(E=mc^2\)</c>) aligned with <c>LiveMarkdown.Avalonia.Math.MathInlineNode</c>.
 /// Register or unregister via <see cref="MarkdownNode.Register{TNode}"/> or <see cref="MarkdownNode.Edit"/>.
 /// </summary>
 public sealed class MathInlineNode : InlineNode<MarkdownMathInline>
@@ -485,12 +588,14 @@ public sealed class MathInlineNode : InlineNode<MarkdownMathInline>
     {
         if (string.Equals(_lastLatex, syntax.Latex, StringComparison.Ordinal) && _mathInline is not null)
         {
+            _mathInline.SourceSpan = syntax.Span;
             return NodeUpdateResult.Unchanged;
         }
 
         _lastLatex = syntax.Latex;
-        ParsedExpression = LatexMathFormatter.Parse(syntax.Latex);
-        var formatted = LatexMathFormatter.ToUnicodeText(syntax.Latex);
+        var parsed = LatexMathFormatter.Parse(syntax.Latex);
+        ParsedExpression = parsed;
+        var formatted = LatexMathFormatter.FormatToUnicode(parsed, syntax.Latex.Length);
         if (_mathInline is null)
         {
             _mathInline = new InlineMath(syntax.Latex, formatted) { SourceSpan = syntax.Span };
@@ -508,9 +613,8 @@ public sealed class MathInlineNode : InlineNode<MarkdownMathInline>
 }
 
 /// <summary>
-/// Display-level LaTeX math block node (<c>$$...$$</c>) aligned with <c>LiveMarkdown.Avalonia.Math.MathBlockNode</c>.
-/// Renders stacked fractions, matrices, and mathematical typography onto WowUI's <see cref="NodeArena"/> while
-/// keeping a searchable/selectable <see cref="MarkdownTextBlock"/>.
+/// Display-level LaTeX math block node (<c>$$...$$</c> or <c>\[...\]</c>) aligned with <c>LiveMarkdown.Avalonia.Math.MathBlockNode</c>.
+/// Renders mathematical typography onto WowUI's <see cref="NodeArena"/> while keeping a searchable/selectable <see cref="MarkdownTextBlock"/>.
 /// </summary>
 public sealed class MathBlockNode : BlockNode<MarkdownMathBlock>
 {
@@ -539,7 +643,17 @@ public sealed class MathBlockNode : BlockNode<MarkdownMathBlock>
     /// <inheritdoc />
     public override IEnumerable<MarkdownTextBlock> EnumerateTextBlocks()
     {
+        if (!Control.IsVisible) yield break;
         yield return _textBlock;
+    }
+
+    /// <inheritdoc />
+    internal override void CollectTextBlocks(List<MarkdownTextBlock> destination, bool includeHidden = false)
+    {
+        if ((includeHidden || Control.IsVisible) && (includeHidden || _textBlock.IsVisible))
+        {
+            destination.Add(_textBlock);
+        }
     }
 
     /// <inheritdoc />
@@ -547,16 +661,19 @@ public sealed class MathBlockNode : BlockNode<MarkdownMathBlock>
     {
         if (string.Equals(_lastLatex, syntax.Latex, StringComparison.Ordinal))
         {
-            if (context.Arena is not null)
+            if (context.ForceVisualSync && context.Arena is not null)
             {
+                _textBlock.FontSize = context.Theme.BaseFontSize * 1.15f;
                 SyncArena(context);
             }
             return NodeUpdateResult.Unchanged;
         }
 
         _lastLatex = syntax.Latex;
-        ParsedExpression = LatexMathFormatter.Parse(syntax.Latex);
-        var formatted = LatexMathFormatter.ToUnicodeText(syntax.Latex);
+        var parsed = LatexMathFormatter.Parse(syntax.Latex);
+        ParsedExpression = parsed;
+        var formatted = LatexMathFormatter.FormatToUnicode(parsed, syntax.Latex.Length);
+        _textBlock.HighlightStyles = context.HighlightStyles;
         _textBlock.SetPlainText(formatted, syntax.Span);
         _textBlock.FontSize = context.Theme.BaseFontSize * 1.15f;
 
@@ -586,6 +703,7 @@ public sealed class MathBlockNode : BlockNode<MarkdownMathBlock>
             Background = context.Theme.QuoteBackground,
             BorderRadius = 6f
         });
+        Control.ApplyArenaVisibility(arena);
 
         if (_textBlock.NodeId.IsNone || !arena.IsAlive(_textBlock.NodeId))
         {
@@ -594,11 +712,13 @@ public sealed class MathBlockNode : BlockNode<MarkdownMathBlock>
             _textBlock.AttachNode(arena, textNode);
         }
 
-        // If the top-level expression is a single fraction, also attach a clean stacked visual divider hint
-        if (ParsedExpression is LatexFractionExpr && (_fractionContainer.IsNone || !arena.IsAlive(_fractionContainer)))
+        if (ParsedExpression is LatexFractionExpr)
         {
-            _fractionContainer = arena.CreateNode(ElementTag.Div, "MathFractionHint");
-            arena.AppendChild(Control.NodeId, _fractionContainer);
+            if (_fractionContainer.IsNone || !arena.IsAlive(_fractionContainer))
+            {
+                _fractionContainer = arena.CreateNode(ElementTag.Div, "MathFractionHint");
+                arena.AppendChild(Control.NodeId, _fractionContainer);
+            }
             StyleResolver.SetInlineStyle(arena, _fractionContainer, new StyleDeclaration
             {
                 WidthLength = CssLength.Percent(100f),
@@ -606,7 +726,24 @@ public sealed class MathBlockNode : BlockNode<MarkdownMathBlock>
                 Background = context.Theme.DividerColor
             });
         }
+        else if (!_fractionContainer.IsNone)
+        {
+            if (arena.IsAlive(_fractionContainer))
+            {
+                arena.DestroySubtree(_fractionContainer);
+            }
+            _fractionContainer = NodeId.None;
+        }
 
+        _textBlock.FontSize = context.Theme.BaseFontSize * 1.15f;
         _textBlock.SyncToArena(arena, context.Pipeline, context.Theme);
+    }
+
+    /// <inheritdoc />
+    protected override void CleanupCore(MarkdownRenderer? renderer)
+    {
+        renderer?.UnwireTextBlockEvents(_textBlock);
+        _fractionContainer = NodeId.None;
+        base.CleanupCore(renderer);
     }
 }

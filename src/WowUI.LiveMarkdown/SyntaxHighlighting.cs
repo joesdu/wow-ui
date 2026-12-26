@@ -166,7 +166,26 @@ public sealed record CodeBlockColorTheme(
 public static class SyntaxHighlighting
 {
     private static readonly ConcurrentDictionary<string, CodeBlockColorTheme> CustomThemes = new(StringComparer.Ordinal);
-    private static readonly HashSet<string> BuiltInThemeNames = new(Enum.GetNames<CodeBlockThemeName>(), StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> BuiltInThemeNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        nameof(CodeBlockThemeName.DarkPlus),
+        nameof(CodeBlockThemeName.LightPlus),
+        nameof(CodeBlockThemeName.SolarizedDark),
+        nameof(CodeBlockThemeName.SolarizedLight),
+        nameof(CodeBlockThemeName.Monokai),
+        nameof(CodeBlockThemeName.OneDark),
+        nameof(CodeBlockThemeName.GitHubDark),
+        nameof(CodeBlockThemeName.GitHubLight),
+        nameof(CodeBlockThemeName.Dracula),
+        nameof(CodeBlockThemeName.Nord),
+        nameof(CodeBlockThemeName.QuietLight),
+        nameof(CodeBlockThemeName.Abyss),
+        nameof(CodeBlockThemeName.KimbieDark),
+        nameof(CodeBlockThemeName.TomorrowNightBlue),
+        nameof(CodeBlockThemeName.HighContrastDark),
+        nameof(CodeBlockThemeName.HighContrastLight)
+    };
 
     /// <summary>Default syntax definition registry used when no custom registry is supplied.</summary>
     public static SyntaxDefinitionRegistry Registry => SyntaxDefinitionRegistry.Default;
@@ -343,7 +362,7 @@ public sealed class SyntaxDefinitionRegistry
 {
     private readonly Dictionary<string, SyntaxDefinition> _definitions = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Shared default registry populated with 17 common programming and markup languages.</summary>
+    /// <summary>Shared default registry populated with 27 common programming, configuration, and markup languages.</summary>
     public static SyntaxDefinitionRegistry Default { get; } = CreateDefault();
 
     /// <summary>Total number of registered keys (names, aliases, and extensions).</summary>
@@ -353,19 +372,20 @@ public sealed class SyntaxDefinitionRegistry
     public void Register(SyntaxDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
-        _definitions[definition.Name] = definition;
-        foreach (var alias in definition.Aliases)
+        var normalized = NormalizeKeywordSetsIfNeeded(definition);
+        _definitions[normalized.Name] = normalized;
+        foreach (var alias in normalized.Aliases)
         {
             if (!string.IsNullOrWhiteSpace(alias))
             {
-                _definitions[alias] = definition;
+                _definitions[alias] = normalized;
             }
         }
-        foreach (var extension in definition.Extensions)
+        foreach (var extension in normalized.Extensions)
         {
             if (!string.IsNullOrWhiteSpace(extension))
             {
-                _definitions[NormalizeExtension(extension)] = definition;
+                _definitions[NormalizeExtension(extension)] = normalized;
             }
         }
     }
@@ -400,7 +420,7 @@ public sealed class SyntaxDefinitionRegistry
         return await LoadXhsdAsync(stream, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Attempts to resolve a registered definition by language name, alias, or file extension.</summary>
+    /// <summary>Attempts to resolve a registered definition by language name, alias, file extension, or fence info prefix (<c>ts{1-3}</c>, <c>csharp:Program.cs</c>).</summary>
     public bool TryGet(string languageOrExtension, out SyntaxDefinition definition)
     {
         if (string.IsNullOrWhiteSpace(languageOrExtension))
@@ -409,16 +429,55 @@ public sealed class SyntaxDefinitionRegistry
             return false;
         }
         var trimmed = languageOrExtension.Trim();
-        var key = NormalizeExtension(trimmed);
-        return _definitions.TryGetValue(trimmed, out definition!) || _definitions.TryGetValue(key, out definition!);
+        if (TryLookupDirect(trimmed, out definition))
+        {
+            return true;
+        }
+
+        // Strip Markdown fence metadata suffixes such as "csharp{1,3-5}" or "ts:src/app.ts"
+        var metaCut = trimmed.IndexOfAny(['{', ':', ',', ' ']);
+        if (metaCut > 0)
+        {
+            var head = trimmed[..metaCut].Trim();
+            if (head.Length > 0 && TryLookupDirect(head, out definition))
+            {
+                return true;
+            }
+        }
+
+        definition = null!;
+        return false;
     }
 
     /// <summary>Resolves <paramref name="language"/> or returns <see cref="SyntaxDefinition.Generic"/> if unknown.</summary>
     public SyntaxDefinition Resolve(string? language)
         => language is not null && TryGet(language, out var definition) ? definition : SyntaxDefinition.Generic;
 
+    private bool TryLookupDirect(string key, out SyntaxDefinition definition)
+        => _definitions.TryGetValue(key, out definition!)
+           || _definitions.TryGetValue(NormalizeExtension(key), out definition!);
+
     private static string NormalizeExtension(string value)
         => value.StartsWith('.') ? value : "." + value;
+
+    private static SyntaxDefinition NormalizeKeywordSetsIfNeeded(SyntaxDefinition def)
+    {
+        if (!def.CaseInsensitiveKeywords)
+        {
+            return def;
+        }
+
+        var kwNeedsRebuild = def.Keywords.Count > 0 && def.Keywords is not HashSet<string> { Comparer: var cmp }
+            && def.Keywords is not ImmutableHashSet<string>;
+        _ = kwNeedsRebuild;
+
+        // Guarantee OrdinalIgnoreCase lookup even when caller passed an Ordinal set programmatically.
+        var kw = new HashSet<string>(def.Keywords, StringComparer.OrdinalIgnoreCase);
+        var types = def.TypeKeywords.Count > 0
+            ? (IReadOnlySet<string>)new HashSet<string>(def.TypeKeywords, StringComparer.OrdinalIgnoreCase)
+            : ImmutableHashSet<string>.Empty;
+        return def with { Keywords = kw, TypeKeywords = types };
+    }
 
     private static SyntaxDefinitionRegistry CreateDefault()
     {
@@ -427,7 +486,7 @@ public sealed class SyntaxDefinitionRegistry
         r.Register(new SyntaxDefinition(
             "csharp",
             ["cs", "c#", "dotnet"],
-            [".cs"],
+            [".cs", ".csx"],
             new HashSet<string>(StringComparer.Ordinal)
             {
                 "abstract", "as", "async", "await", "base", "break", "case", "catch", "checked",
@@ -556,6 +615,55 @@ public sealed class SyntaxDefinitionRegistry
             ["//"],
             [new SyntaxDelimiter("/*", "*/")],
             [new SyntaxDelimiter("\"\"\"", "\"\"\""), new SyntaxDelimiter("\"", "\""), new SyntaxDelimiter("'", "'")]));
+
+        r.Register(new SyntaxDefinition(
+            "kotlin",
+            ["kt", "kts"],
+            [".kt", ".kts"],
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "as", "break", "class", "companion", "const", "continue", "data", "do", "else", "enum",
+                "false", "final", "finally", "for", "fun", "if", "import", "in", "init", "inline",
+                "interface", "internal", "is", "lateinit", "null", "object", "open", "operator",
+                "override", "package", "private", "protected", "public", "reified", "return", "sealed",
+                "super", "suspend", "this", "throw", "true", "try", "typealias", "val", "var", "when", "while"
+            },
+            ["//"],
+            [new SyntaxDelimiter("/*", "*/")],
+            [new SyntaxDelimiter("\"\"\"", "\"\"\""), new SyntaxDelimiter("\"", "\""), new SyntaxDelimiter("'", "'")]));
+
+        r.Register(new SyntaxDefinition(
+            "swift",
+            [],
+            [".swift"],
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "actor", "as", "async", "await", "break", "case", "catch", "class", "continue", "default",
+                "defer", "do", "else", "enum", "extension", "false", "fileprivate", "for", "func", "guard",
+                "if", "import", "in", "init", "inout", "internal", "is", "let", "nil", "open", "override",
+                "private", "protocol", "public", "repeat", "return", "self", "Self", "some", "static",
+                "struct", "switch", "throw", "throws", "true", "try", "typealias", "var", "where", "while"
+            },
+            ["//"],
+            [new SyntaxDelimiter("/*", "*/")],
+            [new SyntaxDelimiter("\"\"\"", "\"\"\""), new SyntaxDelimiter("\"", "\"")]));
+
+        r.Register(new SyntaxDefinition(
+            "dart",
+            ["flutter"],
+            [".dart"],
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "abstract", "as", "assert", "async", "await", "break", "case", "catch", "class", "const",
+                "continue", "default", "do", "dynamic", "else", "enum", "extends", "extension", "external",
+                "factory", "false", "final", "finally", "for", "get", "if", "implements", "import", "in",
+                "interface", "is", "late", "library", "mixin", "new", "null", "on", "operator", "override",
+                "required", "rethrow", "return", "sealed", "set", "static", "super", "switch", "this",
+                "throw", "true", "try", "typedef", "var", "void", "when", "while", "with", "yield"
+            },
+            ["//"],
+            [new SyntaxDelimiter("/*", "*/")],
+            [new SyntaxDelimiter("\"\"\"", "\"\"\""), new SyntaxDelimiter("'''", "'''"), new SyntaxDelimiter("\"", "\""), new SyntaxDelimiter("'", "'")]));
 
         r.Register(new SyntaxDefinition(
             "cpp",
@@ -687,6 +795,104 @@ public sealed class SyntaxDefinitionRegistry
         });
 
         r.Register(new SyntaxDefinition(
+            "toml",
+            [],
+            [".toml"],
+            new HashSet<string>(StringComparer.Ordinal) { "true", "false" },
+            ["#"],
+            [],
+            [new SyntaxDelimiter("\"\"\"", "\"\"\""), new SyntaxDelimiter("'''", "'''"), new SyntaxDelimiter("\"", "\""), new SyntaxDelimiter("'", "'")]));
+
+        r.Register(new SyntaxDefinition(
+            "ini",
+            ["conf", "cfg", "properties", "env", "dotenv"],
+            [".ini", ".conf", ".cfg", ".properties", ".env"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "true", "false", "yes", "no", "on", "off" },
+            [";", "#"],
+            [],
+            [new SyntaxDelimiter("\"", "\""), new SyntaxDelimiter("'", "'")])
+        {
+            CaseInsensitiveKeywords = true
+        });
+
+        r.Register(new SyntaxDefinition(
+            "dockerfile",
+            ["docker"],
+            [".dockerfile"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "FROM", "AS", "RUN", "CMD", "LABEL", "MAINTAINER", "EXPOSE", "ENV", "ADD", "COPY",
+                "ENTRYPOINT", "VOLUME", "USER", "WORKDIR", "ARG", "ONBUILD", "STOPSIGNAL", "HEALTHCHECK", "SHELL"
+            },
+            ["#"],
+            [],
+            [new SyntaxDelimiter("\"", "\""), new SyntaxDelimiter("'", "'")])
+        {
+            CaseInsensitiveKeywords = true
+        });
+
+        r.Register(new SyntaxDefinition(
+            "lua",
+            [],
+            [".lua"],
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto",
+                "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"
+            },
+            ["--"],
+            [new SyntaxDelimiter("--[[", "]]")],
+            [new SyntaxDelimiter("\"", "\""), new SyntaxDelimiter("'", "'")]));
+
+        r.Register(new SyntaxDefinition(
+            "ruby",
+            ["rb"],
+            [".rb"],
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "alias", "and", "begin", "break", "case", "class", "def", "defined?", "do", "else",
+                "elsif", "end", "ensure", "false", "for", "if", "in", "module", "next", "nil", "not",
+                "or", "redo", "rescue", "retry", "return", "self", "super", "then", "true", "undef",
+                "unless", "until", "when", "while", "yield", "require"
+            },
+            ["#"],
+            [new SyntaxDelimiter("=begin", "=end")],
+            [new SyntaxDelimiter("\"", "\""), new SyntaxDelimiter("'", "'")]));
+
+        r.Register(new SyntaxDefinition(
+            "php",
+            [],
+            [".php"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "abstract", "and", "array", "as", "break", "callable", "case", "catch", "class", "clone",
+                "const", "continue", "declare", "default", "do", "echo", "else", "elseif", "empty",
+                "extends", "false", "final", "finally", "fn", "for", "foreach", "function", "global",
+                "if", "implements", "include", "instanceof", "interface", "isset", "match", "namespace",
+                "new", "null", "or", "private", "protected", "public", "readonly", "require", "return",
+                "self", "static", "switch", "throw", "trait", "true", "try", "unset", "use", "var", "while", "yield"
+            },
+            ["//", "#"],
+            [new SyntaxDelimiter("/*", "*/")],
+            [new SyntaxDelimiter("\"", "\""), new SyntaxDelimiter("'", "'")])
+        {
+            CaseInsensitiveKeywords = true
+        });
+
+        r.Register(new SyntaxDefinition(
+            "graphql",
+            ["gql"],
+            [".graphql", ".gql"],
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "query", "mutation", "subscription", "fragment", "on", "type", "interface", "union",
+                "enum", "input", "scalar", "directive", "extend", "schema", "implements", "true", "false", "null"
+            },
+            ["#"],
+            [],
+            [new SyntaxDelimiter("\"\"\"", "\"\"\""), new SyntaxDelimiter("\"", "\"")]));
+
+        r.Register(new SyntaxDefinition(
             "diff",
             ["patch"],
             [".diff", ".patch"],
@@ -727,7 +933,7 @@ public sealed class SyntaxHighlighter
         return tokens.ToImmutableArray();
     }
 
-    /// <summary>Tokenizes <paramref name="code"/> line by line while preserving whitespace and multiline block-comment state.</summary>
+    /// <summary>Tokenizes <paramref name="code"/> line by line while preserving whitespace, CRLF accuracy, and multiline block-comment state.</summary>
     public IReadOnlyList<SyntaxHighlightedLine> HighlightLines(string? language, string code)
     {
         ArgumentNullException.ThrowIfNull(code);
@@ -736,11 +942,15 @@ public sealed class SyntaxHighlighter
             return ImmutableArray<SyntaxHighlightedLine>.Empty;
         }
 
-        var definition = _registry.Resolve(language);
-        var allTokens = new List<SyntaxTokenSpan>(Math.Max(16, code.Length / 4));
-        Tokenize(definition, code, includeWhitespace: true, allTokens);
+        // Normalize CRLF/CR to LF BEFORE tokenizing so token offsets and line slices stay 100% aligned.
+        var normalized = code.Contains('\r')
+            ? code.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')
+            : code;
 
-        var normalized = code.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var definition = _registry.Resolve(language);
+        var allTokens = new List<SyntaxTokenSpan>(Math.Max(16, normalized.Length / 4));
+        Tokenize(definition, normalized, includeWhitespace: true, allTokens);
+
         var rawLines = normalized.Split('\n');
         var result = ImmutableArray.CreateBuilder<SyntaxHighlightedLine>(rawLines.Length);
 
@@ -768,7 +978,8 @@ public sealed class SyntaxHighlighter
                 {
                     var relStart = segStart - lineStart;
                     var len = segEnd - segStart;
-                    lineTokens.Add(new SyntaxTokenSpan(relStart, len, tok.Kind, rawLine.Substring(relStart, len)));
+                    var sliceText = relStart == 0 && len == tok.Length ? tok.Text : rawLine.Substring(relStart, len);
+                    lineTokens.Add(new SyntaxTokenSpan(relStart, len, tok.Kind, sliceText));
                 }
                 if (tok.Start + tok.Length <= lineEnd)
                 {
@@ -794,9 +1005,12 @@ public sealed class SyntaxHighlighter
         bool includeWhitespace,
         List<SyntaxTokenSpan> tokens)
     {
+        var isCSharp = definition.Name.Equals("csharp", StringComparison.OrdinalIgnoreCase);
         var isJson = definition.Name.Equals("json", StringComparison.OrdinalIgnoreCase);
         var isXml = definition.Name.Equals("xml", StringComparison.OrdinalIgnoreCase);
         var isDiff = definition.Name.Equals("diff", StringComparison.OrdinalIgnoreCase);
+        var isIni = definition.Name.Equals("ini", StringComparison.OrdinalIgnoreCase)
+            || definition.Name.Equals("toml", StringComparison.OrdinalIgnoreCase);
         var i = 0;
         var atLineStart = true;
 
@@ -839,6 +1053,23 @@ public sealed class SyntaxHighlighter
                 continue;
             }
 
+            // INI/TOML section header [section]
+            if (isIni && atLineStart && c == '[')
+            {
+                var lineEnd = code.IndexOf('\n', i);
+                if (lineEnd < 0) lineEnd = code.Length;
+                var closeBracket = code.IndexOf(']', i + 1);
+                if (closeBracket > i && closeBracket < lineEnd)
+                {
+                    var end = closeBracket + 1;
+                    if (end < lineEnd && code[end] == ']') end++;
+                    Add(tokens, i, end, SyntaxTokenKind.Type, code);
+                    i = end;
+                    atLineStart = false;
+                    continue;
+                }
+            }
+
             // Preprocessor directive (#if, #include, #region, etc.)
             if (atLineStart
                 && !string.IsNullOrEmpty(definition.PreprocessorPrefix)
@@ -854,22 +1085,30 @@ public sealed class SyntaxHighlighter
 
             atLineStart = false;
 
-            // Line comments
-            if (FindPrefix(code, i, definition.LineComments) >= 0)
+            // C# verbatim and interpolated-verbatim strings (@"G:\wow-ui\", $@"...", @$"...")
+            if (isCSharp && TryScanCSharpVerbatimString(code, i, out var verbatimEnd))
             {
-                var end = code.IndexOf('\n', i);
-                if (end < 0) end = code.Length;
-                Add(tokens, i, end, SyntaxTokenKind.Comment, code);
-                i = end;
+                Add(tokens, i, verbatimEnd, SyntaxTokenKind.StringLiteral, code);
+                i = verbatimEnd;
                 continue;
             }
 
-            // Block comments
+            // Block comments (checked before line comments so Lua --[[ ]] matches before --)
             var delimiter = FindDelimiter(code, i, definition.BlockComments, out var isBlockComment);
             if (isBlockComment)
             {
                 var end = code.IndexOf(delimiter.End, i + delimiter.Start.Length, StringComparison.Ordinal);
                 end = end < 0 ? code.Length : end + delimiter.End.Length;
+                Add(tokens, i, end, SyntaxTokenKind.Comment, code);
+                i = end;
+                continue;
+            }
+
+            // Line comments
+            if (FindPrefix(code, i, definition.LineComments) >= 0)
+            {
+                var end = code.IndexOf('\n', i);
+                if (end < 0) end = code.Length;
                 Add(tokens, i, end, SyntaxTokenKind.Comment, code);
                 i = end;
                 continue;
@@ -952,17 +1191,21 @@ public sealed class SyntaxHighlighter
 
                 var word = code[i..end];
                 SyntaxTokenKind kind;
-                if (definition.Keywords.Contains(word))
+                if (ContainsKeyword(definition.Keywords, word, definition.CaseInsensitiveKeywords))
                 {
                     kind = SyntaxTokenKind.Keyword;
                 }
-                else if (definition.TypeKeywords.Contains(word))
+                else if (ContainsKeyword(definition.TypeKeywords, word, definition.CaseInsensitiveKeywords))
                 {
                     kind = SyntaxTokenKind.Type;
                 }
                 else if (isXml && end < code.Length && code[end] == '=')
                 {
                     kind = SyntaxTokenKind.Attribute;
+                }
+                else if (isIni && IsFollowedByEquals(code, end))
+                {
+                    kind = SyntaxTokenKind.Property;
                 }
                 else if (word.Length > 1 && char.IsUpper(word[0]) && char.IsLower(word[1]))
                 {
@@ -985,6 +1228,75 @@ public sealed class SyntaxHighlighter
             Add(tokens, i, i + 1, opKind, code);
             i++;
         }
+    }
+
+    private static bool TryScanCSharpVerbatimString(string code, int index, out int end)
+    {
+        end = index;
+        var pos = index;
+        if (pos + 1 < code.Length && code[pos] == '@' && code[pos + 1] == '"')
+        {
+            pos += 2;
+        }
+        else if (pos + 2 < code.Length
+            && ((code[pos] == '$' && code[pos + 1] == '@') || (code[pos] == '@' && code[pos + 1] == '$'))
+            && code[pos + 2] == '"')
+        {
+            pos += 3;
+        }
+        else
+        {
+            return false;
+        }
+
+        // Do not confuse @" with raw string @""" (invalid)
+        while (pos < code.Length)
+        {
+            if (code[pos] == '"')
+            {
+                if (pos + 1 < code.Length && code[pos + 1] == '"')
+                {
+                    pos += 2;
+                    continue;
+                }
+                end = pos + 1;
+                return true;
+            }
+            pos++;
+        }
+
+        end = code.Length;
+        return true;
+    }
+
+    private static bool ContainsKeyword(IReadOnlySet<string> set, string word, bool caseInsensitive)
+    {
+        if (set.Count == 0)
+        {
+            return false;
+        }
+        if (set.Contains(word))
+        {
+            return true;
+        }
+        if (!caseInsensitive)
+        {
+            return false;
+        }
+        foreach (var item in set)
+        {
+            if (string.Equals(item, word, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsFollowedByEquals(string code, int pos)
+    {
+        while (pos < code.Length && (code[pos] == ' ' || code[pos] == '\t')) pos++;
+        return pos < code.Length && code[pos] == '=';
     }
 
     private static int ScanStringEnd(string code, int start, SyntaxDelimiter delimiter, bool supportBackslashEscape)

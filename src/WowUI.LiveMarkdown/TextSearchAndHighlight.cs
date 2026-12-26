@@ -439,8 +439,9 @@ public class MarkdownTextProjector
         }
     }
 
-    internal static TextSearchMatcher CreateLiteralMatcher(string query, TextSearchOptions options)
+    internal static TextSearchMatcher CreateLiteralMatcher(string query, TextSearchOptions options, out bool isValidPattern)
     {
+        isValidPattern = true;
         if (string.IsNullOrEmpty(query))
         {
             return static (_, _) => Array.Empty<TextHighlightRange>();
@@ -454,8 +455,16 @@ public class MarkdownTextProjector
                 regexOptions |= RegexOptions.IgnoreCase;
             }
             var pattern = (options & TextSearchOptions.WholeWord) != 0 ? $@"\b(?:{query})\b" : query;
-            var regex = new Regex(pattern, regexOptions, TimeSpan.FromSeconds(1));
-            return (_, text) => MatchRegex(regex, text);
+            try
+            {
+                var regex = new Regex(pattern, regexOptions, TimeSpan.FromMilliseconds(250));
+                return (_, text) => MatchRegex(regex, text);
+            }
+            catch (RegexParseException)
+            {
+                isValidPattern = false;
+                return static (_, _) => Array.Empty<TextHighlightRange>();
+            }
         }
 
         var comparison = (options & TextSearchOptions.CaseSensitive) != 0
@@ -471,12 +480,19 @@ public class MarkdownTextProjector
         var ranges = new List<TextHighlightRange>();
         if (string.IsNullOrEmpty(text)) return ranges;
 
-        foreach (Match m in regex.Matches(text))
+        try
         {
-            if (m.Success && m.Length > 0)
+            foreach (Match m in regex.Matches(text))
             {
-                ranges.Add(new TextHighlightRange(m.Index, m.Length));
+                if (m.Success && m.Length > 0)
+                {
+                    ranges.Add(new TextHighlightRange(m.Index, m.Length));
+                }
             }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // Degrade gracefully without crashing the UI loop on catastrophic backtracking patterns.
         }
         return ranges;
     }
