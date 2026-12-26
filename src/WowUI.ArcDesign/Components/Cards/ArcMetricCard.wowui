@@ -66,9 +66,13 @@
 }
 
 .arc-metric-label {
+  min-width: 0px;
   font-size: {token.Global.TypeSM};
   font-weight: {token.Global.WeightMedium};
   color: {token.SecondaryText};
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .arc-metric-icon {

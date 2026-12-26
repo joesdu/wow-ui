@@ -38,6 +38,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     private bool _firstFrameStarted;
     private bool _closePreApproved;
     private bool _isTearingDown;
+    private bool _deferredRevealPending;
     private bool _activationHandoffCompleted;
     private bool _suppressCloseActivationHandoff;
     private bool _subtreeWasActiveBeforeCascade;
@@ -452,6 +453,8 @@ public sealed partial class WowUIDesktopSession : IDisposable
         return metrics;
     }
 
+    internal void MarkDeferredRevealPending() => _deferredRevealPending = true;
+
     /// <summary>Runs the event / render loop until the window closes. Returns the process exit code.</summary>
     public int Run()
     {
@@ -519,6 +522,17 @@ public sealed partial class WowUIDesktopSession : IDisposable
                 if (!metrics.Skipped)
                 {
                     renderedAny = true;
+                    if (_deferredRevealPending)
+                    {
+                        _deferredRevealPending = false;
+                        if (!Window.IsVisible)
+                        {
+                            Backend.Flush();
+                            Window.Show();
+                            Pipeline.RequestFrame();
+                        }
+                        _windowManager?.ActivateNewlyOpenedWindow(this, activateOnShow: true);
+                    }
                     if (RenderedFrames == 1)
                     {
                         Log.FirstFrame(_logger, Stopwatch.GetElapsedTime(start).TotalMilliseconds, Backend.BackendName, Arena.ActiveCount, metrics.DrawCommands);

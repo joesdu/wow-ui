@@ -198,5 +198,6 @@
 .arc-btn-label {
   font-weight: {token.FontWeight};
   line-height: 1.2;
+  white-space: nowrap;
 }
 </style>

@@ -176,8 +176,6 @@ public sealed class RoutedEvent
         EventKind.PointerDown => true,
         EventKind.PointerUp => true,
         EventKind.PointerCancel => true,
-        EventKind.Click => true,
-        EventKind.DoubleClick => true,
         _ => false
     };
 }

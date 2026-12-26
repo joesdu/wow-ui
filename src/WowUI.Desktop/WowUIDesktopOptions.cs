@@ -55,6 +55,13 @@ public sealed class WowUIDesktopOptions
     /// <summary>Windows only: present through DirectComposition for flicker-free live resize.</summary>
     public bool EnableDirectComposition { get; set; } = true;
 
+    /// <summary>
+    /// Defers showing the main native window until after its first GPU frame is rendered and flushed (preventing a
+    /// transparent DirectComposition frame flash on cold start). Always enabled automatically for <c>Run&lt;TRoot&gt;()</c>
+    /// and <c>CreateSession&lt;TRoot&gt;()</c>; set <see langword="true"/> when opting in for custom <c>Run(session =&gt; ...)</c>.
+    /// </summary>
+    public bool DeferShow { get; set; }
+
     /// <summary>macOS borderless windows: keep the native AppKit traffic lights instead of self-drawn ones.</summary>
     public bool UseNativeMacOsTrafficLights { get; set; } = true;
 
@@ -191,6 +198,7 @@ public sealed class WowUIDesktopOptions
         MinHeight = ReadFloat(section, nameof(MinHeight), MinHeight);
         CenterOnScreen = ReadBool(section, nameof(CenterOnScreen), CenterOnScreen);
         EnableDirectComposition = ReadBool(section, nameof(EnableDirectComposition), EnableDirectComposition);
+        DeferShow = ReadBool(section, nameof(DeferShow), DeferShow);
         UseNativeMacOsTrafficLights = ReadBool(section, nameof(UseNativeMacOsTrafficLights), UseNativeMacOsTrafficLights);
         EnableInputRouting = ReadBool(section, nameof(EnableInputRouting), EnableInputRouting);
         StretchRootToWindow = ReadBool(section, nameof(StretchRootToWindow), StretchRootToWindow);
@@ -229,6 +237,7 @@ public sealed class WowUIDesktopOptions
         ChromeMode = ChromeMode,
         Opacity = Opacity,
         EnableDirectComposition = EnableDirectComposition,
+        DeferShow = DeferShow,
         UseNativeMacOsTrafficLights = UseNativeMacOsTrafficLights,
         ExecutionMode = ExecutionMode,
         Fonts = Fonts,

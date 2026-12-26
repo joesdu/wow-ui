@@ -156,6 +156,7 @@ public static class WowUiParser
                         }
                     }
                 }
+                WowUiCodeEmitter.ValidateInlineStyleBindings(doc.TemplateRootNodes, doc.Diagnostics);
             }
         }
 
@@ -1086,6 +1087,7 @@ public static class WowUiParser
                 firstNonElementRoot = node;
             }
         }
+        WowUiCodeEmitter.ValidateInlineStyleBindings(doc.TemplateRootNodes, doc.Diagnostics);
 
         if (doc.TemplateRoot is null)
         {

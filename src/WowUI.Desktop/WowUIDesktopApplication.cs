@@ -142,7 +142,8 @@ public sealed class WowUIDesktopApplication : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         var logger = _host.Services.GetService<ILoggerFactory>()?.CreateLogger("WowUI.Desktop");
         var windowCreateStart = Stopwatch.GetTimestamp();
-        var platform = CreatePlatform(Options, ownerHwnd: 0, isModal: false, out var window);
+        var deferShow = !Options.Headless && (Options.DeferShow || mount is not null);
+        var platform = CreatePlatform(Options, ownerHwnd: 0, isModal: false, out var window, deferShow: deferShow);
         var windowCreated = Stopwatch.GetTimestamp();
         IRenderBackend? backend = null;
         WowUIDesktopSession? session = null;
@@ -170,7 +171,27 @@ public sealed class WowUIDesktopApplication : IDisposable
             _desktopServices.Attach(session);
             _windowManager.RegisterMainWindow(session);
             mount?.Invoke(session, _host.Services);
-            _windowManager.ActivateNewlyOpenedWindow(session, activateOnShow: true);
+            if (deferShow && mount is not null)
+            {
+                // Mirror CreateSecondarySessionCore: warm layout/shaders/text before reveal so Borderless + DComp
+                // never flashes a transparent blank frame on cold start.
+                _ = session.RenderFrame(0.0);
+                session.Backend.Flush();
+                window.Show();
+                _windowManager.ActivateNewlyOpenedWindow(session, activateOnShow: true);
+                session.Pipeline.RequestFrame();
+                _ = session.RenderFrame(0.0);
+                session.Backend.Flush();
+                session.Pipeline.RequestFrame();
+            }
+            else if (deferShow)
+            {
+                session.MarkDeferredRevealPending();
+            }
+            else
+            {
+                _windowManager.ActivateNewlyOpenedWindow(session, activateOnShow: true);
+            }
 
             var ownedBackend = backend;
             var ownedSession = session;

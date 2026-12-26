@@ -425,4 +425,46 @@ public sealed class InputEventSystemTests
         Assert.Throws<InvalidOperationException>(() => arena.SetPointerCapture(node));
         Assert.Throws<InvalidOperationException>(() => arena.ReleasePointerCapture(node));
     }
+
+    [Fact]
+    public void PointerCapture_RedirectsPointerMoveUp_ButDoesNotSwallowChildDoubleClickOrClick()
+    {
+        var arena = new NodeArena(16);
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var parent = arena.CreateNode(ElementTag.Div, "Parent");
+        var child = arena.CreateNode(ElementTag.Button, "Child");
+        arena.AppendChild(root, parent);
+        arena.AppendChild(parent, child);
+
+        var trace = new List<string>();
+        arena.AddEventListener(parent, EventKind.PointerDown, e =>
+        {
+            trace.Add($"parent-down:{arena.GetDebugName(e.Target)}");
+            arena.SetPointerCapture(parent, e.PointerId);
+        });
+        arena.AddEventListener(parent, EventKind.PointerMove, e => trace.Add($"parent-move:{arena.GetDebugName(e.Target)}"));
+        arena.AddEventListener(parent, EventKind.PointerUp, e => trace.Add($"parent-up:{arena.GetDebugName(e.Target)}"));
+        arena.AddEventListener(child, EventKind.DoubleClick, e => trace.Add($"child-dblclick:{arena.GetDebugName(e.Target)}"));
+        arena.AddEventListener(parent, EventKind.DoubleClick, e => trace.Add($"parent-dblclick:{arena.GetDebugName(e.Target)}"));
+        arena.AddEventListener(child, EventKind.Click, e => trace.Add($"child-click:{arena.GetDebugName(e.Target)}"));
+        arena.AddEventListener(parent, EventKind.Click, e => trace.Add($"parent-click:{arena.GetDebugName(e.Target)}"));
+
+        // Mirror Win32 WM_LBUTTONDBLCLK: PointerDown bubbles to parent (which captures pointer 1), followed by DoubleClick.
+        arena.DispatchEvent(new RoutedEvent(EventKind.PointerDown, child) { PointerId = 1 });
+        arena.DispatchEvent(new RoutedEvent(EventKind.DoubleClick, child) { PointerId = 1, ClickCount = 2 });
+        arena.DispatchEvent(new RoutedEvent(EventKind.PointerMove, child) { PointerId = 1, PointerX = 12f, PointerY = 18f });
+        arena.DispatchEvent(new RoutedEvent(EventKind.PointerUp, child) { PointerId = 1 });
+        arena.DispatchEvent(new RoutedEvent(EventKind.Click, child) { PointerId = 1, ClickCount = 1 });
+
+        Assert.Equal(
+        [
+            "parent-down:Child",
+            "child-dblclick:Child",
+            "parent-dblclick:Child",
+            "parent-move:Parent",
+            "parent-up:Parent",
+            "child-click:Child",
+            "parent-click:Child"
+        ], trace);
+    }
 }

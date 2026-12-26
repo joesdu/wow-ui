@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WowUI.AntDesign;
@@ -827,5 +828,56 @@ public sealed class DesktopHostingTests
             ctx.MountChild(Button, root, ref disposables);
             return root;
         }
+    }
+
+    [Fact]
+    public void DeferShow_RoundTripsOptions_AndRevealsWindowOnlyAfterFirstRenderedFrame()
+    {
+        var opts = new WowUIDesktopOptions { DeferShow = true };
+        Assert.True(opts.Clone().DeferShow);
+        Assert.True(opts.ToWindowCreateOptions(deferShow: opts.DeferShow).DeferShow);
+
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["WowUI:DeferShow"] = "false" })
+            .Build();
+        opts.ApplyConfiguration(config.GetSection(WowUIDesktopOptions.SectionName));
+        Assert.False(opts.DeferShow);
+
+        var runOptions = new WowUIDesktopOptions
+        {
+            Headless = true,
+            DeferShow = true,
+            AutoExitAfterFrames = 2
+        };
+        var window = new HeadlessDesktopWindow(640, 480, options: runOptions.ToWindowCreateOptions(deferShow: true));
+        Assert.False(window.IsVisible);
+
+        using var platform = WowUI.Platform.Desktop.DesktopPlatformHost.FromWindow(window);
+        using var backend = new HeadlessRenderBackend();
+        using var services = new ServiceCollection().BuildServiceProvider();
+        using var session = new WowUIDesktopSession(
+            window,
+            backend,
+            platform,
+            services,
+            runOptions,
+            [],
+            logger: null,
+            dedicatedScheduler: null,
+            installSyncContext: false,
+            owner: null,
+            isModal: false,
+            windowManager: null);
+        session.MarkDeferredRevealPending();
+
+        var seenVisibilityOnFrame = new List<(long Frame, bool IsVisible)>();
+        session.FrameRendered += metrics => seenVisibilityOnFrame.Add((metrics.FrameNumber, window.IsVisible));
+
+        Assert.False(window.IsVisible);
+        Assert.Equal(0, session.Run());
+        // RequestClose() sets IsClosing = true when AutoExitAfterFrames=2 finishes, so verify reveal transition via frame callbacks.
+        Assert.True(seenVisibilityOnFrame.Count >= 2);
+        Assert.False(seenVisibilityOnFrame[0].IsVisible);
+        Assert.True(seenVisibilityOnFrame[1].IsVisible);
     }
 }

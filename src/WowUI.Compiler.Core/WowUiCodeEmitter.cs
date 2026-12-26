@@ -106,6 +106,8 @@ public static class WowUiCodeEmitter
             : null;
         var hasExtendedLayout = extendedLayoutRules != null && extendedLayoutRules.Count > 0;
         var hasDynamicExtendedLayout = HasDynamicExtendedLayoutRules(extendedLayoutRules);
+        var hasInlineExtLayout = HasInlineExtLayoutBindings(doc.TemplateRootNodes);
+        var extLayoutRefreshMethod = hasInlineExtLayout ? "__RefreshExtendedLayout" : "ApplyExtendedLayoutTree";
 
         var styleKeyName = !string.IsNullOrWhiteSpace(doc.StyleKeyName)
             ? doc.StyleKeyName!.Trim()
@@ -183,7 +185,7 @@ public static class WowUiCodeEmitter
 
         if (hasExtendedLayout)
         {
-            EmitExtendedLayoutSupport(sb, doc, tokenType, extendedLayoutRules!, styleKeyExpr);
+            EmitExtendedLayoutSupport(sb, doc, tokenType, extendedLayoutRules!, styleKeyExpr, hasInlineExtLayout);
         }
 
         if (hasBaseType)
@@ -207,7 +209,7 @@ public static class WowUiCodeEmitter
             {
                 AppendLf(sb, "            __lastExtToken = token;");
                 AppendLf(sb, "            __hasExtToken = true;");
-                AppendLf(sb, "            ApplyExtendedLayoutTree(arena, RootNode, in token);");
+                sb.Append("            ").Append(extLayoutRefreshMethod).Append("(arena, RootNode, in token);\n");
             }
             AppendLf(sb, "            return sheet;");
             AppendLf(sb, "        }");
@@ -254,7 +256,7 @@ public static class WowUiCodeEmitter
             {
                 AppendLf(sb, "            __lastExtToken = token;");
                 AppendLf(sb, "            __hasExtToken = true;");
-                AppendLf(sb, "            ApplyExtendedLayoutTree(arena, RootNode, in token);");
+                sb.Append("            ").Append(extLayoutRefreshMethod).Append("(arena, RootNode, in token);\n");
             }
             AppendLf(sb, "        }");
             AppendLf(sb, "    }");
@@ -309,14 +311,25 @@ public static class WowUiCodeEmitter
                 }
             }
         }
-        var emitCtx = new EmitContext(doc.FilePath, declaredSignals, declaredValueRoots, hasExtendedLayout, styleKeyExpr);
+        var emitCtx = new EmitContext(doc.FilePath, declaredSignals, declaredValueRoots, hasExtendedLayout, hasInlineExtLayout, styleKeyExpr);
         if (hasExtendedLayout)
         {
-            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { __hasExtToken = false; __lastExtToken = default!; }));");
+            if (hasInlineExtLayout)
+            {
+                AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { __hasExtToken = false; __lastExtToken = default!; __inlineExt?.Clear(); }));");
+            }
+            else
+            {
+                AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { __hasExtToken = false; __lastExtToken = default!; }));");
+            }
             if (hasDynamicExtendedLayout)
             {
-                AppendLf(sb, "        { var __respArena = ctx.Arena; disposables.Add(StyleResolver.RegisterResponsiveLayoutCallback(__respArena, () => { if (__hasExtToken && !RootNode.IsNone && __respArena.IsAlive(RootNode)) ApplyExtendedLayoutTree(__respArena, RootNode, in __lastExtToken); })); }");
+                sb.Append("        { var __respArena = ctx.Arena; disposables.Add(StyleResolver.RegisterResponsiveLayoutCallback(__respArena, () => { if (__hasExtToken && !RootNode.IsNone && __respArena.IsAlive(RootNode)) ").Append(extLayoutRefreshMethod).Append("(__respArena, RootNode, in __lastExtToken); })); }\n");
             }
+        }
+        else if (hasInlineExtLayout)
+        {
+            AppendLf(sb, "        disposables.Add(new ActionDisposable(() => { __inlineExt?.Clear(); }));");
         }
         if (emitHooks)
         {
@@ -1093,6 +1106,8 @@ public static class WowUiCodeEmitter
         public HashSet<string> DeclaredSignalNames { get; }
         public HashSet<string> DeclaredValueRoots { get; }
         public bool HasExtendedLayout { get; }
+        public bool HasInlineExtLayout { get; }
+        public string ExtLayoutRefreshMethod => HasInlineExtLayout ? "__RefreshExtendedLayout" : "ApplyExtendedLayoutTree";
         public string StyleKeyExpr { get; }
         public int NodeCounter { get; set; }
         public int ComponentCounter { get; set; }
@@ -1107,6 +1122,8 @@ public static class WowUiCodeEmitter
         public bool NeedsLoopEventHelper { get; set; }
         public bool NeedsBindValueHelper { get; set; }
         public bool NeedsStyleHelper { get; set; }
+        public bool NeedsFlexGrowStyleHelper { get; set; }
+        public bool NeedsExtLayoutStyleHelper { get; set; }
         public bool NeedsFontFamilyStyleHelper { get; set; }
         public bool NeedsDirectionStyleHelper { get; set; }
         public bool NeedsUntrackedHelper { get; set; }
@@ -1118,12 +1135,14 @@ public static class WowUiCodeEmitter
             HashSet<string> declaredSignalNames,
             HashSet<string> declaredValueRoots,
             bool hasExtendedLayout,
+            bool hasInlineExtLayout,
             string styleKeyExpr = "StyleKey")
         {
             FilePath = filePath;
             DeclaredSignalNames = declaredSignalNames;
             DeclaredValueRoots = declaredValueRoots;
             HasExtendedLayout = hasExtendedLayout;
+            HasInlineExtLayout = hasInlineExtLayout;
             StyleKeyExpr = styleKeyExpr;
         }
 
@@ -1619,6 +1638,10 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "    private static void __SetStyleScaleX(StyleDeclaration d, float v) { d.ScaleX = v; }");
             AppendLf(sb, "    private static void __SetStyleScaleY(StyleDeclaration d, float v) { d.ScaleY = v; }");
             AppendLf(sb, "    private static void __SetStyleRotate(StyleDeclaration d, float deg) { d.RotationDeg = deg; }");
+            if (emitCtx.NeedsFlexGrowStyleHelper)
+            {
+                AppendLf(sb, "    private static void __SetStyleFlexGrow(StyleDeclaration d, float v) { d.FlexGrow = v; }");
+            }
             if (emitCtx.NeedsFontFamilyStyleHelper)
             {
                 AppendLf(sb, "    private static void __SetStyleFontFamily(StyleDeclaration d, string? family) { if (!string.IsNullOrWhiteSpace(family)) d.FontFamily = family; else d.FontFamily = default; }");
@@ -1628,6 +1651,72 @@ public static class WowUiCodeEmitter
                 AppendLf(sb, "    private static void __SetStyleDirection(StyleDeclaration d, global::WowUI.Core.LayoutDirection dir) { d.Direction = dir; }");
                 AppendLf(sb, "    private static void __SetStyleDirection(StyleDeclaration d, string? dir) { if (string.Equals(dir, \"rtl\", global::System.StringComparison.OrdinalIgnoreCase)) d.Direction = global::WowUI.Core.LayoutDirection.Rtl; else if (string.Equals(dir, \"ltr\", global::System.StringComparison.OrdinalIgnoreCase)) d.Direction = global::WowUI.Core.LayoutDirection.Ltr; else d.Direction = Optional<global::WowUI.Core.LayoutDirection>.None; }");
             }
+        }
+
+        if (emitCtx.NeedsExtLayoutStyleHelper || emitCtx.HasInlineExtLayout)
+        {
+            sb.Append('\n');
+            AppendLf(sb, "    private struct __InlineExtLayout");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        public NodeId Node;");
+            AppendLf(sb, "        public ushort Mask;");
+            AppendLf(sb, "        public global::WowUI.Layout.LayoutLength InsetLeft;");
+            AppendLf(sb, "        public global::WowUI.Layout.LayoutLength InsetTop;");
+            AppendLf(sb, "        public global::WowUI.Layout.LayoutLength InsetRight;");
+            AppendLf(sb, "        public global::WowUI.Layout.LayoutLength InsetBottom;");
+            AppendLf(sb, "        public global::WowUI.Layout.LayoutLength MinWidth;");
+            AppendLf(sb, "        public global::WowUI.Layout.LayoutLength MaxWidth;");
+            AppendLf(sb, "        public global::WowUI.Layout.LayoutLength MinHeight;");
+            AppendLf(sb, "        public global::WowUI.Layout.LayoutLength MaxHeight;");
+            AppendLf(sb, "        public float FlexShrink;");
+            AppendLf(sb, "        public readonly void ApplyTo(ref global::WowUI.Layout.ExtendedLayoutStyle ext)");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            if ((Mask & (1 << 0)) != 0) ext.InsetLeft = InsetLeft;");
+            AppendLf(sb, "            if ((Mask & (1 << 1)) != 0) ext.InsetTop = InsetTop;");
+            AppendLf(sb, "            if ((Mask & (1 << 2)) != 0) ext.InsetRight = InsetRight;");
+            AppendLf(sb, "            if ((Mask & (1 << 3)) != 0) ext.InsetBottom = InsetBottom;");
+            AppendLf(sb, "            if ((Mask & (1 << 4)) != 0) ext.MinWidth = MinWidth;");
+            AppendLf(sb, "            if ((Mask & (1 << 5)) != 0) ext.MaxWidth = MaxWidth;");
+            AppendLf(sb, "            if ((Mask & (1 << 6)) != 0) ext.MinHeight = MinHeight;");
+            AppendLf(sb, "            if ((Mask & (1 << 7)) != 0) ext.MaxHeight = MaxHeight;");
+            AppendLf(sb, "            if ((Mask & (1 << 8)) != 0) { ext.HasFlexShrink = true; ext.FlexShrink = FlexShrink; }");
+            AppendLf(sb, "        }");
+            AppendLf(sb, "    }");
+            AppendLf(sb, "    private global::System.Collections.Generic.Dictionary<uint, __InlineExtLayout>? __inlineExt;");
+            AppendLf(sb, "    private void __RemoveInlineExt(NodeId node) => __inlineExt?.Remove(node.RawValue);");
+            AppendLf(sb, "    private void __ApplyInlineExtAll(NodeArena arena)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (__inlineExt is null || __inlineExt.Count == 0) return;");
+            AppendLf(sb, "        foreach (var __kv in __inlineExt)");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            if (!arena.IsAlive(__kv.Value.Node)) continue;");
+            AppendLf(sb, "            ref var __ext = ref global::WowUI.Layout.LayoutStyleTable.Edit(arena, __kv.Value.Node);");
+            AppendLf(sb, "            __kv.Value.ApplyTo(ref __ext);");
+            AppendLf(sb, "        }");
+            AppendLf(sb, "    }");
+            AppendLf(sb, "    private void __SetExtLayoutLength(NodeArena arena, NodeId node, int slot, float px) => __SetExtLayoutLength(arena, node, slot, global::WowUI.Layout.LayoutLength.Px(px));");
+            AppendLf(sb, "    private void __SetExtLayoutLength(NodeArena arena, NodeId node, int slot, global::WowUI.Style.CssLength len) => __SetExtLayoutLength(arena, node, slot, global::WowUI.Layout.LayoutLength.FromCss(len));");
+            AppendLf(sb, "    private void __SetExtLayoutLength(NodeArena arena, NodeId node, int slot, string? raw) { if (raw is not null && global::WowUI.Layout.LayoutLength.TryParse(raw.AsSpan(), out var len)) __SetExtLayoutLength(arena, node, slot, len); }");
+            AppendLf(sb, "    private void __SetExtLayoutLength(NodeArena arena, NodeId node, int slot, global::WowUI.Layout.LayoutLength len)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        var map = __inlineExt ??= new global::System.Collections.Generic.Dictionary<uint, __InlineExtLayout>();");
+            AppendLf(sb, "        map.TryGetValue(node.RawValue, out var entry);");
+            AppendLf(sb, "        entry.Node = node;");
+            AppendLf(sb, "        entry.Mask |= (ushort)(1 << slot);");
+            AppendLf(sb, "        switch (slot) { case 0: entry.InsetLeft = len; break; case 1: entry.InsetTop = len; break; case 2: entry.InsetRight = len; break; case 3: entry.InsetBottom = len; break; case 4: entry.MinWidth = len; break; case 5: entry.MaxWidth = len; break; case 6: entry.MinHeight = len; break; case 7: entry.MaxHeight = len; break; }");
+            AppendLf(sb, "        map[node.RawValue] = entry;");
+            AppendLf(sb, "        if (arena.IsAlive(node)) { ref var ext = ref global::WowUI.Layout.LayoutStyleTable.Edit(arena, node); entry.ApplyTo(ref ext); }");
+            AppendLf(sb, "    }");
+            AppendLf(sb, "    private void __SetExtLayoutFlexShrink(NodeArena arena, NodeId node, float v)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        var map = __inlineExt ??= new global::System.Collections.Generic.Dictionary<uint, __InlineExtLayout>();");
+            AppendLf(sb, "        map.TryGetValue(node.RawValue, out var entry);");
+            AppendLf(sb, "        entry.Node = node;");
+            AppendLf(sb, "        entry.Mask |= (ushort)(1 << 8);");
+            AppendLf(sb, "        entry.FlexShrink = v;");
+            AppendLf(sb, "        map[node.RawValue] = entry;");
+            AppendLf(sb, "        if (arena.IsAlive(node)) { ref var ext = ref global::WowUI.Layout.LayoutStyleTable.Edit(arena, node); entry.ApplyTo(ref ext); }");
+            AppendLf(sb, "    }");
         }
 
         if (emitCtx.NeedsUntrackedHelper)
@@ -1742,7 +1831,7 @@ public static class WowUiCodeEmitter
                     sb.Append(");");
                     if (emitCtx.HasExtendedLayout)
                     {
-                        sb.Append(" if (__hasExtToken && !RootNode.IsNone) ApplyExtendedLayoutTree(__arena, RootNode, in __lastExtToken);");
+                        sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
                     }
                     sb.Append(" } finally { ").Append(inpcVar).Append(".End(); } })); }\n");
                 }
@@ -1756,7 +1845,7 @@ public static class WowUiCodeEmitter
                     sb.Append(");");
                     if (emitCtx.HasExtendedLayout)
                     {
-                        sb.Append(" if (__hasExtToken && !RootNode.IsNone) ApplyExtendedLayoutTree(__arena, RootNode, in __lastExtToken);");
+                        sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
                     }
                     sb.Append(" })); }\n");
                 }
@@ -1803,7 +1892,7 @@ public static class WowUiCodeEmitter
                         sb.Append(");");
                         if (emitCtx.HasExtendedLayout)
                         {
-                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ApplyExtendedLayoutTree(__arena, RootNode, in __lastExtToken);");
+                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
                         }
                         sb.Append(" } finally { ").Append(inpcVar).Append(".End(); } })); }\n");
                     }
@@ -1816,7 +1905,7 @@ public static class WowUiCodeEmitter
                         sb.Append(");");
                         if (emitCtx.HasExtendedLayout)
                         {
-                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ApplyExtendedLayoutTree(__arena, RootNode, in __lastExtToken);");
+                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
                         }
                         sb.Append(" })); }\n");
                     }
@@ -1944,7 +2033,7 @@ public static class WowUiCodeEmitter
                     sb.Append("; StyleResolver.SetElementId(__arena, ").Append(varName).Append(", __v?.ToString());");
                     if (emitCtx.HasExtendedLayout)
                     {
-                        sb.Append(" if (__hasExtToken && !RootNode.IsNone) ApplyExtendedLayoutTree(__arena, RootNode, in __lastExtToken);");
+                        sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
                     }
                     sb.Append(" })); }\n");
                 }
@@ -1977,7 +2066,7 @@ public static class WowUiCodeEmitter
                           .Append(varName).Append(", \"").Append(EscapeString(attrName)).Append("\", $\"{__v}\");");
                         if (emitCtx.HasExtendedLayout)
                         {
-                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ApplyExtendedLayoutTree(__arena, RootNode, in __lastExtToken);");
+                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
                         }
                         sb.Append(" } finally { ").Append(inpcVar).Append(".End(); } })); }\n");
                     }
@@ -1990,7 +2079,7 @@ public static class WowUiCodeEmitter
                           .Append(varName).Append(", \"").Append(EscapeString(attrName)).Append("\", $\"{__v}\");");
                         if (emitCtx.HasExtendedLayout)
                         {
-                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ApplyExtendedLayoutTree(__arena, RootNode, in __lastExtToken);");
+                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
                         }
                         sb.Append(" })); }\n");
                     }
@@ -3679,6 +3768,7 @@ public static class WowUiCodeEmitter
         var dispVar = scope.DispVar;
 
         var layoutOrPaint = new List<(string Normalized, string RawVal, WowSourceSpan Span)>();
+        var extLayout = new List<(string Normalized, string RawVal, WowSourceSpan Span)>();
         (string RawVal, WowSourceSpan Span)? tx = null;
         (string RawVal, WowSourceSpan Span)? ty = null;
         (string RawVal, WowSourceSpan Span)? op = null;
@@ -3690,11 +3780,16 @@ public static class WowUiCodeEmitter
             if (norm == "translatex") tx = (b.RawVal, b.Span);
             else if (norm == "translatey") ty = (b.RawVal, b.Span);
             else if (norm == "opacity") op = (b.RawVal, b.Span);
+            else if (IsExtLayoutStyleBindingKey(norm))
+            {
+                emitCtx.NeedsExtLayoutStyleHelper = true;
+                extLayout.Add((norm, b.RawVal, b.Span));
+            }
             else if (norm == "width" || norm == "height" || norm == "background" || norm == "backgroundcolor" ||
                      norm == "color" || norm == "borderradius" || norm == "fontsize" || norm == "fontfamily" ||
                      norm == "direction" || norm == "bordercolor" || norm == "borderwidth" || norm == "padding" ||
                      norm == "margin" || norm == "gap" || norm == "scalex" || norm == "scaley" ||
-                     norm == "rotate" || norm == "rotation")
+                     norm == "rotate" || norm == "rotation" || norm == "flexgrow")
             {
                 if (norm == "fontfamily")
                 {
@@ -3704,7 +3799,85 @@ public static class WowUiCodeEmitter
                 {
                     emitCtx.NeedsDirectionStyleHelper = true;
                 }
+                else if (norm == "flexgrow")
+                {
+                    emitCtx.NeedsFlexGrowStyleHelper = true;
+                }
                 layoutOrPaint.Add((norm, b.RawVal, b.Span));
+            }
+        }
+
+        if (extLayout.Count > 0)
+        {
+            sb.Append(indent).Append(dispVar).Append(".Add(new ActionDisposable(() => __RemoveInlineExt(").Append(varName).Append(")));\n");
+            for (var i = 0; i < extLayout.Count; i++)
+            {
+                var (norm, rawVal, span) = extLayout[i];
+                var isFlexShrink = norm == "flexshrink";
+                var slot = norm switch
+                {
+                    "left" => 0,
+                    "top" => 1,
+                    "right" => 2,
+                    "bottom" => 3,
+                    "minwidth" => 4,
+                    "maxwidth" => 5,
+                    "minheight" => 6,
+                    "maxheight" => 7,
+                    _ => -1
+                };
+                var trimmed = rawVal.Trim();
+                if (IsSingleBraceExpression(trimmed))
+                {
+                    var expr = UnwrapBraces(trimmed);
+                    var propChains = ExtractInpcWatchChains(expr, emitCtx);
+                    if (propChains.Count > 0)
+                    {
+                        emitCtx.NeedsInpcHelper = true;
+                        var inpcVar = $"__inpc{emitCtx.InpcCounter++}";
+                        sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; var ").Append(inpcVar)
+                          .Append(" = new __InpcObserver(ReactiveScheduler.Current); ").Append(dispVar).Append(".Add(").Append(inpcVar).Append("); ")
+                          .Append(dispVar).Append(".Add(new ReactiveEffect(() => { ").Append(inpcVar).Append(".Begin(); try { ")
+                          .Append(loopLocalsReactive);
+                        AppendInpcWatchStatements(sb, inpcVar, propChains);
+                        if (isFlexShrink)
+                        {
+                            sb.Append("__SetExtLayoutFlexShrink(__arena, ").Append(varName).Append(',');
+                        }
+                        else
+                        {
+                            sb.Append("__SetExtLayoutLength(__arena, ").Append(varName).Append(", ").Append(slot.ToString(CultureInfo.InvariantCulture)).Append(',');
+                        }
+                        AppendMappedExpression(sb, emitCtx.FilePath, expr, span, indentSpaces: 12, spaceIfUnmapped: true);
+                        sb.Append("); } finally { ").Append(inpcVar).Append(".End(); } })); }\n");
+                    }
+                    else
+                    {
+                        sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
+                          .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive);
+                        if (isFlexShrink)
+                        {
+                            sb.Append("__SetExtLayoutFlexShrink(__arena, ").Append(varName).Append(',');
+                        }
+                        else
+                        {
+                            sb.Append("__SetExtLayoutLength(__arena, ").Append(varName).Append(", ").Append(slot.ToString(CultureInfo.InvariantCulture)).Append(',');
+                        }
+                        AppendMappedExpression(sb, emitCtx.FilePath, expr, span, indentSpaces: 12, spaceIfUnmapped: true);
+                        sb.Append("); })); }\n");
+                    }
+                }
+                else if (isFlexShrink)
+                {
+                    sb.Append(indent).Append("__SetExtLayoutFlexShrink(").Append(ctxVar).Append(".Arena, ").Append(varName)
+                      .Append(", ").Append(ToFloatExpr(trimmed)).Append(");\n");
+                }
+                else
+                {
+                    sb.Append(indent).Append("__SetExtLayoutLength(").Append(ctxVar).Append(".Arena, ").Append(varName)
+                      .Append(", ").Append(slot.ToString(CultureInfo.InvariantCulture)).Append(", ")
+                      .Append(ToLengthExpr(trimmed)).Append(");\n");
+                }
             }
         }
 
@@ -3770,6 +3943,7 @@ public static class WowUiCodeEmitter
                 "scalex" => "__SetStyleScaleX",
                 "scaley" => "__SetStyleScaleY",
                 "rotate" or "rotation" => "__SetStyleRotate",
+                "flexgrow" => "__SetStyleFlexGrow",
                 "borderradius" => "__SetStyleBorderRadius",
                 "fontfamily" => "__SetStyleFontFamily",
                 "direction" => "__SetStyleDirection",
@@ -3812,7 +3986,7 @@ public static class WowUiCodeEmitter
                         ? ToDirectionExpr(trimmed)
                         : (norm == "background" || norm == "backgroundcolor" || norm == "color" || norm == "bordercolor")
                             ? ToColorExpr(trimmed)
-                            : (norm == "scalex" || norm == "scaley" || norm == "rotate" || norm == "rotation" || norm == "borderwidth" || norm == "padding" || norm == "margin")
+                            : (norm == "scalex" || norm == "scaley" || norm == "rotate" || norm == "rotation" || norm == "borderwidth" || norm == "padding" || norm == "margin" || norm == "flexgrow")
                                 ? ToFloatExpr(trimmed)
                                 : ToLengthExpr(trimmed);
                 sb.Append(indent).Append(helperMethod).Append('(').Append(stVar).Append(", ").Append(literalExpr).Append(");\n");
@@ -3921,7 +4095,124 @@ public static class WowUiCodeEmitter
         if (lower == "scale-y") return "scaley";
         if (lower == "font-size") return "fontsize";
         if (lower == "font-family") return "fontfamily";
+        if (lower == "flex-grow") return "flexgrow";
+        if (lower == "flex-shrink") return "flexshrink";
+        if (lower == "min-width") return "minwidth";
+        if (lower == "max-width") return "maxwidth";
+        if (lower == "min-height") return "minheight";
+        if (lower == "max-height") return "maxheight";
         return lower;
+    }
+
+    private static bool IsExtLayoutStyleBindingKey(string normalizedKey)
+        => normalizedKey is "left" or "top" or "right" or "bottom"
+            or "flexshrink" or "minwidth" or "maxwidth" or "minheight" or "maxheight";
+
+    /// <summary>Returns true when the <c>style:*</c> property name (raw or hyphen/camelCase) is supported by the compiler emitter.</summary>
+    public static bool IsSupportedStyleBindingKey(string propKey)
+    {
+        var norm = NormalizeStyleBindingKey(propKey);
+        return norm is "translatex" or "translatey" or "opacity"
+            or "width" or "height" or "background" or "backgroundcolor"
+            or "color" or "borderradius" or "fontsize" or "fontfamily"
+            or "direction" or "bordercolor" or "borderwidth" or "padding"
+            or "margin" or "gap" or "scalex" or "scaley" or "rotate" or "rotation"
+            or "flexgrow"
+            || IsExtLayoutStyleBindingKey(norm);
+    }
+
+    /// <summary>Walks template AST nodes and emits <c>WOW033</c> warnings for any unsupported <c>style:*</c> bindings.</summary>
+    public static void ValidateInlineStyleBindings(IReadOnlyList<WowTemplateNode> nodes, List<WowDiagnostic> diagnostics)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node is WowTemplateElement elem)
+            {
+                for (var a = 0; a < elem.AttributeNodes.Count; a++)
+                {
+                    var attr = elem.AttributeNodes[a];
+                    if (attr.Kind != WowAttributeKind.StyleBinding) continue;
+                    var key = attr.BindingTarget ?? (attr.Name.StartsWith("style:", StringComparison.Ordinal) ? attr.Name.Substring("style:".Length) : attr.Name);
+                    if (!IsSupportedStyleBindingKey(key))
+                    {
+                        diagnostics.Add(new WowDiagnostic(
+                            "WOW033",
+                            $"Unsupported inline style binding 'style:{key}' on '<{elem.Tag}>' will be ignored. Supported keys include width, height, flexGrow, flexShrink, left, top, right, bottom, minWidth, maxWidth, minHeight, maxHeight, background, color, borderRadius, borderColor, borderWidth, padding, margin, gap, fontSize, fontFamily, direction, opacity, translateX, translateY, scaleX, scaleY, and rotate.",
+                            WowDiagnosticSeverity.Warning,
+                            attr.NameSpan.IsEmpty ? attr.Span : attr.NameSpan));
+                    }
+                }
+                if (elem.ChildNodes.Count > 0)
+                {
+                    ValidateInlineStyleBindings(elem.ChildNodes, diagnostics);
+                }
+            }
+            else if (node is WowIfNode ifNode)
+            {
+                for (var b = 0; b < ifNode.Branches.Count; b++)
+                {
+                    ValidateInlineStyleBindings(ifNode.Branches[b].Body, diagnostics);
+                }
+            }
+            else if (node is WowForNode forNode)
+            {
+                ValidateInlineStyleBindings(forNode.Body, diagnostics);
+            }
+            else if (node is WowSwitchNode switchNode)
+            {
+                for (var c = 0; c < switchNode.Cases.Count; c++)
+                {
+                    ValidateInlineStyleBindings(switchNode.Cases[c].Body, diagnostics);
+                }
+            }
+            else if (node is WowSlotNode slotNode && slotNode.FallbackChildren.Count > 0)
+            {
+                ValidateInlineStyleBindings(slotNode.FallbackChildren, diagnostics);
+            }
+        }
+    }
+
+    private static bool HasInlineExtLayoutBindings(List<WowTemplateNode> nodes)
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            if (node is WowTemplateElement elem)
+            {
+                for (var a = 0; a < elem.AttributeNodes.Count; a++)
+                {
+                    var attr = elem.AttributeNodes[a];
+                    if (attr.Kind != WowAttributeKind.StyleBinding) continue;
+                    var key = attr.BindingTarget ?? (attr.Name.StartsWith("style:", StringComparison.Ordinal) ? attr.Name.Substring("style:".Length) : attr.Name);
+                    if (IsExtLayoutStyleBindingKey(NormalizeStyleBindingKey(key))) return true;
+                }
+                if (elem.ChildNodes.Count > 0 && HasInlineExtLayoutBindings(elem.ChildNodes)) return true;
+            }
+            else if (node is WowIfNode ifNode)
+            {
+                for (var b = 0; b < ifNode.Branches.Count; b++)
+                {
+                    if (HasInlineExtLayoutBindings(ifNode.Branches[b].Body)) return true;
+                }
+            }
+            else if (node is WowForNode forNode && HasInlineExtLayoutBindings(forNode.Body))
+            {
+                return true;
+            }
+            else if (node is WowSwitchNode switchNode)
+            {
+                for (var c = 0; c < switchNode.Cases.Count; c++)
+                {
+                    if (HasInlineExtLayoutBindings(switchNode.Cases[c].Body)) return true;
+                }
+            }
+            else if (node is WowSlotNode slotNode && slotNode.FallbackChildren.Count > 0 && HasInlineExtLayoutBindings(slotNode.FallbackChildren))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static bool IsSimpleIdent(string text)
@@ -5425,7 +5716,8 @@ public static class WowUiCodeEmitter
         WowUiDocument doc,
         string tokenType,
         List<ExtendedLayoutRuleEntry> entries,
-        string styleKeyExpr)
+        string styleKeyExpr,
+        bool hasInlineExtLayout)
     {
         var staticGridFields = new List<(string FieldName, string InitExpr)>();
         var ruleBodies = new List<List<string>>(entries.Count);
@@ -5545,6 +5837,15 @@ public static class WowUiCodeEmitter
         AppendLf(sb, "        }");
         AppendLf(sb, "    }");
         sb.Append('\n');
+        if (hasInlineExtLayout)
+        {
+            sb.Append("    private void __RefreshExtendedLayout(NodeArena arena, NodeId node, in ").Append(tokenType).Append(" token)\n");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        ApplyExtendedLayoutTree(arena, node, in token);");
+            AppendLf(sb, "        __ApplyInlineExtAll(arena);");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+        }
     }
 
     private static void AppendExtendedLayoutStatement(

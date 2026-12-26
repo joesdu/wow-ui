@@ -61,7 +61,7 @@
 .arc-slider {
   display: flex;
   flex-direction: column;
-  padding: {token.Global.Space2} {token.Global.Space2};
+  padding: {token.Global.Space2} {token.HorizontalPadding};
   gap: {token.Global.Space2};
 
   &.arc-slider-disabled {
@@ -125,8 +125,8 @@
 
 .arc-slider-thumb {
   position: absolute;
-  top: 3px;
-  left: -8px;
+  top: {token.ThumbTop};
+  left: {token.ThumbOffsetLeft};
   width: {token.ThumbSize};
   height: {token.ThumbSize};
   border-width: {token.ThumbBorderWidth};

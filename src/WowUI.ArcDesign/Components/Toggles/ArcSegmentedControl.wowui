@@ -78,6 +78,7 @@
   justify-content: center;
   gap: {token.Global.Space1};
   height: 28px;
+  min-width: 0px;
   padding: 0px {token.Global.Space3};
   border-radius: {token.ItemRadius};
   border-width: 0px;
@@ -85,6 +86,7 @@
   color: {token.ItemColor};
   font-size: {token.Global.TypeSM};
   font-weight: {token.Global.WeightMedium};
+  overflow: hidden;
 
   &:hover {
     color: {token.ItemHoverColor};
@@ -125,9 +127,14 @@
 
 .arc-segmented-block .arc-segmented-item {
   flex-grow: 1;
+  min-width: 0px;
 }
 
 .arc-segmented-label {
+  min-width: 0px;
   line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>

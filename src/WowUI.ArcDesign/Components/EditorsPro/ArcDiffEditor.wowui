@@ -337,6 +337,7 @@
   align-items: center;
   flex-grow: 1;
   flex-basis: 0px;
+  min-width: 0px;
   min-height: {token.CodeLineHeight};
   padding: 0px {token.Space2} 0px 0px;
   overflow: hidden;
@@ -385,6 +386,8 @@
   flex-direction: row;
   align-items: center;
   flex-grow: 1;
+  min-width: 0px;
+  overflow: hidden;
 }
 
 .arc-diff-span {
@@ -392,6 +395,7 @@
   font-size: {token.CodeFontSize};
   line-height: {token.LeadingBody};
   color: {token.Foreground};
+  white-space: nowrap;
 
   &.arc-diff-syn-keyword {
     color: {token.SyntaxKeyword};

@@ -109,6 +109,15 @@ public readonly record struct ArcSliderToken(
     float ThumbRadius,
     BoxShadowToken ThumbShadow) : IComponentToken<ArcSliderToken>
 {
+    /// <summary>Negative half of <see cref="ThumbSize"/> used as CSS <c>left</c> offset so thumbs center on track endpoints.</summary>
+    public float ThumbOffsetLeft => -ThumbSize * 0.5f;
+
+    /// <summary>Horizontal container padding guaranteed to fit half of <see cref="ThumbSize"/> in both Default and Compact densities.</summary>
+    public float HorizontalPadding => MathF.Max(Global.Space2, ThumbSize * 0.5f);
+
+    /// <summary>Vertical thumb offset centering <see cref="ThumbSize"/> inside the 22px slider stage.</summary>
+    public float ThumbTop => (22f - ThumbSize) * 0.5f;
+
     static ArcSliderToken IComponentToken<ArcSliderToken>.FromAlias(in AliasToken alias)
         => FromAlias(in alias, default);
 
