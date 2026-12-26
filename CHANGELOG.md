@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-26
+
+Fixes for `position: fixed` portals inside scrolled overflow containers, live anchor synchronization across scrolling, and anchor-facing tooltip alignment with `OverlayOpened` typography re-measurement.
+
+### Added
+
+- **`PortalOverlayManager.SyncActiveAnchors` (`FIX-22`)** — zero-idle-overhead live anchor synchronization wired into `WowUIDesktopInputRouter.OnMouseWheel` and `WowUIDesktopSession.RenderFrame` so open anchored popovers, dropdowns, and tooltips track ancestor scroll-container offsets and layout shifts on the same frame.
+
+### Fixed
+
+- **Positive `z-index` `position: fixed` nodes inside `overflow: auto/scroll/hidden` containers (`FIX-22`)** — `RenderFramePipeline.RecordChildrenInStackingOrder` and `FlushPromotedZNodes` no longer flush promoted `PositionType.Fixed` subtrees inside an enclosing scroll container's active clip and `-scrollX`/`-scrollY` transform, ensuring nested fixed portals render unclipped in true viewport coordinates.
+- **`ArcTooltip` and `AntTooltip` anchor-facing alignment & `OverlayOpened` style re-measurement (`FIX-22`)** — `PortalOverlayManager` now aligns `OverlayKind.Tooltip` portal containers toward the resolved anchor edge along the column flex main/cross axes (`Top*`/`Bottom*`/`Left*`/`Right*`), and `ArcTooltip` re-evaluates live `_textNode` `ComputedStyle` typography overrides applied during `OverlayOpened` before the first rendered frame so multi-line tooltips hug their trigger button without floating gaps.
+
 ## [0.1.15] - 2026-12-26
 
 Desktop input-to-photon responsiveness, Vulkan `MAILBOX_KHR` low-latency VSync presentation, top-down stacking-order hit-test pruning, and zero-allocation rich-text measurement caching.
