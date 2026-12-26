@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Core;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.ArcDesign;
@@ -38,11 +39,17 @@ public enum ArcPresenceStatus : byte
 /// </summary>
 public partial class ArcAvatar
 {
+    private readonly ArcScopedState<bool> _imageLoaded = new(false);
     private NodeId _frameNode = NodeId.None;
     private NodeId _imageNode = NodeId.None;
+    private NodeId _boundImageNode = NodeId.None;
+    private string? _boundImageUrl;
 
     /// <summary>Underlying <see cref="ElementTag.Image"/> node when <see cref="ImageUrl"/> is set, or <see cref="NodeId.None"/>.</summary>
     public NodeId ImageNode => _imageNode;
+
+    /// <summary>True when <see cref="ImageUrl"/> has finished loading into <see cref="ImageNode"/>.</summary>
+    public bool IsImageLoaded => _imageLoaded.Value;
 
     /// <summary>Resolved diameter/side length in logical pixels (automatically tightens in Compact density mode).</summary>
     public float EffectiveSizePx
@@ -99,12 +106,19 @@ public partial class ArcAvatar
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _imageLoaded.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            UnbindTrackedImage(arena);
+            _imageLoaded.Value = false;
+        }));
 
         disposables.Add(new ReactiveEffect(() =>
         {
@@ -174,8 +188,69 @@ public partial class ArcAvatar
 
     private void SyncImageSource(NodeArena arena)
     {
-        if (_imageNode.IsNone || !arena.IsAlive(_imageNode)) return;
-        arena.SetText(_imageNode, ImageUrl ?? string.Empty);
+        var src = ImageUrl;
+        if (string.IsNullOrWhiteSpace(src) || _imageNode.IsNone || !arena.IsAlive(_imageNode))
+        {
+            UnbindTrackedImage(arena);
+            _imageLoaded.Value = false;
+            return;
+        }
+
+        var imageNode = _imageNode;
+        if (!_boundImageNode.IsNone && _boundImageNode != imageNode)
+        {
+            NodeImageBinding.Unbind(arena, _boundImageNode);
+            _boundImageNode = NodeId.None;
+            _boundImageUrl = null;
+        }
+
+        var urlChanged = !string.Equals(_boundImageUrl, src, StringComparison.Ordinal);
+        _boundImageNode = imageNode;
+        _boundImageUrl = src;
+
+        var syncLoaded = false;
+        NodeImageBinding.BindSource(
+            arena,
+            imageNode,
+            src,
+            ImageFit.Cover,
+            onLoaded: (_, _) =>
+            {
+                if (_boundImageNode != imageNode || !string.Equals(_boundImageUrl, src, StringComparison.Ordinal) || !arena.IsAlive(imageNode))
+                {
+                    return;
+                }
+                syncLoaded = true;
+                _imageLoaded.Value = true;
+            },
+            onError: () =>
+            {
+                if (_boundImageNode != imageNode || !string.Equals(_boundImageUrl, src, StringComparison.Ordinal) || !arena.IsAlive(imageNode))
+                {
+                    return;
+                }
+                _imageLoaded.Value = false;
+            });
+
+        if (!syncLoaded)
+        {
+            if (urlChanged)
+            {
+                // Avoid leaving pixels from the previous avatar visible underneath fallback initials while loading.
+                NodeImageBinding.TryGetPipeline(arena)?.ClearNodeImage(imageNode);
+            }
+            _imageLoaded.Value = false;
+        }
+    }
+
+    private void UnbindTrackedImage(NodeArena arena)
+    {
+        if (!_boundImageNode.IsNone)
+        {
+            NodeImageBinding.Unbind(arena, _boundImageNode);
+            _boundImageNode = NodeId.None;
+        }
+        _boundImageUrl = null;
     }
 
     private void HandleClick() => OnClick?.Invoke();

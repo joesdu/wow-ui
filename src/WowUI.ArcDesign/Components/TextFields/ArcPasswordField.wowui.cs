@@ -19,6 +19,7 @@ public partial class ArcPasswordField : IArcFormStatusTarget, IArcFormDisabledTa
     private IClipboard _clipboard = ArcTextEditHelper.DefaultSharedClipboard;
     private ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
     private NodeId _inputNode = NodeId.None;
+    private NodeId _toggleNode = NodeId.None;
     private bool _suppressModelSync;
 
     /// <summary>Underlying grapheme-safe text editing model.</summary>
@@ -40,6 +41,30 @@ public partial class ArcPasswordField : IArcFormStatusTarget, IArcFormDisabledTa
 
     /// <summary>Inner <see cref="ElementTag.Input"/> node.</summary>
     public NodeId InputNode => _inputNode;
+
+    /// <summary>Built-in show/hide password toggle <see cref="ElementTag.Button"/> node.</summary>
+    public NodeId ToggleNode => _toggleNode;
+
+    /// <summary>Resolved tooltip text for the show/hide password toggle button based on <see cref="Visible"/>.</summary>
+    public string? EffectiveToggleTooltip
+    {
+        get
+        {
+            var stateSpecific = Visible ? HidePasswordTooltip : ShowPasswordTooltip;
+            return !string.IsNullOrEmpty(stateSpecific) ? stateSpecific : ToggleTooltip;
+        }
+    }
+
+    private string EffectiveToggleAriaLabel
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(ToggleAriaLabel)) return ToggleAriaLabel;
+            var tip = EffectiveToggleTooltip;
+            if (!string.IsNullOrWhiteSpace(tip)) return tip;
+            return Visible ? "Hide password" : "Show password";
+        }
+    }
 
     /// <summary>True while the password input holds keyboard focus.</summary>
     public bool IsFocused => _focused.Value;
@@ -167,6 +192,16 @@ public partial class ArcPasswordField : IArcFormStatusTarget, IArcFormDisabledTa
             }));
         }
 
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            _ = Visible;
+            _ = Disabled;
+            // Read the same computed expression as the template @if so the branch swap always runs before SyncToggleSemantics.
+            _ = EffectiveToggleTooltip;
+            _ = ToggleAriaLabel;
+            SyncToggleSemantics(arena);
+        }, scheduler));
+
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 
@@ -187,6 +222,19 @@ public partial class ArcPasswordField : IArcFormStatusTarget, IArcFormDisabledTa
         {
             SyncInputSemantics(arena, _inputNode);
         }
+        SyncToggleSemantics(arena);
+    }
+
+    private void SyncToggleSemantics(NodeArena arena)
+    {
+        if (_toggleNode.IsNone || !arena.IsAlive(_toggleNode)) return;
+        SemanticsTree.SetSemantics(
+            arena,
+            _toggleNode,
+            role: SemanticsRole.Button,
+            name: EffectiveToggleAriaLabel,
+            isEnabled: !Disabled,
+            isFocusable: !Disabled);
     }
 
     private void SyncInputSemantics(NodeArena arena, NodeId inputNode)
