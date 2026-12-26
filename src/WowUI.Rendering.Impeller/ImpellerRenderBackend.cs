@@ -386,6 +386,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     private readonly Dictionary<uint, CachedNativeLayer> _nativeLayerCache = new();
     private readonly Dictionary<uint, uint> _headlessLayerVersions = new();
     private readonly Dictionary<MeasureCacheKey, TextMetrics> _textMetricsCache = new();
+    private readonly Dictionary<RichParagraphCacheKey, RichTextMetrics> _richTextMetricsCache = new(RichParagraphKeyComparer.Instance);
     private readonly Dictionary<string, int> _headlessParagraphCache = new(StringComparer.Ordinal);
     private readonly List<ScriptFontRun> _scriptRunScratch = new(8);
     private readonly List<string> _measureFallbackScratch = new(6);
@@ -1198,6 +1199,11 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         {
             ClearLastPresentedDisplayListCore();
             ClearNativeParagraphCachesCore();
+            lock (_metricsCacheLock)
+            {
+                _textMetricsCache.Clear();
+                _richTextMetricsCache.Clear();
+            }
             foreach (var layer in _nativeLayerCache.Values) layer.DisplayList.Dispose();
             _nativeLayerCache.Clear();
             foreach (var path in _nativePathCache.Values) path.Dispose();
@@ -4196,12 +4202,40 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     /// <summary>Measures a styled or multi-span paragraph via native NImpeller when active, falling back cleanly to headless estimation.</summary>
     public RichTextMetrics MeasureRichText(string? plainText, float defaultFontSize, float maxWidth, TextParagraphStyle? style)
     {
-        EnsureFontsLoadedForParagraph(plainText, style);
-
-        if (!IsDisposed && Volatile.Read(ref _typography) is not null
-            && TryMeasureRichParagraphDirect(plainText, defaultFontSize, maxWidth, style, out var nativeMetrics))
+        if (!IsDisposed && Volatile.Read(ref _typography) is not null)
         {
-            return nativeMetrics;
+            var fontSize = defaultFontSize > 0f ? defaultFontSize : 14f;
+            var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
+            var widthBucket = hasConstraint ? Math.Max(1, (int)MathF.Ceiling(maxWidth * 4f)) : -1;
+            var lookupStyle = style ?? TextParagraphStyle.Default;
+            var lookup = new RichParagraphLookupKey(plainText ?? string.Empty, fontSize, 0u, widthBucket, lookupStyle);
+
+            lock (_metricsCacheLock)
+            {
+                if (_richTextMetricsCache.GetAlternateLookup<RichParagraphLookupKey>().TryGetValue(lookup, out var cached))
+                {
+                    return cached;
+                }
+            }
+
+            EnsureFontsLoadedForParagraph(plainText, style);
+
+            if (TryMeasureRichParagraphDirect(plainText, defaultFontSize, maxWidth, style, out var nativeMetrics))
+            {
+                lock (_metricsCacheLock)
+                {
+                    if (_richTextMetricsCache.Count >= MaxTextMetricsCacheEntries)
+                    {
+                        _richTextMetricsCache.Clear();
+                    }
+                    _richTextMetricsCache.GetAlternateLookup<RichParagraphLookupKey>()[lookup] = nativeMetrics;
+                }
+                return nativeMetrics;
+            }
+        }
+        else
+        {
+            EnsureFontsLoadedForParagraph(plainText, style);
         }
 
         return TextBaselineAligner.EstimateRichText(plainText, defaultFontSize, maxWidth, style, EstimatedTextMeasurer.Instance);
@@ -4560,6 +4594,34 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
 
     internal TextMetrics MeasureTextCached(in TextMeasureRequest request)
     {
+        var liveTypography = !IsDisposed && Volatile.Read(ref _typography) is not null;
+        MeasureCacheKey key = default;
+        if (liveTypography)
+        {
+            var fontSize = request.FontSize > 0f ? request.FontSize : 14f;
+            var hasConstraint = float.IsFinite(request.MaxWidth) && request.MaxWidth > 0f;
+            var widthBucket = hasConstraint ? Math.Max(1, (int)MathF.Ceiling(request.MaxWidth * 4f)) : -1;
+            var family = string.IsNullOrEmpty(request.FontFamily) ? _primaryFontFamily : request.FontFamily;
+            key = new MeasureCacheKey(
+                request.Text ?? string.Empty,
+                fontSize,
+                request.FontWeight,
+                request.LineHeight,
+                family,
+                widthBucket,
+                request.LetterSpacing,
+                request.WordBreak,
+                request.OverflowWrap);
+
+            lock (_metricsCacheLock)
+            {
+                if (_textMetricsCache.TryGetValue(key, out var cached))
+                {
+                    return cached;
+                }
+            }
+        }
+
         if (_fontRegistry.DeferredFontCount > 0)
         {
             bool loaded;
@@ -4582,32 +4644,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             }
         }
 
-        if (IsDisposed || Volatile.Read(ref _typography) is null)
+        if (!liveTypography || IsDisposed || Volatile.Read(ref _typography) is null)
         {
             return EstimatedTextMeasurer.Instance.Measure(in request);
-        }
-
-        var fontSize = request.FontSize > 0f ? request.FontSize : 14f;
-        var hasConstraint = float.IsFinite(request.MaxWidth) && request.MaxWidth > 0f;
-        var widthBucket = hasConstraint ? Math.Max(1, (int)MathF.Ceiling(request.MaxWidth * 4f)) : -1;
-        var family = string.IsNullOrEmpty(request.FontFamily) ? _primaryFontFamily : request.FontFamily;
-        var key = new MeasureCacheKey(
-            request.Text ?? string.Empty,
-            fontSize,
-            request.FontWeight,
-            request.LineHeight,
-            family,
-            widthBucket,
-            request.LetterSpacing,
-            request.WordBreak,
-            request.OverflowWrap);
-
-        lock (_metricsCacheLock)
-        {
-            if (_textMetricsCache.TryGetValue(key, out var cached))
-            {
-                return cached;
-            }
         }
 
         if (TryMeasureParagraphDirect(in request, out var measured))
@@ -4881,6 +4920,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         lock (_metricsCacheLock)
         {
             _textMetricsCache.Clear();
+            _richTextMetricsCache.Clear();
         }
 
         var raster = Volatile.Read(ref _rasterThread);
@@ -6489,6 +6529,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         lock (_metricsCacheLock)
         {
             _textMetricsCache.Clear();
+            _richTextMetricsCache.Clear();
         }
 
         // _typography is process-shared (do not dispose per-window).

@@ -317,6 +317,7 @@ public sealed unsafe class Win32VulkanLoader : IDisposable
     private static readonly ConcurrentDictionary<nint, nint> s_deviceCreateSwapchainMap = new();
     private static readonly ConcurrentDictionary<nint, nint> s_deviceQueuePresentMap = new();
     private static readonly ConcurrentDictionary<nint, uint> s_deviceVerifiedPresentMode = new();
+    private static readonly ConcurrentDictionary<nint, uint> s_deviceVerifiedVsyncPresentMode = new();
 
     private static readonly Lock s_captureStateLock = new();
     private static DeviceCaptureContext[] s_deviceContexts = [];
@@ -842,6 +843,58 @@ public sealed unsafe class Win32VulkanLoader : IDisposable
                 if (res == 0)
                 {
                     if (device != 0) s_deviceVerifiedPresentMode[device] = VK_PRESENT_MODE_MAILBOX_KHR;
+                    Volatile.Write(ref s_lastPresentMode, (int)VK_PRESENT_MODE_MAILBOX_KHR);
+                    Volatile.Write(ref s_lastMinImageCount, modified.minImageCount);
+                    effectiveInfo = modified;
+                    return 0;
+                }
+            }
+        }
+        else
+        {
+            // VSync mode on Windows DWM: prefer VK_PRESENT_MODE_MAILBOX_KHR (tear-free VBlank presentation with
+            // latest-frame replacement and zero multi-frame FIFO queue lag), falling back cleanly to FIFO_KHR.
+            var targetMinImages = Math.Max(baseInfo.minImageCount, 3u);
+            if (baseInfo.oldSwapchain != 0)
+            {
+                if (device != 0 && s_deviceVerifiedVsyncPresentMode.TryGetValue(device, out var verifiedVsyncMode))
+                {
+                    var modified = baseInfo;
+                    modified.presentMode = verifiedVsyncMode;
+                    if (verifiedVsyncMode == VK_PRESENT_MODE_MAILBOX_KHR)
+                    {
+                        modified.minImageCount = targetMinImages;
+                    }
+                    var res = realCreate(device, &modified, pAllocator, pSwapchain);
+                    if (res == 0)
+                    {
+                        Volatile.Write(ref s_lastPresentMode, (int)verifiedVsyncMode);
+                        Volatile.Write(ref s_lastMinImageCount, modified.minImageCount);
+                        effectiveInfo = modified;
+                        return 0;
+                    }
+
+                    modified = baseInfo;
+                    modified.oldSwapchain = 0;
+                    var cleanFallback = realCreate(device, &modified, pAllocator, pSwapchain);
+                    if (cleanFallback == 0)
+                    {
+                        Volatile.Write(ref s_lastPresentMode, (int)modified.presentMode);
+                        Volatile.Write(ref s_lastMinImageCount, modified.minImageCount);
+                    }
+                    effectiveInfo = modified;
+                    return cleanFallback;
+                }
+            }
+            else
+            {
+                var modified = baseInfo;
+                modified.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+                modified.minImageCount = targetMinImages;
+                var res = realCreate(device, &modified, pAllocator, pSwapchain);
+                if (res == 0)
+                {
+                    if (device != 0) s_deviceVerifiedVsyncPresentMode[device] = VK_PRESENT_MODE_MAILBOX_KHR;
                     Volatile.Write(ref s_lastPresentMode, (int)VK_PRESENT_MODE_MAILBOX_KHR);
                     Volatile.Write(ref s_lastMinImageCount, modified.minImageCount);
                     effectiveInfo = modified;

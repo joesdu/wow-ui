@@ -457,6 +457,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private const uint WM_SETCURSOR = 0x0020;
     private const uint WM_GETMINMAXINFO = 0x0024;
     private const uint WM_GETOBJECT = 0x003D;
+    private const uint WM_DISPLAYCHANGE = 0x007E;
     private const uint WM_NCCALCSIZE = 0x0083;
     private const uint WM_NCHITTEST = 0x0084;
     private const uint WM_NCLBUTTONDOWN = 0x00A1;
@@ -567,6 +568,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     private Thread? _modalHeartbeatThread;
     private long _lastModalResizeTickTimestamp;
     private nint _highResWaitableTimer;
+    private int _cachedRefreshRateHz;
     private Win32DirectCompositionSurface? _compositionSurface;
     private Win32DropTarget? _dropTarget;
     private bool _disposed;
@@ -1613,6 +1615,48 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     }
 
     /// <summary>
+    /// Queries the native refresh rate in Hz of the display monitor currently hosting this window
+    /// (e.g. 60, 120, 144, 165, 240 Hz), cached and automatically refreshed across monitor moves and display changes.
+    /// </summary>
+    public int GetDisplayRefreshRateHz()
+    {
+        var cached = Volatile.Read(ref _cachedRefreshRateHz);
+        if (cached > 0)
+        {
+            return cached;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return 60;
+        }
+
+        var resolved = 60;
+        var hwnd = Hwnd;
+        var monitor = hwnd != 0
+            ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            : MonitorFromPoint(default, MONITOR_DEFAULTTOPRIMARY);
+        if (monitor != 0)
+        {
+            var infoEx = new MONITORINFOEXW { cbSize = (uint)sizeof(MONITORINFOEXW) };
+            if (GetMonitorInfoW(monitor, (MONITORINFO*)&infoEx) != 0)
+            {
+                var devMode = new DEVMODEW { dmSize = (ushort)sizeof(DEVMODEW) };
+                if (EnumDisplaySettingsW(infoEx.szDevice, ENUM_CURRENT_SETTINGS, &devMode) != 0
+                    && devMode.dmDisplayFrequency > 1)
+                {
+                    resolved = Math.Clamp((int)devMode.dmDisplayFrequency, 30, 500);
+                }
+            }
+        }
+
+        Volatile.Write(ref _cachedRefreshRateHz, resolved);
+        return resolved;
+    }
+
+    private void InvalidateCachedRefreshRate() => Volatile.Write(ref _cachedRefreshRateHz, 0);
+
+    /// <summary>
     /// Paces the desktop render loop according to <paramref name="mode"/> using Windows DWM VBlank
     /// or a high-resolution waitable timer (<c>CREATE_WAITABLE_TIMER_HIGH_RESOLUTION</c>) for accurate
     /// 120 Hz / 240 Hz timing with minimal CPU overhead.
@@ -2479,7 +2523,12 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 }
                 return 0;
 
+            case WM_DISPLAYCHANGE:
+                InvalidateCachedRefreshRate();
+                break;
+
             case WM_MOVE:
+                InvalidateCachedRefreshRate();
                 if (IsInSizeMoveModalLoop && !IsMinimized)
                 {
                     var moveNow = Stopwatch.GetTimestamp();
@@ -2493,6 +2542,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 return 0;
 
             case WM_SIZE:
+                InvalidateCachedRefreshRate();
                 var w = (int)(lParam & 0xFFFF);
                 var h = (int)((lParam >> 16) & 0xFFFF);
                 if (wParam == SIZE_MINIMIZED || w == 0 || h == 0)
@@ -2543,6 +2593,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 return 0;
 
             case WM_DPICHANGED:
+                InvalidateCachedRefreshRate();
                 var newDpi = (uint)(wParam & 0xFFFF);
                 if (newDpi > 0)
                 {
@@ -3103,6 +3154,53 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFOEXW
+    {
+        public uint cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        public fixed char szDevice[32];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DEVMODEW
+    {
+        public fixed char dmDeviceName[32];
+        public ushort dmSpecVersion;
+        public ushort dmDriverVersion;
+        public ushort dmSize;
+        public ushort dmDriverExtra;
+        public uint dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public uint dmDisplayOrientation;
+        public uint dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        public fixed char dmFormName[32];
+        public ushort dmLogPixels;
+        public uint dmBitsPerPel;
+        public uint dmPelsWidth;
+        public uint dmPelsHeight;
+        public uint dmDisplayFlags;
+        public uint dmDisplayFrequency;
+        public uint dmICMMethod;
+        public uint dmICMIntent;
+        public uint dmMediaType;
+        public uint dmDitherType;
+        public uint dmReserved1;
+        public uint dmReserved2;
+        public uint dmPanningWidth;
+        public uint dmPanningHeight;
+    }
+
+    private const int ENUM_CURRENT_SETTINGS = -1;
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct MINMAXINFO
     {
         public POINT ptReserved;
@@ -3311,6 +3409,9 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
 
     [LibraryImport("user32.dll")]
     private static partial int GetMonitorInfoW(nint hMonitor, MONITORINFO* lpmi);
+
+    [LibraryImport("user32.dll")]
+    private static partial int EnumDisplaySettingsW(char* lpszDeviceName, int iModeNum, DEVMODEW* lpDevMode);
 
     [LibraryImport("dwmapi.dll")]
     private static partial int DwmSetWindowAttribute(nint hwnd, int dwAttribute, int* pvAttribute, int cbAttribute);

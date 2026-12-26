@@ -74,6 +74,9 @@ public sealed class TextParagraphStyle
 {
     private bool _isFrozen;
 
+    /// <summary>Shared immutable default paragraph style instance.</summary>
+    public static TextParagraphStyle Default { get; } = new TextParagraphStyle().CreateImmutableSnapshot();
+
     public int FontWeight { get; init; } = 400;
     public TextFontStyle FontStyle { get; init; } = TextFontStyle.Normal;
     public float LineHeight { get; init; }
@@ -207,6 +210,56 @@ public sealed class TextParagraphStyle
                 pos += text.Length;
             }
         });
+    }
+
+    /// <summary>Zero-allocation structural value comparison across all typography fields, fallback chains, and inline spans.</summary>
+    public bool ValueEquals(TextParagraphStyle? other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        if (other is null) return false;
+
+        if (FontWeight != other.FontWeight
+            || FontStyle != other.FontStyle
+            || LineHeight != other.LineHeight
+            || MaxLines != other.MaxLines
+            || Alignment != other.Alignment
+            || BaselineAlignment != other.BaselineAlignment
+            || !TargetBaselineOffset.Equals(other.TargetBaselineOffset)
+            || Decorations != other.Decorations
+            || DecorationColorRgba != other.DecorationColorRgba
+            || LetterSpacing != other.LetterSpacing
+            || WordBreak != other.WordBreak
+            || OverflowWrap != other.OverflowWrap
+            || TextShadow != other.TextShadow
+            || !string.Equals(Ellipsis, other.Ellipsis, StringComparison.Ordinal)
+            || !string.Equals(FontFamily, other.FontFamily, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var fcCount = FontFallbackChain?.Count ?? 0;
+        var otherFcCount = other.FontFallbackChain?.Count ?? 0;
+        if (fcCount != otherFcCount) return false;
+        for (var i = 0; i < fcCount; i++)
+        {
+            if (!string.Equals(FontFallbackChain![i], other.FontFallbackChain![i], StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        var spanCount = Spans?.Count ?? 0;
+        var otherSpanCount = other.Spans?.Count ?? 0;
+        if (spanCount != otherSpanCount) return false;
+        for (var i = 0; i < spanCount; i++)
+        {
+            if (Spans![i] != other.Spans![i])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
 

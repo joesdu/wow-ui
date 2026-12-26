@@ -137,6 +137,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
     private long _repaintBoundaryHits;
     private long _repaintBoundaryMisses;
     private int _frameRequested;
+    private bool _isInPrePaintTick;
     private uint _clearColorRgba = 0xFFF5F5F5u;
     private Action<DisplayList>? _overlayPaintHook;
 
@@ -626,10 +627,17 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         if (node.IsNone) return;
         if (style is null)
         {
-            _nodeTextStyles.Remove(node.RawValue);
+            if (!_nodeTextStyles.Remove(node.RawValue))
+            {
+                return;
+            }
         }
         else
         {
+            if (_nodeTextStyles.TryGetValue(node.RawValue, out var existing) && existing.ValueEquals(style))
+            {
+                return;
+            }
             _nodeTextStyles[node.RawValue] = style;
         }
 
@@ -637,7 +645,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         {
             _arena.MarkDirty(node, DirtyFlags.Layout | DirtyFlags.Paint);
         }
-        RequestFrame();
+        RequestFrameIfOutsidePrePaint();
     }
 
     /// <summary>Gets the rich paragraph typography style attached to <paramref name="node"/>, if any.</summary>
@@ -648,20 +656,16 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
     public void SetRowBaselineAlign(NodeId container, bool enabled)
     {
         if (container.IsNone) return;
-        if (enabled)
-        {
-            _baselineAlignedRows.Add(container.RawValue);
-        }
-        else
-        {
-            _baselineAlignedRows.Remove(container.RawValue);
-        }
+        var changed = enabled
+            ? _baselineAlignedRows.Add(container.RawValue)
+            : _baselineAlignedRows.Remove(container.RawValue);
+        if (!changed) return;
 
         if (_arena.IsAlive(container))
         {
             _arena.MarkDirty(container, DirtyFlags.Paint);
         }
-        RequestFrame();
+        RequestFrameIfOutsidePrePaint();
     }
 
     /// <summary>Returns true if alphabetic baseline alignment is enabled for <paramref name="container"/> (either explicitly or via <c>AlignItems == 4</c>).</summary>
@@ -679,18 +683,26 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         if (node.IsNone) return;
         if (!enabled)
         {
-            _nodeClips.Remove(node.RawValue);
+            if (!_nodeClips.Remove(node.RawValue))
+            {
+                return;
+            }
         }
         else
         {
-            _nodeClips[node.RawValue] = new NodeClipSpec(true, radius, operation);
+            var next = new NodeClipSpec(true, radius, operation);
+            if (_nodeClips.TryGetValue(node.RawValue, out var prev) && prev == next)
+            {
+                return;
+            }
+            _nodeClips[node.RawValue] = next;
         }
 
         if (_arena.IsAlive(node))
         {
             _arena.MarkDirty(node, DirtyFlags.Paint);
         }
-        RequestFrame();
+        RequestFrameIfOutsidePrePaint();
     }
 
     /// <summary>Gets the clipping specification attached to <paramref name="node"/>, if any.</summary>
@@ -706,18 +718,26 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         if (node.IsNone) return;
         if (matrix is null || matrix.Value == Matrix3x2.Identity)
         {
-            _nodeTransforms.Remove(node.RawValue);
+            if (!_nodeTransforms.Remove(node.RawValue))
+            {
+                return;
+            }
         }
         else
         {
-            _nodeTransforms[node.RawValue] = new NodeTransformSpec(matrix.Value, originXRatio, originYRatio);
+            var next = new NodeTransformSpec(matrix.Value, originXRatio, originYRatio);
+            if (_nodeTransforms.TryGetValue(node.RawValue, out var prev) && prev == next)
+            {
+                return;
+            }
+            _nodeTransforms[node.RawValue] = next;
         }
 
         if (_arena.IsAlive(node))
         {
             _arena.MarkDirty(node, DirtyFlags.Compositor);
         }
-        RequestFrame();
+        RequestFrameIfOutsidePrePaint();
     }
 
     /// <summary>Gets the 2D transform specification attached to <paramref name="node"/>, if any.</summary>
@@ -733,7 +753,10 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         if (node.IsNone) return;
         if (shadows is null || shadows.Count == 0)
         {
-            _nodeBoxShadows.Remove(node.RawValue);
+            if (!_nodeBoxShadows.Remove(node.RawValue))
+            {
+                return;
+            }
         }
         else
         {
@@ -746,7 +769,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         {
             _arena.MarkDirty(node, DirtyFlags.Paint);
         }
-        RequestFrame();
+        RequestFrameIfOutsidePrePaint();
     }
 
     /// <summary>Attaches or clears multi-layer <c>box-shadow</c> effects from a span.</summary>
@@ -755,7 +778,10 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         if (node.IsNone) return;
         if (shadows.IsEmpty)
         {
-            _nodeBoxShadows.Remove(node.RawValue);
+            if (!_nodeBoxShadows.Remove(node.RawValue))
+            {
+                return;
+            }
         }
         else
         {
@@ -766,7 +792,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         {
             _arena.MarkDirty(node, DirtyFlags.Paint);
         }
-        RequestFrame();
+        RequestFrameIfOutsidePrePaint();
     }
 
     /// <summary>Attaches or clears a multi-layer <see cref="BoxShadowToken"/> (such as AntD <c>AliasToken.BoxShadow</c>) for <paramref name="node"/>.</summary>
@@ -775,7 +801,10 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         if (node.IsNone) return;
         if (token.LayerCount == 0)
         {
-            _nodeBoxShadows.Remove(node.RawValue);
+            if (!_nodeBoxShadows.Remove(node.RawValue))
+            {
+                return;
+            }
         }
         else
         {
@@ -786,7 +815,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         {
             _arena.MarkDirty(node, DirtyFlags.Paint);
         }
-        RequestFrame();
+        RequestFrameIfOutsidePrePaint();
     }
 
     /// <summary>Attaches or clears a single <c>box-shadow</c> effect for <paramref name="node"/>.</summary>
@@ -795,7 +824,10 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         if (node.IsNone) return;
         if (shadow is null || !shadow.Value.IsVisible)
         {
-            _nodeBoxShadows.Remove(node.RawValue);
+            if (!_nodeBoxShadows.Remove(node.RawValue))
+            {
+                return;
+            }
         }
         else
         {
@@ -806,7 +838,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         {
             _arena.MarkDirty(node, DirtyFlags.Paint);
         }
-        RequestFrame();
+        RequestFrameIfOutsidePrePaint();
     }
 
     /// <summary>Gets the explicit <c>box-shadow</c> layers attached to <paramref name="node"/>, if any.</summary>
@@ -819,7 +851,10 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         if (node.IsNone) return;
         if (gradient is null)
         {
-            _nodeGradients.Remove(node.RawValue);
+            if (!_nodeGradients.Remove(node.RawValue))
+            {
+                return;
+            }
         }
         else
         {
@@ -830,7 +865,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         {
             _arena.MarkDirty(node, DirtyFlags.Paint);
         }
-        RequestFrame();
+        RequestFrameIfOutsidePrePaint();
     }
 
     /// <summary>Gets the gradient background brush attached to <paramref name="node"/>, if any.</summary>
@@ -843,18 +878,26 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         if (node.IsNone) return;
         if (key.IsNone)
         {
-            _nodeImages.Remove(node.RawValue);
+            if (!_nodeImages.Remove(node.RawValue))
+            {
+                return;
+            }
         }
         else
         {
-            _nodeImages[node.RawValue] = new NodeImageSpec(key, fit, sampling);
+            var next = new NodeImageSpec(key, fit, sampling);
+            if (_nodeImages.TryGetValue(node.RawValue, out var prev) && prev == next)
+            {
+                return;
+            }
+            _nodeImages[node.RawValue] = next;
         }
 
         if (_arena.IsAlive(node))
         {
             _arena.MarkDirty(node, DirtyFlags.Paint);
         }
-        RequestFrame();
+        RequestFrameIfOutsidePrePaint();
     }
 
     /// <summary>Registers <paramref name="image"/> in <see cref="Images"/> under <paramref name="key"/> and attaches it to <paramref name="node"/>.</summary>
@@ -997,6 +1040,14 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
 
     /// <summary>Requests a frame render on the next tick (thread-safe). Used for overlay changes, repaint events, or explicit invalidation.</summary>
     public void RequestFrame() => Interlocked.Exchange(ref _frameRequested, 1);
+
+    private void RequestFrameIfOutsidePrePaint()
+    {
+        if (!_isInPrePaintTick)
+        {
+            RequestFrame();
+        }
+    }
 
     /// <summary>Trims idle frame DisplayList scratch buffers and oversized CSS caches when minimized or backgrounded.</summary>
     public void TrimMemory()
@@ -1188,42 +1239,55 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
                 Skipped: true);
         }
 
-        // Consume explicit request before recording so any invalidation triggered during hooks schedules the next frame.
+        // Consume explicit request before recording so any invalidation triggered after layout/during paint schedules the next frame,
+        // while node-level style/text/clip mutations performed inside pre-paint hooks are laid out and painted in this frame.
         Interlocked.Exchange(ref _frameRequested, 0);
 
-        if (viewportChanged || treeCountChanged)
+        LayoutPassStats layoutStats;
+        long tStyle;
+        long tLayout;
+        LayoutStyleTable? layoutExtTable;
+        _isInPrePaintTick = true;
+        try
         {
-            _arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
-        }
-
-        if (viewportChanged)
-        {
-            StyleResolver.SetViewportSize(_arena, viewportWidth, viewportHeight);
-            if (StyleRecalcHook is null && StyleResolver.HasViewportOrMediaDependencies(_arena))
+            if (viewportChanged || treeCountChanged)
             {
-                StyleResolver.ResolveDirtyTree(_arena, root);
+                _arena.MarkDirty(root, DirtyFlags.Layout | DirtyFlags.Paint);
             }
+
+            if (viewportChanged)
+            {
+                StyleResolver.SetViewportSize(_arena, viewportWidth, viewportHeight);
+                if (StyleRecalcHook is null && StyleResolver.HasViewportOrMediaDependencies(_arena))
+                {
+                    StyleResolver.ResolveDirtyTree(_arena, root);
+                }
+            }
+
+            // 3. Incremental Style Recalc
+            StyleRecalcHook?.Invoke();
+            tStyle = Stopwatch.GetTimestamp();
+
+            // Snapshot RepaintBoundary dirtiness BEFORE layout clears Layout/SubtreeDirty flags.
+            PrepareRepaintBoundariesBeforeLayout(invalidateAllForImageMutation: imageRegistryChanged);
+            if (treeCountChanged)
+            {
+                PruneDeadNodeMetadata();
+            }
+
+            // 4. Incremental Pure C# Flexbox Layout
+            layoutStats = _layout.ComputeLayout(_arena, root, viewportWidth, viewportHeight);
+            tLayout = Stopwatch.GetTimestamp();
+
+            LayoutStyleTable.TryGetTable(_arena, out layoutExtTable);
+
+            // Invalidate any RepaintBoundary whose size, box insets, scroll state, or subtree node count changed during layout/mutation.
+            ValidateRepaintBoundariesAfterLayout(treeCountChanged, layoutExtTable);
         }
-
-        // 3. Incremental Style Recalc
-        StyleRecalcHook?.Invoke();
-        var tStyle = Stopwatch.GetTimestamp();
-
-        // Snapshot RepaintBoundary dirtiness BEFORE layout clears Layout/SubtreeDirty flags.
-        PrepareRepaintBoundariesBeforeLayout(invalidateAllForImageMutation: imageRegistryChanged);
-        if (treeCountChanged)
+        finally
         {
-            PruneDeadNodeMetadata();
+            _isInPrePaintTick = false;
         }
-
-        // 4. Incremental Pure C# Flexbox Layout
-        var layoutStats = _layout.ComputeLayout(_arena, root, viewportWidth, viewportHeight);
-        var tLayout = Stopwatch.GetTimestamp();
-
-        LayoutStyleTable.TryGetTable(_arena, out var layoutExtTable);
-
-        // Invalidate any RepaintBoundary whose size, box insets, scroll state, or subtree node count changed during layout/mutation.
-        ValidateRepaintBoundariesAfterLayout(treeCountChanged, layoutExtTable);
 
         // 5. Paint -> Record platform-agnostic DisplayList IR (reusing clean RepaintBoundary subtrees)
         _displayList.Clear();

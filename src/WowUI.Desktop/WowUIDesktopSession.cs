@@ -34,6 +34,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     private readonly ResolvedTheme _defaultTheme = ThemeEngine.Resolve();
     private readonly IWowUIDeveloperToolsAttachment? _devToolsAttachment;
     private DesktopFramePacer _pacer;
+    private DesktopFramePacer _vsyncPacer;
     private bool _ownsRootComponent;
     private bool _firstFrameStarted;
     private bool _closePreApproved;
@@ -184,6 +185,12 @@ public sealed partial class WowUIDesktopSession : IDisposable
         if (_pacer.TargetFps != WowUIDesktopOptions.VSyncFps)
         {
             ApplyTargetFpsToHost(_pacer.TargetFps);
+        }
+        else if (OperatingSystem.IsWindows() && window is Win32NativeWindow initialWin32)
+        {
+            var hz = initialWin32.GetDisplayRefreshRateHz();
+            _vsyncPacer = new DesktopFramePacer(hz);
+            initialWin32.ModalTickIntervalMs = Math.Clamp((int)Math.Round(1000.0 / hz), 4, 16);
         }
     }
 
@@ -479,23 +486,39 @@ public sealed partial class WowUIDesktopSession : IDisposable
     {
         var isHeadless = Window is HeadlessDesktopWindow;
         _pacer.Reset();
+        _vsyncPacer.Reset();
 
         while (Window.PollEvents())
         {
             var now = Stopwatch.GetTimestamp();
             var primaryVisible = !Window.IsMinimized && Window.LogicalWidth > 0f && Window.LogicalHeight > 0f;
             var hasSecondary = _windowManager is { HasSecondaryWindows: true };
+            var win32VsyncActive = !isHeadless
+                && autoExit <= 0
+                && _pacer.IsVSync
+                && _options.PaceToVSync
+                && OperatingSystem.IsWindows()
+                && Window is Win32NativeWindow;
+            if (win32VsyncActive)
+            {
+                var hz = ((Win32NativeWindow)Window).GetDisplayRefreshRateHz();
+                if (_vsyncPacer.TargetFps != hz)
+                {
+                    _vsyncPacer.SetTargetFps(hz);
+                    ((Win32NativeWindow)Window).ModalTickIntervalMs = Math.Clamp((int)Math.Round(1000.0 / hz), 4, 16);
+                }
+            }
 
-            // Under a positive manual FPS cap, defer rendering until the next frame deadline while still
-            // pumping and coalescing OS input messages immediately so high-polling input never exceeds TargetFps.
-            if (!isHeadless && _pacer.HasManualLimit && !_pacer.IsFrameDue(now))
+            // Under a positive manual FPS cap or input-responsive Win32 display-refresh pacing, defer rendering until
+            // the next frame deadline while still pumping and coalescing OS input messages immediately (<0.15ms wakeup).
+            if (!isHeadless && ((_pacer.HasManualLimit && !_pacer.IsFrameDue(now)) || (win32VsyncActive && !_vsyncPacer.IsFrameDue(now))))
             {
                 var pendingWork = (primaryVisible
                         && (autoExit > 0 || Pipeline.NeedsFrame(Context.Root, Window.LogicalWidth, Window.LogicalHeight, Window.ScaleFactor)))
                     || (hasSecondary && _windowManager!.AnySecondaryNeedsFrame());
                 if (pendingWork)
                 {
-                    WaitForManualFrameSlot();
+                    WaitForFrameSlot(win32VsyncActive ? _vsyncPacer.NextFrameDueTimestamp : _pacer.NextFrameDueTimestamp);
                 }
                 else
                 {
@@ -553,6 +576,10 @@ public sealed partial class WowUIDesktopSession : IDisposable
             if (renderedAny || secondaryBusy || Context.HasActiveFrameDrivers)
             {
                 _pacer.RecordFrameRendered(now);
+                if (win32VsyncActive)
+                {
+                    _vsyncPacer.RecordFrameRendered(now);
+                }
             }
 
             var primaryNeedsFrame = primaryVisible
@@ -568,7 +595,11 @@ public sealed partial class WowUIDesktopSession : IDisposable
             {
                 if (_pacer.HasManualLimit)
                 {
-                    WaitForManualFrameSlot();
+                    WaitForFrameSlot(_pacer.NextFrameDueTimestamp);
+                }
+                else if (win32VsyncActive)
+                {
+                    WaitForFrameSlot(_vsyncPacer.NextFrameDueTimestamp);
                 }
                 else if (_pacer.IsVSync && _options.PaceToVSync && OperatingSystem.IsWindows() && Window is Win32NativeWindow)
                 {
@@ -604,14 +635,17 @@ public sealed partial class WowUIDesktopSession : IDisposable
             {
                 > 0 => Math.Clamp((int)Math.Round(1000.0 / normalizedFps), 4, 33),
                 < 0 => 4,
-                _ => 8
+                _ => Math.Clamp((int)Math.Round(1000.0 / win32.GetDisplayRefreshRateHz()), 4, 16)
             };
+            if (normalizedFps == WowUIDesktopOptions.VSyncFps)
+            {
+                _vsyncPacer.SetTargetFps(win32.GetDisplayRefreshRateHz());
+            }
         }
     }
 
-    private void WaitForManualFrameSlot()
+    private void WaitForFrameSlot(long due)
     {
-        var due = _pacer.NextFrameDueTimestamp;
         if (due <= 0) return;
 
         if (OperatingSystem.IsWindows() && Window is Win32NativeWindow win32)
@@ -620,7 +654,8 @@ public sealed partial class WowUIDesktopSession : IDisposable
             return;
         }
 
-        var remainingMs = _pacer.GetRemainingMs(Stopwatch.GetTimestamp());
+        var now = Stopwatch.GetTimestamp();
+        var remainingMs = due > now ? (due - now) * 1000.0 / Stopwatch.Frequency : 0.0;
         if (remainingMs > 2.5)
         {
             var waitMs = Math.Clamp((int)(remainingMs - 1.5), 1, 10_000);
