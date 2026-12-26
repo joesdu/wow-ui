@@ -229,7 +229,7 @@ dotnet publish -c Release -r win-x64 -p:PublishAot=true -p:OptimizationPreferenc
 # 2. Native AOT 体积与 5 轮中位冷启动预算门禁（详见 docs/BENCHMARKS_AND_AOT.md）
 .\build\check-aot-budget.ps1
 
-# 3. 打包全部 33 个 NuGet 包并执行仓库外消费者与 5 套模板烟雾测试
+# 3. 打包全部 38 个 NuGet 包并执行仓库外单包消费者、桌面消费者、5 套模板与 SDK 烟雾测试
 .\build\pack.ps1
 ```
 

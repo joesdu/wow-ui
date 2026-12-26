@@ -1,9 +1,9 @@
 # WowUI 从入门到精通：中文实战教程
 
-欢迎来到 **WowUI** 官方风格实战教程。本系列面向**初次接触 WowUI 的 .NET 开发者**，基于仓库当前实际实现（`0.2.0-beta.1`，`.NET 11` / `C# 15 preview`），带你从零准备环境、安装 NuGet 包开始，亲手构建并演进一个贯穿全系列的桌面应用 **`NoteDesk`（笔记任务工作台）**，逐步掌握 `.wowui` 组件编写、桌面 APP 宿主、响应式与 MVVM、Design Token 换肤、全系组件库组合、复杂 UI 布局，以及调试、热重载与 Native AOT 发布。
+欢迎来到 **WowUI** 官方风格实战教程。本系列面向**初次接触 WowUI 的 .NET 开发者**，基于仓库当前实际实现（`0.1.16`，`.NET 11` / `C# 15 preview`），带你从零准备环境、安装 NuGet 包开始，亲手构建并演进一个贯穿全系列的桌面应用 **`NoteDesk`（笔记任务工作台）**，逐步掌握 `.wowui` 组件编写、桌面 APP 宿主、响应式与 MVVM、Design Token 换肤、全系组件库组合、复杂 UI 布局，以及调试、热重载与 Native AOT 发布。
 
 > [!NOTE]
-> 本系列所有包名、命名空间、API、诊断代码与命令均以当前仓库 `src/`、`samples/` 与 `build/` 的实际实现为准。当前版本 **`0.2.0-beta.1`** 支持直接通过官方模板包（`dotnet new install WowUI.Templates::0.2.0-beta.1`）、BaGetter 预发布源、本地打包源（`artifacts/nupkgs/`）或仓库内项目引用安装；第 02 章会手把手带你跑通完整环境。
+> 本系列所有包名、命名空间、API、诊断代码与命令均以当前仓库 `src/`、`samples/` 与 `build/` 的实际实现为准。当前版本 **`0.1.16`** 支持直接通过官方模板包（`dotnet new install WowUI.Templates::0.1.16`）、NuGet.org / BaGetter 源、本地打包源（`artifacts/nupkgs/`）或仓库内项目引用安装；第 02 章会手把手带你跑通完整环境。
 
 ---
 
@@ -12,7 +12,7 @@
 | 章节 | 文档 | 阶段 | 你将完成什么 |
 | :--- | :--- | :--- | :--- |
 | **目录** | [README.md](README.md) | 导航 | 了解系列结构、学习路径与贯穿示例演进 |
-| **第 01 章** | [认识 WowUI 与核心设计思路](01-overview-and-architecture.md) | 入门 · 认知 | 理解 WowUI 的五项架构决策、分层模型、33 个 NuGet 包的完整地图与选型规则 |
+| **第 01 章** | [认识 WowUI 与核心设计思路](01-overview-and-architecture.md) | 入门 · 认知 | 理解 WowUI 的五项架构决策、分层模型、38 个 NuGet 包的完整地图与单包选型规则 |
 | **第 02 章** | [开发环境准备与包安装](02-environment-and-packages.md) | 入门 · 起步 | 检查 SDK / Vulkan / MSVC；通过本地 NuGet 源或 `ProjectReference` 安装包；跑通环境自检项目 |
 | **第 03 章** | [编写第一个 `.wowui` 组件](03-first-wowui-component.md) | 入门 · 核心 | 创建 `NoteDesk` 工程并编写 `QuickNoteCard.wowui`；逐行理解 `@component`、响应式状态、`return (...)` 与 Token-CSS |
 | **第 04 章** | [创建并运行第一个桌面 APP](04-first-desktop-app.md) | 入门 · 实战 | 把第 03 章的组件挂载进原生 GPU 窗口；串起帧管线、鼠标交互、按需渲染、主题切换与 `--headless` 自检 |

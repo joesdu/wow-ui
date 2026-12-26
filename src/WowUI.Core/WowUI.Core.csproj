@@ -7,6 +7,14 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Flows the .wowui / [DesignToken] Roslyn source generator (analyzers + buildTransitive props)
+         from the root of the WowUI dependency graph so installing ANY single WowUI.* UI package
+         compiles .wowui components out of the box with zero runtime DLL overhead. -->
+    <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
+                      Private="false"
+                      PrivateAssets="none" />
+  </ItemGroup>
+  <ItemGroup>
     <None Include="buildTransitive\WowUI.Core.props"
           Pack="true"
           PackagePath="buildTransitive\WowUI.Core.props" />

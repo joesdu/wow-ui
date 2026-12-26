@@ -6,6 +6,7 @@
     <File Path="LICENSE" />
     <File Path="CHANGELOG.md" />
     <File Path="Directory.Build.props" />
+    <File Path="Directory.Build.targets" />
     <File Path="Directory.Packages.props" />
     <File Path=".editorconfig" />
     <File Path=".gitattributes" />
@@ -39,6 +40,7 @@
 
   <Folder Name="/src/" />
   <Folder Name="/src/Core/">
+    <Project Path="src/WowUI/WowUI.csproj" />
     <Project Path="src/WowUI.Core/WowUI.Core.csproj" />
     <Project Path="src/WowUI.HotReload/WowUI.HotReload.csproj" />
     <Project Path="src/WowUI.Reactive/WowUI.Reactive.csproj" />
@@ -50,6 +52,7 @@
   </Folder>
   <Folder Name="/src/Rendering/">
     <Project Path="src/WowUI.Rendering.Abstractions/WowUI.Rendering.Abstractions.csproj" />
+    <Project Path="src/WowUI.Rendering.Gpu/WowUI.Rendering.Gpu.csproj" />
     <Project Path="src/WowUI.Rendering.Impeller/WowUI.Rendering.Impeller.csproj" />
     <Project Path="src/WowUI.Rendering.Web/WowUI.Rendering.Web.csproj" />
   </Folder>

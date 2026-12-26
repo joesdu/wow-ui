@@ -3,7 +3,8 @@
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Desktop</RootNamespace>
     <AssemblyName>WowUI.Desktop.DevTools</AssemblyName>
-    <Description>Development-only Desktop F12 DevTools and dual-path Hot Reload host integration for WowUI.Desktop (automatically included in Debug by WowUI.Sdk and omitted from Release builds).</Description>
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <Description>Development-only Desktop F12 DevTools and dual-path Hot Reload host integration for WowUI.Desktop (automatically active in Debug and stripped to zero runtime DLLs in Release builds, with or without WowUI.Sdk).</Description>
     <PackageTags>wowui;desktop;devtools;hot-reload;f12;dx;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>

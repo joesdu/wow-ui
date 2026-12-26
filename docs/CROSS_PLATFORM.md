@@ -4,7 +4,7 @@
 
 - 总体架构与设计原理：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 快速上手与 NuGet 安装：[GETTING_STARTED.md](GETTING_STARTED.md)
-- SemVer 2.0 版本策略与 27 个 NuGet 包分层：[VERSIONING.md](VERSIONING.md)
+- SemVer 2.0 版本策略与 38 个 NuGet 包分层：[VERSIONING.md](VERSIONING.md)
 - 性能基准与 Native AOT 预算：[BENCHMARKS_AND_AOT.md](BENCHMARKS_AND_AOT.md)
 - 唯一执行计划与任务状态：[ROADMAP.md](ROADMAP.md)
 
@@ -217,7 +217,7 @@ flowchart TD
   - Android（`M9-03` `[x]`）：`net11.0-android` 签名 Release APK（16 MB 含 `libimpeller.so` 6.23 MB，0 警告），Android 16（API 36 WHPX Intel Iris Xe）实机触控 `0→3`、亮/暗主题切换、后台 `SurfaceDestroyed→SurfaceRecreated`（67–69 ms 状态零丢失）、Vulkan 与 OpenGL ES 3.0 双路径验证及亮/暗截屏目检；
   - iOS（`M9-04` `[x]`）：GitHub Actions `xcode-27` 云端（`Xcode 27.2 Build 27B52` + `.NET 11.0.101` + `ios 27.2.11039`，Run `49965800931`）完成 `ios-arm64` 真机 AOT 与 `iossimulator-arm64` 0 警告构建及 `Frameworks/impeller.framework/impeller` Mach-O `arm64` 校验，并在真实 `iPhone Air (iOS 27.2)` 模拟器完成 `NImpeller (Metal Live GPU, DualThread)` 渲染（`Presented=7`、`Fonts=4`、`SafeAreaTop=68`）、触控计数 `0→3`、暗色切换、后台暂停恢复 `OutstandingDrawables=0` 与截屏目检；
   - WebAssembly 后端（`M9-05` `[x]`）：本机 `SkiaSharp` 真实光栅化渲染 Showcase PNG 截屏、Bun `skwasm-host.test.js` 宿主单测、`wasm-tools` `browser-wasm` `.wasm` 发布（`dotnet.native.wasm` 7.63 MB / Brotli 2.21 MB，0 警告）以及真实浏览器实机点击、换肤、字体加载、0 控制台错误与截屏验收；
-  - 全部 27 个 NuGet 包打包与仓库外独立消费者烟雾测试（`build/pack.ps1`）；
+  - 全部 38 个 NuGet 包打包与仓库外独立消费者、5 套模板及 SDK 烟雾测试（`build/pack.ps1`）；
   - `.github/workflows/ci.yml` 云端 GitHub Actions 全 6 作业持续实跑（`Commit Attribution Guard`、`Windows x64`、`linux-x64`、`macos-arm64` 含 Metal 截屏、`VS Code Extension` 与 `xcode-27` `iOS` 含模拟器 Metal 截屏）。
 - **实体物理设备可选复核边界（诚实标注）**：
   - `M9-01` 物理 Mac 硬件 Retina 2x 显示与交互式鼠键/中文 IME/VoiceOver 手工体验（云端 Apple Silicon 已完成 `osx-arm64` AOT + Cocoa/Metal 30/30 与 Light/Dark 双截屏验收）；

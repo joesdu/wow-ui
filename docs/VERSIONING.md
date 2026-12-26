@@ -1,24 +1,24 @@
 # WowUI 版本策略、包分层与 Native AOT 兼容性保证（Versioning & Packaging）
 
-本文档定义 WowUI 的 **SemVer 2.0** 版本规范、33 个 NuGet 包的分层依赖拓扑、`WowUI.Compiler` 分析器传递约定、Native AOT / 裁剪兼容性承诺、6 端 CI 验证状态与 Beta 发布检查清单。完整版本变更见根目录 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)。
+本文档定义 WowUI 的 **SemVer 2.0** 版本规范、**38 个 NuGet 包**的分层依赖拓扑、对标 Avalonia 的单包开箱编译与编译期/开发期程序集零残留隔离机制、Native AOT / 裁剪兼容性承诺、6 端 CI 验证状态与发布检查清单。完整版本变更见根目录 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)。
 
 ---
 
 ## 1. SemVer 2.0 版本策略
 
-WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号在根目录 `Directory.Build.props` 的 `<Version>` 统一维护（所有 33 个 NuGet 包与 5 套 `dotnet new` 模板清单采用 **锁步版本（Lockstep Versioning）** 同步发布）：
+WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号在根目录 `Directory.Build.props` 的 `<Version>` 统一维护（所有 38 个 NuGet 包与 5 套 `dotnet new` 模板清单采用 **锁步版本（Lockstep Versioning）** 同步发布）：
 
 | 阶段 | 版本格式 | 兼容性承诺 |
 | :--- | :--- | :--- |
 | **Alpha 预发布（已完成）** | `0.1.0-alpha.1` ~ `0.1.0-alpha.2` | 早期架构奠基、全系组件库实机验证与宿主生态探索阶段（已在 BaGetter 测试源验证） |
-| **Beta 预发布（当前）** | `0.x.0-beta.N`（当前为 **`0.2.0-beta.1`**） | 冻结核心运行时（`Core` / `Reactive` / `Style` / `Layout` / `Hosting` / `Router`）与 `.wowui` 语法，聚焦稳定性、跨端体验与社区反馈；任何调整均记录于 [CHANGELOG.md](../CHANGELOG.md) |
+| **0.x 公开迭代（当前）** | `0.1.x`（当前为 **`0.1.16`**） | 稳定核心运行时（`WowUI` / `Core` / `Reactive` / `Style` / `Layout` / `Hosting` / `Router`）与 `.wowui` 语法，聚焦生产体验、跨端一致与社区反馈；任何调整均记录于 [CHANGELOG.md](../CHANGELOG.md) |
 | **RC 预发布** | `1.0.0-rc.N` | 冻结全部公共 API 签名，仅修复阻断级缺陷与性能回归 |
 | **稳定版 `1.0.0+`** | `MAJOR.MINOR.PATCH` | `PATCH` 仅含向后兼容缺陷修复；`MINOR` 仅增向后兼容功能；`MAJOR` 方可引入破坏性 API 变更（并至少提前一个 `MINOR` 标注 `[Obsolete]`） |
 
 所有可打包项目统一采用：
 - **许可证**：`MIT`（`<PackageLicenseExpression>MIT</PackageLicenseExpression>`，根目录附完整 [LICENSE](../LICENSE)）
 - **仓库与项目元数据**：统一声明 `<RepositoryType>git</RepositoryType>`、`<RepositoryUrl>https://github.com/joesdu/wow-ui</RepositoryUrl>`、`<PackageProjectUrl>https://joesdu.github.io/wow-ui/</PackageProjectUrl>` 与 `<PackageReleaseNotes>`
-- **符号包**：所有 31 个运行时库同步产出 `.snupkg`（`<IncludeSymbols>true</IncludeSymbols>`、`<SymbolPackageFormat>snupkg</SymbolPackageFormat>`）；仅纯分析器包 `WowUI.Compiler` 与纯模板包 `WowUI.Templates` 关闭 `.snupkg`
+- **符号包**：所有 **34 个运行时库**同步产出 `.snupkg`（`<IncludeSymbols>true</IncludeSymbols>`、`<SymbolPackageFormat>snupkg</SymbolPackageFormat>`）；仅纯聚合元包 `WowUI`、纯分析器包 `WowUI.Compiler`、纯 MSBuild SDK 包 `WowUI.Sdk` 与纯模板包 `WowUI.Templates` 关闭 `.snupkg`
 - **确定性构建**：`<Deterministic>true</Deterministic>`，CI 环境下自动开启 `<ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>`
 - **包内文档**：所有 `.nupkg` 均内置根 `README.md`（`<PackageReadmeFile>README.md</PackageReadmeFile>`）
 
@@ -26,16 +26,17 @@ WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号�
 
 ## 2. NuGet 包分层与依赖图
 
-WowUI 将全部 33 个可打包项目划分为 7 个清晰层次（`samples/*`、`tests/*`、`benchmarks/*`、`tooling/*` 与独立 AOT CLI `WowUI.LanguageServer` 均通过 `Directory.Build.props` 设为 `<IsPackable>false</IsPackable>`）：
+WowUI 将全部 **38 个可打包项目**划分为 8 个清晰层次（`samples/*`、`tests/*`、`benchmarks/*`、`tooling/*` 与独立 AOT CLI `WowUI.LanguageServer` 均通过 `Directory.Build.props` 设为 `<IsPackable>false</IsPackable>`）：
 
 ```mermaid
 flowchart BT
-    CORE["WowUI.Core"]
+    COMP["WowUI.Compiler (Analyzer + buildTransitive, 0 lib/)"]
+    CORE["WowUI.Core"] --> COMP
     REACTIVE["WowUI.Reactive"] --> CORE
     R3["WowUI.Reactive.R3"] --> REACTIVE
     R3 --> HOST
     RX["WowUI.Reactive.Rx"] --> REACTIVE
-    MVVM["WowUI.Mvvm"] --> REACTIVE
+    MVVM["WowUI.Mvvm (+ CommunityToolkit.Mvvm Analyzer)"] --> REACTIVE
     STYLE["WowUI.Style"] --> CORE
     LAYOUT["WowUI.Layout"] --> CORE
     LAYOUT --> STYLE
@@ -64,14 +65,14 @@ flowchart BT
     CTRL --> PABS
 
     HOST["WowUI.Hosting"] --> CTRL
+    UMBRELLA["WowUI (All-in-One Platform-Neutral Meta-Package)"] --> HOST
+    UMBRELLA --> COMP
     ROUTER["WowUI.Router"] --> HOST
-    DESK["WowUI.Desktop"] --> HOST
+    DESK["WowUI.Desktop (0 DevTools deps)"] --> HOST
     DESK --> PDESK
     DESK --> RIMP
-    DESK --> HR
-    DESK --> DT
     DESK --> COMP
-    MOB["WowUI.Mobile"] --> HOST
+    MOB["WowUI.Mobile (0 DevTools deps)"] --> HOST
     MOB --> PMOB
     MOB --> COMP
     BROW["WowUI.Browser"] --> HOST
@@ -89,31 +90,31 @@ flowchart BT
     ANTDW3["WowUI.AntDesign.Web3"] --> ANTD
     ANTDW3 --> HOST
     LUCIDE["WowUI.Lucide.Icons"] --> CTRL
+    LIVEMD["WowUI.LiveMarkdown"] --> CTRL
     ARC["WowUI.ArcDesign"] --> CTRL
     ARC --> HOST
 
     CCORE["WowUI.Compiler.Core"]
-    COMP["WowUI.Compiler (Analyzer + buildTransitive)"]
-    TPL["WowUI.Templates (dotnet new Template Pack)"]
     HR["WowUI.HotReload"] --> CCORE
     HR --> CORE
-    HR --> REACTIVE
-    HR --> STYLE
-
     DTP["WowUI.DevTools.Protocol"]
     DT["WowUI.DevTools"] --> DTP
-    DT --> CORE
-    DT --> STYLE
-    DT --> LAYOUT
-    DT --> REACTIVE
-    DT --> RABS
+    DT --> CTRL
+    DDT["WowUI.Desktop.DevTools (Auto-Stripped in Release)"] --> DESK
+    DDT --> DT
+    DDT --> HR
+    MDT["WowUI.Mobile.DevTools (Auto-Stripped in Release)"] --> MOB
+    MDT --> DT
+    SDK["WowUI.Sdk (Optional MSBuildSdk)"]
+    TPL["WowUI.Templates (dotnet new Template Pack)"]
 ```
 
-### 2.1 全量 33 个 NuGet 包清单
+### 2.1 全量 38 个 NuGet 包清单
 
 | 分层 | Package ID | TFM | `.snupkg` | 关键第三方依赖 | 职责 |
 | :--- | :--- | :--- | :-: | :--- | :--- |
-| **核心与响应式（5）** | `WowUI.Core` | `net11.0` | 是 | 无 | `NodeArena`（SoA）、`NodeId`、`WowComponent`、路由事件、`FocusManager`、`DragDropCoordinator`、`SemanticsTree`、零反射 i18n 基础契约；含 `buildTransitive/WowUI.Core.props` & `.targets` |
+| **顶层跨平台核心包（1）** | **`WowUI`** | `net11.0`（纯聚合元包） | 否 | 传递 `CommunityToolkit.Mvvm`、`Sdcb.SimdCodecs.*` | **对标 `Avalonia` 的一站式跨平台核心包**：单包聚合 `Core`/`Reactive`/`Mvvm`/`Style`/`Layout`/`Rendering.Abstractions`/`Platform.Abstractions`/`Controls`/`Hosting` 并自动传递 `WowUI.Compiler` 与 MVVM 源生成器，零平台渲染后端污染、零额外空壳 DLL |
+| **核心与响应式（5）** | `WowUI.Core` | `net11.0` | 是 | 无（传递 `WowUI.Compiler` 分析器） | `NodeArena`（SoA）、`NodeId`、`WowComponent`、路由事件、`FocusManager`、`DragDropCoordinator`、`SemanticsTree`、零反射 i18n 基础契约；含 `buildTransitive/WowUI.Core.props` & `.targets` 并从根节点传递 `WowUI.Compiler` |
 | | `WowUI.Reactive` | `net11.0` | 是 | 无 | Glitch-Free `Signal<T>`、`Computed<T>`、`ReactiveEffect`、`ReactiveScheduler`、`Batch()` |
 | | `WowUI.Reactive.R3` | `net11.0` | 是 | `R3`（传递 `WowUI.Hosting`） | **官方首选响应式流适配（`D-02`）**：零分配、Native AOT / WASM 优先，`UseR3()` 三端宿主集成、`WowUiR3FrameProvider`、双向 `Signal`/`ReactiveProperty` 桥接、`ObserveOnFrame`、`R3StreamState`、`WowR3AsyncCommand` 与组件级 `UseObservable`/`AddTo` |
 | | `WowUI.Reactive.Rx` | `net11.0` | 是 | `System.Reactive` | **官方 Rx.NET 兼容包（`D-02`）**：面向既有 `System.Reactive` / ReactiveUI 代码库的帧调度器与 `ToSignal` 适配（零警告、完整支持） |
@@ -132,7 +133,8 @@ flowchart BT
 | | `WowUI.Mobile` | `net11.0`（条件 `android`/`ios`） | 是 | `Microsoft.Extensions.Hosting`（传递 `WowUI.Compiler`） | **移动端一站式应用宿主**：统一 `IWowUIBuilder`、DI、`MobilePlatformHost`、Impeller 后端、触控路由、安全区与软键盘同步、Surface 重建保护 |
 | | `WowUI.Browser` | `net11.0` | 是 | `Microsoft.Extensions.Hosting`（传递 `WowUI.Compiler`） | **浏览器 Skwasm 一站式应用宿主**：统一 `IWowUIBuilder`、DI、`BrowserPlatformHost`、`SkiaWasmRenderBackend`、合并 `rAF` 渲染循环、ARIA 镜像、文件选择与外部拖放 |
 | | `WowUI.Router` | `net11.0` | 是 | 无（传递 `WowUI.Hosting`） | **独立零反射声明式路由（`D-12`）**：强类型静态路由表、路径与查询参数提取、嵌套 `<RouterOutlet />`、`<RouterLink />`、同步/异步导航守卫、`UseRouter()` |
-| **控件与组件库（8）** | `WowUI.Controls` | `net11.0` | 是 | 无 | `ScrollView`、`VirtualListHost`、`OverlayPositioner`、`PortalOverlayManager`、`TextEditModel`、`DeclarativeUi` |
+| **控件与组件库（9）** | `WowUI.Controls` | `net11.0` | 是 | 无 | `ScrollView`、`VirtualListHost`、`OverlayPositioner`、`PortalOverlayManager`、`TextEditModel`、`DeclarativeUi` |
+| | `WowUI.LiveMarkdown` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | 原生 GPU 流式 Markdown 渲染器与编辑器（17 语言代码高亮、纯 C# LaTeX、原生矢量 Mermaid、文本搜索与异步图片加载） |
 | | `WowUI.AntDesign` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`） | Ant Design v5/v6 完整 70 组件（102 组 `.wowui` + `.wowui.cs`）、57 组组件 Token、86 内置图标、`.UseAntDesign()` 与全套 `SemanticsTree` |
 | | `WowUI.AntDesign.Mobile` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`，零桌面 AntD 依赖） | Ant Design Mobile v5 移动端 69 组件、`AdmThemeToken`、30 矢量图标、`.UseAntDesignMobile()` 与 `SemanticsTree` |
 | | `WowUI.AntDesign.Charts` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`） | 纯 C# 原生 GPU 矢量图表库（37 族 / 42 个图表类、`ChartContainer`、`ChartThemeToken`、`.UseAntDesignCharts()`） |
@@ -140,35 +142,43 @@ flowchart BT
 | | `WowUI.AntDesign.Web3` | `net11.0` | 是 | 无（传递 `WowUI.AntDesign` / `Hosting`） | Web3 多链 dApp 12 个组件、6 大链族适配器基类、离线 `Web3MockAdapter`、`.UseAntDesignWeb3()` 与 `SemanticsTree` |
 | | `WowUI.Lucide.Icons` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | Lucide `v1.94.0` 原生 GPU 矢量图标库（2,199 图标 + 325 别名，三层按需 Native AOT Tree-Shaking） |
 | | `WowUI.ArcDesign` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`） | 276 个 C+D 组件、OKLCH 8 强调色、Compact/AntD 圆角、Dock/Workflow/EditorsPro/AI/Blocks/Mobile、`.UseArcDesign()` 与 `SemanticsTree` |
-| **编译器、模板与工具（6）** | `WowUI.Compiler.Core` | `netstandard2.0;net11.0` | 是 | 无 | `.wowui` 词法/语法/AST/LESS/CSS 属性目录与代码发射器 |
-| | `WowUI.Compiler` | `netstandard2.0`（分析器） | 否 | 无（内置全部 Core 源码） | Roslyn 增量源生成器（`analyzers/dotnet/cs/WowUI.Compiler.dll` + `buildTransitive/WowUI.Compiler.props`） |
+| **编译器、SDK、模板与开发工具（9）** | `WowUI.Compiler.Core` | `netstandard2.0;net11.0` | 是 | 无 | `.wowui` 词法/语法/AST/LESS/CSS 属性目录与代码发射器（仅供 `WowUI.LanguageServer` / `WowUI.HotReload` / `PreviewHost` 使用，普通应用无需安装） |
+| | `WowUI.Compiler` | `netstandard2.0`（分析器，`DevelopmentDependency=true`） | 否 | 无（内置全部 Core 源码） | Roslyn 增量源生成器（`analyzers/dotnet/cs/WowUI.Compiler.dll` + `buildTransitive/WowUI.Compiler.props`，无 `lib/` 运行时程序集） |
+| | `WowUI.Desktop.DevTools` | `net11.0`（`DevelopmentDependency=true`） | 是 | 无 | 桌面端 Debug 热重载与 F12 宿主自动挂接（`buildTransitive/WowUI.Desktop.DevTools.targets`：Debug 自动激活，**Release 构建与发布无需 `WowUI.Sdk` 亦自动从 `bin/`、`publish/` 与 `deps.json` 剥离全部开发期/编译期 DLL**） |
+| | `WowUI.Mobile.DevTools` | `net11.0`（`DevelopmentDependency=true`） | 是 | 无 | 移动端 Debug 远程 Chrome F12 宿主自动挂接（Release 构建与发布自动 0 DLL 剥离） |
 | | `WowUI.HotReload` | `net11.0` | 是 | 无 | Debug 双路径热重载（Release/AOT 静态裁剪至零开销） |
 | | `WowUI.DevTools.Protocol` | `net11.0` | 是 | 无 | 源生成 JSON DevTools 协议 DTO |
 | | `WowUI.DevTools` | `net11.0` | 是 | 无 | F12 调试代理、应用内原生 GPU 面板 `InAppDevToolsPanel`、盒模型叠加层、帧与显存遥测、远程 HTTP/WS 服务 |
+| | `WowUI.Sdk` | `net11.0`（`PackageType=MSBuildSdk`） | 否 | 无 | 可选双模式 MSBuild Project SDK（支持多项目 CPM 锁步 `<PackageVersion>` 注入与宿主包自动组装） |
 | | `WowUI.Templates` | `net11.0`（`PackageType=Template`） | 否 | 无 | 官方 5 套 `dotnet new` 项目脚手架模板（`wowui-desktop`、`wowui-antd`、`wowui-arc`、`wowui-mobile`、`wowui-wasm`） |
 
 > **CLI 与 IDE 插件分发**：`src/WowUI.LanguageServer`（`wowui-lsp`）与 `tooling/WowUI.PreviewHost` 以平台原生二进制形式随 IDE 扩展（`tooling/vscode-wowui` `.vsix` 与 `tooling/vs-wowui` VSIX）通过 `.github/workflows/release.yml` 分发至 VS Code Marketplace 与 Visual Studio Marketplace，不作为库包上传 NuGet。
 
-### 2.2 推荐消费者安装组合
+### 2.2 推荐消费者安装组合（类 Avalonia 标准 NuGet 模式）
 
-- **脚手架一键起步（推荐）**：`dotnet new install WowUI.Templates::0.2.0-beta.1`（提供 `wowui-desktop` / `wowui-antd` / `wowui-arc` / `wowui-mobile` / `wowui-wasm`）
-- **原生桌面应用（Windows / macOS / Linux，`D-05` / `D-11`）**：`WowUI.Desktop`（已内置通用主机、Impeller 后端、`.UseDeveloperTools()` 与传递 `WowUI.Compiler`）+ 按需添加 `WowUI.AntDesign` 或 `WowUI.ArcDesign` + 可选 `WowUI.Router`
-- **移动端应用（Android / iOS）**：`WowUI.Mobile` + `WowUI.AntDesign.Mobile`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
+- **脚手架一键起步（推荐）**：`dotnet new install WowUI.Templates::0.1.16`（生成标准 `<PackageReference>` 项目，可直接在 Visual Studio / Rider NuGet 包管理器一键升级）
+- **跨平台共享 UI / Views / ViewModels 类库**：仅需 **1 个包** **`WowUI`**（或者仅装 1 个设计系统包 `WowUI.ArcDesign` / `WowUI.AntDesign`，已自动包含核心框架与 `.wowui` / `[DesignToken]` / MVVM 源生成器，**无需**单独安装 `WowUI.Compiler` 或 `WowUI.Mvvm`）
+- **动态加载插件类库（`EnableDynamicLoading=true`）**：仅需 **1 个包** `<PackageReference Include="WowUI" Version="0.1.16" ExcludeAssets="runtime" />`（或对 `WowUI.ArcDesign` 设 `ExcludeAssets="runtime"`），正常编译 `.wowui` 且输出目录与 `deps.json` **0 个 WowUI 运行时 DLL**
+- **原生桌面应用（Windows / macOS / Linux，`D-05` / `D-11`）**：`WowUI.Desktop` + 可选开发期 `WowUI.Desktop.DevTools`（无需写 `Condition`，Release 自动 0 DLL 剥离）+ 按需添加 `WowUI.ArcDesign` 或 `WowUI.AntDesign` + 可选 `WowUI.Router`
+- **移动端应用（Android / iOS）**：`WowUI.Mobile` + 可选 `WowUI.Mobile.DevTools` + `WowUI.AntDesign.Mobile`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
 - **WebAssembly 浏览器应用（Skwasm / Skia WASM，`D-01`）**：`WowUI.Browser` + `WowUI.AntDesign`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
-- **跨平台共享 UI 组件库**：`WowUI.AntDesign`（或 `WowUI.ArcDesign`）+ `WowUI.Compiler`
 - **响应式流生态（`D-02`）**：新项目推荐追加 `WowUI.Reactive.R3`；已有 Rx.NET / ReactiveUI 代码库追加官方兼容包 `WowUI.Reactive.Rx`
-- **手动组装渲染循环（无通用主机）**：`WowUI.AntDesign` + `WowUI.Platform.Desktop` + `WowUI.Compiler`（见 [GETTING_STARTED.md](GETTING_STARTED.md) §3.2.1）
+- **手动组装渲染循环（无通用主机）**：`WowUI.Platform.Desktop` + `WowUI.AntDesign`（或 `WowUI`）（已自动传递 `WowUI.Compiler`，见 [GETTING_STARTED.md](GETTING_STARTED.md) §3.2.1）
 
 ---
 
-## 3. `WowUI.Compiler` 打包与传递属性契约
+## 3. `WowUI.Compiler` 全包链自动传递与开发期程序集零残留机制
 
-`WowUI.Compiler.<version>.nupkg` 采用自包含 Roslyn 分析器布局，并通过 `WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`（`PrivateAssets="none"` / `include="All"`）自动传递到应用消费者：
+1. **自底向上源生成器自动传递（无需 `WowUI.Sdk`、无需单独装 `WowUI.Compiler`）**：  
+   `WowUI.Compiler.<version>.nupkg` 采用零 `lib/` 的自包含 Roslyn 分析器布局，由依赖树根节点 **`WowUI.Core`** 声明 `include="All"`，并通过 `Directory.Build.targets` 在所有运行时/UI 库间保持 `PrivateAssets="none"`（不生成 `exclude="Build,Analyzers"`），从而使安装**任意单个 `WowUI` / `WowUI.*` 包**的项目自动获得 `.wowui`、`[DesignToken]` 与 `CommunityToolkit.Mvvm` 源生成器。
+2. **输出目录零编译器/分析器/开发工具残留（不依赖 `WowUI.Sdk`）**：
+   - `WowUI.Compiler`、`WowUI.Desktop.DevTools`、`WowUI.Mobile.DevTools` 均声明 `<DevelopmentDependency>true</DevelopmentDependency>`（`dotnet add package` 与 VS NuGet 界面自动写入 `PrivateAssets="all"`，类库打包绝不向外泄漏开发依赖）。
+   - `WowUI.Desktop.DevTools.targets` 与 `WowUI.Mobile.DevTools.targets` 在 `Release` 构建与 `dotnet publish` 时（除非显式设置 `<WowUIEnableDevTools>true</WowUIEnableDevTools>`），自动跳过 `Bootstrap.cs` 注入并从 `RuntimeCopyLocalItems`、`ReferencePath`、`ReferenceCopyLocalPaths`、`ResolvedFileToPublish` 及 `*.deps.json` 中剔除 `WowUI.Desktop.DevTools.dll`、`WowUI.Mobile.DevTools.dll`、`WowUI.DevTools.dll`、`WowUI.DevTools.Protocol.dll`、`WowUI.HotReload.dll` 与 `WowUI.Compiler.Core.dll`。
 
 ```text
 WowUI.Compiler.<version>.nupkg
 ├── README.md
-├── WowUI.Compiler.nuspec               (无冗余运行时依赖)
+├── WowUI.Compiler.nuspec               (developmentDependency=true, 无任何运行时依赖)
 ├── analyzers/dotnet/cs/
 │   └── WowUI.Compiler.dll              (已直接编入 WowUI.Compiler.Core 源码，杜绝 VBCSCompiler 缓存冲突)
 └── buildTransitive/
@@ -241,6 +251,6 @@ WowUI.Compiler.<version>.nupkg
    ```powershell
    .\build\pack.ps1
    ```
-   确认全部 **33 个 `.nupkg`** 与 **31 个 `.snupkg`** 产物完整、`WowUI.Compiler` 含 `analyzers/dotnet/cs/WowUI.Compiler.dll` 与 `buildTransitive/WowUI.Compiler.props`、`WowUI.Templates` 含全部 5 套清单，且仓库外消费者与 5 模板隔离蜂巢全部通过 `[NuGetSmoke] PASS` / `[DesktopNuGetSmoke] PASS` / `[TemplatesSmoke] PASS`。
+   确认全部 **38 个 `.nupkg`** 与 **34 个 `.snupkg`** 产物完整、`WowUI` 顶层聚合包与 `WowUI.Core` 自动传递 `WowUI.Compiler`、`WowUI.Desktop.DevTools` 在非 SDK `Release` 发布下 0 开发期/编译期 DLL 残留，且仓库外单包消费者、桌面消费者、5 模板隔离蜂巢与 `WowUI.Sdk` 全部通过 `[NuGetSmoke] PASS` / `[DesktopNuGetSmoke] PASS` / `[TemplatesSmoke] PASS` / `[SdkSmoke] PASS`。
 5. **CI 多平台矩阵通过**：确认 `.github/workflows/ci.yml` 全部 8 个作业（含 6 端构建、视觉回归门禁与 VS Code 扩展测试）全绿。
 6. **发布与推送**：经仓库维护者明确批准后，通过 `build/push.ps1`（BaGetter 测试源）或推送 SemVer 标签触发 `.github/workflows/release.yml` 发布 NuGet 包、VS Code Marketplace 与 Visual Studio Marketplace 扩展，并确认 `.github/workflows/pages.yml` 刷新在线 Skwasm Playground。

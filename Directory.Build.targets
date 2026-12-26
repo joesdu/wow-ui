@@ -5,4 +5,82 @@
           Condition="'$(_WowUiIsPackableLibrary)' != 'true'
                  and '$(MSBuildProjectName)' != 'WowUI.LanguageServer'
                  and '$(TargetFramework)' != 'netstandard2.0'" />
+
+  <!-- 1. Transitive Analyzer & buildTransitive propagation across all packable runtime/UI libraries:
+       By default Microsoft.NET.Sdk sets PrivateAssets="contentfiles;analyzers;build" on ProjectReferences,
+       which writes exclude="Build,Analyzers" into .nuspec and blocks WowUI.Compiler (.wowui / [DesignToken])
+       and CommunityToolkit.Mvvm ([ObservableProperty] / [RelayCommand]) source generators from flowing
+       through intermediate packages (such as WowUI.Controls, WowUI.Hosting, WowUI.ArcDesign, WowUI.AntDesign).
+       Setting PrivateAssets="none" on runtime ProjectReferences ensures installing ANY single WowUI package
+       compiles .wowui and MVVM source generators out of the box without WowUI.Sdk or extra package installs. -->
+  <PropertyGroup>
+    <_WowUiFlowsTransitiveAnalyzers>false</_WowUiFlowsTransitiveAnalyzers>
+    <_WowUiFlowsTransitiveAnalyzers Condition="'$(_WowUiIsPackableLibrary)' == 'true'
+                                           and '$(MSBuildProjectName)' != 'WowUI.Compiler'
+                                           and '$(MSBuildProjectName)' != 'WowUI.Compiler.Core'
+                                           and '$(MSBuildProjectName)' != 'WowUI.HotReload'
+                                           and '$(MSBuildProjectName)' != 'WowUI.DevTools'
+                                           and '$(MSBuildProjectName)' != 'WowUI.DevTools.Protocol'
+                                           and '$(MSBuildProjectName)' != 'WowUI.Desktop.DevTools'
+                                           and '$(MSBuildProjectName)' != 'WowUI.Mobile.DevTools'
+                                           and '$(MSBuildProjectName)' != 'WowUI.Sdk'
+                                           and '$(MSBuildProjectName)' != 'WowUI.Templates'">true</_WowUiFlowsTransitiveAnalyzers>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup Condition="'$(_WowUiFlowsTransitiveAnalyzers)' == 'true'">
+    <ProjectReference>
+      <PrivateAssets>none</PrivateAssets>
+    </ProjectReference>
+  </ItemDefinitionGroup>
+
+  <!-- 2. In-repo build & publish isolation for WowUI.Compiler:
+       WowUI.Core / WowUI / WowUI.Desktop / WowUI.Mobile / WowUI.Browser reference WowUI.Compiler without
+       ReferenceOutputAssembly="false" during Restore so dotnet pack emits <dependency id="WowUI.Compiler" include="All" />.
+       During actual compilation and publishing, WowUI.Compiler is strictly a Roslyn analyzer (IncludeBuildOutput=false)
+       and must NEVER be linked by csc or copied into bin/ or publish/ directories. -->
+  <Target Name="_WowUiPruneCompilerFromInRepoRuntimeAssets"
+          AfterTargets="ResolvePackageAssets"
+          BeforeTargets="ResolveLockFileReferences;ResolveLockFileCopyLocalFiles;AddTransitiveProjectReferences"
+          Condition="'$(MSBuildProjectName)' != 'WowUI.Compiler' and '$(MSBuildProjectName)' != 'WowUI.Tests'">
+    <ItemGroup>
+      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)"
+                             Condition="'%(RuntimeCopyLocalItems.Filename)' == 'WowUI.Compiler'" />
+      <ResolvedCompileFileDefinitions Remove="@(ResolvedCompileFileDefinitions)"
+                                      Condition="'%(ResolvedCompileFileDefinitions.Filename)' == 'WowUI.Compiler'" />
+      <_TransitiveProjectReferences Remove="@(_TransitiveProjectReferences)"
+                                    Condition="'%(_TransitiveProjectReferences.Filename)' == 'WowUI.Compiler'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_WowUiIsolateCompilerProjectReferenceBeforeResolve"
+          AfterTargets="AddTransitiveProjectReferences"
+          BeforeTargets="ResolveProjectReferences"
+          Condition="'@(ProjectReference)' != '' and '$(MSBuildProjectName)' != 'WowUI.Tests'">
+    <ItemGroup>
+      <ProjectReference Condition="'%(ProjectReference.Filename)' == 'WowUI.Compiler'
+                               and '%(ProjectReference.OutputItemType)' != 'Analyzer'">
+        <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+        <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+        <Private>false</Private>
+      </ProjectReference>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_WowUiPruneCompilerBeforeCompileAndPublish"
+          AfterTargets="ResolveReferences"
+          BeforeTargets="CoreCompile;GenerateBuildDependencyFile;CopyFilesToOutputDirectory;ComputeFilesToPublish"
+          Condition="'$(MSBuildProjectName)' != 'WowUI.Compiler' and '$(MSBuildProjectName)' != 'WowUI.Tests'">
+    <ItemGroup>
+      <ReferencePath Remove="@(ReferencePath)"
+                     Condition="'%(ReferencePath.Filename)' == 'WowUI.Compiler'" />
+      <ReferencePathWithRefAssemblies Remove="@(ReferencePathWithRefAssemblies)"
+                                      Condition="'%(ReferencePathWithRefAssemblies.Filename)' == 'WowUI.Compiler'" />
+      <ReferenceDependencyPaths Remove="@(ReferenceDependencyPaths)"
+                                Condition="'%(ReferenceDependencyPaths.Filename)' == 'WowUI.Compiler'" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)"
+                               Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'WowUI.Compiler'" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.Filename)' == 'WowUI.Compiler'" />
+    </ItemGroup>
+  </Target>
 </Project>

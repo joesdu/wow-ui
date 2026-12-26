@@ -1,5 +1,7 @@
 <Project>
   <PropertyGroup>
+    <!-- Sensible language default for net11.0 WowUI consumers when not explicitly set by .csproj / Directory.Build.props -->
+    <LangVersion Condition="'$(LangVersion)' == ''">preview</LangVersion>
     <!-- Backward compatibility with existing -p:WowUIVerifyTrimmed=true switch -->
     <WowUICompilationMode Condition="'$(WowUIVerifyTrimmed)' == 'true'">TrimmedJit</WowUICompilationMode>
     <!-- Note: keep WowUICompilationMode unset here when not specified by CLI so consuming .csproj files can

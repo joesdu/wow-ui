@@ -1,13 +1,112 @@
 <Project Condition="'$(_WowUiDesktopDevToolsTargetsImported)' != 'true'">
   <PropertyGroup>
     <_WowUiDesktopDevToolsTargetsImported>true</_WowUiDesktopDevToolsTargetsImported>
+
+    <!-- Active in non-Release builds by default (or when explicitly opted in via WowUIEnableDevTools / WowUIEnableHotReload).
+         In Release builds, even when WowUI.Desktop.DevTools is installed as an unconditional <PackageReference> without WowUI.Sdk,
+         the bootstrap initializer is skipped (so csc emits 0 AssemblyRefs to dev DLLs) and all dev/compiler DLLs are pruned from
+         bin/Release/, publish/, and *.deps.json (while Native AOT / TrimmedJit constant-folds DevToolsFeature.IsSupported to 0 bytes). -->
+    <_WowUiDesktopDevToolsActive>false</_WowUiDesktopDevToolsActive>
+    <_WowUiDesktopDevToolsActive Condition="'$(WowUIEnableDevTools)' == 'true' or '$(WowUIEnableHotReload)' == 'true' or '$(IsTestProject)' == 'true'">true</_WowUiDesktopDevToolsActive>
+    <_WowUiDesktopDevToolsActive Condition="'$(_WowUiDesktopDevToolsActive)' != 'true'
+                                        and '$(Configuration)' != 'Release'
+                                        and !('$(WowUIEnableDevTools)' == 'false' and '$(WowUIEnableHotReload)' == 'false')">true</_WowUiDesktopDevToolsActive>
+
+    <TrimDepsJsonLibrariesWithoutAssets Condition="'$(_WowUiDesktopDevToolsActive)' != 'true'
+                                               and '$(WowUIKeepDevAssembliesInRelease)' != 'true'
+                                               and '$(TrimDepsJsonLibrariesWithoutAssets)' == ''">true</TrimDepsJsonLibrariesWithoutAssets>
+    <DefineConstants Condition="'$(_WowUiDesktopDevToolsActive)' == 'true' and !$(DefineConstants.Contains('WOWUI_DEVTOOLS'))">$(DefineConstants);WOWUI_DEVTOOLS</DefineConstants>
+    <DefineConstants Condition="'$(_WowUiDesktopDevToolsActive)' == 'true' and '$(WowUIEnableHotReload)' != 'false' and !$(DefineConstants.Contains('WOWUI_HOTRELOAD'))">$(DefineConstants);WOWUI_HOTRELOAD</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'
                         and '$(MSBuildProjectName)' != 'WowUI.Desktop.DevTools'
-                        and '$(WowUIDisableDevToolsBootstrap)' != 'true'">
+                        and '$(WowUIDisableDevToolsBootstrap)' != 'true'
+                        and '$(_WowUiDesktopDevToolsActive)' == 'true'">
     <Compile Include="$(MSBuildThisFileDirectory)WowUI.Desktop.DevTools.Bootstrap.cs"
              Link="_WowUI\WowUI.Desktop.DevTools.Bootstrap.cs"
              Visible="false" />
   </ItemGroup>
+
+  <!-- Stage 1 (pre-compile): prune RuntimeCopyLocalItems right after ResolvePackageAssets while keeping
+       ResolvedCompileFileDefinitions intact so csc can still compile guarded DevToolsFeature.IsSupported checks without #if. -->
+  <Target Name="_WowUiPruneInactiveDesktopDevToolsPackageAssets"
+          AfterTargets="ResolvePackageAssets"
+          BeforeTargets="ResolveLockFileCopyLocalFiles"
+          Condition="'$(MSBuildProjectName)' != 'WowUI.Desktop.DevTools'
+                 and '$(_WowUiDesktopDevToolsActive)' != 'true'
+                 and '$(WowUIKeepDevAssembliesInRelease)' != 'true'
+                 and '$(PublishAot)' != 'true'
+                 and '$(PublishTrimmed)' != 'true'">
+    <ItemGroup>
+      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)"
+                             Condition="'%(RuntimeCopyLocalItems.Filename)' == 'WowUI.Desktop.DevTools'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.DevTools'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.DevTools.Protocol'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.HotReload'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.Compiler.Core'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Stage 2 (post-compile): prune copy-local and deps.json inputs before GenerateBuildDependencyFile & CopyFilesToOutputDirectory. -->
+  <Target Name="_WowUiPruneInactiveDesktopDevToolsAfterCompile"
+          AfterTargets="CoreCompile"
+          BeforeTargets="GenerateBuildDependencyFile;GeneratePublishDependencyFile;CopyFilesToOutputDirectory"
+          Condition="'$(MSBuildProjectName)' != 'WowUI.Desktop.DevTools'
+                 and '$(_WowUiDesktopDevToolsActive)' != 'true'
+                 and '$(WowUIKeepDevAssembliesInRelease)' != 'true'
+                 and '$(PublishAot)' != 'true'
+                 and '$(PublishTrimmed)' != 'true'">
+    <ItemGroup>
+      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)"
+                             Condition="'%(RuntimeCopyLocalItems.Filename)' == 'WowUI.Desktop.DevTools'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.DevTools'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.DevTools.Protocol'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.HotReload'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.Compiler.Core'" />
+      <ResolvedCompileFileDefinitions Remove="@(ResolvedCompileFileDefinitions)"
+                                      Condition="'%(ResolvedCompileFileDefinitions.Filename)' == 'WowUI.Desktop.DevTools'
+                                              or '%(ResolvedCompileFileDefinitions.Filename)' == 'WowUI.DevTools'
+                                              or '%(ResolvedCompileFileDefinitions.Filename)' == 'WowUI.DevTools.Protocol'
+                                              or '%(ResolvedCompileFileDefinitions.Filename)' == 'WowUI.HotReload'
+                                              or '%(ResolvedCompileFileDefinitions.Filename)' == 'WowUI.Compiler.Core'" />
+      <ReferencePath Remove="@(ReferencePath)"
+                     Condition="'%(ReferencePath.Filename)' == 'WowUI.Desktop.DevTools'
+                             or '%(ReferencePath.Filename)' == 'WowUI.DevTools'
+                             or '%(ReferencePath.Filename)' == 'WowUI.DevTools.Protocol'
+                             or '%(ReferencePath.Filename)' == 'WowUI.HotReload'
+                             or '%(ReferencePath.Filename)' == 'WowUI.Compiler.Core'" />
+      <ReferenceDependencyPaths Remove="@(ReferenceDependencyPaths)"
+                                Condition="'%(ReferenceDependencyPaths.Filename)' == 'WowUI.Desktop.DevTools'
+                                        or '%(ReferenceDependencyPaths.Filename)' == 'WowUI.DevTools'
+                                        or '%(ReferenceDependencyPaths.Filename)' == 'WowUI.DevTools.Protocol'
+                                        or '%(ReferenceDependencyPaths.Filename)' == 'WowUI.HotReload'
+                                        or '%(ReferenceDependencyPaths.Filename)' == 'WowUI.Compiler.Core'" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)"
+                               Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'WowUI.Desktop.DevTools'
+                                       or '%(ReferenceCopyLocalPaths.Filename)' == 'WowUI.DevTools'
+                                       or '%(ReferenceCopyLocalPaths.Filename)' == 'WowUI.DevTools.Protocol'
+                                       or '%(ReferenceCopyLocalPaths.Filename)' == 'WowUI.HotReload'
+                                       or '%(ReferenceCopyLocalPaths.Filename)' == 'WowUI.Compiler.Core'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Stage 3 (publish): prune ResolvedFileToPublish after ComputeFilesToPublish populates it and before CopyFilesToPublishDirectory. -->
+  <Target Name="_WowUiPruneInactiveDesktopDevToolsBeforePublishCopy"
+          AfterTargets="ComputeFilesToPublish"
+          BeforeTargets="CopyFilesToPublishDirectory"
+          Condition="'$(MSBuildProjectName)' != 'WowUI.Desktop.DevTools'
+                 and '$(_WowUiDesktopDevToolsActive)' != 'true'
+                 and '$(WowUIKeepDevAssembliesInRelease)' != 'true'
+                 and '$(PublishAot)' != 'true'
+                 and '$(PublishTrimmed)' != 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.Filename)' == 'WowUI.Desktop.DevTools'
+                                     or '%(ResolvedFileToPublish.Filename)' == 'WowUI.DevTools'
+                                     or '%(ResolvedFileToPublish.Filename)' == 'WowUI.DevTools.Protocol'
+                                     or '%(ResolvedFileToPublish.Filename)' == 'WowUI.HotReload'
+                                     or '%(ResolvedFileToPublish.Filename)' == 'WowUI.Compiler.Core'" />
+    </ItemGroup>
+  </Target>
 </Project>

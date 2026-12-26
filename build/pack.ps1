@@ -165,6 +165,7 @@ function Initialize-SmokeWorkspace {
   </packageSources>
   <packageSourceMapping>
     <packageSource key="local-wowui">
+      <package pattern="WowUI" />
       <package pattern="WowUI.*" />
     </packageSource>
     <packageSource key="nuget.org">
@@ -191,6 +192,7 @@ $steps.Add(@{ Name = 'Pack'; Action = {
         'pack', 'WowUI.slnx',
         '-c', $Configuration,
         '-p:EnableAndroidTarget=false',
+        '-p:RestoreForceEvaluate=true',
         '-o', $outputFullPath,
         '-warnaserror',
         '-nologo',
@@ -223,7 +225,7 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
         $nupkgPath = Join-Path $outputFullPath "$id.$version.nupkg"
         $snupkgPath = Join-Path $outputFullPath "$id.$version.snupkg"
 
-        if ($id -ne 'WowUI.Compiler' -and $id -ne 'WowUI.Templates' -and $id -ne 'WowUI.Sdk' -and -not (Test-Path $snupkgPath)) {
+        if ($id -ne 'WowUI' -and $id -ne 'WowUI.Compiler' -and $id -ne 'WowUI.Templates' -and $id -ne 'WowUI.Sdk' -and -not (Test-Path $snupkgPath)) {
             return New-StepResult $false "Missing symbol package: $id.$version.snupkg" $null
         }
 
@@ -249,7 +251,36 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
                 return New-StepResult $false "$id.$version.nupkg missing <readme>README.md</readme> in nuspec" @($nuspecText)
             }
 
+            if ($id -eq 'WowUI') {
+                $hasLib = @($entries | Where-Object { $_ -like 'lib/*' }).Count -gt 0
+                if ($hasLib) {
+                    return New-StepResult $false "WowUI.$version.nupkg meta-package should not ship lib/ assemblies" $entries
+                }
+                if ($nuspecText -notmatch '<dependency id="WowUI\.Compiler" version="[^"]+" include="All"') {
+                    return New-StepResult $false 'WowUI nuspec must depend on WowUI.Compiler with include="All"' @($nuspecText)
+                }
+                foreach ($reqDep in @('WowUI.Core', 'WowUI.Reactive', 'WowUI.Mvvm', 'WowUI.Style', 'WowUI.Layout', 'WowUI.Rendering.Abstractions', 'WowUI.Platform.Abstractions', 'WowUI.Controls', 'WowUI.Hosting')) {
+                    if ($nuspecText -notmatch ('<dependency id="' + [regex]::Escape($reqDep) + '"')) {
+                        return New-StepResult $false "WowUI nuspec missing core dependency '$reqDep'" @($nuspecText)
+                    }
+                }
+                foreach ($forbiddenDep in @('WowUI.DevTools', 'WowUI.DevTools.Protocol', 'WowUI.HotReload', 'WowUI.Compiler.Core', 'WowUI.Desktop.DevTools', 'WowUI.Mobile.DevTools', 'SkiaSharp', 'Avalonia.NImpeller')) {
+                    if ($nuspecText -match ('<dependency id="' + [regex]::Escape($forbiddenDep) + '"')) {
+                        return New-StepResult $false "WowUI platform-neutral nuspec must not depend on '$forbiddenDep'" @($nuspecText)
+                    }
+                }
+            }
+
+            if ($id -eq 'WowUI.Core') {
+                if ($nuspecText -notmatch '<dependency id="WowUI\.Compiler" version="[^"]+" include="All"') {
+                    return New-StepResult $false 'WowUI.Core nuspec must depend on WowUI.Compiler with include="All" so every WowUI.* package flows the .wowui source generator' @($nuspecText)
+                }
+            }
+
             if ($id -eq 'WowUI.Compiler') {
+                if ($nuspecText -notmatch '<developmentDependency>true</developmentDependency>') {
+                    return New-StepResult $false 'WowUI.Compiler nuspec must declare <developmentDependency>true</developmentDependency>' @($nuspecText)
+                }
                 $analyzerPath = 'analyzers/dotnet/cs/WowUI.Compiler.dll'
                 $propsEntryPath = 'buildTransitive/WowUI.Compiler.props'
                 if ($entries -notcontains $analyzerPath) {
@@ -287,7 +318,25 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
                 }
             }
 
+            # Pluggable rendering engine invariant (MEM-03/MEM-05): WowUI.Desktop defaults to WowUI.Rendering.Gpu
+            # and neither WowUI.Desktop nor WowUI.Platform.Desktop may hard-depend on WowUI.Rendering.Impeller or Avalonia.NImpeller.
+            if ($id -eq 'WowUI.Desktop') {
+                if ($nuspecText -notmatch '<dependency id="WowUI\.Rendering\.Gpu"') {
+                    return New-StepResult $false 'WowUI.Desktop nuspec must depend on default WowUI.Rendering.Gpu backend' @($nuspecText)
+                }
+            }
+            if ($id -eq 'WowUI.Desktop' -or $id -eq 'WowUI.Platform.Desktop') {
+                foreach ($optInDep in @('WowUI.Rendering.Impeller', 'Avalonia.NImpeller')) {
+                    if ($nuspecText -match ('<dependency id="' + [regex]::Escape($optInDep) + '"')) {
+                        return New-StepResult $false "$id nuspec must not hard-depend on opt-in package '$optInDep'" @($nuspecText)
+                    }
+                }
+            }
+
             if ($id -eq 'WowUI.Desktop.DevTools') {
+                if ($nuspecText -notmatch '<developmentDependency>true</developmentDependency>') {
+                    return New-StepResult $false 'WowUI.Desktop.DevTools nuspec must declare <developmentDependency>true</developmentDependency>' @($nuspecText)
+                }
                 foreach ($reqDep in @('WowUI.Desktop', 'WowUI.DevTools', 'WowUI.HotReload')) {
                     if ($nuspecText -notmatch ('<dependency id="' + [regex]::Escape($reqDep) + '"')) {
                         return New-StepResult $false "WowUI.Desktop.DevTools nuspec missing dependency '$reqDep'" @($nuspecText)
@@ -299,6 +348,9 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
             }
 
             if ($id -eq 'WowUI.Mobile.DevTools') {
+                if ($nuspecText -notmatch '<developmentDependency>true</developmentDependency>') {
+                    return New-StepResult $false 'WowUI.Mobile.DevTools nuspec must declare <developmentDependency>true</developmentDependency>' @($nuspecText)
+                }
                 foreach ($reqDep in @('WowUI.Mobile', 'WowUI.DevTools')) {
                     if ($nuspecText -notmatch ('<dependency id="' + [regex]::Escape($reqDep) + '"')) {
                         return New-StepResult $false "WowUI.Mobile.DevTools nuspec missing dependency '$reqDep'" @($nuspecText)
@@ -369,20 +421,20 @@ if (-not $SkipSmokeTest) {
                 @('communitytoolkit.mvvm', $null),
                 @('sdcb.simdcodecs.', $null))
 
-            # Intentionally omits <AdditionalFiles Include="**\*.wowui" /> to verify buildTransitive/WowUI.Compiler.props.
+            # Single-package consumer (NO WowUI.Sdk, NO manual WowUI.Compiler, NO <AdditionalFiles>, NO <LangVersion>preview</LangVersion>):
+            # referencing ONLY WowUI.AntDesign must flow WowUI.Compiler, WowUI.Core.props, and CommunityToolkit.Mvvm source generators,
+            # while emitting 0 compiler/analyzer/devtools DLLs in bin/.
             $csproj = @"
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WowUI.AntDesign" Version="$version" />
-    <PackageReference Include="WowUI.Compiler" Version="$version" />
   </ItemGroup>
 </Project>
 "@
@@ -609,6 +661,13 @@ return 0;
                     return New-StepResult $false 'missing [NuGetSmoke] PASS marker in consumer output' $execRun.Output
                 }
 
+                $smokeOutDir = Join-Path $projectDir "bin\$Configuration\net11.0"
+                $leakedDlls = @(Get-ChildItem -Path $smokeOutDir -Recurse -Filter '*.dll' -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -match '^(WowUI\.Compiler|Microsoft\.CodeAnalysis|CommunityToolkit\.Mvvm\.SourceGenerators|CommunityToolkit\.Mvvm\.CodeFixers|WowUI\..*DevTools|WowUI\.HotReload)' })
+                if ($leakedDlls.Count -gt 0) {
+                    return New-StepResult $false ("Single-package consumer output leaked compiler/analyzer/dev DLLs: " + (($leakedDlls | Select-Object -ExpandProperty Name) -join ', ')) $null
+                }
+
                 return New-StepResult $true $passLine.Trim() $null
             }
             finally {
@@ -622,35 +681,116 @@ return 0;
         }
     } })
 
-    # Single-package desktop consumer: only WowUI.Desktop + WowUI.AntDesign, no WowUI.Compiler reference and no
-    # <AdditionalFiles>, proving the source generator flows through WowUI.Desktop. Runs headless (no GPU).
+    # Avalonia-style standard NuGet consumer (NO WowUI.Sdk):
+    # 1) SharedUiLib references ONLY the single umbrella package 'WowUI' (compiles .wowui + [ObservableProperty] ViewModel).
+    # 2) NoSdkPlugin references ONLY 'WowUI' with ExcludeAssets="runtime" (compiles .wowui + 0 WowUI*.dll in bin/ & deps.json).
+    # 3) DesktopSmoke references WowUI.Desktop + WowUI.AntDesign + unconditional WowUI.Desktop.DevTools (no Condition attribute!),
+    #    proving Debug activates DevTools while Release build & publish automatically strip 100% of dev/compiler/analyzer DLLs.
     $steps.Add(@{ Name = 'Desktop consumer smoke test'; Action = {
         $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('wowui-desktop-smoke-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+        $sharedLibDir = Join-Path $tempRoot 'SharedUiLib'
+        $pluginLibDir = Join-Path $tempRoot 'NoSdkPlugin'
         $projectDir = Join-Path $tempRoot 'DesktopSmoke'
+        $publishDir = Join-Path $tempRoot 'publish-release'
         $packagesDir = Join-Path $tempRoot 'packages'
-        New-Item -Path $projectDir -ItemType Directory -Force | Out-Null
-        New-Item -Path $packagesDir -ItemType Directory -Force | Out-Null
+        foreach ($d in @($sharedLibDir, $pluginLibDir, $projectDir, $packagesDir)) {
+            New-Item -Path $d -ItemType Directory -Force | Out-Null
+        }
 
         try {
             $nimpellerVersion = Get-CentralPackageProperty -Root $repoRoot -Name 'AvaloniaNImpellerVersion'
             Initialize-SmokeWorkspace -TempRoot $tempRoot -PackagesDir $packagesDir -Seeds @(
                 @('communitytoolkit.mvvm', $null),
                 @('sdcb.simdcodecs.', $null),
-                @('avalonia.nimpeller', $nimpellerVersion))
+                @('avalonia.nimpeller', $nimpellerVersion),
+                @('microsoft.extensions.', $null))
+
+            $sharedCsprojPath = Join-Path $sharedLibDir 'SharedUiLib.csproj'
+            [System.IO.File]::WriteAllText($sharedCsprojPath, @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI" Version="$version" />
+  </ItemGroup>
+</Project>
+"@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $sharedLibDir 'SharedViewModel.cs'), @'
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace SharedUiLib;
+
+public partial class SharedBannerViewModel : ObservableObject
+{
+    [ObservableProperty]
+    private string _header = "Avalonia-Style Single Package";
+}
+'@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $sharedLibDir 'SharedBanner.wowui'), @'
+@namespace SharedUiLib;
+@using WowUI.Core;
+
+@component SharedBanner(string Label = "Ready") {
+  return (
+    <div class="banner">
+      <text>{Label}</text>
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AliasToken">
+.banner { padding: 4px; color: {token.ColorText}; }
+</style>
+'@, [System.Text.UTF8Encoding]::new($false))
+
+            $pluginCsprojPath = Join-Path $pluginLibDir 'NoSdkPlugin.csproj'
+            [System.IO.File]::WriteAllText($pluginCsprojPath, @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI" Version="$version" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>
+"@, [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText((Join-Path $pluginLibDir 'PluginWidget.wowui'), @'
+@namespace NoSdkPlugin;
+@using WowUI.Core;
+
+@component PluginWidget() {
+  return (
+    <div class="plug"><text>Plugin</text></div>
+  );
+}
+
+<style scoped lang="css" token="AliasToken">
+.plug { padding: 2px; }
+</style>
+'@, [System.Text.UTF8Encoding]::new($false))
 
             $csproj = @"
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WowUI.Desktop" Version="$version" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="$version" />
     <PackageReference Include="WowUI.AntDesign" Version="$version" />
+    <ProjectReference Include="..\SharedUiLib\SharedUiLib.csproj" />
   </ItemGroup>
 </Project>
 "@
@@ -706,20 +846,27 @@ public void Increment()
 using DesktopSmoke;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using SharedUiLib;
 using WowUI.AntDesign;
 using WowUI.Controls;
 using WowUI.Desktop;
 using WowUI.Style;
 
+var sharedVm = new SharedBannerViewModel { Header = "Updated via SourceGen" };
+using var sharedBanner = new SharedBanner { Label = sharedVm.Header };
+
 var builder = WowUIDesktopApplication.CreateBuilder(["--headless", "--smoke-test", "5"]);
 builder.Logging.ClearProviders();
 builder.Services.AddSingleton<CounterService>();
 builder.UseAntDesign();
+builder.UseDeveloperTools(enableHotReload: false);
 using var app = builder.Build();
 
 string buttonBg;
+bool devToolsActive;
 using (var session = app.CreateSession<MainView>())
 {
+    devToolsActive = session.DeveloperTools is { IsDevToolsEnabled: true };
     var view = (MainView)session.RootComponent!;
     _ = session.RenderFrame(16.0);
     var button = view.ActionButtonRef!.RootNode;
@@ -749,7 +896,7 @@ if (runExit != 0)
     return 1;
 }
 
-Console.WriteLine($"[DesktopNuGetSmoke] PASS | Clicks=1 | ButtonBg={buttonBg} | RunFrames={app.Options.AutoExitAfterFrames} | RunExit={runExit}");
+Console.WriteLine($"[DesktopNuGetSmoke] PASS | Clicks=1 | ButtonBg={buttonBg} | DevToolsActive={devToolsActive} | RunFrames={app.Options.AutoExitAfterFrames} | RunExit={runExit}");
 return 0;
 
 namespace DesktopSmoke
@@ -763,26 +910,81 @@ namespace DesktopSmoke
 '@
             [System.IO.File]::WriteAllText((Join-Path $projectDir 'Program.cs'), $programCs, [System.Text.UTF8Encoding]::new($false))
 
-            $buildRun = Invoke-Native 'dotnet' @(
-                'build', $csprojPath,
-                '-c', $Configuration,
+            # Verify non-SDK dynamic plugin builds with 0 WowUI*.dll in output & deps.json
+            $pluginBuild = Invoke-Native 'dotnet' @(
+                'build', $pluginCsprojPath,
+                '-c', 'Release',
                 "-p:RestorePackagesPath=$packagesDir",
                 '-warnaserror',
                 '-nologo',
                 '-v', 'q'
             )
-            if ($buildRun.ExitCode -ne 0) {
-                return New-StepResult $false "desktop consumer dotnet build failed (exit $($buildRun.ExitCode))" $buildRun.Output
+            if ($pluginBuild.ExitCode -ne 0) {
+                return New-StepResult $false "non-SDK dynamic plugin build failed (exit $($pluginBuild.ExitCode))" $pluginBuild.Output
+            }
+            $pluginOut = Join-Path $pluginLibDir 'bin\Release\net11.0'
+            $pluginWowDlls = @(Get-ChildItem -Path $pluginOut -Filter 'WowUI*.dll' -ErrorAction SilentlyContinue)
+            if ($pluginWowDlls.Count -gt 0) {
+                return New-StepResult $false ("Non-SDK plugin unexpectedly shipped WowUI DLLs: " + ($pluginWowDlls.Name -join ', ')) $null
+            }
+            $pluginDeps = Join-Path $pluginOut 'NoSdkPlugin.deps.json'
+            if (-not (Test-Path $pluginDeps) -or ([System.IO.File]::ReadAllText($pluginDeps) -match 'WowUI')) {
+                return New-StepResult $false 'Non-SDK plugin deps.json missing or contains WowUI runtime entries' $null
             }
 
-            $execRun = Invoke-Native 'dotnet' @('run', '--project', $csprojPath, '-c', $Configuration, '--no-build')
+            # Verify non-SDK Debug build activates WowUI.Desktop.DevTools automatically
+            $dbgBuild = Invoke-Native 'dotnet' @(
+                'build', $csprojPath,
+                '-c', 'Debug',
+                "-p:RestorePackagesPath=$packagesDir",
+                '-warnaserror',
+                '-nologo',
+                '-v', 'q'
+            )
+            if ($dbgBuild.ExitCode -ne 0) {
+                return New-StepResult $false "desktop consumer Debug build failed (exit $($dbgBuild.ExitCode))" $dbgBuild.Output
+            }
+            $dbgExec = Invoke-Native 'dotnet' @('run', '--project', $csprojPath, '-c', 'Debug', '--no-build')
+            if ($dbgExec.ExitCode -ne 0 -or (($dbgExec.Output -join "`n") -notmatch 'DevToolsActive=True')) {
+                return New-StepResult $false 'non-SDK Debug run expected DevToolsActive=True' $dbgExec.Output
+            }
+
+            # Verify non-SDK Release build & publish physically strip all compiler/analyzer/devtools DLLs even with unconditional WowUI.Desktop.DevTools PackageReference
+            $pubRun = Invoke-Native 'dotnet' @(
+                'publish', $csprojPath,
+                '-c', 'Release',
+                '-o', $publishDir,
+                "-p:RestorePackagesPath=$packagesDir",
+                '-warnaserror',
+                '-nologo',
+                '-v', 'q'
+            )
+            if ($pubRun.ExitCode -ne 0) {
+                return New-StepResult $false "desktop consumer Release publish failed (exit $($pubRun.ExitCode))" $pubRun.Output
+            }
+
+            $forbiddenPatterns = '^(WowUI\.Compiler|WowUI\.Sdk|Microsoft\.CodeAnalysis|CommunityToolkit\.Mvvm\.SourceGenerators|CommunityToolkit\.Mvvm\.CodeFixers|WowUI\.Desktop\.DevTools|WowUI\.Mobile\.DevTools|WowUI\.DevTools|WowUI\.HotReload)'
+            foreach ($checkDir in @((Join-Path $projectDir 'bin\Release\net11.0'), $publishDir)) {
+                $leaked = @(Get-ChildItem -Path $checkDir -Recurse -Filter '*.dll' -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -match $forbiddenPatterns })
+                if ($leaked.Count -gt 0) {
+                    return New-StepResult $false ("Non-SDK Release output '$checkDir' leaked dev/compiler/analyzer DLLs: " + (($leaked | Select-Object -ExpandProperty Name) -join ', ')) $null
+                }
+            }
+            $pubDepsText = [System.IO.File]::ReadAllText((Join-Path $publishDir 'DesktopSmoke.deps.json'))
+            if ($pubDepsText -match 'WowUI\.(Desktop\.DevTools|Mobile\.DevTools|DevTools|HotReload|Compiler)') {
+                return New-StepResult $false 'Non-SDK Release DesktopSmoke.deps.json still references DevTools/HotReload/Compiler' @($pubDepsText)
+            }
+
+            $publishedDll = Join-Path $publishDir 'DesktopSmoke.dll'
+            $execRun = Invoke-Native 'dotnet' @($publishedDll)
             if ($execRun.ExitCode -ne 0) {
-                return New-StepResult $false "desktop consumer app exited with code $($execRun.ExitCode)" $execRun.Output
+                return New-StepResult $false "published Release desktop consumer exited with code $($execRun.ExitCode)" $execRun.Output
             }
 
             $passLine = ($execRun.Output | Where-Object { $_ -match '^\[DesktopNuGetSmoke\] PASS' } | Select-Object -Last 1)
-            if (-not $passLine) {
-                return New-StepResult $false 'missing [DesktopNuGetSmoke] PASS marker in desktop consumer output' $execRun.Output
+            if (-not $passLine -or $passLine -notmatch 'DevToolsActive=False') {
+                return New-StepResult $false 'missing [DesktopNuGetSmoke] PASS with DevToolsActive=False in published Release output' $execRun.Output
             }
             return New-StepResult $true $passLine.Trim() $null
         }

@@ -20,7 +20,7 @@
   - [1. Prerequisites](#1-prerequisites)
   - [2. Install IDE Extensions (Visual Studio & VS Code)](#2-install-ide-extensions-visual-studio--vs-code)
   - [3. Install Project Templates & Create an App](#3-install-project-templates--create-an-app)
-  - [4. Manual NuGet Installation](#4-manual-nuget-installation)
+  - [4. Referencing NuGet Packages (Recommended, Avalonia-Style) or Using `WowUI.Sdk`](#4-referencing-nuget-packages-recommended-avalonia-style-or-using-wowuisdk)
   - [5. DevTools, Hot Reload & Publishing Notes](#5-devtools-hot-reload--publishing-notes)
 - [`.wowui` Syntax Highlights](#wowui-syntax-highlights)
 - [Rendering Principles & Architecture](#rendering-principles--architecture)
@@ -44,7 +44,7 @@
 - **Ant Design-Grade Design Token CSS-in-C#**: Implements `SeedToken -> Algorithm (Default/Dark/Compact) -> MapToken -> AliasToken -> ComponentToken` derivation, a `ThemeHash` stylesheet cache pool, and source-generated zero-reflection `*TokenPatch` (`Optional<T>`). By skipping Web CSS-in-JS string concatenation and CSSOM reparsing, a 10,000-node Light/Dark switch completes in ~1.15 ms with 0 B allocated.
 - **Pure C# Data-Oriented Layout & `NodeArena` (SoA)**: Built-in W3C Flexbox L1, CSS Grid L1, Positioned L3, `RelayoutBoundary`, 9-slot measure cache, and `direction: rtl` mirroring—shared across all six platforms without FFI text-measurement round-trip overhead.
 - **Unified Reactive Programming**: Powered by a Glitch-Free Push-Pull Signal DAG that seamlessly integrates **zero-reflection compiled MVVM (`CommunityToolkit.Mvvm`)**, **R3 (`WowUI.Reactive.R3`, primary for AOT/WASM)**, and **Rx.NET (`WowUI.Reactive.Rx`)**.
-- **Rich Ecosystem (34 Lockstep NuGet Packages)**: Ships 8 native GPU component & icon libraries (`WowUI.Controls`, `WowUI.AntDesign` 70 components / 102 files, `WowUI.ArcDesign` 276 components, `WowUI.AntDesign.Mobile` 69 components, `WowUI.AntDesign.Charts` 42 charts, `WowUI.AntDesign.X` 16 AI components, `WowUI.AntDesign.Web3` 12 multi-chain components, `WowUI.Lucide.Icons` 2,199 vector icons + 325 aliases), a streaming GPU Markdown/LaTeX/Mermaid engine (`WowUI.LiveMarkdown`), a zero-reflection declarative router (`WowUI.Router`), and 5 official `dotnet new` templates (`WowUI.Templates`).
+- **Rich Ecosystem (38 Lockstep NuGet Packages, Avalonia-Style Single-Package Compilation)**: Installing the top-level `WowUI` package, any platform host (`WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`), or any UI library (`WowUI.ArcDesign` / `WowUI.AntDesign`) automatically flows compile-time `.wowui`, `[DesignToken]`, and `CommunityToolkit.Mvvm` source generators with zero compiler/analyzer DLLs in output directories, while `WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools` automatically strip 100% of dev/compiler DLLs in Release builds & publishes. Ships 8 native GPU component & icon libraries (`WowUI.Controls`, `WowUI.AntDesign` 70 components / 102 files, `WowUI.ArcDesign` 276 components, `WowUI.AntDesign.Mobile` 69 components, `WowUI.AntDesign.Charts` 42 charts, `WowUI.AntDesign.X` 16 AI components, `WowUI.AntDesign.Web3` 12 multi-chain components, `WowUI.Lucide.Icons` 2,199 vector icons + 325 aliases), a streaming GPU Markdown/LaTeX/Mermaid engine (`WowUI.LiveMarkdown`), a zero-reflection declarative router (`WowUI.Router`), and 5 official `dotnet new` templates (`WowUI.Templates`).
 - **First-Class IDE Tooling & Browser-Grade F12 DevTools**: A shared Native AOT LSP server (`wowui-lsp`), dual-mode interactive Live Preview (`WowUI.PreviewHost`), and single-source TextMate grammar power both **Visual Studio 2022/2026** and **VS Code**. One-line `builder.UseDeveloperTools()` activates Debug dual-path Hot Reload and an in-app/remote F12 DevTools inspector that trims down to 0 bytes in Release / Native AOT.
 
 ---
@@ -107,11 +107,11 @@ dotnet new list wowui
 
 | Template Short Name | Target Scenario | Included Stack |
 | :--- | :--- | :--- |
-| `wowui-desktop` | Minimal native GPU desktop app | `WowUI.Desktop`, DI, frame-rate cap presets (`--fps`) |
-| `wowui-antd` | Multi-page Ant Design desktop app | `WowUI.Desktop` + `WowUI.AntDesign` + `WowUI.Router` + F12 DevTools & Hot Reload |
-| `wowui-arc` | Arc Design desktop app | `WowUI.Desktop` + `WowUI.ArcDesign` (OKLCH accents & Compact theme) |
-| `wowui-mobile` | Cross-platform mobile app (Android / iOS) | `WowUI.Platform.Mobile` + `WowUI.AntDesign.Mobile` + `WowUI.Compiler` |
-| `wowui-wasm` | Browser Skwasm app (WebAssembly) | `WowUI.Platform.Browser` + `WowUI.Rendering.Web` + `WowUI.AntDesign` |
+| `wowui-desktop` | Minimal native GPU desktop app | `WowUI.Desktop` + `WowUI.Desktop.DevTools`, DI, frame-rate cap presets (`--fps`) |
+| `wowui-antd` | Multi-page Ant Design desktop app | `WowUI.Desktop` + `WowUI.Desktop.DevTools` + `WowUI.AntDesign` + `WowUI.Router` |
+| `wowui-arc` | Arc Design desktop app | `WowUI.Desktop` + `WowUI.Desktop.DevTools` + `WowUI.ArcDesign` (OKLCH accents & Compact theme) |
+| `wowui-mobile` | Cross-platform mobile app (Android / iOS) | `WowUI.Mobile` + `WowUI.AntDesign.Mobile` (transitive `.wowui` compiler) |
+| `wowui-wasm` | Browser Skwasm app (WebAssembly) | `WowUI.Browser` + `WowUI.AntDesign` (transitive `.wowui` compiler) |
 
 Scaffold and run a multi-page Ant Design desktop application:
 
@@ -124,63 +124,60 @@ dotnet run
 
 ---
 
-### 4. Using `WowUI.Sdk` (Recommended) or Manual NuGet Packages
+### 4. Referencing NuGet Packages (Recommended, Avalonia-Style) or Using `WowUI.Sdk`
 
-The official MSBuild Project SDK **`WowUI.Sdk`** manages **core framework & development tooling** (`WowUI.Desktop`/`Mobile`/`Browser`, compile-time `WowUI.Compiler` with `PrivateAssets="all"`, and Debug-only `WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools` physically omitted from Release outputs) plus CPM lockstep versions for core/dev packages. UI component libraries, icon packs, and optional libraries (`WowUI.ArcDesign`, `WowUI.AntDesign`, `WowUI.Lucide.Icons`, `WowUI.Router`, `WowUI.Mvvm`, etc.) remain standalone NuGet packages referenced explicitly via standard `<PackageReference>`. Both **additive** and **root** syntax are supported:
+WowUI follows an **Avalonia-style single-package & transitive source-generator architecture**:
+- **Zero manual `WowUI.Compiler`, `WowUI.Mvvm`, or `<AdditionalFiles>` boilerplate**: Referencing the top-level **`WowUI`** package, any platform host (`WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`), or any UI component library (`WowUI.ArcDesign` / `WowUI.AntDesign`) automatically flows the `.wowui`, `[DesignToken]`, and `CommunityToolkit.Mvvm` source generators at compile time without ever copying compiler/analyzer DLLs to `bin/`.
+- **One-click NuGet upgrades**: Every dependency is a standard `<PackageReference>`, upgradable directly in Visual Studio / Rider NuGet Package Manager, `dotnet add package`, Dependabot, or `Directory.Packages.props`.
+- **Automatic Release stripping for DevTools**: Even when `WowUI.Desktop.DevTools` is installed unconditionally via NuGet GUI (no `Condition` attribute needed), it enables F12 DevTools & Hot Reload in Debug and **automatically strips 100% of dev/compiler DLLs from `bin/Release/`, `publish/`, and `*.deps.json` in Release builds & publishes**.
 
 ```xml
-<!-- Additive SDK mode (alongside Microsoft.NET.Sdk) -->
+<!-- Scenario 1: Desktop application host (standard Microsoft.NET.Sdk) -->
 <Project Sdk="Microsoft.NET.Sdk">
-  <Sdk Name="WowUI.Sdk" Version="0.1.16" />
   <PropertyGroup>
     <!-- Switch to WinExe for production desktop apps to hide the console window -->
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
-  <ItemGroup>
-    <!-- Reference standalone UI component, icon, and ecosystem libraries explicitly -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.16" />
-    <PackageReference Include="WowUI.Router" Version="0.1.16" />
-  </ItemGroup>
-</Project>
-```
-
-```xml
-<!-- Root SDK mode (replaces Microsoft.NET.Sdk in one line) -->
-<Project Sdk="WowUI.Sdk/0.1.16">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0</TargetFramework>
-  </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="WowUI.ArcDesign" Version="0.1.16" />
-  </ItemGroup>
-</Project>
-```
-
-> **Multi-project CPM repositories (`Directory.Packages.props`)**: Add `<Sdk Name="WowUI.Sdk" Version="0.1.16" />` to your WowUI projects (or pin `"msbuild-sdks": { "WowUI.Sdk": "0.1.16" }` in `global.json`). `WowUI.Sdk` automatically supplies lockstep `<PackageVersion>` entries for core framework & dev-tooling packages while letting you version standalone UI component/icon libraries independently in your own `Directory.Packages.props`.
-
-For manual NuGet installation without `WowUI.Sdk`:
-
-```xml
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0</TargetFramework>
-    <LangVersion>preview</LangVersion>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-  </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="WowUI.Desktop" Version="0.1.16" />
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.16" Condition="'$(Configuration)' != 'Release'" />
+    <!-- Optional Debug F12 & Hot Reload: no Condition needed; auto-stripped to 0 DLLs in Release -->
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.16" />
     <!-- Optional UI libraries & routing -->
     <PackageReference Include="WowUI.AntDesign" Version="0.1.16" />
     <PackageReference Include="WowUI.Router" Version="0.1.16" />
   </ItemGroup>
 </Project>
 ```
+
+```xml
+<!-- Scenario 2: Cross-platform UI / Views / ViewModels class library (1 package, just like Avalonia!) -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Only 1 package needed (or reference WowUI.ArcDesign / WowUI.AntDesign directly) -->
+    <PackageReference Include="WowUI" Version="0.1.16" />
+  </ItemGroup>
+</Project>
+```
+
+```xml
+<!-- Scenario 3: Dynamically loaded plugin library (compiles .wowui with 0 WowUI runtime DLLs in bin/) -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI" Version="0.1.16" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>
+```
+
+> **Optional MSBuild SDK (`WowUI.Sdk`)**: Multi-project CPM (`Directory.Packages.props`) repositories that want automatic lockstep `<PackageVersion>` defaults for core/dev packages can also use `<Sdk Name="WowUI.Sdk" Version="0.1.16" />` (additive), `<Project Sdk="WowUI.Sdk/0.1.16">` (root), or `"msbuild-sdks": { "WowUI.Sdk": "0.1.16" }` in `global.json`.
 
 Minimal `Program.cs`:
 
@@ -518,19 +515,20 @@ All figures below are measured on `.NET 11.0.1` (`win-x64`, RyuJIT AVX2 / Native
 
 ## Component Ecosystem & Repository Layout
 
-### Component & Package Ecosystem (34 Lockstep NuGet Packages)
+### Component & Package Ecosystem (38 Lockstep NuGet Packages)
 
 | Layer | Packages | Highlights |
 | :--- | :--- | :--- |
+| **Core Umbrella Package** | **`WowUI`** | Avalonia-style single-package framework entry: aggregates `Core`/`Reactive`/`Mvvm`/`Style`/`Layout`/`Controls`/`Hosting` + transitive source generators (zero platform backend pollution, zero extra DLLs) |
 | **All-in-One Hosts** | `WowUI.Desktop` · `WowUI.Mobile` · `WowUI.Browser` · `WowUI.Hosting` | Generic Host (DI/Config/Logging), multi-window, native file dialogs, OS Drag & Drop, i18n, `TargetFps` limiter, `.UseDeveloperTools()`, transitive `WowUI.Compiler` |
 | **Declarative Router** | `WowUI.Router` | Zero-reflection static routes, path & query params, nested `<RouterOutlet />`, sync/async guards |
 | **Primitives & Markdown** | `WowUI.Controls` · `WowUI.LiveMarkdown` | Inertial scrolling, 100k-item virtual list, 12-placement Portal overlays, IME text editing, streaming GPU Markdown / 17-language syntax highlighting / pure C# LaTeX / GPU Mermaid |
 | **Ant Design Suite** | `WowUI.AntDesign` · `.Mobile` · `.Charts` · `.X` · `.Web3` | 70 desktop components (102 files), 69 mobile components, 42 vector charts, 16 AI chat/Agent components, 12 multi-chain Web3 components, full `SemanticsTree` accessibility |
 | **Arc Design Suite** | `WowUI.ArcDesign` | 276 modern C+D components, 8 OKLCH accents, Dock / Workflow / EditorsPro / AI / Blocks / Mobile |
 | **Vector Icons** | `WowUI.Lucide.Icons` | All **2,199 GPU vector icons + 325 aliases** from Lucide `v1.94.0` with 3-tier Native AOT tree-shaking |
-| **Compiler & Tooling** | `WowUI.Compiler` · `WowUI.HotReload` · `WowUI.DevTools` · `WowUI.Templates` | Roslyn incremental source generator, Debug dual-path Hot Reload, F12 DevTools, 5 official `dotnet new` templates |
+| **Compiler, SDK & Tooling** | `WowUI.Desktop.DevTools` · `WowUI.Mobile.DevTools` · `WowUI.Compiler` · `WowUI.Sdk` · `WowUI.Templates` | Debug Hot Reload & F12 host wiring (auto-stripped to 0 DLLs in Release), Roslyn incremental source generator, optional MSBuild SDK, 5 official `dotnet new` templates |
 
-See [docs/VERSIONING.md](docs/VERSIONING.md) for the complete 34-package dependency graph.
+See [docs/VERSIONING.md](docs/VERSIONING.md) for the complete 38-package dependency graph.
 
 ### Repository Layout
 
@@ -568,7 +566,7 @@ dotnet run --project samples/WowUI.Demo.Gallery       # Full Ant Design ecosyste
 dotnet run --project samples/WowUI.Demo.ArcGallery    # 276-component Arc Design gallery
 dotnet watch --project samples/WowUI.Demo.HotReload   # Debug dual-path Hot Reload demo
 
-# 4. Pack all 34 NuGet packages and run isolated external consumer & 5-template smoke tests
+# 4. Pack all 38 NuGet packages and run isolated single-package, desktop, 5-template & SDK smoke tests
 .\build\pack.ps1
 ```
 
@@ -586,7 +584,7 @@ dotnet watch --project samples/WowUI.Demo.HotReload   # Debug dual-path Hot Relo
 | [docs/COMPONENTS.md](docs/COMPONENTS.md) · [docs/LUCIDE_ICONS.md](docs/LUCIDE_ICONS.md) | Ant Design component & token catalog, Lucide 2,199-icon guide |
 | [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) | Six-platform build rules, workloads, and verification boundaries |
 | [docs/BENCHMARKS_AND_AOT.md](docs/BENCHMARKS_AND_AOT.md) | BenchmarkDotNet baselines, ZeroAlloc gates, and AOT budgets |
-| [docs/VERSIONING.md](docs/VERSIONING.md) | 34-package dependency graph, SemVer 2.0 guarantees, and release checklist |
+| [docs/VERSIONING.md](docs/VERSIONING.md) | 38-package dependency graph, single-package compilation & zero-leak rules, SemVer 2.0 guarantees, and release checklist |
 | [docs/ROADMAP.md](docs/ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) | Execution roadmap, milestone evidence, and release history |
 | [AGENTS.md](AGENTS.md) | Contributor & AI agent engineering constraints |
 

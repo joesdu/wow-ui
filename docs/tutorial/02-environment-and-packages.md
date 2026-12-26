@@ -49,7 +49,7 @@ git config core.hooksPath .githooks
 
 ## 2.2 理解当前支持的两种包安装方式
 
-WowUI 当前处于 **`0.2.0-beta.1`** 预发布阶段（已提供 33 个锁步 NuGet 包与官方脚手架模板 `dotnet new install WowUI.Templates::0.2.0-beta.1`）。本教程演示最贴近离线/源码开发的两种安装方式：
+WowUI 当前版本为 **`0.1.16`**（提供 **38 个锁步 NuGet 包**与官方脚手架模板 `dotnet new install WowUI.Templates::0.1.16`）。与 Avalonia 一样，任意 `WowUI` / `WowUI.*` 包均会自动传递编译期源生成器，无需手工安装 `WowUI.Compiler`。本教程演示最贴近离线/源码开发的两种安装方式：
 
 | 方式 | 适用场景 | 优点 |
 | :--- | :--- | :--- |
@@ -63,7 +63,7 @@ WowUI 当前处于 **`0.2.0-beta.1`** 预发布阶段（已提供 33 个锁步 N
 
 ## 2.3 方式 A（推荐）：打包本地 NuGet 源并创建 `NoteDesk` 项目
 
-### 步骤 1：运行打包脚本生成 33 个 `.nupkg`
+### 步骤 1：运行打包脚本生成 38 个 `.nupkg`
 
 在仓库根目录 `G:\wow-ui` 执行：
 
@@ -71,11 +71,11 @@ WowUI 当前处于 **`0.2.0-beta.1`** 预发布阶段（已提供 33 个锁步 N
 .\build\pack.ps1
 ```
 
-该脚本会依次执行 3 件事：
+该脚本会依次执行 4 件事：
 
-1. 对 `WowUI.slnx` 运行 `dotnet pack -c Release -warnaserror`，把所有 33 个 NuGet 包（含 31 个 `.snupkg` 符号包，`WowUI.Compiler` 纯分析器包与 `WowUI.Templates` 模板包无 `.snupkg`）输出到 **`G:\wow-ui\artifacts\nupkgs\`**。
-2. 逐包校验元数据、`README.md`、`MIT` 许可证、`WowUI.Compiler` 中的 `analyzers/dotnet/cs/WowUI.Compiler.dll` 与 `buildTransitive/WowUI.Compiler.props`，以及 `WowUI.Templates` 中的全部 5 套模板清单。
-3. 在仓库外的临时目录执行独立 `.NET 11` 消费者烟雾测试与 5 套 `dotnet new` 模板隔离蜂巢构建校验，验证不手写 `<AdditionalFiles>` 也能编译运行 `.wowui` 组件与 `[DesignToken]` 源生成器。
+1. 对 `WowUI.slnx` 运行 `dotnet pack -c Release -warnaserror`，把所有 **38 个 NuGet 包**（含 34 个 `.snupkg` 符号包；`WowUI` 顶层聚合元包、`WowUI.Compiler` 纯分析器包、`WowUI.Sdk` 与 `WowUI.Templates` 模板包无 `.snupkg`）输出到 **`G:\wow-ui\artifacts\nupkgs\`**。
+2. 逐包校验元数据、`README.md`、`MIT` 许可证、`WowUI` 顶层聚合契约、`WowUI.Core` -> `WowUI.Compiler` 传递契约，以及 `WowUI.Templates` 中的全部 5 套模板清单。
+3. 在仓库外的临时目录执行单包消费者（仅引用 1 个包即可编译 `.wowui` 与 MVVM 且 `bin/` 零编译器残留）、非 SDK 桌面消费者（验证 `WowUI.Desktop.DevTools` 在 Release 发布下自动 0 DLL 剥离）以及 5 套 `dotnet new` 模板与 `WowUI.Sdk` 烟雾测试。
 
 **预期成功结果**：
 
@@ -85,7 +85,7 @@ WowUI 当前处于 **`0.2.0-beta.1`** 预发布阶段（已提供 33 个锁步 N
 PACK PASSED
 ```
 
-且你能在 `G:\wow-ui\artifacts\nupkgs\` 中看到 `WowUI.AntDesign.0.2.0-beta.1.nupkg`、`WowUI.Platform.Desktop.0.2.0-beta.1.nupkg`、`WowUI.Compiler.0.2.0-beta.1.nupkg`、`WowUI.Templates.0.2.0-beta.1.nupkg` 等全部 **33 个** `.nupkg` 文件。
+且你能在 `G:\wow-ui\artifacts\nupkgs\` 中看到 `WowUI.0.1.16.nupkg`、`WowUI.Desktop.0.1.16.nupkg`、`WowUI.AntDesign.0.1.16.nupkg`、`WowUI.Platform.Desktop.0.1.16.nupkg`、`WowUI.Templates.0.1.16.nupkg` 等全部 **38 个** `.nupkg` 文件。
 
 > [!TIP]
 > 如果你只为了快速重新打包而暂时跳过临时消费者测试，可以加上 `-SkipSmokeTest` 参数：`.\build\pack.ps1 -SkipSmokeTest`。
@@ -111,6 +111,7 @@ Set-Location G:\work\NoteDesk
   </packageSources>
   <packageSourceMapping>
     <packageSource key="local-wowui">
+      <package pattern="WowUI" />
       <package pattern="WowUI.*" />
     </packageSource>
     <packageSource key="nuget.org">
@@ -132,38 +133,36 @@ Set-Location G:\work\NoteDesk
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Ant Design v5/v6 组件库（自动传递 WowUI.Controls / Core / Reactive / Mvvm / Style / Layout） -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.2.0-beta.1" />
+    <!-- Ant Design v5/v6 组件库（自动传递核心框架、MVVM 源生成器与 WowUI.Compiler .wowui 编译器） -->
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.16" />
     <!-- 桌面原生窗口与 Avalonia.NImpeller（Vulkan / Metal / Wayland·X11）渲染后端 -->
-    <PackageReference Include="WowUI.Platform.Desktop" Version="0.2.0-beta.1" />
-    <!-- Roslyn 增量源生成器（内置 buildTransitive/WowUI.Compiler.props） -->
-    <PackageReference Include="WowUI.Compiler" Version="0.2.0-beta.1" />
+    <PackageReference Include="WowUI.Platform.Desktop" Version="0.1.16" />
   </ItemGroup>
 </Project>
 ```
 
 > [!IMPORTANT]
-> **你不需要在 `.csproj` 中手写 `<AdditionalFiles Include="**\*.wowui" />`！**
-> `WowUI.Compiler` 包自带的 `buildTransitive/WowUI.Compiler.props` 会自动为你收集以下文件为 `<AdditionalFiles>`、`<Watch>` 与 `<UpToDateCheckInput>`：
+> **无需单独安装 `WowUI.Compiler`，也无需手写 `<AdditionalFiles Include="**\*.wowui" />`！**
+> 任意 `WowUI` / `WowUI.*` 包均会自底向上自动传递编译期 `WowUI.Compiler`（纯 Roslyn 分析器，绝不进入输出目录 `bin/`），并由 `buildTransitive/WowUI.Compiler.props` 自动收集以下文件为 `<AdditionalFiles>`、`<Watch>` 与 `<UpToDateCheckInput>`：
 > - `**\*.wowui`（组件）
 > - `**\*.css` 与 `**\*.less`（外置样式表，排除 `bin/`、`obj/`、`wwwroot/`、`node_modules/`）
 > - `**\*.svg`（编译期矢量图标资源）
 >
+> > 若你正在创建一个不绑定特定 UI 库的**跨平台共享 UI / ViewModels 类库**，只需安装 **1 个包**：`<PackageReference Include="WowUI" Version="0.1.16" />`（与安装 `Avalonia` 单包的体验完全一致）。
+>
 > 如需接管默认收集行为，可按需设置 `<EnableDefaultWowUiItems>false</EnableDefaultWowUiItems>`、`<EnableDefaultWowUiStyleItems>false</EnableDefaultWowUiStyleItems>`、`<EnableDefaultWowUiSvgItems>false</EnableDefaultWowUiSvgItems>` 或 `<EnableDefaultWowUiWatchItems>false</EnableDefaultWowUiWatchItems>`。
 
-你也可以用 CLI 命令直接安装或追加包（同样会自动走 `nuget.config` 里的 `local-wowui`）：
+你也可以用 CLI 命令直接安装或追加包（同样会自动走 `nuget.config` 里的 `local-wowui`，后续升级直接更新版本号或在 Visual Studio NuGet 管理器一键升级）：
 
 ```powershell
-dotnet add package WowUI.AntDesign --version 0.2.0-beta.1
-dotnet add package WowUI.Platform.Desktop --version 0.2.0-beta.1
-dotnet add package WowUI.Compiler --version 0.2.0-beta.1
+dotnet add package WowUI.AntDesign --version 0.1.16
+dotnet add package WowUI.Platform.Desktop --version 0.1.16
 ```
 
 ### 步骤 4：编写最小自检 `Program.cs` 并运行
@@ -263,9 +262,9 @@ dotnet run
 
 | 现象 | 原因与解决方法 |
 | :--- | :--- |
-| `NU1101: 找不到包 WowUI.AntDesign` | 未执行 `.\build\pack.ps1`，或 `nuget.config` 的 `local-wowui` 路径不正确；检查该目录下是否存在 `WowUI.AntDesign.0.2.0-beta.1.nupkg` |
+| `NU1101: 找不到包 WowUI.AntDesign` | 未执行 `.\build\pack.ps1`，或 `nuget.config` 的 `local-wowui` 路径不正确；检查该目录下是否存在 `WowUI.AntDesign.0.1.16.nupkg` |
 | `NETSDK1045: 当前 .NET SDK 不支持将 .NET 11.0 设置为目标` | 本机 SDK 低于 11.0；请安装 `.NET 11 SDK (11.0.100+)` |
-| 报错 `SeedTokenPatch` 找不到 | 忘记引用 `WowUI.Compiler` 包（它是 `[DesignToken]` 和 `.wowui` 的 Roslyn 源生成器） |
+| 仓库内 `ProjectReference` 示例报错 `SeedTokenPatch` 找不到 | 仓库内 `ProjectReference` 工程需添加 `OutputItemType="Analyzer" PrivateAssets="all"` 的 `WowUI.Compiler.csproj` 引用（外部 NuGet `PackageReference` 消费者已自动传递，无需手动添加） |
 | `dotnet publish -p:PublishTrimmed=true` 报 `NETSDK1124` | 在含源生成器的仓库内勿用全局 `-p:PublishTrimmed=true`；改用 `-p:WowUIVerifyTrimmed=true` 或 `-p:WowUICompilationMode=TrimmedJit` |
 
 ---

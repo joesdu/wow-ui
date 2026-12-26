@@ -6,7 +6,7 @@
 
 ## 4.1 确认项目引用
 
-沿用第 02 章的 `G:\work\NoteDesk\NoteDesk.csproj`，无需新增任何包（已经包含 `WowUI.AntDesign`、`WowUI.Platform.Desktop`、`WowUI.Compiler`）。
+沿用第 02 章的 `G:\work\NoteDesk\NoteDesk.csproj`，无需新增任何包（已经包含 `WowUI.AntDesign` 与 `WowUI.Platform.Desktop`，源生成器 `WowUI.Compiler` 已自动传递）。
 
 目录结构如下：
 

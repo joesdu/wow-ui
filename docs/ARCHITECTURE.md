@@ -591,11 +591,18 @@ sequenceDiagram
 
 ### 7.5 应用宿主：`WowUI.Hosting` + `WowUI.Desktop`（`D-11` 已确认）
 
-目标：应用只引用 `WowUI.Desktop`（+ 可选 UI 库），以 .NET 通用主机方式开发，不再手写窗口 / 后端 / 管线 / 输入 / 渲染循环。
+目标：跨平台类库只引用单个顶层 **`WowUI`** 包（类 `Avalonia`），桌面/移动/浏览器应用只引用 `WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`（+ 可选 UI 库与 `WowUI.*.DevTools`），以 .NET 通用主机方式开发，不再手写窗口 / 后端 / 管线 / 输入 / 渲染循环，也不需要单独安装 `WowUI.Compiler` 或 `WowUI.Mvvm`。
 
 ```text
+WowUI (顶层跨平台聚合包，0 平台后端污染，0 空壳 DLL)
+   └─ WowUI.Core (随包自动传递 WowUI.Compiler 分析器与 WowUI.Core.props/.targets)
+      + WowUI.Reactive + WowUI.Mvvm (透传 CommunityToolkit.Mvvm 源生成器)
+      + WowUI.Style + WowUI.Layout + WowUI.Rendering.Abstractions + WowUI.Platform.Abstractions
+      + WowUI.Controls + WowUI.Hosting
+
 WowUI.Desktop / WowUI.Mobile ── Microsoft.Extensions.Hosting（DI / Configuration / Logging / IHostedService）
    │                             WowUI.Platform.{Desktop|Mobile} + WowUI.Rendering.Impeller + WowUI.Compiler（include="All"）
+   │                             （可选 WowUI.{Desktop|Mobile}.DevTools：Debug 零反射 [ModuleInitializer] 挂接，Release 自动 0 DLL 剥离）
    └─ WowUI.Hosting（平台无关，零额外依赖）── IWowUIBuilder / IWowUIDesignSystem / WowUIContext（含解耦返回通道）
           ▲                  ▲                       ▲                        ▲
    WowUI.AntDesign    WowUI.ArcDesign    WowUI.AntDesign.Mobile          WowUI.Router
@@ -745,12 +752,14 @@ flowchart TD
 
 ```text
 WowUI/
-├── Directory.Build.props            # 统一 .NET 11 / C# 15 / AOT / TrimAnalyzer / Nullable 配置
+├── Directory.Build.props            # 统一 .NET 11 / C# 15 / AOT / TrimAnalyzer / Nullable / NuGet 打包配置
+├── Directory.Build.targets          # 全包链源生成器传递 (PrivateAssets=none) 与仓库内 WowUI.Compiler 零运行期输出隔离
 ├── Directory.Packages.props         # NuGet 中央包版本管理 (CPM)
 ├── global.json                      # 锁定 .NET 11 SDK
 ├── WowUI.slnx                       # 现代 XML 解决方案文件
 ├── src/
-│   ├── WowUI.Core/                  # NodeArena、组件基类、生命周期、事件系统、DirtyFlags (net11.0)
+│   ├── WowUI/                       # 顶层跨平台核心聚合包（对标 Avalonia，单包聚合核心框架与源生成器，无空壳 DLL）
+│   ├── WowUI.Core/                  # NodeArena、组件基类、生命周期、事件系统、DirtyFlags 与编译器根传递 (net11.0)
 │   ├── WowUI.HotReload/             # Debug 双路径热重载（Release/AOT 静态裁剪）
 │   ├── WowUI.Reactive/              # Glitch-Free Signal 内核、FrameScheduler、DisposableBag
 │   ├── WowUI.Reactive.R3/           # R3 零分配 AOT 响应式适配（D-02 官方首选，六端与 WASM 优先）
@@ -764,9 +773,11 @@ WowUI/
 │   ├── WowUI.Platform.Abstractions/ # IPlatformHost、ISurfaceLifecycleHost、Touch、IImeBridge、IClipboard、INotificationCenter、IMobilePermissionService、IMobileDeviceFeatureService
 │   ├── WowUI.Platform.Desktop/      # D-05 纯原生桌面宿主（Win32 Vulkan + macOS Cocoa/Metal + Linux Wayland/X11/Vulkan）
 │   ├── WowUI.Hosting/               # D-11 平台无关应用宿主契约（IWowUIBuilder / IWowUIDesignSystem / WowUIContext + 解耦返回通道）
-│   ├── WowUI.Desktop/               # D-11 一站式桌面应用包（通用主机 + DI + 窗口 + 渲染循环 + 源生成器传递）
+│   ├── WowUI.Desktop/               # D-11 一站式桌面应用包（通用主机 + DI + 窗口 + 渲染循环 + 源生成器传递，0 开发期依赖）
+│   ├── WowUI.Desktop.DevTools/      # 桌面端 Debug 热重载 + F12 自动挂接包（Release 自动从 bin/、publish/ 与 deps.json 零残留剥离）
 │   ├── WowUI.Platform.Mobile/       # Android (WowUiAndroidSurfaceView/Vulkan+GLES/Choreographer/原生服务) & iOS (WowUiIosMetalView/Metal/CADisplayLink/SafeArea) & TouchInputRouter
-│   ├── WowUI.Mobile/                # 一站式移动应用宿主包（WowUIMobileApplication / WowUIMobileSession / WowUiAndroidActivity / WowUiIos* 基类）
+│   ├── WowUI.Mobile/                # 一站式移动应用宿主包（WowUIMobileApplication / WowUIMobileSession / WowUiAndroidActivity / WowUiIos* 基类，0 开发期依赖）
+│   ├── WowUI.Mobile.DevTools/       # 移动端 Debug 远程 Chrome F12 自动挂接包（Release 自动 0 DLL 剥离）
 │   ├── WowUI.Platform.Browser/      # WebAssembly [JSImport] Skwasm Canvas / 隐藏 input IME / Font / ARIA 宿主
 │   ├── WowUI.Browser/               # 一站式浏览器应用宿主包（通用主机 + Skwasm 渲染管线）
 │   ├── WowUI.Controls/              # 无样式原生原语控件 (Input, ScrollView, VirtualList, Portal, Overlay)

@@ -64,6 +64,7 @@
        ========================================================================= -->
   <ItemGroup Condition="'$(ManagePackageVersionsCentrally)' == 'true' and '$(WowUIManagePackageVersions)' != 'false' and '$(WowUIVersion)' != ''">
     <!-- Core runtime & platform host packages -->
+    <_WowUiDefaultPackageVersion Include="WowUI" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Core" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Reactive" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Style" Version="$(WowUIVersion)" />
@@ -71,6 +72,7 @@
     <_WowUiDefaultPackageVersion Include="WowUI.Controls" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Hosting" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Rendering.Abstractions" Version="$(WowUIVersion)" />
+    <_WowUiDefaultPackageVersion Include="WowUI.Rendering.Gpu" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Rendering.Impeller" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Platform.Abstractions" Version="$(WowUIVersion)" />
     <_WowUiDefaultPackageVersion Include="WowUI.Platform.Desktop" Version="$(WowUIVersion)" />
@@ -105,8 +107,7 @@
     <_WowUiAutoPackageRef Include="WowUI.Browser" Condition="'$(_WowUiEffectivePlatform)' == 'browser'" />
 
     <!-- Library baseline when explicitly opted into Library platform -->
-    <_WowUiAutoPackageRef Include="WowUI.Controls" Condition="'$(_WowUiEffectivePlatform)' == 'library'" />
-    <_WowUiAutoPackageRef Include="WowUI.Hosting" Condition="'$(_WowUiEffectivePlatform)' == 'library'" />
+    <_WowUiAutoPackageRef Include="WowUI" Condition="'$(_WowUiEffectivePlatform)' == 'library'" />
 
     <!-- Development-only host packages (omitted completely from Release builds by default) -->
     <_WowUiAutoPackageRef Include="WowUI.Desktop.DevTools" Condition="'$(_WowUiIncludeDesktopDevTools)' == 'true'" />
@@ -133,7 +134,8 @@
        ========================================================================= -->
   <ItemGroup Condition="'$(WowUIEnableCompiler)' != 'false' and '$(UseWowUI)' != 'false' and '$(WowUIVersion)' != ''">
     <_WowUiPkgPrefixCheck Include="@(PackageReference)">
-      <_IsWowUi>$([System.String]::Copy('%(Identity)').StartsWith('WowUI.', System.StringComparison.OrdinalIgnoreCase))</_IsWowUi>
+      <_IsWowUi>false</_IsWowUi>
+      <_IsWowUi Condition="$([System.String]::Copy('%(Identity)').Equals('WowUI', System.StringComparison.OrdinalIgnoreCase)) or $([System.String]::Copy('%(Identity)').StartsWith('WowUI.', System.StringComparison.OrdinalIgnoreCase))">true</_IsWowUi>
     </_WowUiPkgPrefixCheck>
 
     <_WowUiCompilerTrigger Include="AutoRef" Condition="'$(_WowUiShouldAutoRef)' == 'true'" />

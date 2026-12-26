@@ -253,6 +253,7 @@ public sealed partial class PackagingVerificationTests
 
         string[] coreAndDevPackages =
         [
+            "WowUI",
             "WowUI.Core",
             "WowUI.Reactive",
             "WowUI.Style",
@@ -260,6 +261,7 @@ public sealed partial class PackagingVerificationTests
             "WowUI.Controls",
             "WowUI.Hosting",
             "WowUI.Rendering.Abstractions",
+            "WowUI.Rendering.Gpu",
             "WowUI.Rendering.Impeller",
             "WowUI.Platform.Abstractions",
             "WowUI.Platform.Desktop",
@@ -315,6 +317,79 @@ public sealed partial class PackagingVerificationTests
             Assert.DoesNotContain(projRefs, static r => r.Contains("WowUI.DevTools", StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain(projRefs, static r => r.Contains("WowUI.HotReload", StringComparison.OrdinalIgnoreCase));
         }
+    }
+
+    [Fact]
+    public void WowUiUmbrellaPackage_TransitiveCompilerFlow_AndNonSdkDevToolsReleasePruning_AreConfigured()
+    {
+        var root = FindRepoRoot();
+        var slnxText = File.ReadAllText(Path.Combine(root, "WowUI.slnx"));
+        Assert.Contains("Path=\"src/WowUI/WowUI.csproj\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"Directory.Build.targets\"", slnxText, StringComparison.Ordinal);
+
+        // 1. Top-level 'WowUI' umbrella meta-package (Avalonia-style single package for cross-platform UI libraries & plugins)
+        var umbrellaPath = Path.Combine(root, "src", "WowUI", "WowUI.csproj");
+        Assert.True(File.Exists(umbrellaPath), "src/WowUI/WowUI.csproj must exist.");
+        var umbrellaDoc = XDocument.Load(umbrellaPath);
+        string? GetUmbrellaProp(string name) => umbrellaDoc.Descendants().FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+
+        Assert.Equal("WowUI", GetUmbrellaProp("PackageId"));
+        Assert.Equal("false", GetUmbrellaProp("IncludeBuildOutput"));
+        Assert.Equal("false", GetUmbrellaProp("IncludeSymbols"));
+
+        var umbrellaRefs = umbrellaDoc.Descendants()
+            .Where(static e => e.Name.LocalName == "ProjectReference")
+            .Select(static e => e.Attribute("Include")?.Value ?? string.Empty)
+            .ToList();
+        foreach (var expectedRef in new[]
+        {
+            "WowUI.Core.csproj",
+            "WowUI.Reactive.csproj",
+            "WowUI.Mvvm.csproj",
+            "WowUI.Style.csproj",
+            "WowUI.Layout.csproj",
+            "WowUI.Rendering.Abstractions.csproj",
+            "WowUI.Platform.Abstractions.csproj",
+            "WowUI.Controls.csproj",
+            "WowUI.Hosting.csproj",
+            "WowUI.Compiler.csproj"
+        })
+        {
+            Assert.Contains(umbrellaRefs, r => r.EndsWith(expectedRef, StringComparison.Ordinal));
+        }
+
+        // 2. WowUI.Core flows WowUI.Compiler from the root, and Directory.Build.targets flows analyzers across runtime packages
+        var coreDoc = XDocument.Load(Path.Combine(root, "src", "WowUI.Core", "WowUI.Core.csproj"));
+        var coreRefs = coreDoc.Descendants()
+            .Where(static e => e.Name.LocalName == "ProjectReference")
+            .Select(static e => e.Attribute("Include")?.Value ?? string.Empty)
+            .ToList();
+        Assert.Contains(coreRefs, static r => r.EndsWith("WowUI.Compiler.csproj", StringComparison.Ordinal));
+
+        var dirTargetsText = File.ReadAllText(Path.Combine(root, "Directory.Build.targets"));
+        Assert.Contains("<PrivateAssets>none</PrivateAssets>", dirTargetsText, StringComparison.Ordinal);
+        Assert.Contains("_WowUiIsolateCompilerProjectReferenceBeforeResolve", dirTargetsText, StringComparison.Ordinal);
+        Assert.Contains("_WowUiPruneCompilerFromInRepoRuntimeAssets", dirTargetsText, StringComparison.Ordinal);
+
+        // 3. DevelopmentDependency=true on Compiler and DevTools packages so NuGet adds PrivateAssets=all on direct install
+        foreach (var devPkg in new[] { "WowUI.Compiler", "WowUI.Desktop.DevTools", "WowUI.Mobile.DevTools" })
+        {
+            var devDoc = XDocument.Load(Path.Combine(root, "src", devPkg, $"{devPkg}.csproj"));
+            var devDep = devDoc.Descendants().FirstOrDefault(static e => e.Name.LocalName == "DevelopmentDependency")?.Value.Trim();
+            Assert.Equal("true", devDep);
+        }
+
+        // 4. Non-SDK Release auto-pruning in WowUI.Desktop.DevTools.targets & WowUI.Mobile.DevTools.targets
+        var desktopDevTargets = File.ReadAllText(Path.Combine(root, "src", "WowUI.Desktop.DevTools", "buildTransitive", "WowUI.Desktop.DevTools.targets"));
+        Assert.Contains("_WowUiDesktopDevToolsActive", desktopDevTargets, StringComparison.Ordinal);
+        Assert.Contains("_WowUiPruneInactiveDesktopDevToolsPackageAssets", desktopDevTargets, StringComparison.Ordinal);
+        Assert.Contains("WowUI.Compiler.Core", desktopDevTargets, StringComparison.Ordinal);
+        Assert.Contains("TrimDepsJsonLibrariesWithoutAssets", desktopDevTargets, StringComparison.Ordinal);
+
+        var mobileDevTargets = File.ReadAllText(Path.Combine(root, "src", "WowUI.Mobile.DevTools", "buildTransitive", "WowUI.Mobile.DevTools.targets"));
+        Assert.Contains("_WowUiMobileDevToolsActive", mobileDevTargets, StringComparison.Ordinal);
+        Assert.Contains("_WowUiPruneInactiveMobileDevToolsPackageAssets", mobileDevTargets, StringComparison.Ordinal);
+        Assert.Contains("TrimDepsJsonLibrariesWithoutAssets", mobileDevTargets, StringComparison.Ordinal);
     }
 
     [Fact]

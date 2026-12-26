@@ -1,13 +1,89 @@
 <Project Condition="'$(_WowUiMobileDevToolsTargetsImported)' != 'true'">
   <PropertyGroup>
     <_WowUiMobileDevToolsTargetsImported>true</_WowUiMobileDevToolsTargetsImported>
+
+    <_WowUiMobileDevToolsActive>false</_WowUiMobileDevToolsActive>
+    <_WowUiMobileDevToolsActive Condition="'$(WowUIEnableDevTools)' == 'true' or '$(IsTestProject)' == 'true'">true</_WowUiMobileDevToolsActive>
+    <_WowUiMobileDevToolsActive Condition="'$(_WowUiMobileDevToolsActive)' != 'true'
+                                       and '$(Configuration)' != 'Release'
+                                       and '$(WowUIEnableDevTools)' != 'false'">true</_WowUiMobileDevToolsActive>
+
+    <TrimDepsJsonLibrariesWithoutAssets Condition="'$(_WowUiMobileDevToolsActive)' != 'true'
+                                               and '$(WowUIKeepDevAssembliesInRelease)' != 'true'
+                                               and '$(TrimDepsJsonLibrariesWithoutAssets)' == ''">true</TrimDepsJsonLibrariesWithoutAssets>
+    <DefineConstants Condition="'$(_WowUiMobileDevToolsActive)' == 'true' and !$(DefineConstants.Contains('WOWUI_DEVTOOLS'))">$(DefineConstants);WOWUI_DEVTOOLS</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'
                         and '$(MSBuildProjectName)' != 'WowUI.Mobile.DevTools'
-                        and '$(WowUIDisableDevToolsBootstrap)' != 'true'">
+                        and '$(WowUIDisableDevToolsBootstrap)' != 'true'
+                        and '$(_WowUiMobileDevToolsActive)' == 'true'">
     <Compile Include="$(MSBuildThisFileDirectory)WowUI.Mobile.DevTools.Bootstrap.cs"
              Link="_WowUI\WowUI.Mobile.DevTools.Bootstrap.cs"
              Visible="false" />
   </ItemGroup>
+
+  <Target Name="_WowUiPruneInactiveMobileDevToolsPackageAssets"
+          AfterTargets="ResolvePackageAssets"
+          BeforeTargets="ResolveLockFileCopyLocalFiles"
+          Condition="'$(MSBuildProjectName)' != 'WowUI.Mobile.DevTools'
+                 and '$(_WowUiMobileDevToolsActive)' != 'true'
+                 and '$(WowUIKeepDevAssembliesInRelease)' != 'true'
+                 and '$(PublishAot)' != 'true'
+                 and '$(PublishTrimmed)' != 'true'">
+    <ItemGroup>
+      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)"
+                             Condition="'%(RuntimeCopyLocalItems.Filename)' == 'WowUI.Mobile.DevTools'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.DevTools'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.DevTools.Protocol'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_WowUiPruneInactiveMobileDevToolsAfterCompile"
+          AfterTargets="CoreCompile"
+          BeforeTargets="GenerateBuildDependencyFile;GeneratePublishDependencyFile;CopyFilesToOutputDirectory"
+          Condition="'$(MSBuildProjectName)' != 'WowUI.Mobile.DevTools'
+                 and '$(_WowUiMobileDevToolsActive)' != 'true'
+                 and '$(WowUIKeepDevAssembliesInRelease)' != 'true'
+                 and '$(PublishAot)' != 'true'
+                 and '$(PublishTrimmed)' != 'true'">
+    <ItemGroup>
+      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)"
+                             Condition="'%(RuntimeCopyLocalItems.Filename)' == 'WowUI.Mobile.DevTools'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.DevTools'
+                                     or '%(RuntimeCopyLocalItems.Filename)' == 'WowUI.DevTools.Protocol'" />
+      <ResolvedCompileFileDefinitions Remove="@(ResolvedCompileFileDefinitions)"
+                                      Condition="'%(ResolvedCompileFileDefinitions.Filename)' == 'WowUI.Mobile.DevTools'
+                                              or '%(ResolvedCompileFileDefinitions.Filename)' == 'WowUI.DevTools'
+                                              or '%(ResolvedCompileFileDefinitions.Filename)' == 'WowUI.DevTools.Protocol'" />
+      <ReferencePath Remove="@(ReferencePath)"
+                     Condition="'%(ReferencePath.Filename)' == 'WowUI.Mobile.DevTools'
+                             or '%(ReferencePath.Filename)' == 'WowUI.DevTools'
+                             or '%(ReferencePath.Filename)' == 'WowUI.DevTools.Protocol'" />
+      <ReferenceDependencyPaths Remove="@(ReferenceDependencyPaths)"
+                                Condition="'%(ReferenceDependencyPaths.Filename)' == 'WowUI.Mobile.DevTools'
+                                        or '%(ReferenceDependencyPaths.Filename)' == 'WowUI.DevTools'
+                                        or '%(ReferenceDependencyPaths.Filename)' == 'WowUI.DevTools.Protocol'" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)"
+                               Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'WowUI.Mobile.DevTools'
+                                       or '%(ReferenceCopyLocalPaths.Filename)' == 'WowUI.DevTools'
+                                       or '%(ReferenceCopyLocalPaths.Filename)' == 'WowUI.DevTools.Protocol'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_WowUiPruneInactiveMobileDevToolsBeforePublishCopy"
+          AfterTargets="ComputeFilesToPublish"
+          BeforeTargets="CopyFilesToPublishDirectory"
+          Condition="'$(MSBuildProjectName)' != 'WowUI.Mobile.DevTools'
+                 and '$(_WowUiMobileDevToolsActive)' != 'true'
+                 and '$(WowUIKeepDevAssembliesInRelease)' != 'true'
+                 and '$(PublishAot)' != 'true'
+                 and '$(PublishTrimmed)' != 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.Filename)' == 'WowUI.Mobile.DevTools'
+                                     or '%(ResolvedFileToPublish.Filename)' == 'WowUI.DevTools'
+                                     or '%(ResolvedFileToPublish.Filename)' == 'WowUI.DevTools.Protocol'" />
+    </ItemGroup>
+  </Target>
 </Project>

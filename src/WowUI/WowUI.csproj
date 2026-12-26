@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <PackageId>WowUI</PackageId>
+    <Title>WowUI Declarative GPU UI Framework</Title>
+    <Description>All-in-one platform-neutral WowUI framework package (like Avalonia): aggregates NodeArena, Signal reactivity, zero-reflection MVVM bindings, Design Tokens &amp; CSS-in-C#, Flexbox/Grid layout, DisplayList rendering &amp; platform abstractions, core UI primitives, generic hosting contracts, and the compile-time .wowui / [DesignToken] / CommunityToolkit.Mvvm source generators with zero runtime compiler or DevTools overhead.</Description>
+    <PackageTags>wowui;ui;framework;declarative;signals;mvvm;design-tokens;flexbox;grid;aot;dotnet</PackageTags>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+    <IsAotCompatible>false</IsAotCompatible>
+    <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Core\WowUI.Core.csproj" PrivateAssets="none" />
+    <ProjectReference Include="..\WowUI.Reactive\WowUI.Reactive.csproj" PrivateAssets="none" />
+    <ProjectReference Include="..\WowUI.Mvvm\WowUI.Mvvm.csproj" PrivateAssets="none" />
+    <ProjectReference Include="..\WowUI.Style\WowUI.Style.csproj" PrivateAssets="none" />
+    <ProjectReference Include="..\WowUI.Layout\WowUI.Layout.csproj" PrivateAssets="none" />
+    <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" PrivateAssets="none" />
+    <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" PrivateAssets="none" />
+    <ProjectReference Include="..\WowUI.Controls\WowUI.Controls.csproj" PrivateAssets="none" />
+    <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" PrivateAssets="none" />
+    <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
+                      Private="false"
+                      PrivateAssets="none" />
+  </ItemGroup>
+</Project>

@@ -20,7 +20,7 @@
   - [1. 环境准备](#1-环境准备)
   - [2. 安装 IDE 插件（Visual Studio / VS Code）](#2-安装-ide-插件visual-studio--vs-code)
   - [3. 安装项目模板并创建应用](#3-安装项目模板并创建应用)
-  - [4. 手动引用 NuGet 包](#4-手动引用-nuget-包)
+  - [4. 引用 NuGet 包（推荐，类 Avalonia 模式）或使用 `WowUI.Sdk`](#4-引用-nuget-包推荐类-avalonia-模式或使用-wowuisdk)
   - [5. 开发调试、热重载与发布事项](#5-开发调试热重载与发布事项)
 - [`.wowui` 语法特点](#wowui-语法特点)
 - [渲染原理与核心架构](#渲染原理与核心架构)
@@ -44,7 +44,7 @@
 - **对标 Ant Design 的 Design Token 驱动 CSS-in-C#**：内置 `SeedToken -> Algorithm (Default/Dark/Compact) -> MapToken -> AliasToken -> ComponentToken` 三层派生、`ThemeHash` 样式缓存池、源生成零反射 `*TokenPatch`（`Optional<T>`），跳过 Web CSS-in-JS 字符串拼接与 CSSOM 重解析，万节点亮/暗换肤仅 ~1.15 ms / 0 B。
 - **纯 C# 数据导向布局引擎与 `NodeArena`（SoA）**：内置 W3C Flexbox L1、CSS Grid L1、Positioned L3、`RelayoutBoundary`、9-slot 测量缓存与 `direction: rtl` 镜像，全六端零 FFI 跨界文本测量乒乓开销。
 - **单核多前端响应式体系**：底层基于 Glitch-Free Push-Pull Signal DAG，同时原生兼容 **MVVM 编译期零反射绑定（`CommunityToolkit.Mvvm`）**、**R3（`WowUI.Reactive.R3`，AOT/WASM 首选）** 与 **Rx.NET（`WowUI.Reactive.Rx`）**。
-- **完整组件生态与 34 个锁步 NuGet 包**：内置 8 大原生 GPU 组件与图标库（`WowUI.Controls`、`WowUI.AntDesign` 70 组件 / 102 文件、`WowUI.ArcDesign` 276 组件、`WowUI.AntDesign.Mobile` 69 组件、`WowUI.AntDesign.Charts` 42 图表、`WowUI.AntDesign.X` 16 AI 组件、`WowUI.AntDesign.Web3` 12 多链组件、`WowUI.Lucide.Icons` 2,199 矢量图标 + 325 别名）、流式原生 GPU Markdown/LaTeX/Mermaid 引擎（`WowUI.LiveMarkdown`）、零反射声明式路由（`WowUI.Router`）与 5 套官方 `dotnet new` 模板（`WowUI.Templates`）。
+- **完整组件生态与 38 个锁步 NuGet 包（类 Avalonia 单包开箱编译）**：顶层核心聚合包 `WowUI` 与一站式宿主包 `WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser` 及全系 UI 组件库均自底向上自动传递编译期源生成器（`WowUI.Compiler` + `CommunityToolkit.Mvvm`），跨平台类库或插件仅需安装 **1 个包** 即可编译 `.wowui`，且 `WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools` 在 Release 构建与发布时自动剥离至 **0 个编译期/开发期 DLL**；内置 8 大原生 GPU 组件与图标库（`WowUI.Controls`、`WowUI.AntDesign` 70 组件 / 102 文件、`WowUI.ArcDesign` 276 组件、`WowUI.AntDesign.Mobile` 69 组件、`WowUI.AntDesign.Charts` 42 图表、`WowUI.AntDesign.X` 16 AI 组件、`WowUI.AntDesign.Web3` 12 多链组件、`WowUI.Lucide.Icons` 2,199 矢量图标 + 325 别名）、流式原生 GPU Markdown/LaTeX/Mermaid 引擎（`WowUI.LiveMarkdown`）、零反射声明式路由（`WowUI.Router`）与 5 套官方 `dotnet new` 模板（`WowUI.Templates`）。
 - **开箱即用的双 IDE 工具链与 Chrome F12 级调试器**：共享 Native AOT 语言服务器（`wowui-lsp`）、双模实时交互分栏预览（`WowUI.PreviewHost`）与 TextMate 语法，同步支撑 **Visual Studio 2022/2026** 与 **VS Code**；内置一行 `builder.UseDeveloperTools()` 接入的 Debug 双路径热重载与 F12 调试器（Release / AOT 自动裁剪至零字节）。
 
 ---
@@ -107,11 +107,11 @@ dotnet new list wowui
 
 | 模板短名称 | 适用场景 | 包含能力 |
 | :--- | :--- | :--- |
-| `wowui-desktop` | 最小原生 GPU 桌面应用 | `WowUI.Desktop`、DI 依赖注入、FPS 帧率控制（`--fps`） |
-| `wowui-antd` | 多页 Ant Design 桌面应用 | `WowUI.Desktop` + `WowUI.AntDesign` + `WowUI.Router` + F12 调试器与热重载 |
-| `wowui-arc` | Arc Design 桌面应用 | `WowUI.Desktop` + `WowUI.ArcDesign`（OKLCH 强调色与紧凑主题） |
-| `wowui-mobile` | 跨平台移动应用（Android / iOS） | `WowUI.Platform.Mobile` + `WowUI.AntDesign.Mobile` + `WowUI.Compiler` |
-| `wowui-wasm` | 浏览器 Skwasm 应用（WebAssembly） | `WowUI.Platform.Browser` + `WowUI.Rendering.Web` + `WowUI.AntDesign` |
+| `wowui-desktop` | 最小原生 GPU 桌面应用 | `WowUI.Desktop` + `WowUI.Desktop.DevTools`、DI 依赖注入、FPS 帧率控制（`--fps`） |
+| `wowui-antd` | 多页 Ant Design 桌面应用 | `WowUI.Desktop` + `WowUI.Desktop.DevTools` + `WowUI.AntDesign` + `WowUI.Router` |
+| `wowui-arc` | Arc Design 桌面应用 | `WowUI.Desktop` + `WowUI.Desktop.DevTools` + `WowUI.ArcDesign`（OKLCH 强调色与紧凑主题） |
+| `wowui-mobile` | 跨平台移动应用（Android / iOS） | `WowUI.Mobile` + `WowUI.AntDesign.Mobile`（自动传递 `.wowui` 编译器） |
+| `wowui-wasm` | 浏览器 Skwasm 应用（WebAssembly） | `WowUI.Browser` + `WowUI.AntDesign`（自动传递 `.wowui` 编译器） |
 
 创建一个内置 Ant Design 与声明式路由的桌面应用并立即运行：
 
@@ -124,63 +124,61 @@ dotnet run
 
 ---
 
-### 4. 使用 `WowUI.Sdk`（推荐）或手动引用 NuGet 包
+### 4. 引用 NuGet 包（推荐，类 Avalonia 模式）或使用 `WowUI.Sdk`
 
-推荐通过官方 MSBuild Project SDK **`WowUI.Sdk`** 接管**核心框架与开发期工具**（`WowUI.Desktop`/`Mobile`/`Browser`、`WowUI.Compiler` 编译期源生成器、以及仅在 Debug 自动引入的 `WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools`，Release 物理不落盘）；UI 组件库、图标库与可选扩展库（`WowUI.ArcDesign`、`WowUI.AntDesign`、`WowUI.Lucide.Icons`、`WowUI.Router`、`WowUI.Mvvm` 等）保持为独立 NuGet 包，按需通过常规 `<PackageReference>` 自行引入。支持**附加式**与**根式**两种声明：
+WowUI 采用对标 **Avalonia** 的单包聚合与编译期资产自动传递设计：
+- **无需手写 `WowUI.Compiler`、`WowUI.Mvvm` 或 `<AdditionalFiles>`**：无论安装顶层核心包 **`WowUI`**、平台宿主包（`WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`），还是任意 UI 组件库（`WowUI.ArcDesign` / `WowUI.AntDesign`），都会自动传递编译期 `.wowui`、`[DesignToken]` 与 `CommunityToolkit.Mvvm` 源生成器，且分析器绝不进入 `bin/` 或发布目录。
+- **直接通过 NuGet 管理器一键升级**：所有依赖均为标准 `<PackageReference>`，可在 Visual Studio / Rider NuGet 包管理器、`dotnet add package` 或 `Directory.Packages.props` 中直接升级版本。
+- **开发期工具在 Release 下自动物理剥离**：即使直接从 NuGet 界面无条件安装 `WowUI.Desktop.DevTools`（无需手写 `Condition`），Debug 下自动激活 F12 调试器与热重载，**Release 构建与发布时其内置 MSBuild 目标会自动从 `bin/Release/`、`publish/` 与 `*.deps.json` 中完全剥离全部开发期/编译期 DLL（0 残留）**。
 
 ```xml
-<!-- 方式 A：附加式 SDK（保留 Microsoft.NET.Sdk） -->
+<!-- 场景 1：桌面应用宿主项目（标准 Microsoft.NET.Sdk） -->
 <Project Sdk="Microsoft.NET.Sdk">
-  <Sdk Name="WowUI.Sdk" Version="0.1.16" />
   <PropertyGroup>
     <!-- 发布正式桌面应用可改为 WinExe 以隐藏控制台窗口 -->
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
-  <ItemGroup>
-    <!-- UI 组件库、图标库与可选能力由项目按需自行引入 -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.16" />
-    <PackageReference Include="WowUI.Router" Version="0.1.16" />
-  </ItemGroup>
-</Project>
-```
-
-```xml
-<!-- 方式 B：根式 SDK（单行替代 Microsoft.NET.Sdk） -->
-<Project Sdk="WowUI.Sdk/0.1.16">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0</TargetFramework>
-  </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="WowUI.ArcDesign" Version="0.1.16" />
-  </ItemGroup>
-</Project>
-```
-
-> **多项目 + CPM（`Directory.Packages.props`）仓库**：在用到 WowUI 的项目中添加 `<Sdk Name="WowUI.Sdk" Version="0.1.16" />`（或在 `global.json` 中统一声明 `"msbuild-sdks": { "WowUI.Sdk": "0.1.16" }`），`WowUI.Sdk` 会自动为全部核心框架与开发期包注入锁步 `<PackageVersion>`，无需在 `Directory.Packages.props` 中重复登记十几行核心与开发期包；独立 UI 组件/图标库仍在你自己的 `Directory.Packages.props` 中显式控制版本。
-
-如需手动引用 NuGet 包（不使用 `WowUI.Sdk`）：
-
-```xml
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0</TargetFramework>
-    <LangVersion>preview</LangVersion>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-  </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="WowUI.Desktop" Version="0.1.16" />
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.16" Condition="'$(Configuration)' != 'Release'" />
+    <!-- 可选开发期 F12 与热重载：无需写 Condition，Release 构建/发布自动 0 DLL 剥离 -->
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.16" />
     <!-- 按需选择 UI 组件库与可选能力 -->
     <PackageReference Include="WowUI.AntDesign" Version="0.1.16" />
     <PackageReference Include="WowUI.Router" Version="0.1.16" />
   </ItemGroup>
 </Project>
 ```
+
+```xml
+<!-- 场景 2：跨平台 UI / Views / ViewModels 类库（类 Avalonia，仅需 1 个包即可编译 .wowui 与 MVVM！） -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 仅需 1 个顶层包（若类库直接使用 ArcDesign / AntDesign，也可只引对应 UI 库 1 个包） -->
+    <PackageReference Include="WowUI" Version="0.1.16" />
+  </ItemGroup>
+</Project>
+```
+
+```xml
+<!-- 场景 3：动态加载插件类库（编译 .wowui 且输出目录 0 个 WowUI 运行时 DLL） -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WowUI" Version="0.1.16" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>
+```
+
+> **可选进阶：使用 `WowUI.Sdk`（MSBuild Project SDK）**  
+> 对于大型多项目 + CPM（`Directory.Packages.props`）仓库，若希望自动注入核心与开发期包的锁步 `<PackageVersion>`，仍可按需使用 `<Sdk Name="WowUI.Sdk" Version="0.1.16" />`（附加式）、`<Project Sdk="WowUI.Sdk/0.1.16">`（根式）或在 `global.json` 中声明 `"msbuild-sdks": { "WowUI.Sdk": "0.1.16" }`，两种模式 100% 兼容。
 
 最小 `Program.cs` 入口：
 
@@ -520,19 +518,20 @@ flowchart LR
 
 ## 组件生态与工程结构
 
-### 组件与扩展包生态（34 个锁步 NuGet 包）
+### 组件与扩展包生态（38 个锁步 NuGet 包）
 
 | 类别 | 核心包 | 亮点能力 |
 | :--- | :--- | :--- |
+| **顶层跨平台核心包** | **`WowUI`** | 对标 `Avalonia` 的单包聚合入口：整合 `Core`/`Reactive`/`Mvvm`/`Style`/`Layout`/`Controls`/`Hosting` 与编译期源生成器（零平台后端污染、零额外 DLL） |
 | **一站式应用宿主** | `WowUI.Desktop` · `WowUI.Mobile` · `WowUI.Browser` · `WowUI.Hosting` | 统一通用主机（DI/配置/日志）、多窗口、原生文件对话框、系统级 Drag & Drop、i18n、手动 FPS 锁、`.UseDeveloperTools()`，自动传递 `WowUI.Compiler` |
 | **声明式路由** | `WowUI.Router` | 零反射静态路由表、路径与查询参数提取、嵌套 `<RouterOutlet />` 与导航守卫 |
 | **基础与文档控件** | `WowUI.Controls` · `WowUI.LiveMarkdown` | 惯性滚动、10 万项虚拟列表、12 方位 Portal 浮层、IME 文本编辑、原生 GPU 流式 Markdown / 17 语言代码高亮 / 纯 C# LaTeX / GPU Mermaid |
 | **Ant Design 生态** | `WowUI.AntDesign` · `.Mobile` · `.Charts` · `.X` · `.Web3` | 70 桌面组件（102 文件）、69 移动组件、42 矢量图表、16 AI 对话与流式 Agent 组件、12 多链 Web3 组件，全库接入 `SemanticsTree` |
 | **Arc Design 生态** | `WowUI.ArcDesign` | 276 个现代 C+D 组件、OKLCH 8 强调色、Dock / Workflow / EditorsPro / AI / Blocks / Mobile |
 | **矢量图标库** | `WowUI.Lucide.Icons` | Lucide `v1.94.0` 全部 **2,199 个原生 GPU 矢量图标 + 325 别名**，三层 Native AOT Tree-Shaking |
-| **编译器与开发工具** | `WowUI.Compiler` · `WowUI.HotReload` · `WowUI.DevTools` · `WowUI.Templates` | Roslyn 增量源生成器、Debug 双路径热重载、F12 调试器、5 套官方 `dotnet new` 模板 |
+| **编译器、SDK 与工具** | `WowUI.Desktop.DevTools` · `WowUI.Mobile.DevTools` · `WowUI.Compiler` · `WowUI.Sdk` · `WowUI.Templates` | Debug 热重载与 F12 宿主挂接（Release 自动 0 DLL 剥离）、Roslyn 增量源生成器、可选 MSBuild SDK、5 套官方 `dotnet new` 模板 |
 
-完整 34 包分层依赖图详见 [docs/VERSIONING.md](docs/VERSIONING.md)。
+完整 38 包分层依赖图详见 [docs/VERSIONING.md](docs/VERSIONING.md)。
 
 ### 仓库目录结构
 
@@ -570,7 +569,7 @@ dotnet run --project samples/WowUI.Demo.Gallery       # Ant Design 全生态组�
 dotnet run --project samples/WowUI.Demo.ArcGallery    # Arc Design 276 组件画廊
 dotnet watch --project samples/WowUI.Demo.HotReload   # Debug 双路径热重载演示
 
-# 4. 本地打包全部 34 个 NuGet 包并运行仓库外消费者 + 5 套模板端到端烟雾测试
+# 4. 本地打包全部 38 个 NuGet 包并运行仓库外单包/桌面/5 套模板/SDK 端到端烟雾测试
 .\build\pack.ps1
 ```
 
@@ -588,7 +587,7 @@ dotnet watch --project samples/WowUI.Demo.HotReload   # Debug 双路径热重载
 | [docs/COMPONENTS.md](docs/COMPONENTS.md) · [docs/LUCIDE_ICONS.md](docs/LUCIDE_ICONS.md) | Ant Design 全量组件与 Token 目录、Lucide 2,199 矢量图标指南 |
 | [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) | 六端平台实现细则、工作负载安装与诚实验证边界 |
 | [docs/BENCHMARKS_AND_AOT.md](docs/BENCHMARKS_AND_AOT.md) | BenchmarkDotNet 微基准、零分配回归与 Native AOT 预算门禁 |
-| [docs/VERSIONING.md](docs/VERSIONING.md) | 34 个 NuGet 包分层拓扑、SemVer 2.0 承诺与发布清单 |
+| [docs/VERSIONING.md](docs/VERSIONING.md) | 38 个 NuGet 包分层拓扑、单包编译与零残留隔离规范、SemVer 2.0 承诺与发布清单 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) | 路线图、里程碑验收记录与版本变更日志 |
 | [AGENTS.md](AGENTS.md) | 贡献者与 AI 代理工程规范 |
 

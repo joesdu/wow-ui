@@ -93,9 +93,9 @@ function Fail {
 }
 
 $version = Get-RepoPackageVersion
-$nupkgs = @(Get-ChildItem -Path $packagesFullPath -Filter "WowUI.*.$version.nupkg" -ErrorAction SilentlyContinue | Sort-Object Name)
+$nupkgs = @(Get-ChildItem -Path $packagesFullPath -Filter "WowUI*.$version.nupkg" -ErrorAction SilentlyContinue | Sort-Object Name)
 if ($nupkgs.Count -eq 0) {
-    Fail "No WowUI.*.$version.nupkg found in $packagesFullPath. Run .\build\pack.ps1 first."
+    Fail "No WowUI*.$version.nupkg found in $packagesFullPath. Run .\build\pack.ps1 first."
 }
 
 Write-Host "WowUI push | feed: $Source | version: $version | packages: $($nupkgs.Count)" -ForegroundColor Cyan
@@ -164,6 +164,7 @@ try {
   </packageSources>
   <packageSourceMapping>
     <packageSource key="wowui-remote">
+      <package pattern="WowUI" />
       <package pattern="WowUI.*" />
     </packageSource>
     <packageSource key="nuget.org">
@@ -234,7 +235,7 @@ return exit;
     $passLine = $run.Output | Where-Object { $_ -match '^\[RemoteNuGetSmoke\] PASS' } | Select-Object -Last 1
     if ($run.ExitCode -ne 0 -or -not $passLine) { Fail "remote consumer run failed (exit $($run.ExitCode))" $run.Output }
 
-    $restored = @(Get-ChildItem -Path $packagesCache -Directory | Where-Object { $_.Name -like 'wowui.*' } | Select-Object -ExpandProperty Name)
+    $restored = @(Get-ChildItem -Path $packagesCache -Directory | Where-Object { $_.Name -eq 'wowui' -or $_.Name -like 'wowui.*' } | Select-Object -ExpandProperty Name)
     Write-Host "    PASS - $($passLine.Trim()) | WowUI packages restored from feed: $($restored.Count)" -ForegroundColor Green
 }
 finally {

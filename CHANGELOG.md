@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Top-Level Platform-Neutral `WowUI` Umbrella Package (`PKG-01`)** — added `src/WowUI/WowUI.csproj` (`PackageId=WowUI`, zero empty `lib/` DLLs), aggregating `WowUI.Core`, `WowUI.Reactive`, `WowUI.Mvvm`, `WowUI.Style`, `WowUI.Layout`, `WowUI.Rendering.Abstractions`, `WowUI.Platform.Abstractions`, `WowUI.Controls`, `WowUI.Hosting`, and compile-time `WowUI.Compiler` + `CommunityToolkit.Mvvm` source generators so cross-platform UI libraries, ViewModel assemblies, and dynamic plugins (`ExcludeAssets="runtime"`) compile `.wowui` components with a single `<PackageReference Include="WowUI" />` (just like `Avalonia`).
+
+### Changed
+
+- **Universal Transitive Source-Generator Flow & Standard NuGet Templates (`PKG-01`)**:
+  - `WowUI.Core` now flows `WowUI.Compiler` (`include="All"`, pure analyzer + `buildTransitive/WowUI.Compiler.props`) from the root of the dependency graph, and `Directory.Build.targets` preserves `Build`/`Analyzers` propagation across runtime/UI packages (`PrivateAssets="none"`), enabling **any** single `WowUI` / `WowUI.*` package (`WowUI`, `WowUI.Desktop`, `WowUI.Mobile`, `WowUI.Browser`, `WowUI.ArcDesign`, `WowUI.AntDesign`, etc.) to compile `.wowui`, `[DesignToken]`, and `[ObservableProperty]`/`[RelayCommand]` out of the box without `WowUI.Sdk` or separate `WowUI.Compiler` / `WowUI.Mvvm` references.
+  - Upgraded the `wowui-desktop`, `wowui-antd`, `wowui-arc`, and `wowui-wasm` `dotnet new` templates to clean standard `<PackageReference>` projects for one-click upgrades in Visual Studio / Rider NuGet Package Manager (`WowUI.Sdk` remains fully supported as an optional MSBuild SDK).
+
+### Fixed
+
+- **Zero Compiler, Analyzer, Roslyn, or DevTools DLL Leaks in Non-SDK & In-Repo Builds (`PKG-01`)**:
+  - Marked `WowUI.Compiler`, `WowUI.Desktop.DevTools`, and `WowUI.Mobile.DevTools` with `<DevelopmentDependency>true</DevelopmentDependency>` and added `ExcludeAssets="runtime;native"` on `Microsoft.CodeAnalysis.*` in `WowUI.Compiler`.
+  - `buildTransitive/WowUI.Desktop.DevTools.targets` and `buildTransitive/WowUI.Mobile.DevTools.targets` now skip `Bootstrap.cs` injection in `Release` builds (unless explicitly opted in via `WowUIEnableDevTools=true` / `WowUIEnableHotReload=true`) and automatically prune `WowUI.Desktop.DevTools.dll`, `WowUI.Mobile.DevTools.dll`, `WowUI.DevTools.dll`, `WowUI.DevTools.Protocol.dll`, `WowUI.HotReload.dll`, and `WowUI.Compiler.Core.dll` from `bin/Release/`, `publish/`, and `*.deps.json` even when installed as an unconditional `<PackageReference>` without `WowUI.Sdk`.
+  - `Directory.Build.targets` now isolates `WowUI.Compiler.dll` from in-repo transitive `ProjectReference` compilation and runtime copy-local outputs.
+
 ## [0.1.16] - 2026-12-26
 
 Fixes for `position: fixed` portals inside scrolled overflow containers, live anchor synchronization across scrolling, and anchor-facing tooltip alignment with `OverlayOpened` typography re-measurement.

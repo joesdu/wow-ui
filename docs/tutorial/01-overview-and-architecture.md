@@ -68,13 +68,14 @@ flowchart TD
 
 ---
 
-## 1.4 仓库的 33 个可打包 NuGet 包全景图
+## 1.4 仓库的 38 个可打包 NuGet 包全景图
 
-`src/` 目录下共有 34 个 `.csproj` 项目：其中 **`WowUI.LanguageServer`** 是随 IDE 扩展分发的独立 Native AOT 可执行程序（`wowui-lsp`），其余 **33 个**全部配置为锁步版本（当前 **`0.2.0-beta.1`**）的可打包 NuGet 包（含 31 个 `.snupkg` 符号包、纯分析器包 `WowUI.Compiler` 与模板包 `WowUI.Templates`）：
+`src/` 目录下共有 39 个 `.csproj` 项目：其中 **`WowUI.LanguageServer`** 是随 IDE 扩展分发的独立 Native AOT 可执行程序（`wowui-lsp`），其余 **38 个**全部配置为锁步版本（当前 **`0.1.16`**）的可打包 NuGet 包（含对标 `Avalonia` 的顶层核心聚合包 **`WowUI`**、34 个 `.snupkg` 符号包、纯分析器包 `WowUI.Compiler`、可选 `WowUI.Sdk` 与模板包 `WowUI.Templates`）：
 
 | 分层 | 包名 | 职责说明 |
 | :--- | :--- | :--- |
-| **核心与响应式**（5） | `WowUI.Core` | `NodeArena`、`NodeId`、`WowComponent`、路由事件、`FocusManager`、`SemanticsTree`、`[WowPreview]`；含 `buildTransitive/WowUI.Core.props` & `.targets` |
+| **顶层跨平台核心包**（1） | **`WowUI`** | **对标 `Avalonia` 的单包聚合入口**：单包聚合平台无关核心框架（`Core`/`Reactive`/`Mvvm`/`Style`/`Layout`/`Controls`/`Hosting`）并自动传递 `.wowui`、`[DesignToken]` 与 MVVM 源生成器，零平台后端污染、零额外空壳 DLL |
+| **核心与响应式**（5） | `WowUI.Core` | `NodeArena`、`NodeId`、`WowComponent`、路由事件、`FocusManager`、`SemanticsTree`、`[WowPreview]`；含 `buildTransitive/WowUI.Core.props` & `.targets` 并从根节点传递 `WowUI.Compiler` |
 | | `WowUI.Reactive` | Glitch-Free `Signal<T>`、`Computed<T>`、`ReactiveEffect`、`ReactiveScheduler`、`Batch()` |
 | | `WowUI.Reactive.R3` | **官方首选流适配（`D-02`）**：零分配、AOT 与单线程 WASM 优先，`WowUiR3FrameProvider` 等 |
 | | `WowUI.Reactive.Rx` | **官方兼容流适配（`D-02`）**：`System.Reactive` / ReactiveUI 桥接，`WowUiRxFrameScheduler` |
@@ -93,7 +94,8 @@ flowchart TD
 | | `WowUI.Mobile` | 移动端一站式宿主（`WowUIMobileApplication`、DI、触控路由、安全区/软键盘同步与传递 `WowUI.Compiler`） |
 | | `WowUI.Browser` | 浏览器 Skwasm 一站式宿主（`WowUIBrowserApplication`、DI、`rAF` 合并循环、ARIA 镜像与传递 `WowUI.Compiler`） |
 | | `WowUI.Router` | 零反射 Native AOT 声明式路由（静态路由表、路径/查询参数、嵌套 `<RouterOutlet />`、同步/异步守卫与 `.UseRouter()`） |
-| **基础控件与 UI 生态**（8） | `WowUI.Controls` | 滚动、虚拟列表、弹层定位、Portal 浮层栈、文本编辑状态机、`DeclarativeComponent` / `Ui.*`、`FontIcon` / `SvgIcon` |
+| **基础控件与 UI 生态**（9） | `WowUI.Controls` | 滚动、虚拟列表、弹层定位、Portal 浮层栈、文本编辑状态机、`DeclarativeComponent` / `Ui.*`、`FontIcon` / `SvgIcon` |
+| | `WowUI.LiveMarkdown` | 原生 GPU 流式 Markdown 渲染器与编辑器（17 语言代码高亮、纯 C# LaTeX、GPU Mermaid 与异步图片加载） |
 | | `WowUI.AntDesign` | Ant Design v5/v6 完整 70 组件（102 组 `.wowui` + `.wowui.cs`、57 组 `[DesignToken]`、86 图标、无边框标题栏） |
 | | `WowUI.Lucide.Icons` | 上游 Lucide `v1.94.0` 全量 2,199 个矢量图标 + 325 别名（与 AntD 解耦，三层按需树摇） |
 | | `WowUI.ArcDesign` | 另一套完整设计系统（276 个 C+D 组件、OKLCH 强调色、Compact/AntD 圆角、Dock/Workflow/EditorsPro/AI/Blocks/Mobile） |
@@ -101,8 +103,11 @@ flowchart TD
 | | `WowUI.AntDesign.Charts` | 原生 GPU 矢量图表库（37 族 / 42 个图表类，零第三方图表依赖） |
 | | `WowUI.AntDesign.X` | AI 对话 / Agent 组件库（RICH 范式 16 类组件 + `XStream`/`XRequest`/`XAgent`/`XChatController`） |
 | | `WowUI.AntDesign.Web3` | 多链 dApp 组件库（12 组件 + 6 大链族适配器 + `Web3MockAdapter`） |
-| **编译器、模板与工程工具**（6） | `WowUI.Compiler.Core` | `.wowui` 词法/语法/AST、LESS 预处理器、CSS 属性目录、SVG 子集解析器（`netstandard2.0;net11.0`） |
-| | `WowUI.Compiler` | Roslyn 增量源生成器 + 互操作分析器（`analyzers/dotnet/cs/` + `buildTransitive/WowUI.Compiler.props`） |
+| **编译器、SDK、模板与工程工具**（9） | `WowUI.Compiler.Core` | `.wowui` 词法/语法/AST、LESS 预处理器、CSS 属性目录、SVG 子集解析器（`netstandard2.0;net11.0`，供 LSP/HotReload/PreviewHost 复用） |
+| | `WowUI.Compiler` | Roslyn 增量源生成器 + 互操作分析器（`analyzers/dotnet/cs/` + `buildTransitive/WowUI.Compiler.props`，自动随全系包传递，0 运行时 DLL） |
+| | `WowUI.Desktop.DevTools` | 桌面端 Debug 热重载与 F12 自动挂接包（Release 构建/发布自动从输出目录与 `deps.json` 完全剥离） |
+| | `WowUI.Mobile.DevTools` | 移动端 Debug 远程 Chrome F12 自动挂接包（Release 自动 0 DLL 剥离） |
+| | `WowUI.Sdk` | 可选双模式 MSBuild Project SDK（支持多项目 CPM 锁步 `<PackageVersion>` 注入） |
 | | `WowUI.Templates` | 官方 5 套 `dotnet new` 项目脚手架模板包（`wowui-desktop`、`wowui-antd`、`wowui-arc`、`wowui-mobile`、`wowui-wasm`） |
 | | `WowUI.HotReload` | Debug 双路径热重载（Release / Native AOT 静态裁剪至零开销） |
 | | `WowUI.DevTools.Protocol` | F12 调试协议 DTO（`System.Text.Json` 源生成） |
@@ -110,8 +115,8 @@ flowchart TD
 
 > [!IMPORTANT]
 > **新手起步方式**：
-> - **最快方式**：运行 `dotnet new install WowUI.Templates::0.2.0-beta.1` 生成 `wowui-antd` / `wowui-desktop` 项目，仅需引用 `WowUI.Desktop` + `WowUI.AntDesign`（`WowUI.Desktop` 会自动传递 `WowUI.Compiler` 与通用主机）。
-> - **本教程底层拆解方式**：为了带你透彻理解窗口、管线与渲染循环的每一步，第 02～04 章会手工引用 `WowUI.AntDesign`、`WowUI.Platform.Desktop` 和 `WowUI.Compiler`（其余核心包通过传递依赖自动引入）。
+> - **最快方式（推荐）**：运行 `dotnet new install WowUI.Templates::0.1.16` 生成 `wowui-antd` / `wowui-desktop` 项目；跨平台 UI 类库只需引用 **1 个包** `WowUI`（或 1 个组件库 `WowUI.AntDesign` / `WowUI.ArcDesign`），桌面宿主只需引用 `WowUI.Desktop`（+ 可选 `WowUI.Desktop.DevTools`），后续直接在 IDE NuGet 管理器一键升级版本。
+> - **本教程底层拆解方式**：为了带你透彻理解窗口、管线与渲染循环的每一步，第 02～04 章仅引用 `WowUI.AntDesign` 与 `WowUI.Platform.Desktop`（`WowUI.Compiler` 源生成器与核心运行时已通过 `WowUI.Core` 自动传递，无需单独安装 `WowUI.Compiler`）。
 
 ---
 
