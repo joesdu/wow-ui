@@ -1295,6 +1295,46 @@ internal sealed class ManagedFallbackTextEngine : IGpuTextEngine, ITextMeasurer
 
     private TrueTypeFontFace? ResolveFaceLocked(string family, int weight, TextFontStyle style)
     {
+        if (!family.Contains(','))
+        {
+            return ResolveSingleFaceLocked(family, weight, style);
+        }
+
+        var span = family.AsSpan();
+        var start = 0;
+        while (start <= span.Length)
+        {
+            var comma = span[start..].IndexOf(',');
+            ReadOnlySpan<char> part;
+            if (comma < 0)
+            {
+                part = span[start..];
+                start = span.Length + 1;
+            }
+            else
+            {
+                part = span.Slice(start, comma);
+                start += comma + 1;
+            }
+
+            var trimmed = part.Trim().Trim("\"'").Trim();
+            if (trimmed.IsEmpty)
+            {
+                continue;
+            }
+
+            var resolved = ResolveSingleFaceLocked(trimmed.ToString(), weight, style);
+            if (resolved is not null)
+            {
+                return resolved;
+            }
+        }
+
+        return null;
+    }
+
+    private TrueTypeFontFace? ResolveSingleFaceLocked(string family, int weight, TextFontStyle style)
+    {
         var normalized = FontFallbackResolver.NormalizeFamilyName(family, _options.PrimaryFamily);
         if (!_facesByFamily.TryGetValue(normalized, out var list) && !_facesByFamily.TryGetValue(family, out list))
         {

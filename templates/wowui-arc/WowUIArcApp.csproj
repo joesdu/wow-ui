@@ -8,8 +8,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.1.17" />
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.17" />
-    <PackageReference Include="WowUI.ArcDesign" Version="0.1.17" />
+    <PackageReference Include="WowUI.Desktop" Version="0.1.18" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.18" />
+    <PackageReference Include="WowUI.ArcDesign" Version="0.1.18" />
   </ItemGroup>
 </Project>

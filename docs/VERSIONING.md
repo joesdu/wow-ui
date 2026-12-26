@@ -11,7 +11,7 @@ WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号�
 | 阶段 | 版本格式 | 兼容性承诺 |
 | :--- | :--- | :--- |
 | **Alpha 预发布（已完成）** | `0.1.0-alpha.1` ~ `0.1.0-alpha.2` | 早期架构奠基、全系组件库实机验证与宿主生态探索阶段（已在 BaGetter 测试源验证） |
-| **0.x 公开迭代（当前）** | `0.1.x`（当前为 **`0.1.17`**） | 稳定核心运行时（`WowUI` / `Core` / `Reactive` / `Style` / `Layout` / `Hosting` / `Router`）与 `.wowui` 语法，聚焦生产体验、跨端一致与社区反馈；任何调整均记录于 [CHANGELOG.md](../CHANGELOG.md) |
+| **0.x 公开迭代（当前）** | `0.1.x`（当前为 **`0.1.18`**） | 稳定核心运行时（`WowUI` / `Core` / `Reactive` / `Style` / `Layout` / `Hosting` / `Router`）与 `.wowui` 语法，聚焦生产体验、跨端一致与社区反馈；任何调整均记录于 [CHANGELOG.md](../CHANGELOG.md) |
 | **RC 预发布** | `1.0.0-rc.N` | 冻结全部公共 API 签名，仅修复阻断级缺陷与性能回归 |
 | **稳定版 `1.0.0+`** | `MAJOR.MINOR.PATCH` | `PATCH` 仅含向后兼容缺陷修复；`MINOR` 仅增向后兼容功能；`MAJOR` 方可引入破坏性 API 变更（并至少提前一个 `MINOR` 标注 `[Obsolete]`） |
 
@@ -156,9 +156,9 @@ flowchart BT
 
 ### 2.2 推荐消费者安装组合（类 Avalonia 标准 NuGet 模式）
 
-- **脚手架一键起步（推荐）**：`dotnet new install WowUI.Templates::0.1.17`（生成标准 `<PackageReference>` 项目，可直接在 Visual Studio / Rider NuGet 包管理器一键升级）
+- **脚手架一键起步（推荐）**：`dotnet new install WowUI.Templates::0.1.18`（生成标准 `<PackageReference>` 项目，可直接在 Visual Studio / Rider NuGet 包管理器一键升级）
 - **跨平台共享 UI / Views / ViewModels 类库**：仅需 **1 个包** **`WowUI`**（或者仅装 1 个设计系统包 `WowUI.ArcDesign` / `WowUI.AntDesign`，已自动包含核心框架与 `.wowui` / `[DesignToken]` / MVVM 源生成器，**无需**单独安装 `WowUI.Compiler` 或 `WowUI.Mvvm`）
-- **动态加载插件类库（`EnableDynamicLoading=true`）**：仅需 **1 个包** `<PackageReference Include="WowUI" Version="0.1.17" ExcludeAssets="runtime" />`（或对 `WowUI.ArcDesign` 设 `ExcludeAssets="runtime"`），正常编译 `.wowui` 且输出目录与 `deps.json` **0 个 WowUI 运行时 DLL**
+- **动态加载插件类库（`EnableDynamicLoading=true`）**：仅需 **1 个包** `<PackageReference Include="WowUI" Version="0.1.18" ExcludeAssets="runtime" />`（或对 `WowUI.ArcDesign` 设 `ExcludeAssets="runtime"`），正常编译 `.wowui` 且输出目录与 `deps.json` **0 个 WowUI 运行时 DLL**
 - **原生桌面应用（Windows / macOS / Linux，`D-05` / `D-11`）**：`WowUI.Desktop` + 可选开发期 `WowUI.Desktop.DevTools`（无需写 `Condition`，Release 自动 0 DLL 剥离）+ 按需添加 `WowUI.ArcDesign` 或 `WowUI.AntDesign` + 可选 `WowUI.Router`
 - **移动端应用（Android / iOS）**：`WowUI.Mobile` + 可选 `WowUI.Mobile.DevTools` + `WowUI.AntDesign.Mobile`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
 - **WebAssembly 浏览器应用（Skwasm / Skia WASM，`D-01`）**：`WowUI.Browser` + `WowUI.AntDesign`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）

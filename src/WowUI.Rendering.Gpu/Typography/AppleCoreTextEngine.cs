@@ -1692,6 +1692,51 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
 
     private nint CreateCtFontHandleLocked(string family, double sizePoints, int weight, TextFontStyle style)
     {
+        if (family.Contains(','))
+        {
+            var span = family.AsSpan();
+            var start = 0;
+            while (start <= span.Length)
+            {
+                var comma = span[start..].IndexOf(',');
+                ReadOnlySpan<char> part;
+                if (comma < 0)
+                {
+                    part = span[start..];
+                    start = span.Length + 1;
+                }
+                else
+                {
+                    part = span.Slice(start, comma);
+                    start += comma + 1;
+                }
+
+                var trimmed = part.Trim().Trim("\"'").Trim();
+                if (trimmed.IsEmpty)
+                {
+                    continue;
+                }
+
+                var token = FontFallbackResolver.NormalizeFamilyName(trimmed.ToString(), _options.PrimaryFamily);
+                if (_customDescriptorsByFamily.ContainsKey(token)
+                    || _customDescriptorsByFamily.ContainsKey(trimmed.ToString())
+                    || _aliasToCoreTextName.ContainsKey(token)
+                    || string.Equals(token, _options.PrimaryFamily, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(token, FontRegistryOptions.DefaultSansFamily, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(token, FontRegistryOptions.DefaultMonoFamily, StringComparison.OrdinalIgnoreCase))
+                {
+                    family = _customDescriptorsByFamily.ContainsKey(trimmed.ToString()) ? trimmed.ToString() : token;
+                    break;
+                }
+            }
+
+            if (family.Contains(','))
+            {
+                var firstComma = family.IndexOf(',', StringComparison.Ordinal);
+                family = FontFallbackResolver.NormalizeFamilyName(family[..firstComma], _options.PrimaryFamily);
+            }
+        }
+
         nint baseFont = 0;
 
         // 1. Custom registered in-memory / disk CTFontDescriptor

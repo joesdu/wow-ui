@@ -75,6 +75,7 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
     private readonly HashSet<string> _loadedFamilies = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, FontScriptCoverage> _familyCoverage = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _familyToDirectWriteName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _resolvedFontStackCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<FontRegistration> _deferred = new();
     private readonly List<nint> _customFontFiles = new();
 
@@ -1991,16 +1992,83 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
 
     private string ResolveDirectWriteFamilyNameLocked(string? requestedFamily)
     {
-        var normalized = string.IsNullOrWhiteSpace(requestedFamily)
-            ? _options.PrimaryFamily
-            : FontFallbackResolver.NormalizeFamilyName(requestedFamily, _options.PrimaryFamily);
-
-        if (_familyToDirectWriteName.TryGetValue(normalized, out var mapped))
+        if (string.IsNullOrWhiteSpace(requestedFamily))
         {
-            return mapped;
+            return MapSingleDirectWriteCandidateLocked(_options.PrimaryFamily);
         }
 
-        if (!string.IsNullOrWhiteSpace(requestedFamily) && _familyToDirectWriteName.TryGetValue(requestedFamily, out mapped))
+        if (_resolvedFontStackCache.TryGetValue(requestedFamily, out var cached))
+        {
+            return cached;
+        }
+
+        var activeCollection = GetActiveFontCollectionLocked();
+        string resolved;
+        if (!requestedFamily.Contains(','))
+        {
+            resolved = MapSingleDirectWriteCandidateLocked(requestedFamily);
+        }
+        else
+        {
+            string? firstCandidate = null;
+            string? matchedCandidate = null;
+            var span = requestedFamily.AsSpan();
+            var start = 0;
+            while (start <= span.Length)
+            {
+                var comma = span[start..].IndexOf(',');
+                ReadOnlySpan<char> part;
+                if (comma < 0)
+                {
+                    part = span[start..];
+                    start = span.Length + 1;
+                }
+                else
+                {
+                    part = span.Slice(start, comma);
+                    start += comma + 1;
+                }
+
+                var trimmed = part.Trim();
+                while (trimmed.Length > 0 && (trimmed[0] is '"' or '\'')) trimmed = trimmed[1..];
+                while (trimmed.Length > 0 && (trimmed[^1] is '"' or '\'')) trimmed = trimmed[..^1];
+                trimmed = trimmed.Trim();
+                if (trimmed.IsEmpty)
+                {
+                    continue;
+                }
+
+                var candidate = MapSingleDirectWriteCandidateLocked(trimmed.ToString());
+                firstCandidate ??= candidate;
+
+                if (activeCollection != 0 && FontCollectionHasFamilyLocked(activeCollection, candidate))
+                {
+                    matchedCandidate = candidate;
+                    break;
+                }
+            }
+
+            resolved = matchedCandidate ?? firstCandidate ?? "Segoe UI";
+        }
+
+        if (_resolvedFontStackCache.Count >= 256)
+        {
+            _resolvedFontStackCache.Clear();
+        }
+        _resolvedFontStackCache[requestedFamily] = resolved;
+        return resolved;
+    }
+
+    private string MapSingleDirectWriteCandidateLocked(string rawToken)
+    {
+        var normalized = FontFallbackResolver.NormalizeFamilyName(rawToken, _options.PrimaryFamily);
+
+        if (_familyToDirectWriteName.TryGetValue(rawToken, out var directMapped))
+        {
+            return directMapped;
+        }
+
+        if (_familyToDirectWriteName.TryGetValue(normalized, out var mapped))
         {
             return mapped;
         }
@@ -2024,6 +2092,21 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
         }
 
         return normalized;
+    }
+
+    private static bool FontCollectionHasFamilyLocked(nint collection, string familyName)
+    {
+        if (collection == 0 || string.IsNullOrWhiteSpace(familyName))
+        {
+            return false;
+        }
+
+        uint index = 0u;
+        int exists = 0;
+        fixed (char* pFam = familyName)
+        {
+            return FontCollectionFindFamilyName(collection, pFam, &index, &exists) >= 0 && exists != 0;
+        }
     }
 
     private static int MapTextAlignment(TextAlignment alignment) => alignment switch
@@ -2359,8 +2442,7 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
             var reg = _deferred[i];
             var match = (needsCjk && (reg.ScriptCoverage & FontScriptCoverage.Cjk) != 0)
                 || (needsEmoji && (reg.ScriptCoverage & FontScriptCoverage.Emoji) != 0)
-                || (!string.IsNullOrWhiteSpace(requestedFamily)
-                    && string.Equals(requestedFamily, reg.FamilyAlias, StringComparison.OrdinalIgnoreCase));
+                || (!string.IsNullOrWhiteSpace(requestedFamily) && FamilyListContainsAlias(requestedFamily, reg.FamilyAlias));
             if (!match)
             {
                 continue;
@@ -2417,7 +2499,41 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
     {
         _measureCache.Clear();
         _richMeasureCache.Clear();
+        _resolvedFontStackCache.Clear();
         ReleaseCachedTextFormatsLocked();
+    }
+
+    private static bool FamilyListContainsAlias(string requestedFamily, string alias)
+    {
+        if (!requestedFamily.Contains(','))
+        {
+            return string.Equals(requestedFamily.Trim().Trim('"', '\''), alias, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var span = requestedFamily.AsSpan();
+        var start = 0;
+        while (start <= span.Length)
+        {
+            var comma = span[start..].IndexOf(',');
+            ReadOnlySpan<char> part;
+            if (comma < 0)
+            {
+                part = span[start..];
+                start = span.Length + 1;
+            }
+            else
+            {
+                part = span.Slice(start, comma);
+                start += comma + 1;
+            }
+
+            var trimmed = part.Trim().Trim("\"'").Trim();
+            if (trimmed.Equals(alias.AsSpan(), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void AddCoverageLocked(string family, FontScriptCoverage coverage)
@@ -2751,6 +2867,11 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
         obj = 0;
         _ = ((delegate* unmanaged[Stdcall]<nint, uint>)(*(nint**)ptr)[2])(ptr);
     }
+
+    // IDWriteFontCollection::FindFamilyName (slot 5)
+    private static int FontCollectionFindFamilyName(nint collection, char* familyName, uint* index, int* exists)
+        => ((delegate* unmanaged[Stdcall]<nint, char*, uint*, int*, int>)(*(nint**)collection)[5])(
+            collection, familyName, index, exists);
 
     // IDWriteFactory: GetSystemFontCollection (3), CreateFontFileReference (7), RegisterFontFileLoader (13),
     //                 UnregisterFontFileLoader (14), CreateTextFormat (15), CreateTextLayout (18),

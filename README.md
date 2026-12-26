@@ -3,7 +3,7 @@
 **简体中文** | [English](README.en.md)
 
 [![.NET 11](https://img.shields.io/badge/.NET-11%20%7C%20C%23%2015-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-[![Version](https://img.shields.io/badge/version-0.1.17-1677FF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.18-1677FF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
 [![Online Playground](https://img.shields.io/badge/Playground-Skwasm%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
@@ -98,7 +98,7 @@ code --install-extension wowui-vscode-win32-x64-0.3.2.vsix
 安装官方脚手架包 `WowUI.Templates`（内置 5 套项目模板）：
 
 ```powershell
-# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.1.17）
+# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.1.18）
 dotnet new install WowUI.Templates
 
 # 查看已安装的 WowUI 模板
@@ -141,12 +141,12 @@ WowUI 采用对标 **Avalonia** 的单包聚合与编译期资产自动传递设
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.1.17" />
+    <PackageReference Include="WowUI.Desktop" Version="0.1.18" />
     <!-- 可选开发期 F12 与热重载：无需写 Condition，Release 构建/发布自动 0 DLL 剥离 -->
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.17" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.18" />
     <!-- 按需选择 UI 组件库与可选能力 -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.17" />
-    <PackageReference Include="WowUI.Router" Version="0.1.17" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.18" />
+    <PackageReference Include="WowUI.Router" Version="0.1.18" />
   </ItemGroup>
 </Project>
 ```
@@ -159,7 +159,7 @@ WowUI 采用对标 **Avalonia** 的单包聚合与编译期资产自动传递设
   </PropertyGroup>
   <ItemGroup>
     <!-- 仅需 1 个顶层包（若类库直接使用 ArcDesign / AntDesign，也可只引对应 UI 库 1 个包） -->
-    <PackageReference Include="WowUI" Version="0.1.17" />
+    <PackageReference Include="WowUI" Version="0.1.18" />
   </ItemGroup>
 </Project>
 ```
@@ -172,13 +172,13 @@ WowUI 采用对标 **Avalonia** 的单包聚合与编译期资产自动传递设
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="WowUI" Version="0.1.17" ExcludeAssets="runtime" />
+    <PackageReference Include="WowUI" Version="0.1.18" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>
 ```
 
 > **可选进阶：使用 `WowUI.Sdk`（MSBuild Project SDK）**  
-> 对于大型多项目 + CPM（`Directory.Packages.props`）仓库，若希望自动注入核心与开发期包的锁步 `<PackageVersion>`，仍可按需使用 `<Sdk Name="WowUI.Sdk" Version="0.1.17" />`（附加式）、`<Project Sdk="WowUI.Sdk/0.1.17">`（根式）或在 `global.json` 中声明 `"msbuild-sdks": { "WowUI.Sdk": "0.1.17" }`，两种模式 100% 兼容。
+> 对于大型多项目 + CPM（`Directory.Packages.props`）仓库，若希望自动注入核心与开发期包的锁步 `<PackageVersion>`，仍可按需使用 `<Sdk Name="WowUI.Sdk" Version="0.1.18" />`（附加式）、`<Project Sdk="WowUI.Sdk/0.1.18">`（根式）或在 `global.json` 中声明 `"msbuild-sdks": { "WowUI.Sdk": "0.1.18" }`，两种模式 100% 兼容。
 
 最小 `Program.cs` 入口：
 

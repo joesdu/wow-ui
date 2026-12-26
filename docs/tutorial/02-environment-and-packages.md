@@ -49,7 +49,7 @@ git config core.hooksPath .githooks
 
 ## 2.2 理解当前支持的两种包安装方式
 
-WowUI 当前版本为 **`0.1.17`**（提供 **38 个锁步 NuGet 包**与官方脚手架模板 `dotnet new install WowUI.Templates::0.1.17`）。与 Avalonia 一样，任意 `WowUI` / `WowUI.*` 包均会自动传递编译期源生成器，无需手工安装 `WowUI.Compiler`。本教程演示最贴近离线/源码开发的两种安装方式：
+WowUI 当前版本为 **`0.1.18`**（提供 **38 个锁步 NuGet 包**与官方脚手架模板 `dotnet new install WowUI.Templates::0.1.18`）。与 Avalonia 一样，任意 `WowUI` / `WowUI.*` 包均会自动传递编译期源生成器，无需手工安装 `WowUI.Compiler`。本教程演示最贴近离线/源码开发的两种安装方式：
 
 | 方式 | 适用场景 | 优点 |
 | :--- | :--- | :--- |
@@ -85,7 +85,7 @@ WowUI 当前版本为 **`0.1.17`**（提供 **38 个锁步 NuGet 包**与官方�
 PACK PASSED
 ```
 
-且你能在 `G:\wow-ui\artifacts\nupkgs\` 中看到 `WowUI.0.1.17.nupkg`、`WowUI.Desktop.0.1.17.nupkg`、`WowUI.AntDesign.0.1.17.nupkg`、`WowUI.Platform.Desktop.0.1.17.nupkg`、`WowUI.Templates.0.1.17.nupkg` 等全部 **38 个** `.nupkg` 文件。
+且你能在 `G:\wow-ui\artifacts\nupkgs\` 中看到 `WowUI.0.1.18.nupkg`、`WowUI.Desktop.0.1.18.nupkg`、`WowUI.AntDesign.0.1.18.nupkg`、`WowUI.Platform.Desktop.0.1.18.nupkg`、`WowUI.Templates.0.1.18.nupkg` 等全部 **38 个** `.nupkg` 文件。
 
 > [!TIP]
 > 如果你只为了快速重新打包而暂时跳过临时消费者测试，可以加上 `-SkipSmokeTest` 参数：`.\build\pack.ps1 -SkipSmokeTest`。
@@ -140,9 +140,9 @@ Set-Location G:\work\NoteDesk
 
   <ItemGroup>
     <!-- Ant Design v5/v6 组件库（自动传递核心框架、MVVM 源生成器与 WowUI.Compiler .wowui 编译器） -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.17" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.18" />
     <!-- 桌面原生窗口与 Avalonia.NImpeller（Vulkan / Metal / Wayland·X11）渲染后端 -->
-    <PackageReference Include="WowUI.Platform.Desktop" Version="0.1.17" />
+    <PackageReference Include="WowUI.Platform.Desktop" Version="0.1.18" />
   </ItemGroup>
 </Project>
 ```
@@ -154,15 +154,15 @@ Set-Location G:\work\NoteDesk
 > - `**\*.css` 与 `**\*.less`（外置样式表，排除 `bin/`、`obj/`、`wwwroot/`、`node_modules/`）
 > - `**\*.svg`（编译期矢量图标资源）
 >
-> > 若你正在创建一个不绑定特定 UI 库的**跨平台共享 UI / ViewModels 类库**，只需安装 **1 个包**：`<PackageReference Include="WowUI" Version="0.1.17" />`（与安装 `Avalonia` 单包的体验完全一致）。
+> > 若你正在创建一个不绑定特定 UI 库的**跨平台共享 UI / ViewModels 类库**，只需安装 **1 个包**：`<PackageReference Include="WowUI" Version="0.1.18" />`（与安装 `Avalonia` 单包的体验完全一致）。
 >
 > 如需接管默认收集行为，可按需设置 `<EnableDefaultWowUiItems>false</EnableDefaultWowUiItems>`、`<EnableDefaultWowUiStyleItems>false</EnableDefaultWowUiStyleItems>`、`<EnableDefaultWowUiSvgItems>false</EnableDefaultWowUiSvgItems>` 或 `<EnableDefaultWowUiWatchItems>false</EnableDefaultWowUiWatchItems>`。
 
 你也可以用 CLI 命令直接安装或追加包（同样会自动走 `nuget.config` 里的 `local-wowui`，后续升级直接更新版本号或在 Visual Studio NuGet 管理器一键升级）：
 
 ```powershell
-dotnet add package WowUI.AntDesign --version 0.1.17
-dotnet add package WowUI.Platform.Desktop --version 0.1.17
+dotnet add package WowUI.AntDesign --version 0.1.18
+dotnet add package WowUI.Platform.Desktop --version 0.1.18
 ```
 
 ### 步骤 4：编写最小自检 `Program.cs` 并运行
@@ -262,7 +262,7 @@ dotnet run
 
 | 现象 | 原因与解决方法 |
 | :--- | :--- |
-| `NU1101: 找不到包 WowUI.AntDesign` | 未执行 `.\build\pack.ps1`，或 `nuget.config` 的 `local-wowui` 路径不正确；检查该目录下是否存在 `WowUI.AntDesign.0.1.17.nupkg` |
+| `NU1101: 找不到包 WowUI.AntDesign` | 未执行 `.\build\pack.ps1`，或 `nuget.config` 的 `local-wowui` 路径不正确；检查该目录下是否存在 `WowUI.AntDesign.0.1.18.nupkg` |
 | `NETSDK1045: 当前 .NET SDK 不支持将 .NET 11.0 设置为目标` | 本机 SDK 低于 11.0；请安装 `.NET 11 SDK (11.0.100+)` |
 | 仓库内 `ProjectReference` 示例报错 `SeedTokenPatch` 找不到 | 仓库内 `ProjectReference` 工程需添加 `OutputItemType="Analyzer" PrivateAssets="all"` 的 `WowUI.Compiler.csproj` 引用（外部 NuGet `PackageReference` 消费者已自动传递，无需手动添加） |
 | `dotnet publish -p:PublishTrimmed=true` 报 `NETSDK1124` | 在含源生成器的仓库内勿用全局 `-p:PublishTrimmed=true`；改用 `-p:WowUIVerifyTrimmed=true` 或 `-p:WowUICompilationMode=TrimmedJit` |

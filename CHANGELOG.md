@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-27
+
+Fixes CSS comma-separated `font-family` stack resolution in `WowUI.Rendering.Gpu` (`Win32DirectWriteTextEngine`, `AppleCoreTextEngine`, and `ManagedFallbackTextEngine`) so embedded/custom in-memory fonts (such as `Cascadia Mono` in `VelaShell`) resolve cleanly ahead of system fallback fonts.
+
+### Fixed
+
+- **CSS comma-separated `font-family` stack resolution with custom/embedded fonts (`FIX-23`)** — `Win32DirectWriteTextEngine.ResolveDirectWriteFamilyNameLocked` now walks comma-separated CSS `font-family` stacks against the active merged custom + system `IDWriteFontCollection` (`IDWriteFontCollection::FindFamilyName`) with a bounded stack-resolution cache instead of passing the unsplit comma-separated string directly to `IDWriteFactory::CreateTextFormat`; `AppleCoreTextEngine` and `ManagedFallbackTextEngine` likewise resolve the first available family in comma-separated CSS stacks.
+
 ## [0.1.17] - 2026-12-27
 
 Sub-100 MB fundamental GPU memory slimming, new cross-platform `1x` analytical SDF hardware GPU rendering engine (`WowUI.Rendering.Gpu`) as the unified default across all 6 platforms (`Desktop` / `Mobile` / `Browser`), pluggable rendering engine SPI (`builder.UseRenderBackend` / `builder.UseImpeller` / `builder.UseSkiaWasm`), Avalonia-style top-level `WowUI` umbrella package with universal transitive `.wowui` source-generator flow, and `WowUI.LiveMarkdown` streaming & Native AOT optimizations.

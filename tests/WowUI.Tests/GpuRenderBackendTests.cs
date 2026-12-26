@@ -236,6 +236,61 @@ public sealed class GpuRenderBackendTests
         Assert.True(ps[..4].SequenceEqual("DXBC"u8), "Expected DXBC magic header on precompiled pixel shader.");
     }
 
+    [Fact]
+    public void CssCommaSeparatedFontStack_ResolvesFirstAvailableCustomEmbeddedFont_InDirectWriteAndFallbackEngines()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WowUI.slnx")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.NotNull(dir);
+
+        var cascadiaPath = Path.Combine(dir!.FullName, "samples", "WowUI.Demo.Browser", "wwwroot", "fonts", "CascadiaCode.ttf");
+        Assert.True(File.Exists(cascadiaPath));
+        var cascadiaBytes = File.ReadAllBytes(cascadiaPath);
+
+        var fontOpts = new FontRegistryOptions
+        {
+            IncludeSystemDefaultFonts = true,
+            CustomFonts =
+            [
+                new FontRegistration(
+                    FamilyAlias: "Cascadia Mono",
+                    FilePath: null,
+                    FontData: cascadiaBytes,
+                    LazyLoad: false,
+                    ScriptCoverage: FontScriptCoverage.Monospace | FontScriptCoverage.Latin,
+                    Weight: 400,
+                    Style: TextFontStyle.Normal)
+            ]
+        };
+
+        const string probe = "0000000000000000000000000000000000000000000000000000000000000000";
+        const string cssStack = "MissingCustomFontXYZ, Cascadia Mono, JetBrains Mono, Consolas, Segoe UI, monospace";
+
+        // 1. ManagedFallbackTextEngine
+        using (var managed = new ManagedFallbackTextEngine(fontOpts, isHeadless: false))
+        {
+            var stackMetrics = managed.MeasureText(new TextMeasureRequest(probe, 14f, float.PositiveInfinity, 400, 0f, cssStack));
+            var directMetrics = managed.MeasureText(new TextMeasureRequest(probe, 14f, float.PositiveInfinity, 400, 0f, "Cascadia Mono"));
+            Assert.Equal(directMetrics.Width, stackMetrics.Width, precision: 2);
+            Assert.Equal(14.0 * 1200.0 / 2048.0, stackMetrics.Width / probe.Length, precision: 2);
+        }
+
+        // 2. Win32DirectWriteTextEngine (on Windows host)
+        if (OperatingSystem.IsWindows() && Win32DirectWriteTextEngine.TryCreate(fontOpts, out var dwrite))
+        {
+            using (dwrite)
+            {
+                var stackMetrics = dwrite!.MeasureText(new TextMeasureRequest(probe, 14f, float.PositiveInfinity, 400, 0f, cssStack));
+                var segoeMetrics = dwrite.MeasureText(new TextMeasureRequest(probe, 14f, float.PositiveInfinity, 400, 0f, "Segoe UI"));
+                Assert.Equal(14.0 * 1200.0 / 2048.0, stackMetrics.Width / probe.Length, precision: 2);
+                Assert.NotEqual(segoeMetrics.Width, stackMetrics.Width);
+            }
+        }
+    }
+
     private sealed class CustomMockBackend(RenderExecutionMode mode, int w, int h) : IRenderBackend
     {
         public string BackendName => $"MyCustomDx12Engine ({w}x{h})";

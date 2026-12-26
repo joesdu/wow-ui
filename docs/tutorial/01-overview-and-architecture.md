@@ -70,7 +70,7 @@ flowchart TD
 
 ## 1.4 仓库的 38 个可打包 NuGet 包全景图
 
-`src/` 目录下共有 39 个 `.csproj` 项目：其中 **`WowUI.LanguageServer`** 是随 IDE 扩展分发的独立 Native AOT 可执行程序（`wowui-lsp`），其余 **38 个**全部配置为锁步版本（当前 **`0.1.17`**）的可打包 NuGet 包（含对标 `Avalonia` 的顶层核心聚合包 **`WowUI`**、34 个 `.snupkg` 符号包、纯分析器包 `WowUI.Compiler`、可选 `WowUI.Sdk` 与模板包 `WowUI.Templates`）：
+`src/` 目录下共有 39 个 `.csproj` 项目：其中 **`WowUI.LanguageServer`** 是随 IDE 扩展分发的独立 Native AOT 可执行程序（`wowui-lsp`），其余 **38 个**全部配置为锁步版本（当前 **`0.1.18`**）的可打包 NuGet 包（含对标 `Avalonia` 的顶层核心聚合包 **`WowUI`**、34 个 `.snupkg` 符号包、纯分析器包 `WowUI.Compiler`、可选 `WowUI.Sdk` 与模板包 `WowUI.Templates`）：
 
 | 分层 | 包名 | 职责说明 |
 | :--- | :--- | :--- |
@@ -115,7 +115,7 @@ flowchart TD
 
 > [!IMPORTANT]
 > **新手起步方式**：
-> - **最快方式（推荐）**：运行 `dotnet new install WowUI.Templates::0.1.17` 生成 `wowui-antd` / `wowui-desktop` 项目；跨平台 UI 类库只需引用 **1 个包** `WowUI`（或 1 个组件库 `WowUI.AntDesign` / `WowUI.ArcDesign`），桌面宿主只需引用 `WowUI.Desktop`（+ 可选 `WowUI.Desktop.DevTools`），后续直接在 IDE NuGet 管理器一键升级版本。
+> - **最快方式（推荐）**：运行 `dotnet new install WowUI.Templates::0.1.18` 生成 `wowui-antd` / `wowui-desktop` 项目；跨平台 UI 类库只需引用 **1 个包** `WowUI`（或 1 个组件库 `WowUI.AntDesign` / `WowUI.ArcDesign`），桌面宿主只需引用 `WowUI.Desktop`（+ 可选 `WowUI.Desktop.DevTools`），后续直接在 IDE NuGet 管理器一键升级版本。
 > - **本教程底层拆解方式**：为了带你透彻理解窗口、管线与渲染循环的每一步，第 02～04 章仅引用 `WowUI.AntDesign` 与 `WowUI.Platform.Desktop`（`WowUI.Compiler` 源生成器与核心运行时已通过 `WowUI.Core` 自动传递，无需单独安装 `WowUI.Compiler`）。
 
 ---
