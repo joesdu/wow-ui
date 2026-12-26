@@ -3,7 +3,7 @@
 [简体中文](README.md) | **English**
 
 [![.NET 11](https://img.shields.io/badge/.NET-11%20%7C%20C%23%2015-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-[![Version](https://img.shields.io/badge/version-0.1.16-1677FF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.17-1677FF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
 [![Online Playground](https://img.shields.io/badge/Playground-Skwasm%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
@@ -98,7 +98,7 @@ code --install-extension wowui-vscode-win32-x64-0.3.2.vsix
 Install the official `WowUI.Templates` package (5 `dotnet new` templates):
 
 ```bash
-# Install the latest official templates (or pin a version: dotnet new install WowUI.Templates::0.1.16)
+# Install the latest official templates (or pin a version: dotnet new install WowUI.Templates::0.1.17)
 dotnet new install WowUI.Templates
 
 # List installed WowUI templates
@@ -141,12 +141,12 @@ WowUI follows an **Avalonia-style single-package & transitive source-generator a
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.1.16" />
+    <PackageReference Include="WowUI.Desktop" Version="0.1.17" />
     <!-- Optional Debug F12 & Hot Reload: no Condition needed; auto-stripped to 0 DLLs in Release -->
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.16" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.17" />
     <!-- Optional UI libraries & routing -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.16" />
-    <PackageReference Include="WowUI.Router" Version="0.1.16" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.17" />
+    <PackageReference Include="WowUI.Router" Version="0.1.17" />
   </ItemGroup>
 </Project>
 ```
@@ -159,7 +159,7 @@ WowUI follows an **Avalonia-style single-package & transitive source-generator a
   </PropertyGroup>
   <ItemGroup>
     <!-- Only 1 package needed (or reference WowUI.ArcDesign / WowUI.AntDesign directly) -->
-    <PackageReference Include="WowUI" Version="0.1.16" />
+    <PackageReference Include="WowUI" Version="0.1.17" />
   </ItemGroup>
 </Project>
 ```
@@ -172,12 +172,12 @@ WowUI follows an **Avalonia-style single-package & transitive source-generator a
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="WowUI" Version="0.1.16" ExcludeAssets="runtime" />
+    <PackageReference Include="WowUI" Version="0.1.17" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>
 ```
 
-> **Optional MSBuild SDK (`WowUI.Sdk`)**: Multi-project CPM (`Directory.Packages.props`) repositories that want automatic lockstep `<PackageVersion>` defaults for core/dev packages can also use `<Sdk Name="WowUI.Sdk" Version="0.1.16" />` (additive), `<Project Sdk="WowUI.Sdk/0.1.16">` (root), or `"msbuild-sdks": { "WowUI.Sdk": "0.1.16" }` in `global.json`.
+> **Optional MSBuild SDK (`WowUI.Sdk`)**: Multi-project CPM (`Directory.Packages.props`) repositories that want automatic lockstep `<PackageVersion>` defaults for core/dev packages can also use `<Sdk Name="WowUI.Sdk" Version="0.1.17" />` (additive), `<Project Sdk="WowUI.Sdk/0.1.17">` (root), or `"msbuild-sdks": { "WowUI.Sdk": "0.1.17" }` in `global.json`.
 
 Minimal `Program.cs`:
 

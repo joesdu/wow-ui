@@ -30,16 +30,16 @@ WowUI 不是单一控件包，而是一套层次清晰、彼此解耦的组件�
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="WowUI.AntDesign" Version="0.1.16" />
-  <PackageReference Include="WowUI.AntDesign.Charts" Version="0.1.16" />
-  <PackageReference Include="WowUI.AntDesign.X" Version="0.1.16" />
-  <PackageReference Include="WowUI.Lucide.Icons" Version="0.1.16" />
-  <PackageReference Include="WowUI.Reactive.R3" Version="0.1.16" />
-  <PackageReference Include="WowUI.Platform.Desktop" Version="0.1.16" />
+  <PackageReference Include="WowUI.AntDesign" Version="0.1.17" />
+  <PackageReference Include="WowUI.AntDesign.Charts" Version="0.1.17" />
+  <PackageReference Include="WowUI.AntDesign.X" Version="0.1.17" />
+  <PackageReference Include="WowUI.Lucide.Icons" Version="0.1.17" />
+  <PackageReference Include="WowUI.Reactive.R3" Version="0.1.17" />
+  <PackageReference Include="WowUI.Platform.Desktop" Version="0.1.17" />
 </ItemGroup>
 ```
 
-> 若你还想在同一工程体验 `WowUI.ArcDesign`，只需再加一行 `<PackageReference Include="WowUI.ArcDesign" Version="0.1.16" />`（源生成器均自动传递，无需单独引用 `WowUI.Compiler`）。
+> 若你还想在同一工程体验 `WowUI.ArcDesign`，只需再加一行 `<PackageReference Include="WowUI.ArcDesign" Version="0.1.17" />`（源生成器均自动传递，无需单独引用 `WowUI.Compiler`）。
 
 ---
 
