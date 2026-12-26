@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-26
+
+Layout & text-wrapping fixes across ArcDesign controls, dynamic `style:*` layout bindings with `WOW033` diagnostics in `WowUI.Compiler`, deferred main-window reveal in `WowUI.Desktop`, and W3C-aligned pointer-capture routing for `Click`/`DoubleClick`.
+
+### Added
+
+- **Dynamic inline layout bindings & `WOW033` diagnostic (`FIX-21`, Issue #24)** — `WowUiCodeEmitter` now emits static, reactive, and INPC bindings for `style:flexGrow` (`StyleDeclaration.FlexGrow`) and `style:left`/`top`/`right`/`bottom`/`flexShrink`/`minWidth`/`maxWidth`/`minHeight`/`maxHeight` (via `LayoutStyleTable.Edit` with an on-demand per-component `__InlineExtLayout` override map reapplied during `__RefreshExtendedLayout` so `ApplyTheme` and `class:` toggles preserve inline positions). `WowUiParser` now calls `WowUiCodeEmitter.ValidateInlineStyleBindings` and reports `WOW033` warnings for unsupported `style:*` keys instead of silently dropping them.
+- **Deferred main-window show option (`FIX-21`, Issue #25)** — added `WowUIDesktopOptions.DeferShow` (with `ApplyConfiguration` and `Clone` support). `Run<TRoot>()` / `CreateSession<TRoot>()` now automatically warm-render and flush the first frame before calling `window.Show()` (eliminating transparent Borderless + DirectComposition cold-start flashes), and custom `Run(session => ...)` hosts can opt in via `DeferShow = true` to reveal automatically after the first rendered frame.
+
+### Fixed
+
+- **`ArcSlider` Compact endpoint clipping (`FIX-21`, Issue #20)** — added computed `ThumbOffsetLeft` (`-ThumbSize * 0.5f`), `HorizontalPadding` (`MathF.Max(Global.Space2, ThumbSize * 0.5f)`), and `ThumbTop` (`(22f - ThumbSize) * 0.5f`) properties on `ArcSliderToken` (preserving positional constructor compatibility) and switched `ArcSlider.wowui` to them so thumbs stay centered and unclipped at 0% and 100% in Compact density.
+- **`ArcSegmentedControl`, `ArcButton`, `ArcDiffEditor`, and `ArcMetricCard` wrapping/clipping (`FIX-21`, Issues #21–#23)** — enforced `min-width: 0px; overflow: hidden;` on `.arc-segmented-item` / `.arc-diff-cell` / `.arc-diff-code`, `white-space: nowrap; overflow: hidden; text-overflow: ellipsis;` on `.arc-segmented-label` and `.arc-metric-label`, and `white-space: nowrap;` on `.arc-btn-label` and `.arc-diff-span`.
+- **Pointer capture swallowing child double-clicks (`FIX-21`, Issue #26)** — aligned `RoutedEvent.IsCaptureRedirectedPointerEvent` with W3C Pointer Events Level 3 §10.2 by removing `EventKind.Click` and `EventKind.DoubleClick` so only `pointer*` events (`PointerMove`/`PointerDown`/`PointerUp`/`PointerCancel`) redirect to the capture owner.
+
 ## [0.1.13] - 2026-12-26
 
 Tooltip dynamic text-measured sizing, `ArcAvatar` image binding without initials overlap, and `ArcPasswordField` toggle button tooltip, accessibility, and cursor support.

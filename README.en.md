@@ -3,7 +3,7 @@
 [简体中文](README.md) | **English**
 
 [![.NET 11](https://img.shields.io/badge/.NET-11%20%7C%20C%23%2015-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-[![Version](https://img.shields.io/badge/version-0.1.13-1677FF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.14-1677FF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
 [![Online Playground](https://img.shields.io/badge/Playground-Skwasm%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
@@ -98,7 +98,7 @@ code --install-extension wowui-vscode-win32-x64-0.3.2.vsix
 Install the official `WowUI.Templates` package (5 `dotnet new` templates):
 
 ```bash
-# Install the latest official templates (or pin a version: dotnet new install WowUI.Templates::0.1.13)
+# Install the latest official templates (or pin a version: dotnet new install WowUI.Templates::0.1.14)
 dotnet new install WowUI.Templates
 
 # List installed WowUI templates
@@ -131,7 +131,7 @@ The official MSBuild Project SDK **`WowUI.Sdk`** manages **core framework & deve
 ```xml
 <!-- Additive SDK mode (alongside Microsoft.NET.Sdk) -->
 <Project Sdk="Microsoft.NET.Sdk">
-  <Sdk Name="WowUI.Sdk" Version="0.1.13" />
+  <Sdk Name="WowUI.Sdk" Version="0.1.14" />
   <PropertyGroup>
     <!-- Switch to WinExe for production desktop apps to hide the console window -->
     <OutputType>Exe</OutputType>
@@ -139,26 +139,26 @@ The official MSBuild Project SDK **`WowUI.Sdk`** manages **core framework & deve
   </PropertyGroup>
   <ItemGroup>
     <!-- Reference standalone UI component, icon, and ecosystem libraries explicitly -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.13" />
-    <PackageReference Include="WowUI.Router" Version="0.1.13" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.14" />
+    <PackageReference Include="WowUI.Router" Version="0.1.14" />
   </ItemGroup>
 </Project>
 ```
 
 ```xml
 <!-- Root SDK mode (replaces Microsoft.NET.Sdk in one line) -->
-<Project Sdk="WowUI.Sdk/0.1.13">
+<Project Sdk="WowUI.Sdk/0.1.14">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="WowUI.ArcDesign" Version="0.1.13" />
+    <PackageReference Include="WowUI.ArcDesign" Version="0.1.14" />
   </ItemGroup>
 </Project>
 ```
 
-> **Multi-project CPM repositories (`Directory.Packages.props`)**: Add `<Sdk Name="WowUI.Sdk" Version="0.1.13" />` to your WowUI projects (or pin `"msbuild-sdks": { "WowUI.Sdk": "0.1.13" }` in `global.json`). `WowUI.Sdk` automatically supplies lockstep `<PackageVersion>` entries for core framework & dev-tooling packages while letting you version standalone UI component/icon libraries independently in your own `Directory.Packages.props`.
+> **Multi-project CPM repositories (`Directory.Packages.props`)**: Add `<Sdk Name="WowUI.Sdk" Version="0.1.14" />` to your WowUI projects (or pin `"msbuild-sdks": { "WowUI.Sdk": "0.1.14" }` in `global.json`). `WowUI.Sdk` automatically supplies lockstep `<PackageVersion>` entries for core framework & dev-tooling packages while letting you version standalone UI component/icon libraries independently in your own `Directory.Packages.props`.
 
 For manual NuGet installation without `WowUI.Sdk`:
 
@@ -173,11 +173,11 @@ For manual NuGet installation without `WowUI.Sdk`:
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.1.13" />
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.13" Condition="'$(Configuration)' != 'Release'" />
+    <PackageReference Include="WowUI.Desktop" Version="0.1.14" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.1.14" Condition="'$(Configuration)' != 'Release'" />
     <!-- Optional UI libraries & routing -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.1.13" />
-    <PackageReference Include="WowUI.Router" Version="0.1.13" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.1.14" />
+    <PackageReference Include="WowUI.Router" Version="0.1.14" />
   </ItemGroup>
 </Project>
 ```
