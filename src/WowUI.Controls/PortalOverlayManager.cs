@@ -590,6 +590,47 @@ public sealed class PortalOverlayManager : IDisposable
     }
 
     /// <summary>
+    /// Repositions any open anchored overlays whose anchor viewport bounds or viewport dimensions changed
+    /// (for example after initial layout, ancestor scroll-container scrolling, or dynamic layout shifts).
+    /// </summary>
+    /// <returns>Number of anchored overlays repositioned.</returns>
+    public int SyncActiveAnchors(LayoutRect viewportRect)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_stack.Count == 0)
+        {
+            return 0;
+        }
+
+        var updated = 0;
+        for (var i = 0; i < _stack.Count; i++)
+        {
+            var entry = _stack[i];
+            if (!entry.IsOpen || entry.AnchorNode.IsNone || !_arena.IsAlive(entry.AnchorNode))
+            {
+                continue;
+            }
+
+            var anchorBox = OverlayPositioner.ComputeNodeViewportRect(_arena, entry.AnchorNode);
+            if (anchorBox.Width <= 0f && anchorBox.Height <= 0f)
+            {
+                continue;
+            }
+
+            var needsUpdate = entry.NeedsAnchorReposition
+                || entry.AnchorPlacement is not { } prev
+                || prev.AnchorRect != anchorBox
+                || (viewportRect.Width > 0f && viewportRect.Height > 0f && prev.ViewportRect != viewportRect);
+
+            if (needsUpdate && RepositionToAnchor(entry, viewportRect).HasValue)
+            {
+                updated++;
+            }
+        }
+        return updated;
+    }
+
+    /// <summary>
     /// Convenience helper opening an anchor-positioned overlay (Dropdown, Popover, or Tooltip) aligned to
     /// <paramref name="anchorNode"/>'s live viewport rectangle via <see cref="OverlayPositioner.Compute"/>.
     /// </summary>
@@ -1079,7 +1120,38 @@ public sealed class PortalOverlayManager : IDisposable
         entry.AnchorPlacement = request;
         entry.PlacementResult = result;
         ApplyFixedRectCore(entry, result.PopupRect);
+        if (entry.Kind == OverlayKind.Tooltip)
+        {
+            ApplyAnchorFacingAlignment(entry.ContentNode, result.ResolvedPlacement);
+        }
         return result;
+    }
+
+    private void ApplyAnchorFacingAlignment(NodeId contentNode, OverlayPlacement resolvedPlacement)
+    {
+        // ElementTag.Portal defaults to column flex direction (IsRow == false):
+        // JustifyContent controls the vertical main axis; AlignItems controls the horizontal cross axis.
+        var justify = resolvedPlacement switch
+        {
+            OverlayPlacement.Left or OverlayPlacement.Right => JustifyContent.Center,
+            OverlayPlacement.TopLeft or OverlayPlacement.Top or OverlayPlacement.TopRight
+                or OverlayPlacement.LeftBottom or OverlayPlacement.RightBottom => JustifyContent.End,
+            _ => JustifyContent.Start
+        };
+
+        var align = resolvedPlacement switch
+        {
+            OverlayPlacement.Top or OverlayPlacement.Bottom => AlignItems.Center,
+            OverlayPlacement.TopRight or OverlayPlacement.BottomRight
+                or OverlayPlacement.LeftTop or OverlayPlacement.Left or OverlayPlacement.LeftBottom => AlignItems.End,
+            _ => AlignItems.Start
+        };
+
+        ref var ext = ref LayoutStyleTable.Edit(_arena, contentNode);
+        ext.HasJustifyContent = true;
+        ext.JustifyContent = justify;
+        ext.HasAlignItems = true;
+        ext.AlignItems = align;
     }
 
     private void ApplyFixedRectCore(OverlayEntry entry, LayoutRect rect)

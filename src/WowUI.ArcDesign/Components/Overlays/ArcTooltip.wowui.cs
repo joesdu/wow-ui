@@ -23,6 +23,7 @@ public partial class ArcTooltip
     private PortalOverlayManager? _overlayManager;
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
+    private NodeId _textNode = NodeId.None;
     private OverlayEntry? _openEntry;
     private ReactiveScheduler? _mountedScheduler;
     private ITimer? _delayTimer;
@@ -267,6 +268,7 @@ public partial class ArcTooltip
                 SemanticsTree.SetSemantics(arena, bubble, role: AriaRole ?? SemanticsRole.Text, name: AriaLabel ?? Text);
 
                 var textNode = c.CreateText(bubble, Text, "arc-tooltip-text");
+                _textNode = textNode;
                 StyleResolver.SetNodeScope(arena, textNode, scopeId);
                 arena.ToggleClass(textNode, ClsText, true);
                 if (!string.IsNullOrWhiteSpace(inheritedFontFamily))
@@ -292,7 +294,11 @@ public partial class ArcTooltip
                         RepositionIfOpen();
                     }
                 }, scheduler));
-                d.Add(new ActionDisposable(() => TooltipNode = NodeId.None));
+                d.Add(new ActionDisposable(() =>
+                {
+                    TooltipNode = NodeId.None;
+                    _textNode = NodeId.None;
+                }));
 
                 ApplyExtendedLayoutTree(arena, bubble, in token);
                 LayoutStyleTable.Edit(arena, bubble).MaxWidth = LayoutLength.Px(maxBubbleW);
@@ -304,12 +310,25 @@ public partial class ArcTooltip
                 {
                     _openEntry = null;
                     TooltipNode = NodeId.None;
+                    _textNode = NodeId.None;
                 }
                 if (!_closingInternally && reason != OverlayDismissReason.Programmatic && reason != OverlayDismissReason.OverlayLayerDisposed)
                 {
                     SetVisibleCore(false, notify: true);
                 }
             });
+
+        // If an OverlayOpened listener (such as host popup typography styling) modified inline/scoped styles
+        // on the tooltip subtree after initial mount, resolve and reposition immediately before the first frame.
+        if (_openEntry is { IsOpen: true }
+            && !TooltipNode.IsNone
+            && arena.IsAlive(TooltipNode)
+            && ((!_textNode.IsNone && arena.IsAlive(_textNode) && (arena.GetDirty(_textNode) & DirtyFlags.Style) != 0)
+                || (arena.GetDirty(TooltipNode) & (DirtyFlags.Style | DirtyFlags.SubtreeDirty)) != 0))
+        {
+            StyleResolver.ResolveTree(arena, TooltipNode);
+            RepositionIfOpen();
+        }
     }
 
     private void CloseOverlayCore()
@@ -328,6 +347,7 @@ public partial class ArcTooltip
         }
         _openEntry = null;
         TooltipNode = NodeId.None;
+        _textNode = NodeId.None;
     }
 
     private void HandleEnter() => ScheduleTransition(true);
@@ -435,6 +455,26 @@ public partial class ArcTooltip
         var fontSize = token.SmallFontSize > 0f ? token.SmallFontSize : 12f;
         var lineHeight = token.Global.LeadingBody > 0f ? token.Global.LeadingBody : 1.4f;
         var weight = token.Global.WeightMedium > 0 ? token.Global.WeightMedium : 500;
+        if (MountedArena is { } liveArena && !_textNode.IsNone && liveArena.IsAlive(_textNode))
+        {
+            if ((liveArena.GetDirty(_textNode) & DirtyFlags.Style) != 0 && !TooltipNode.IsNone && liveArena.IsAlive(TooltipNode))
+            {
+                StyleResolver.ResolveTree(liveArena, TooltipNode);
+            }
+            var textStyle = StyleResolver.GetComputedStyle(liveArena, _textNode);
+            if (textStyle.FontSize > 0f) fontSize = textStyle.FontSize;
+            if (textStyle.FontWeight > 0) weight = textStyle.FontWeight;
+            if (textStyle.LineHeight > 0f)
+            {
+                lineHeight = textStyle.LineHeight > 4f && fontSize > 0f
+                    ? textStyle.LineHeight / fontSize
+                    : textStyle.LineHeight;
+            }
+            if (!string.IsNullOrWhiteSpace(textStyle.FontFamily))
+            {
+                inheritedFontFamily = textStyle.FontFamily;
+            }
+        }
 
         var req = new TextMeasureRequest(
             text,

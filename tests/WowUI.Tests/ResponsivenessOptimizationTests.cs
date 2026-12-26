@@ -1,4 +1,5 @@
 using System.Numerics;
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Desktop;
 using WowUI.Layout;
@@ -255,5 +256,107 @@ public sealed class ResponsivenessOptimizationTests
         Assert.Equal(m1, m2);
         Assert.True(m1.Width > 0f);
         Assert.True(m1.Height > 0f);
+    }
+
+    [Fact]
+    public void FixedPortalInsideScrolledOverflowContainer_EscapesScrollTransformAndClip_AndSyncActiveAnchorsTracksScroll()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        var layout = new FlexLayoutEngine();
+        var backend = new CaptureDisplayListBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 800f, Height = 600f });
+
+        var scroller = arena.CreateNode(ElementTag.ScrollView, "Scroller");
+        LayoutStyleTable.Edit(arena, scroller).SetOverflow(OverflowMode.Scroll);
+        StyleResolver.SetInlineStyle(arena, scroller, new StyleDeclaration { Width = 800f, Height = 500f, Margin = new EdgeInsets(80f, 0f, 0f, 0f) });
+        arena.AppendChild(root, scroller);
+
+        var formContent = arena.CreateNode(ElementTag.Div, "FormContent");
+        StyleResolver.SetInlineStyle(arena, formContent, new StyleDeclaration { Width = 760f, Height = 1200f });
+        arena.AppendChild(scroller, formContent);
+
+        var pickerHost = arena.CreateNode(ElementTag.Div, "PickerHost");
+        StyleResolver.SetInlineStyle(arena, pickerHost, new StyleDeclaration { Width = 300f, Height = 32f, Margin = new EdgeInsets(520f, 0f, 0f, 40f) });
+        arena.AppendChild(formContent, pickerHost);
+
+        var trigger = arena.CreateNode(ElementTag.Button, "Trigger");
+        StyleResolver.SetInlineStyle(arena, trigger, new StyleDeclaration { Width = 300f, Height = 32f });
+        arena.AppendChild(pickerHost, trigger);
+
+        // Mount an owned PortalOverlayManager inside the non-stacking pickerHost inside the scrolled container.
+        var ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "OwnedPortal");
+        arena.AppendChild(pickerHost, ownedPortalRoot);
+        using var localOverlays = new PortalOverlayManager(arena, ownedPortalRoot);
+
+        StyleResolver.ResolveDirtyTree(arena, root);
+        _ = pipeline.TickFrame(root, 800f, 600f, 1f);
+
+        // Scroll down 150px before opening the anchored popup.
+        Assert.True(LayoutStyleTable.SetScrollOffset(arena, scroller, 0f, 150f));
+        _ = pipeline.TickFrame(root, 800f, 600f, 1f);
+
+        var viewport = new LayoutRect(0f, 0f, 800f, 600f);
+        var entry = localOverlays.OpenAnchored(
+            OverlayKind.Popover,
+            trigger,
+            viewport,
+            popupWidth: 248f,
+            popupHeight: 340f,
+            placement: OverlayPlacement.BottomLeft,
+            offset: 6f);
+
+        StyleResolver.ResolveDirtyTree(arena, root);
+        _ = pipeline.TickFrame(root, 800f, 600f, 1f);
+
+        // Verify the fixed portal layer is drawn at root clipDepth==0 and transformDepth==0 (never inside scroller's -150px scroll transform or clip!).
+        var clipDepth = 0;
+        var transformDepth = 0;
+        var foundPortalLayer = false;
+        foreach (var cmd in backend.LastFrame.Commands)
+        {
+            switch (cmd.Kind)
+            {
+                case DisplayListCommandKind.PushClipRect:
+                case DisplayListCommandKind.PushClipRRect:
+                    clipDepth++;
+                    break;
+                case DisplayListCommandKind.PopClip:
+                    clipDepth--;
+                    break;
+                case DisplayListCommandKind.PushTransform:
+                    transformDepth++;
+                    break;
+                case DisplayListCommandKind.PopTransform:
+                    transformDepth--;
+                    break;
+                case DisplayListCommandKind.DrawLayer when cmd.LayerId == ownedPortalRoot.RawValue:
+                    foundPortalLayer = true;
+                    Assert.Equal(0, clipDepth);
+                    Assert.Equal(0, transformDepth);
+                    break;
+            }
+        }
+        Assert.True(foundPortalLayer, "Expected deferred fixed portal layer to be drawn at top-level viewport coordinates.");
+
+        // Scroll further by +60px while open and verify SyncActiveAnchors tracks the anchor immediately.
+        var beforeY = entry.AssignedRect!.Value.Y;
+        Assert.True(LayoutStyleTable.SetScrollOffset(arena, scroller, 0f, 210f));
+        Assert.Equal(1, localOverlays.SyncActiveAnchors(viewport));
+        Assert.Equal(beforeY - 60f, entry.AssignedRect!.Value.Y, precision: 1);
+    }
+
+    private sealed class CaptureDisplayListBackend : IRenderBackend
+    {
+        public DisplayList LastFrame { get; } = new();
+        public string BackendName => "Capture";
+        public RenderExecutionMode ExecutionMode => RenderExecutionMode.SingleThreaded;
+        public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
+            => LastFrame.CopyFrom(displayList);
+        public GpuCacheStats GetCacheStats() => new(BackendName, 0, 0, 0, 0);
+        public void Dispose() { }
     }
 }

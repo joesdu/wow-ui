@@ -385,6 +385,10 @@ public sealed class WowUIDesktopInputRouter
         {
             TryPerformDefaultWheelScroll(hit, scrollEvt.DeltaX, scrollEvt.DeltaY);
         }
+        if (_context.Overlays.HasOpenOverlays)
+        {
+            _ = _context.Overlays.SyncActiveAnchors(new LayoutRect(0f, 0f, _window.LogicalWidth, _window.LogicalHeight));
+        }
         _pipeline.RequestFrame();
     }
 

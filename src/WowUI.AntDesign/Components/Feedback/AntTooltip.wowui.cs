@@ -250,7 +250,8 @@ public sealed partial class AntTooltip : IAntdThemedComponent
             if (_mountedArena is { } arena && !TooltipNode.IsNone && arena.IsAlive(TooltipNode))
             {
                 ref var innerExt = ref LayoutStyleTable.Edit(arena, TooltipNode);
-                innerExt.AlignSelf = AlignSelf.Start;
+                innerExt.AlignSelf = AlignSelf.Auto;
+                innerExt.FlexShrink = 0f;
                 innerExt.MaxWidth = LayoutLength.Px(_popupWidth > 0f ? _popupWidth : maxBubbleW);
             }
             manager.RepositionToAnchor(overlay, _viewportRect, placement: _placement, popupWidth: w, popupHeight: h, offset: _offset, viewportPadding: 8f, autoFlip: true, autoShift: true);
@@ -473,7 +474,8 @@ public sealed partial class AntTooltip : IAntdThemedComponent
                 StyleResolver.SetNodeScope(arena, inner, scopeId);
                 arena.ToggleClass(inner, TooltipStyles.ClassInner, true);
                 ref var innerExt = ref LayoutStyleTable.Edit(arena, inner);
-                innerExt.AlignSelf = AlignSelf.Start;
+                innerExt.AlignSelf = AlignSelf.Auto;
+                innerExt.FlexShrink = 0f;
                 innerExt.MaxWidth = LayoutLength.Px(_popupWidth > 0f ? _popupWidth : maxBubbleW);
                 pctx.AttachChild(portalRoot, inner, insertBefore);
                 TooltipNode = inner;

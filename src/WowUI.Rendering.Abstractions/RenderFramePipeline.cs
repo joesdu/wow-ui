@@ -1316,7 +1316,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         // Flush any remaining positive z-index nodes promoted out of non-stacking-context containers in z-index order.
         if (_promotedZNodes.Count > 0)
         {
-            FlushPromotedZNodes(0, int.MaxValue, _displayList, layoutExtTable, _deferredFixedNodes);
+            FlushPromotedZNodes(0, int.MaxValue, _displayList, layoutExtTable, _deferredFixedNodes, overflowClipDepth: 0);
         }
 
         // Record any remaining position: fixed subtrees encountered inside overflow: hidden|scroll containers
@@ -2528,7 +2528,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
 
         if (parentEstablishesContext && _promotedZNodes.Count > promotedBase)
         {
-            FlushPromotedZNodes(promotedBase, int.MaxValue, target, layoutExtTable, deferredFixedSink);
+            FlushPromotedZNodes(promotedBase, int.MaxValue, target, layoutExtTable, deferredFixedSink, childOverflowClipDepth);
         }
 
         if (pushedScrollTransform) target.PopTransform();
@@ -2617,7 +2617,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         {
             var only = top.FirstChild;
             var onlyExt = layoutExtTable.Get(_arena, only);
-            if (!parentEstablishesContext && onlyExt.HasZIndex && onlyExt.ZIndex > 0 && ReferenceEquals(target, _displayList))
+            if (!parentEstablishesContext
+                && onlyExt.HasZIndex
+                && onlyExt.ZIndex > 0
+                && ReferenceEquals(target, _displayList)
+                && !(childOverflowClipDepth > 0 && onlyExt.Position == PositionType.Fixed))
             {
                 _promotedZNodes.Add(new PromotedStackingEntry(only, onlyExt.ZIndex, _promotedZNodes.Count, originOffsetX, originOffsetY));
                 return;
@@ -2711,7 +2715,12 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
             {
                 // Non-stacking-context containers promote positive-z explicit stacking contexts to the nearest enclosing stacking context
                 // so a z-index:999 popup inside a static container A is never occluded by a subsequent sibling container B.
-                if (!parentEstablishesContext && entries[i].Bucket == 3 && ReferenceEquals(target, _displayList))
+                // Never trap position:fixed descendants inside an overflow-clip/scroll container's local promoted queue;
+                // let RecordSubtree defer them to deferredFixedSink so they render unclipped in viewport coordinates.
+                if (!parentEstablishesContext
+                    && entries[i].Bucket == 3
+                    && ReferenceEquals(target, _displayList)
+                    && !(childOverflowClipDepth > 0 && layoutExtTable.Get(_arena, entries[i].Node).Position == PositionType.Fixed))
                 {
                     _promotedZNodes.Add(new PromotedStackingEntry(entries[i].Node, entries[i].ZIndex, _promotedZNodes.Count, originOffsetX, originOffsetY));
                     continue;
@@ -2723,7 +2732,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
                 {
                     if (promotedBase >= 0 && _promotedZNodes.Count > promotedBase)
                     {
-                        FlushPromotedZNodes(promotedBase, entries[i].ZIndex, target, layoutExtTable, deferredFixedSink);
+                        FlushPromotedZNodes(promotedBase, entries[i].ZIndex, target, layoutExtTable, deferredFixedSink, childOverflowClipDepth);
                     }
                     if (isRootPass && deferredFixedSink.Count > 0)
                     {
@@ -2748,7 +2757,8 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         int upperZIndex,
         DisplayList target,
         LayoutStyleTable? layoutExtTable,
-        List<NodeId> deferredFixedSink)
+        List<NodeId> deferredFixedSink,
+        int overflowClipDepth)
     {
         // Stable insertion sort slice [baseIndex..Count) by (ZIndex, DomSeq) so promoted nodes render in strict CSS stacking order.
         for (var i = baseIndex + 1; i < _promotedZNodes.Count; i++)
@@ -2785,7 +2795,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
                     originOffsetY: entry.OriginOffsetY,
                     allowBoundaryCache: true,
                     inheritedBaselineTarget: float.NaN,
-                    overflowClipDepth: 0);
+                    overflowClipDepth: overflowClipDepth);
             }
             else
             {

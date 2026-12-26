@@ -205,6 +205,106 @@ public sealed class ArcTooltipSizingTests
         Assert.Equal(baseline, arena.ActiveCount);
     }
 
+    [Fact]
+    public void ArcTooltip_OverlayOpenedTypographyOverrideAndMultiLinePlacements_HugAnchorWithZeroSlack()
+    {
+        var builder = WowUIDesktopApplication.CreateSlimBuilder(["--headless"]);
+        builder.Window.Width = 1280;
+        builder.Window.Height = 800;
+        builder.UseArcDesign(o => o.Theme = ArcThemeConfig.DarkCompact);
+
+        using var app = builder.Build();
+        var exitCode = app.Run(session =>
+        {
+            var arena = session.Arena;
+            var overlays = session.Context.Overlays;
+            var textCls = CssAtomRegistry.Intern("arc-tooltip-text");
+
+            // Simulate host popup typography hook (like VelaPopupStyles.OnOpened) shrinking tooltip font-size on open.
+            overlays.OverlayOpened += entry =>
+            {
+                if (entry.Kind != OverlayKind.Tooltip) return;
+                var bubble = arena.GetTopology(entry.ContentNode).FirstChild;
+                if (bubble.IsNone) return;
+                var text = arena.GetTopology(bubble).FirstChild;
+                if (!text.IsNone && arena.GetClassAtoms(text).Contains(textCls))
+                {
+                    StyleResolver.SetInlineStyle(arena, text, new StyleDeclaration { FontSize = 10f });
+                }
+            };
+
+            var longMultiLine = string.Join("\n", Enumerable.Range(0, 32).Select(i => $"CPU{i}: {i % 5}%"));
+            var dark = ArcThemeConfig.DarkCompact.Resolve();
+            var cache = new StyleSheetCache();
+
+            var hostSlot = arena.CreateNode(ElementTag.Div, "BottomBarSlot");
+            StyleResolver.SetInlineStyle(arena, hostSlot, new StyleDeclaration
+            {
+                IsFlexRow = true,
+                Padding = new EdgeInsets(774f, 0f, 0f, 920f)
+            });
+            arena.AppendChild(session.Context.Root, hostSlot);
+
+            // 1. Top placement on a bottom status-bar button: bubble bottom must touch anchor.Y - 6 on Frame 1.
+            var topTip = new ArcTooltip
+            {
+                Text = longMultiLine,
+                Placement = OverlayPlacement.Top,
+                DelayMs = 0,
+                ViewportRect = new LayoutRect(0f, 0f, 1280f, 800f),
+                DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+                {
+                    var btn = ctx.CreateElement(ElementTag.Button, "StatusBtnTop");
+                    StyleResolver.SetInlineStyle(arena, btn, new StyleDeclaration { Width = 24f, Height = 22f });
+                    ctx.AttachChild(parent, btn, before);
+                }
+            };
+            _ = topTip.Mount(arena, hostSlot);
+            topTip.ApplyTheme(arena, in dark, cache);
+            _ = session.RenderFrame(16.0);
+
+            topTip.Show();
+            _ = session.RenderFrame(16.0);
+
+            var topAnchor = OverlayPositioner.ComputeNodeViewportRect(arena, topTip.RootNode);
+            var topBubble = arena.GetBoxModel(topTip.TooltipNode).BorderBox;
+            Assert.InRange(topAnchor.Y - topBubble.Bottom, 5.0f, 7.5f);
+            topTip.Unmount(arena);
+            _ = session.RenderFrame(16.0);
+
+            // 2. Left placement on a bottom status-bar button: bubble right must touch anchor.X - 6 on Frame 1.
+            var leftTip = new ArcTooltip
+            {
+                Text = longMultiLine,
+                Placement = OverlayPlacement.Left,
+                DelayMs = 0,
+                ViewportRect = new LayoutRect(0f, 0f, 1280f, 800f),
+                DefaultSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+                {
+                    var btn = ctx.CreateElement(ElementTag.Button, "StatusBtnLeft");
+                    StyleResolver.SetInlineStyle(arena, btn, new StyleDeclaration { Width = 24f, Height = 22f });
+                    ctx.AttachChild(parent, btn, before);
+                }
+            };
+            _ = leftTip.Mount(arena, hostSlot);
+            leftTip.ApplyTheme(arena, in dark, cache);
+            _ = session.RenderFrame(16.0);
+
+            leftTip.Show();
+            _ = session.RenderFrame(16.0);
+
+            var leftAnchor = OverlayPositioner.ComputeNodeViewportRect(arena, leftTip.RootNode);
+            var leftBubble = arena.GetBoxModel(leftTip.TooltipNode).BorderBox;
+            Assert.InRange(leftAnchor.X - leftBubble.Right, 5.0f, 7.5f);
+            leftTip.Unmount(arena);
+            _ = session.RenderFrame(16.0);
+
+            return 0;
+        });
+
+        Assert.Equal(0, exitCode);
+    }
+
     private sealed class SpyTextMeasurer : ITextMeasurer
     {
         public bool IsNativeBacked => true;

@@ -447,8 +447,8 @@ public sealed partial class WowUIDesktopSession : IDisposable
             ApplyTheme();
             Pipeline.RequestFrame();
         }
-        if (Context.Overlays.HasPendingAnchorReposition
-            && Context.Overlays.SyncPendingAnchors(new LayoutRect(0f, 0f, width, height)) > 0)
+        if (Context.Overlays.HasOpenOverlays
+            && Context.Overlays.SyncActiveAnchors(new LayoutRect(0f, 0f, width, height)) > 0)
         {
             Pipeline.RequestFrame();
         }
