@@ -7,6 +7,181 @@ using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Rendering.Impeller;
 
+/// <summary>Blittable Vulkan <c>VkMemoryType</c> struct (8 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct VkMemoryType
+{
+    public uint propertyFlags;
+    public uint heapIndex;
+}
+
+/// <summary>Blittable Vulkan <c>VkMemoryHeap</c> struct (16 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct VkMemoryHeap
+{
+    public ulong size;
+    public uint flags;
+}
+
+/// <summary>Blittable Vulkan <c>VkPhysicalDeviceMemoryProperties</c> struct (520 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VkPhysicalDeviceMemoryProperties
+{
+    public uint memoryTypeCount;
+    public fixed uint memoryTypesRaw[64]; // 32 * VkMemoryType (2 uints each)
+    public uint memoryHeapCount;
+    public fixed ulong memoryHeapsRaw[32]; // 16 * VkMemoryHeap (2 ulongs each, 8-byte aligned)
+}
+
+/// <summary>
+/// Pure C# Vulkan swapchain pixel format decoder and staging memory type selector
+/// (unit-testable headless on any platform without a Vulkan driver).
+/// </summary>
+public static class VulkanSwapchainPixelDecoder
+{
+    public const uint VkFormatR8G8B8A8Unorm = 37u;
+    public const uint VkFormatR8G8B8A8Srgb = 43u;
+    public const uint VkFormatB8G8R8A8Unorm = 44u;
+    public const uint VkFormatB8G8R8A8Srgb = 50u;
+    public const uint VkFormatA2R10G10B10UnormPack32 = 58u;
+    public const uint VkFormatA2B10G10R10UnormPack32 = 64u;
+
+    public const uint VkMemoryPropertyHostVisibleBit = 0x00000002u;
+    public const uint VkMemoryPropertyHostCoherentBit = 0x00000004u;
+    public const uint VkMemoryPropertyHostCachedBit = 0x00000008u;
+
+    /// <summary>True when <paramref name="vkFormat"/> is a 4-byte-per-pixel swapchain format supported by <see cref="TryDecodeToBgra8888"/>.</summary>
+    public static bool IsSupportedFormat(uint vkFormat) => vkFormat is
+        VkFormatB8G8R8A8Unorm or
+        VkFormatB8G8R8A8Srgb or
+        VkFormatR8G8B8A8Unorm or
+        VkFormatR8G8B8A8Srgb or
+        VkFormatA2R10G10B10UnormPack32 or
+        VkFormatA2B10G10R10UnormPack32;
+
+    /// <summary>
+    /// Converts tightly-packed raw Vulkan swapchain staging buffer bytes into tightly-packed <see cref="CapturedPixelFormat.Bgra8888"/>.
+    /// </summary>
+    public static bool TryDecodeToBgra8888(
+        ReadOnlySpan<byte> rawBytes,
+        int width,
+        int height,
+        uint vkFormat,
+        out byte[] bgraPixels,
+        out string? failureReason)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            bgraPixels = [];
+            failureReason = $"Invalid Vulkan capture dimensions ({width}x{height}).";
+            return false;
+        }
+
+        var requiredBytesLong = (long)width * height * 4L;
+        if (requiredBytesLong > int.MaxValue || rawBytes.Length < requiredBytesLong)
+        {
+            bgraPixels = [];
+            failureReason = $"Vulkan staging buffer is smaller than expected ({rawBytes.Length} < {requiredBytesLong} bytes).";
+            return false;
+        }
+
+        var byteCount = (int)requiredBytesLong;
+        var output = new byte[byteCount];
+
+        switch (vkFormat)
+        {
+            case VkFormatB8G8R8A8Unorm:
+            case VkFormatB8G8R8A8Srgb:
+                rawBytes[..byteCount].CopyTo(output);
+                bgraPixels = output;
+                failureReason = null;
+                return true;
+
+            case VkFormatR8G8B8A8Unorm:
+            case VkFormatR8G8B8A8Srgb:
+                for (var i = 0; i < byteCount; i += 4)
+                {
+                    output[i] = rawBytes[i + 2];     // B
+                    output[i + 1] = rawBytes[i + 1]; // G
+                    output[i + 2] = rawBytes[i];     // R
+                    output[i + 3] = rawBytes[i + 3]; // A
+                }
+                bgraPixels = output;
+                failureReason = null;
+                return true;
+
+            case VkFormatA2B10G10R10UnormPack32:
+            case VkFormatA2R10G10B10UnormPack32:
+                var rInLowBits = vkFormat == VkFormatA2B10G10R10UnormPack32;
+                for (var i = 0; i < byteCount; i += 4)
+                {
+                    var packed = BitConverter.ToUInt32(rawBytes.Slice(i, 4));
+                    var c0 = (byte)(((packed & 0x3FFu) * 255u + 511u) / 1023u);
+                    var g8 = (byte)((((packed >> 10) & 0x3FFu) * 255u + 511u) / 1023u);
+                    var c2 = (byte)((((packed >> 20) & 0x3FFu) * 255u + 511u) / 1023u);
+                    var a8 = (byte)(((packed >> 30) & 0x3u) * 85u);
+                    output[i] = rInLowBits ? c2 : c0;     // B
+                    output[i + 1] = g8;                   // G
+                    output[i + 2] = rInLowBits ? c0 : c2; // R
+                    output[i + 3] = a8;                   // A
+                }
+                bgraPixels = output;
+                failureReason = null;
+                return true;
+
+            default:
+                bgraPixels = [];
+                failureReason = $"Unsupported Vulkan swapchain pixel format ({vkFormat}) for direct GPU surface capture.";
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Picks the best host-visible Vulkan memory type matching <paramref name="memoryTypeBits"/>,
+    /// preferring <c>HOST_VISIBLE | HOST_COHERENT | HOST_CACHED</c> for fast CPU readback.
+    /// </summary>
+    public static bool TrySelectHostVisibleMemoryType(
+        uint memoryTypeBits,
+        uint memoryTypeCount,
+        ReadOnlySpan<VkMemoryType> memoryTypes,
+        out uint memoryTypeIndex,
+        out bool isHostCoherent)
+    {
+        var count = (int)Math.Min(memoryTypeCount, (uint)memoryTypes.Length);
+        var bestIndex = -1;
+        var bestScore = -1;
+        var bestCoherent = false;
+
+        for (var i = 0; i < count; i++)
+        {
+            if ((memoryTypeBits & (1u << i)) == 0) continue;
+            var flags = memoryTypes[i].propertyFlags;
+            if ((flags & VkMemoryPropertyHostVisibleBit) == 0) continue;
+
+            var coherent = (flags & VkMemoryPropertyHostCoherentBit) != 0;
+            var cached = (flags & VkMemoryPropertyHostCachedBit) != 0;
+            var score = (cached ? 2 : 0) + (coherent ? 1 : 0);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestIndex = i;
+                bestCoherent = coherent;
+            }
+        }
+
+        if (bestIndex < 0)
+        {
+            memoryTypeIndex = 0;
+            isHostCoherent = false;
+            return false;
+        }
+
+        memoryTypeIndex = (uint)bestIndex;
+        isHostCoherent = bestCoherent;
+        return true;
+    }
+}
+
 /// <summary>
 /// Blittable <c>VkWaylandSurfaceCreateInfoKHR</c> matching <c>vulkan_wayland.h</c>
 /// (40 bytes on 64-bit, 20 bytes on 32-bit).
@@ -60,7 +235,7 @@ public struct VkAndroidSurfaceCreateInfoKHR
 /// Supports opt-in direct Vulkan swapchain GPU framebuffer readback via <see cref="EnableSwapchainCapture"/>
 /// (immune to window occlusion or off-screen clipping, while keeping <c>[SuppressGCTransition]</c> teardown functions unintercepted).
 /// </summary>
-public sealed unsafe class UnixVulkanLoader : IVulkanSwapchainCaptureHost, IDisposable
+public sealed unsafe class UnixVulkanLoader : INativeVulkanSwapchainCaptureHost, IDisposable
 {
     private const uint VK_STRUCTURE_TYPE_SUBMIT_INFO = 4u;
     private const uint VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO = 5u;
@@ -280,7 +455,7 @@ public sealed unsafe class UnixVulkanLoader : IVulkanSwapchainCaptureHost, IDisp
         return new UnixVulkanLoader(procResolver, string.IsNullOrWhiteSpace(label) ? "custom" : label);
     }
 
-    /// <summary>Zero-allocation proc resolver passed directly into <see cref="Avalonia.NImpeller.ImpellerContext.CreateVulkanNew(Func{nint, nint, nint}, bool)"/>.</summary>
+    /// <summary>Zero-allocation proc resolver passed directly into <c>ImpellerContext.CreateVulkanNew(Func&lt;nint, nint, nint&gt;, bool)</c> or custom Vulkan device initializers.</summary>
     public nint GetInstanceProcAddr(nint vkInstance, nint procNameUtf8)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

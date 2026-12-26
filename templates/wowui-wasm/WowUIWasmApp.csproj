@@ -5,8 +5,8 @@
     <BaseOutputPath>bin\wasm\</BaseOutputPath>
   </PropertyGroup>
 
-  <!-- Default builds as net11.0 desktop CLI (runs real SkiaSharp on Windows/Linux/macOS);
-       pass -p:EnableWasmTarget=true (with wasm-tools installed) to build a real browser-wasm .wasm AppBundle -->
+  <!-- Default builds as net11.0 CLI (verifies headless WebGL 2.0 SDF rendering across Windows/Linux/macOS with zero SkiaSharp);
+       pass -p:EnableWasmTarget=true (with wasm-tools installed) to build a lightweight browser-wasm .wasm AppBundle -->
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk.WebAssembly" Condition="'$(EnableWasmTarget)' == 'true'" />
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" Condition="'$(EnableWasmTarget)' != 'true'" />
 
@@ -23,7 +23,6 @@
     <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
     <DefineConstants>$(DefineConstants);BROWSER</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <WasmBuildNative>true</WasmBuildNative>
     <WasmEnableSIMD>true</WasmEnableSIMD>
     <PublishTrimmed>true</PublishTrimmed>
   </PropertyGroup>
@@ -31,8 +30,6 @@
   <ItemGroup>
     <PackageReference Include="WowUI.Browser" Version="0.1.16" />
     <PackageReference Include="WowUI.AntDesign" Version="0.1.16" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" Condition="'$(EnableWasmTarget)' != 'true'" />
-    <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly" Version="4.159.0" Condition="'$(EnableWasmTarget)' == 'true'" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(EnableWasmTarget)' != 'true'">

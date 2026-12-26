@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
 using Avalonia.NImpeller;
@@ -874,7 +875,7 @@ internal sealed class ImpellerFontRegistry
     internal static bool TryResolveWindowsDirectWriteSystemFamily(FontRegistration reg, string? windowsFontsDir, out string directWriteFamily)
     {
         directWriteFamily = string.Empty;
-        if (!reg.FontData.IsEmpty || string.IsNullOrWhiteSpace(reg.FilePath) || string.IsNullOrWhiteSpace(windowsFontsDir))
+        if (!reg.FontData.IsEmpty || reg.StreamFactory is not null || string.IsNullOrWhiteSpace(reg.FilePath) || string.IsNullOrWhiteSpace(windowsFontsDir))
         {
             return false;
         }
@@ -1007,12 +1008,146 @@ internal sealed class ImpellerFontRegistry
                 return true;
             }
 
+            if (reg.StreamFactory is not null)
+            {
+                return TryLoadNativeStreamRegistrationLocked(typo, reg, ref readMs, ref regMs, ref totalBytes);
+            }
+
             return false;
         }
         catch
         {
             return false;
         }
+    }
+
+    private static unsafe bool TryLoadNativeStreamRegistrationLocked(
+        ImpellerTypographyContext typo,
+        FontRegistration reg,
+        ref double readMs,
+        ref double regMs,
+        ref long totalBytes)
+    {
+        var tRead0 = Stopwatch.GetTimestamp();
+        using var stream = reg.StreamFactory!();
+        if (stream is null || !stream.CanRead)
+        {
+            return false;
+        }
+
+        // Fast zero-copy path for embedded PE resources (UnmanagedMemoryStream backed by a direct unmanaged pointer).
+        if (stream is UnmanagedMemoryStream ums)
+        {
+            var remaining = ums.Length - ums.Position;
+            if (remaining <= 0)
+            {
+                return false;
+            }
+
+            byte* directPtr = null;
+            try
+            {
+                directPtr = ums.PositionPointer;
+            }
+            catch (NotSupportedException)
+            {
+                directPtr = null;
+            }
+
+            if (directPtr != null)
+            {
+                readMs += ElapsedMs(tRead0, Stopwatch.GetTimestamp());
+                var tRegDirect0 = Stopwatch.GetTimestamp();
+                var directMem = new UnmanagedPointerImpellerFontMemory(directPtr, (ulong)remaining);
+                var directRegistered = typo.RegisterFont(directMem, reg.FamilyAlias);
+                regMs += ElapsedMs(tRegDirect0, Stopwatch.GetTimestamp());
+                if (!directRegistered)
+                {
+                    return false;
+                }
+
+                RecordNativeAssetRegistrationLocked(reg, remaining, ref totalBytes);
+                return true;
+            }
+        }
+
+        byte[]? rented = null;
+        try
+        {
+            int byteLength;
+            if (stream.CanSeek)
+            {
+                var remaining = stream.Length - stream.Position;
+                if (remaining <= 0 || remaining > int.MaxValue)
+                {
+                    return false;
+                }
+
+                byteLength = (int)remaining;
+                rented = ArrayPool<byte>.Shared.Rent(byteLength);
+                stream.ReadExactly(rented.AsSpan(0, byteLength));
+            }
+            else
+            {
+                rented = ArrayPool<byte>.Shared.Rent(64 * 1024);
+                byteLength = 0;
+                while (true)
+                {
+                    if (byteLength == rented.Length)
+                    {
+                        var nextCapacity = rented.Length <= int.MaxValue / 2 ? rented.Length * 2 : int.MaxValue;
+                        if (nextCapacity <= rented.Length)
+                        {
+                            return false;
+                        }
+
+                        var expanded = ArrayPool<byte>.Shared.Rent(nextCapacity);
+                        rented.AsSpan(0, byteLength).CopyTo(expanded);
+                        ArrayPool<byte>.Shared.Return(rented);
+                        rented = expanded;
+                    }
+
+                    var read = stream.Read(rented.AsSpan(byteLength, rented.Length - byteLength));
+                    if (read <= 0)
+                    {
+                        break;
+                    }
+                    byteLength += read;
+                }
+
+                if (byteLength <= 0)
+                {
+                    return false;
+                }
+            }
+
+            readMs += ElapsedMs(tRead0, Stopwatch.GetTimestamp());
+
+            var tReg0 = Stopwatch.GetTimestamp();
+            using var mem = new ImpellerUnmanagedMemory(rented.AsSpan(0, byteLength));
+            var registered = typo.RegisterFont(mem, reg.FamilyAlias);
+            regMs += ElapsedMs(tReg0, Stopwatch.GetTimestamp());
+            if (!registered)
+            {
+                return false;
+            }
+
+            RecordNativeAssetRegistrationLocked(reg, byteLength, ref totalBytes);
+            return true;
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    private sealed unsafe class UnmanagedPointerImpellerFontMemory(byte* ptr, ulong length) : IImpellerUnmanagedMemory
+    {
+        public byte* Data => ptr;
+        public ulong Length => length;
     }
 
     private static void RecordNativeAssetRegistrationLocked(FontRegistration reg, long byteLength, ref long totalBytes)
@@ -1127,6 +1262,13 @@ internal sealed class ImpellerFontRegistry
         {
             byteCount = TryGetFileLength(reg.FilePath);
         }
+        else if (reg.StreamFactory is not null)
+        {
+            if (!TryGetStreamLength(reg.StreamFactory, out byteCount))
+            {
+                return false;
+            }
+        }
 
         _headlessRegisteredKeys.Add(reg.DeduplicationKey);
         _headlessLoadedFamilies.Add(reg.FamilyAlias);
@@ -1141,6 +1283,53 @@ internal sealed class ImpellerFontRegistry
             _headlessEmojiLoaded = true;
         }
         return true;
+    }
+
+    private static bool TryGetStreamLength(Func<Stream?> streamFactory, out long byteCount)
+    {
+        byteCount = 0;
+        byte[]? scratch = null;
+        try
+        {
+            using var stream = streamFactory();
+            if (stream is null || !stream.CanRead)
+            {
+                return false;
+            }
+
+            if (stream.CanSeek)
+            {
+                var remaining = stream.Length - stream.Position;
+                if (remaining <= 0)
+                {
+                    return false;
+                }
+
+                byteCount = remaining;
+                return true;
+            }
+
+            scratch = ArrayPool<byte>.Shared.Rent(16 * 1024);
+            int read;
+            while ((read = stream.Read(scratch.AsSpan())) > 0)
+            {
+                byteCount += read;
+            }
+
+            return byteCount > 0;
+        }
+        catch
+        {
+            byteCount = 0;
+            return false;
+        }
+        finally
+        {
+            if (scratch is not null)
+            {
+                ArrayPool<byte>.Shared.Return(scratch);
+            }
+        }
     }
 
     private static long TryGetFileLength(string filePath)

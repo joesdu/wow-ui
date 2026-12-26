@@ -14,7 +14,7 @@ public enum FontScriptCoverage : byte
 }
 
 /// <summary>
-/// Configurable font registration descriptor supporting both disk font files and in-memory font byte buffers,
+/// Configurable font registration descriptor supporting disk font files, stream factories, and in-memory font byte buffers,
 /// as well as eager or lazy/on-demand registration (e.g. deferring ~19MB CJK fonts until CJK glyphs are needed).
 /// </summary>
 public sealed record FontRegistration(
@@ -26,10 +26,68 @@ public sealed record FontRegistration(
     int Weight = 400,
     TextFontStyle Style = TextFontStyle.Normal)
 {
-    /// <summary>Stable deduplication key for this registration.</summary>
-    public string DeduplicationKey => !string.IsNullOrWhiteSpace(FilePath)
-        ? $"{FamilyAlias}|{FilePath}"
-        : $"{FamilyAlias}|mem:{FontData.Length}|{Weight}|{(byte)Style}|{(byte)ScriptCoverage}";
+    /// <summary>
+    /// Optional stream factory opening font bytes on demand without retaining a permanent managed <c>byte[]</c> on the LOH.
+    /// The returned <see cref="Stream"/> is disposed immediately after the backend copies the font face into native memory.
+    /// </summary>
+    public Func<Stream?>? StreamFactory { get; init; }
+
+    /// <summary>Optional caller-supplied stable identifier disambiguating <see cref="StreamFactory"/> registrations in <see cref="DeduplicationKey"/>.</summary>
+    public string? DeduplicationId { get; init; }
+
+    /// <summary>Stable deterministic deduplication key for this registration.</summary>
+    public string DeduplicationKey
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(FilePath))
+            {
+                return $"{FamilyAlias}|{FilePath}";
+            }
+
+            if (FontData.IsEmpty && StreamFactory is not null)
+            {
+                return !string.IsNullOrWhiteSpace(DeduplicationId)
+                    ? $"{FamilyAlias}|stream:{DeduplicationId}|{Weight}|{(byte)Style}|{(byte)ScriptCoverage}"
+                    : $"{FamilyAlias}|stream|{Weight}|{(byte)Style}|{(byte)ScriptCoverage}";
+            }
+
+            return $"{FamilyAlias}|mem:{FontData.Length}|{Weight}|{(byte)Style}|{(byte)ScriptCoverage}";
+        }
+    }
+
+    /// <summary>
+    /// Creates a stream-backed font registration whose bytes are copied through pooled memory into native typography storage
+    /// and released immediately so zero font bytes remain on the managed Large Object Heap.
+    /// </summary>
+    public static FontRegistration FromStream(
+        string familyAlias,
+        Func<Stream?> streamFactory,
+        bool lazyLoad = false,
+        FontScriptCoverage scriptCoverage = FontScriptCoverage.Latin,
+        int weight = 400,
+        TextFontStyle style = TextFontStyle.Normal,
+        string? deduplicationId = null)
+    {
+        if (string.IsNullOrWhiteSpace(familyAlias))
+        {
+            throw new ArgumentException("Font family alias cannot be empty.", nameof(familyAlias));
+        }
+        ArgumentNullException.ThrowIfNull(streamFactory);
+
+        return new FontRegistration(
+            FamilyAlias: familyAlias,
+            FilePath: null,
+            FontData: default,
+            LazyLoad: lazyLoad,
+            ScriptCoverage: scriptCoverage,
+            Weight: weight,
+            Style: style)
+        {
+            StreamFactory = streamFactory,
+            DeduplicationId = deduplicationId
+        };
+    }
 }
 
 /// <summary>

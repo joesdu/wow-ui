@@ -12,8 +12,8 @@
     <TargetFrameworks Condition="'$(EnableMobileTargets)' != 'true' and '$(EnableAndroidTarget)' == 'true' and '$(EnableIosTarget)' == 'true'">net11.0-android;net11.0-ios;net11.0</TargetFrameworks>
     <TargetFramework Condition="'$(TargetFrameworks)' == ''">net11.0</TargetFramework>
     <RootNamespace>WowUI.Mobile</RootNamespace>
-    <Description>One-package WowUI mobile application host (Android / iOS): unified IWowUIBuilder generic host with DI, MobilePlatformHost, Impeller GPU backend, touch routing, safe-area/keyboard handling, and the .wowui source generator.</Description>
-    <PackageTags>wowui;mobile;android;ios;hosting;dependency-injection;gpu;impeller;aot;dotnet</PackageTags>
+    <Description>One-package WowUI mobile application host (Android / iOS): unified IWowUIBuilder generic host with DI, MobilePlatformHost, lightweight WowUI.Gpu default renderer, touch routing, safe-area/keyboard handling, and the .wowui source generator.</Description>
+    <PackageTags>wowui;mobile;android;ios;hosting;dependency-injection;gpu;opengles;metal;aot;dotnet</PackageTags>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-android'">
@@ -34,6 +34,7 @@
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" />
     <ProjectReference Include="..\WowUI.Platform.Mobile\WowUI.Platform.Mobile.csproj" />
+    <ProjectReference Include="..\WowUI.Rendering.Gpu\WowUI.Rendering.Gpu.csproj" />
     <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
                       Private="false"
                       PrivateAssets="none" />

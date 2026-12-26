@@ -103,7 +103,14 @@ public sealed class PerfBudgetTests
             if (requiresGpu)
             {
                 Assert.Equal("GpuTimeToFirstFrame", startupKind);
-                Assert.Contains("impeller.dll", extraFiles);
+                if (string.Equals(id, "demo-desktop", StringComparison.Ordinal))
+                {
+                    Assert.Contains("impeller.dll", extraFiles);
+                }
+                else
+                {
+                    Assert.Empty(extraFiles);
+                }
                 Assert.False(string.IsNullOrWhiteSpace(target.GetProperty("gpuExpectedPattern").GetString()));
                 Assert.False(string.IsNullOrWhiteSpace(target.GetProperty("headlessExpectedPattern").GetString()));
             }

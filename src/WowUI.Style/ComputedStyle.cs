@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using WowUI.Core;
 
@@ -849,7 +850,7 @@ internal sealed class ArenaStyleState
     private ulong[] _dirtyAttrMasks;
     private bool[] _hasDirtyAttr;
     private RelativeLengthDeps[] _relativeDeps;
-    private PendingLengthValues[]? _rulePending;
+    private Dictionary<int, PendingLengthValues>? _rulePending;
     private StylePercentDimensions[]? _percentDims;
     private StylePercentDimensionTable? _percentDimTable;
     private NodeCompositorTransform[]? _compositorTransforms;
@@ -872,6 +873,8 @@ internal sealed class ArenaStyleState
     private readonly Dictionary<ushort, ResolvedStyleSheet> _scopedSheets = new();
     private readonly List<ResolvedStyleSheet> _globalSheets = new();
     private List<ResolvedStyleSheet>? _liveEditedSheets;
+    private List<Func<ushort, ResolvedStyleSheet?>>? _lazyScopedResolvers;
+    private bool _isResolvingLazyScope;
 
     private ArenaStyleState(int initialCapacity)
     {
@@ -932,7 +935,7 @@ internal sealed class ArenaStyleState
         _dirtyAttrMasks[idx] = 0UL;
         _hasDirtyAttr[idx] = false;
         _relativeDeps[idx] = RelativeLengthDeps.None;
-        if (_rulePending is not null && idx < _rulePending.Length) _rulePending[idx] = default;
+        _rulePending?.Remove(idx);
         if (_percentDims is not null && idx < _percentDims.Length) _percentDims[idx] = default;
         if (_compositorTransforms is not null && idx < _compositorTransforms.Length) _compositorTransforms[idx] = default;
         if (_ruleTransitions is not null && idx < _ruleTransitions.Length) _ruleTransitions[idx] = null;
@@ -983,7 +986,7 @@ internal sealed class ArenaStyleState
             _dirtyAttrMasks[idx] = 0UL;
             _hasDirtyAttr[idx] = false;
             _relativeDeps[idx] = RelativeLengthDeps.None;
-            if (_rulePending is not null) _rulePending[idx] = default;
+            _rulePending?.Remove(idx);
             if (_percentDims is not null) _percentDims[idx] = default;
             if (_compositorTransforms is not null) _compositorTransforms[idx] = NodeCompositorTransform.Identity;
             if (_ruleTransitions is not null) _ruleTransitions[idx] = null;
@@ -1056,11 +1059,10 @@ internal sealed class ArenaStyleState
     {
         if (!pending.HasAny)
         {
-            if (_rulePending is not null) _rulePending[slot] = default;
+            _rulePending?.Remove(slot);
             return;
         }
-        _rulePending ??= new PendingLengthValues[_generations.Length];
-        _rulePending[slot] = pending;
+        (_rulePending ??= new Dictionary<int, PendingLengthValues>())[slot] = pending;
     }
 
     public StylePercentDimensions GetPercentDimensions(NodeId node)
@@ -1093,7 +1095,9 @@ internal sealed class ArenaStyleState
         => _percentDims is null ? null : (_percentDimTable ??= new StylePercentDimensionTable(this));
 
     public PendingLengthValues GetRulePendingUnchecked(int slot)
-        => _rulePending is not null ? _rulePending[slot] : default;
+        => _rulePending is not null && _rulePending.TryGetValue(slot, out var pending) ? pending : default;
+
+    public int RulePendingCount => _rulePending?.Count ?? 0;
 
     public bool HasComputedUnchecked(int slot) => _hasComputed[slot];
 
@@ -1821,6 +1825,81 @@ internal sealed class ArenaStyleState
 
     public bool UnregisterScopedSheet(ushort scopeId) => _scopedSheets.Remove(scopeId);
 
+    public bool HasRegisteredScopedSheet(ushort scopeId)
+        => scopeId != 0 && _scopedSheets.ContainsKey(scopeId);
+
+    public int RegisteredScopedSheetCount => _scopedSheets.Count;
+
+    public void RegisterLazyScopedResolver(Func<ushort, ResolvedStyleSheet?> resolver)
+    {
+        ArgumentNullException.ThrowIfNull(resolver);
+        _lazyScopedResolvers ??= new List<Func<ushort, ResolvedStyleSheet?>>(2);
+        if (!_lazyScopedResolvers.Contains(resolver))
+        {
+            _lazyScopedResolvers.Add(resolver);
+        }
+    }
+
+    public bool UnregisterLazyScopedResolver(Func<ushort, ResolvedStyleSheet?> resolver)
+        => _lazyScopedResolvers is not null && _lazyScopedResolvers.Remove(resolver);
+
+    public int RefreshLazyScopedSheets()
+    {
+        if (_lazyScopedResolvers is not { Count: > 0 } resolvers || _scopedSheets.Count == 0)
+        {
+            return 0;
+        }
+
+        var count = _scopedSheets.Count;
+        ushort[]? rented = null;
+        Span<ushort> scopeIds = count <= 64
+            ? stackalloc ushort[count]
+            : (rented = ArrayPool<ushort>.Shared.Rent(count)).AsSpan(0, count);
+
+        var idx = 0;
+        foreach (var key in _scopedSheets.Keys)
+        {
+            scopeIds[idx++] = key;
+        }
+
+        var updated = 0;
+        var prevResolving = _isResolvingLazyScope;
+        _isResolvingLazyScope = true;
+        try
+        {
+            for (var i = 0; i < idx; i++)
+            {
+                var scopeId = scopeIds[i];
+                for (var r = resolvers.Count - 1; r >= 0; r--)
+                {
+                    var resolved = resolvers[r](scopeId);
+                    if (resolved is not null)
+                    {
+                        if (resolved.ScopeId != scopeId)
+                        {
+                            throw new InvalidOperationException(
+                                $"Lazy scoped stylesheet resolver returned ScopeId {resolved.ScopeId} for requested ScopeId {scopeId}.");
+                        }
+                        _scopedSheets[scopeId] = resolved;
+                        RegisterSheetKeyframes(resolved);
+                        updated++;
+                        break;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            _isResolvingLazyScope = prevResolving;
+            if (rented is not null)
+            {
+                ArrayPool<ushort>.Shared.Return(rented);
+            }
+        }
+
+        return updated;
+    }
+
     public bool TryGetScopedSheet(ushort scopeId, out ResolvedStyleSheet? sheet)
     {
         if (scopeId == 0)
@@ -1828,7 +1907,39 @@ internal sealed class ArenaStyleState
             sheet = null;
             return false;
         }
-        return _scopedSheets.TryGetValue(scopeId, out sheet);
+        if (_scopedSheets.TryGetValue(scopeId, out sheet))
+        {
+            return true;
+        }
+        if (!_isResolvingLazyScope && _lazyScopedResolvers is { Count: > 0 } resolvers)
+        {
+            _isResolvingLazyScope = true;
+            try
+            {
+                for (var r = resolvers.Count - 1; r >= 0; r--)
+                {
+                    var resolved = resolvers[r](scopeId);
+                    if (resolved is not null)
+                    {
+                        if (resolved.ScopeId != scopeId)
+                        {
+                            throw new InvalidOperationException(
+                                $"Lazy scoped stylesheet resolver returned ScopeId {resolved.ScopeId} for requested ScopeId {scopeId}.");
+                        }
+                        _scopedSheets[scopeId] = resolved;
+                        RegisterSheetKeyframes(resolved);
+                        sheet = resolved;
+                        return true;
+                    }
+                }
+            }
+            finally
+            {
+                _isResolvingLazyScope = false;
+            }
+        }
+        sheet = null;
+        return false;
     }
 
     public void AddGlobalSheet(ResolvedStyleSheet sheet)
@@ -1855,7 +1966,7 @@ internal sealed class ArenaStyleState
         ResolvedStyleSheet? sheet;
         if (scopeId != 0)
         {
-            if (!_scopedSheets.TryGetValue(scopeId, out sheet) || sheet is null)
+            if (!TryGetScopedSheet(scopeId, out sheet) || sheet is null)
             {
                 return false;
             }
@@ -1911,7 +2022,7 @@ internal sealed class ArenaStyleState
 
         if (scopeId != 0)
         {
-            if (!_scopedSheets.TryGetValue(scopeId, out var scoped) || scoped is null || (uint)ruleIndex >= (uint)scoped.SortedRules.Length)
+            if (!TryGetScopedSheet(scopeId, out var scoped) || scoped is null || (uint)ruleIndex >= (uint)scoped.SortedRules.Length)
             {
                 return false;
             }
@@ -2261,7 +2372,7 @@ internal sealed class ArenaStyleState
 
         var next = _ruleComputed[idx];
         var finalExplicit = _ruleExplicitInherited[idx];
-        PendingLengthValues pending = _rulePending is not null ? _rulePending[idx] : default;
+        PendingLengthValues pending = GetRulePendingUnchecked(idx);
         if (_inlineStyles[idx] is { } activeInline)
         {
             activeInline.ApplyTo(ref next, ref finalExplicit, ref pending, inherited.FontSize, _rootFontSize);
@@ -2576,7 +2687,7 @@ internal sealed class ArenaStyleState
                 dirty |= DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint;
                 impact |= StyleChangeImpact.LayoutAffecting | StyleChangeImpact.PaintOnly;
             }
-            var pending = _rulePending is not null ? _rulePending[idx] : default;
+            var pending = GetRulePendingUnchecked(idx);
             if (_inlineStyles[idx] is { } activeInline)
             {
                 var dummyExplicit = _explicitInherited[idx];
@@ -2816,7 +2927,6 @@ internal sealed class ArenaStyleState
         Array.Resize(ref _dirtyAttrMasks, newCap);
         Array.Resize(ref _hasDirtyAttr, newCap);
         Array.Resize(ref _relativeDeps, newCap);
-        if (_rulePending is not null) Array.Resize(ref _rulePending, newCap);
         if (_percentDims is not null) Array.Resize(ref _percentDims, newCap);
         if (_compositorTransforms is not null)
         {

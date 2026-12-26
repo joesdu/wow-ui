@@ -6,7 +6,7 @@ namespace WowUI.Mobile;
 /// Trimmer-aware feature switch mirrored inside <c>WowUI.Mobile</c> so the runtime host carries zero
 /// dependency on <c>WowUI.DevTools</c> while keeping Release / ILLink / Native AOT dead-code elimination.
 /// </summary>
-internal static class WowUIMobileFeatureSwitches
+internal static partial class WowUIMobileFeatureSwitches
 {
     [FeatureSwitchDefinition("WowUI.DevTools.IsSupported")]
     internal static bool IsDevToolsSupported

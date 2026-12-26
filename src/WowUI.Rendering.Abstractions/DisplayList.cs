@@ -421,6 +421,62 @@ public interface IRenderBackend : IDisposable
     /// <summary>Notifies the backend that the host surface's physical size or DPI scale changed (0x0 indicates minimized).</summary>
     void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor) { }
 
+    /// <summary>
+    /// Notifies the backend that the host surface's visible physical dimensions and optional oversized DirectComposition
+    /// backing dimensions changed (<c>0x0</c> indicates minimized).
+    /// </summary>
+    void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor, int backingPhysicalWidth, int backingPhysicalHeight)
+        => OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
+
+    /// <summary>Detaches the active OS surface/swapchain while keeping the underlying GPU device, textures, and fonts alive.</summary>
+    void DetachSurfaceKeepContext() { }
+
+    /// <summary>Total frames submitted to this backend.</summary>
+    int SubmittedFrames => 0;
+
+    /// <summary>Total frames whose rasterization completed on this backend.</summary>
+    int CompletedFrames => SubmittedFrames;
+
+    /// <summary>Total frames presented to a live hardware/OS GPU surface (or <see cref="SubmittedFrames"/> in headless mode).</summary>
+    int GpuPresentedFrames => CompletedFrames;
+
+    /// <summary>True when an active native GPU device and surface are attached.</summary>
+    bool IsNativeGpuActive => false;
+
+    /// <summary>True when the attached surface is currently minimized (<c>0x0</c>).</summary>
+    bool IsSurfaceMinimized => false;
+
+    /// <summary>Current attached native surface physical width in pixels (<c>0</c> if unattached or headless).</summary>
+    int SurfacePhysicalWidth => 0;
+
+    /// <summary>Current attached native surface physical height in pixels (<c>0</c> if unattached or headless).</summary>
+    int SurfacePhysicalHeight => 0;
+
+    /// <summary>Current attached native surface DPI scale factor (<c>1.0</c> if unattached or headless).</summary>
+    float SurfaceScaleFactor => 1f;
+
+    /// <summary>Switches between <see cref="RenderExecutionMode.SingleThreaded"/> and <see cref="RenderExecutionMode.DualThreadPipelined"/> when supported.</summary>
+    void SetExecutionMode(RenderExecutionMode mode) { }
+
+    /// <summary>When true, minimizing the window (<c>0x0</c>) trims transient GPU/paragraph/layer caches automatically.</summary>
+    bool TrimCachesOnMinimize
+    {
+        get => true;
+        set { }
+    }
+
+    /// <summary>Configured maximum byte budget for the backend's GPU texture LRU cache (<c>0</c> if unbounded or unsupported).</summary>
+    long MaxTextureCacheBytes => 0L;
+
+    /// <summary>Updates the GPU texture LRU cache byte budget and evicts excess textures.</summary>
+    void SetMaxTextureCacheBytes(long maxBytes) { }
+
+    /// <summary>Configures swapchain presentation preference (<see langword="true"/> for uncapped/manual FPS, <see langword="false"/> for VSync).</summary>
+    void SetPreferUncappedPresentMode(bool preferUncapped) { }
+
+    /// <summary>Reclaims idle caches, transient GPU surfaces, and optionally cached display lists and GPU textures.</summary>
+    void TrimMemory(bool clearDisplayListCaches = false, bool clearTextures = false) { }
+
     /// <summary>Blocks until all previously submitted pipelined frames have finished rasterizing and presenting (no-op for synchronous backends).</summary>
     void Flush() { }
 
@@ -432,6 +488,28 @@ public interface IRenderBackend : IDisposable
 
     /// <summary>Optional backend-provided caret and selection geometry measurer matching rendered paragraphs.</summary>
     ITextCaretMeasurer? CaretMeasurer => null;
+
+    /// <summary>
+    /// Registers raw font bytes (TTF/OTF/TTC) dynamically into the backend's font engine under <paramref name="familyAlias"/>
+    /// (used by async web font loaders and runtime font registration without coupling to a specific rendering engine).
+    /// </summary>
+    bool RegisterFontBytes(
+        string familyAlias,
+        ReadOnlySpan<byte> fontBytes,
+        int weight = 400,
+        TextFontStyle style = TextFontStyle.Normal,
+        FontScriptCoverage coverage = FontScriptCoverage.All)
+        => false;
+
+    /// <summary>Invalidates cached text metrics and shaped paragraphs after dynamic font registration.</summary>
+    void InvalidateTextCaches() { }
+
+    /// <summary>Optional diagnostic event raised right before a frame's <see cref="DisplayList"/> is compiled or rasterized.</summary>
+    event Action<DisplayList>? RasterFrameExecuting
+    {
+        add { }
+        remove { }
+    }
 
     /// <summary>
     /// True when this backend can read back rasterized pixels directly from the active render surface

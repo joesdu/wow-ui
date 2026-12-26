@@ -7,7 +7,7 @@ using WowUI.Desktop;
 using WowUI.DevTools;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
-using WowUI.Rendering.Impeller;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 var startTimestamp = Stopwatch.GetTimestamp();
@@ -140,7 +140,7 @@ int RunGpuGalleryWindow(WowUIDesktopSession session)
 
     var window = session.Window;
     var win32 = session.Platform.Window!;
-    var backend = (ImpellerRenderBackend)session.Backend;
+    var backend = session.Backend;
     var arena = session.Arena;
     var root = session.Context.Root;
     var pipeline = session.Pipeline;
@@ -287,7 +287,7 @@ int RunGpuGalleryWindow(WowUIDesktopSession session)
     return exit;
 }
 
-static int RunClickSmoke(WowUIDesktopSession session, Win32NativeWindow window, ImpellerRenderBackend backend, GalleryApp gallery, string? screenshotDir)
+static int RunClickSmoke(WowUIDesktopSession session, Win32NativeWindow window, IRenderBackend backend, GalleryApp gallery, string? screenshotDir)
 {
     var arena = session.Arena;
     var overlays = session.Context.Overlays;

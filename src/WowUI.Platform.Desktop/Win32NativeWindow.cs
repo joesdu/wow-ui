@@ -7,7 +7,6 @@ using System.Text;
 using WowUI.Core;
 using WowUI.Platform.Abstractions;
 using WowUI.Rendering.Abstractions;
-using WowUI.Rendering.Impeller;
 
 namespace WowUI.Platform.Desktop;
 
@@ -1314,7 +1313,7 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
             }
             surfaceFailure = customResult.FailureReason;
         }
-        else if (ImpellerRenderBackend.TryCaptureAttachedWin32Surface(PresentationHwnd, out var gpuResult))
+        else if (Win32SurfaceCaptureRegistry.TryCaptureAttachedSurface(PresentationHwnd, out var gpuResult))
         {
             LastCaptureFailureReason = null;
             result = gpuResult;

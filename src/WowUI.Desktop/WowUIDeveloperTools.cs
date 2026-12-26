@@ -18,6 +18,10 @@ internal static class WowUIDesktopFeatureSwitches
     [FeatureSwitchDefinition("WowUI.HotReload.IsSupported")]
     internal static bool IsHotReloadSupported
         => AppContext.TryGetSwitch("WowUI.HotReload.IsSupported", out var enabled) ? enabled : true;
+
+    [FeatureSwitchDefinition("WowUI.Rendering.DefaultGpu.IsSupported")]
+    internal static bool IsDefaultGpuSupported
+        => AppContext.TryGetSwitch("WowUI.Rendering.DefaultGpu.IsSupported", out var enabled) ? enabled : true;
 }
 
 /// <summary>

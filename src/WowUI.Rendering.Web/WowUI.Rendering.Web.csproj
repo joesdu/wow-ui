@@ -3,13 +3,20 @@
     <!-- Builds as net11.0 (runs real SkiaSharp on desktop and links libSkiaSharp.a when EnableWasmTarget=true / browser-wasm) -->
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Rendering.Web</RootNamespace>
-    <Description>Skwasm / SkiaSharp WebAssembly DisplayList rendering backend (D-01) and binary DisplayList IR v2 (WOW2) codec for browser rendering in WowUI.</Description>
+    <Description>Opt-in Skwasm / SkiaSharp WebAssembly DisplayList rendering backend (builder.UseSkiaWasm()) and binary DisplayList IR v2 (WOW2) codec for browser rendering in WowUI.</Description>
     <PackageTags>wowui;rendering;skia;skwasm;webgpu;webgl2;wasm;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
+    <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" />
+    <ProjectReference Include="..\WowUI.Platform.Browser\WowUI.Platform.Browser.csproj" />
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly"
                       Condition="'$(EnableWasmTarget)' == 'true' or '$(RuntimeIdentifier)' == 'browser-wasm' or '$(TargetFramework)' == 'net11.0-browser'" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="buildTransitive\WowUI.Rendering.Web.targets"
+          Pack="true"
+          PackagePath="buildTransitive/WowUI.Rendering.Web.targets" />
   </ItemGroup>
 </Project>

@@ -25,4 +25,7 @@
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all" />
   </ItemGroup>
+
+  <!-- Mirror NuGet buildTransitive/WowUI.Rendering.Impeller.targets for in-repo ProjectReference consumers -->
+  <Import Project="..\..\src\WowUI.Rendering.Impeller\buildTransitive\WowUI.Rendering.Impeller.targets" />
 </Project>

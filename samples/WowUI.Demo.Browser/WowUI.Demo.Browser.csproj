@@ -33,6 +33,7 @@
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Demo.Shared\WowUI.Demo.Shared.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Browser\WowUI.Browser.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Rendering.Web\WowUI.Rendering.Web.csproj" />
     <ProjectReference Include="..\..\src\WowUI.AntDesign\WowUI.AntDesign.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Lucide.Icons\WowUI.Lucide.Icons.csproj" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux"
@@ -54,6 +55,7 @@
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <Import Project="..\..\src\WowUI.Rendering.Web\buildTransitive\WowUI.Rendering.Web.targets" />
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk.WebAssembly" Condition="'$(EnableWasmTarget)' == 'true'" />
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" Condition="'$(EnableWasmTarget)' != 'true'" />
 </Project>

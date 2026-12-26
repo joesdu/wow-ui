@@ -3,7 +3,6 @@ using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop.Linux;
 using WowUI.Platform.Desktop.MacOs;
 using WowUI.Rendering.Abstractions;
-using WowUI.Rendering.Impeller;
 
 namespace WowUI.Platform.Desktop;
 
@@ -24,8 +23,15 @@ public sealed class DesktopPlatformHost : IPlatformHost
     private readonly UiDispatcher _dispatcher;
     private readonly IDisposable? _disposableImeBridge;
     private IDisposable? _surfaceProvider;
-    private ImpellerRenderBackend? _attachedBackend;
+    private IRenderBackend? _attachedBackend;
     private bool _disposed;
+
+    /// <summary>
+    /// Optional process-wide default <see cref="IWowUIRenderBackendFactory"/> used when callers invoke
+    /// <see cref="CreateRenderBackend()"/> directly without passing an explicit factory.
+    /// Automatically populated by <c>WowUI.Desktop</c> (<c>GpuRenderBackendFactory</c>) or <c>UseImpeller()</c>.
+    /// </summary>
+    public static IWowUIRenderBackendFactory? DefaultRenderBackendFactory { get; set; }
 
     public DesktopPlatformHost(float width = 1280f, float height = 720f, float scaleFactor = 1f)
     {
@@ -63,7 +69,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         window.Resized += (physW, physH, scale) =>
         {
             CurrentMetrics = new WindowMetrics(window.LogicalWidth, window.LogicalHeight, scale, new SafeAreaInsets(0, 0, 0, 0));
-            if (_attachedBackend is { IsDisposed: false } backend)
+            if (_attachedBackend is { } backend)
             {
                 if (_win32Window is { IsDirectCompositionActive: true } win32)
                 {
@@ -77,10 +83,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         };
         window.Destroying += () =>
         {
-            if (_attachedBackend is { IsDisposed: false } backend)
-            {
-                backend.DetachSurfaceKeepContext();
-            }
+            _attachedBackend?.DetachSurfaceKeepContext();
         };
     }
 
@@ -211,67 +214,141 @@ public sealed class DesktopPlatformHost : IPlatformHost
     public IRenderBackend CreateRenderBackend() => CreateRenderBackend(PreferredExecutionMode, fontOptions: null);
 
     /// <summary>
-    /// Creates an <see cref="ImpellerRenderBackend"/> with an explicit <paramref name="executionMode"/> and optional
-    /// <paramref name="fontOptions"/>, attached to this host's native surface and kept in sync with window resizes.
+    /// Creates an <see cref="IRenderBackend"/> using <see cref="DefaultRenderBackendFactory"/> (or <see cref="HeadlessRenderBackend"/>
+    /// when no factory is configured) attached to this host's native surface and kept in sync with window resizes.
     /// </summary>
     public IRenderBackend CreateRenderBackend(RenderExecutionMode executionMode, FontRegistryOptions? fontOptions)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        var factory = DefaultRenderBackendFactory;
+        if (factory is null)
+        {
+            var fallback = new UnconfiguredHeadlessBackend(executionMode);
+            if (_nativeWindow is not null)
+            {
+                fallback.OnSurfaceChanged(_nativeWindow.PhysicalWidth, _nativeWindow.PhysicalHeight, _nativeWindow.ScaleFactor);
+                _attachedBackend = fallback;
+            }
+            return fallback;
+        }
 
-        var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Auto, executionMode, fontOptions);
+        return CreateRenderBackend(
+            factory,
+            new RenderBackendCreationOptions(
+                ExecutionMode: executionMode,
+                Fonts: fontOptions));
+    }
+
+    private sealed class UnconfiguredHeadlessBackend(RenderExecutionMode executionMode) : IRenderBackend
+    {
+        private int _submittedFrames;
+
+        public string BackendName => "Headless";
+        public RenderExecutionMode ExecutionMode { get; private set; } = executionMode;
+        public int SubmittedFrames => _submittedFrames;
+        public int SurfacePhysicalWidth { get; private set; }
+        public int SurfacePhysicalHeight { get; private set; }
+        public float SurfaceScaleFactor { get; private set; } = 1f;
+
+        public void SetExecutionMode(RenderExecutionMode mode) => ExecutionMode = mode;
+
+        public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor)
+        {
+            SurfacePhysicalWidth = Math.Max(0, physicalWidth);
+            SurfacePhysicalHeight = Math.Max(0, physicalHeight);
+            SurfaceScaleFactor = scaleFactor > 0f ? scaleFactor : 1f;
+        }
+
+        public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
+            => Interlocked.Increment(ref _submittedFrames);
+
+        public GpuCacheStats GetCacheStats() => default;
+        public void Dispose() { }
+    }
+
+    /// <summary>
+    /// Creates an <see cref="IRenderBackend"/> via <paramref name="factory"/> attached to this host's native OS surface
+    /// and kept in sync with window resizes and teardown.
+    /// </summary>
+    public IRenderBackend CreateRenderBackend(IWowUIRenderBackendFactory factory, in RenderBackendCreationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        NativeRenderSurface surface;
+        var forwardInitialSizeForCustomWindow = false;
         if (_win32Window is not null && OperatingSystem.IsWindows())
         {
             var backingW = _win32Window.IsDirectCompositionActive ? _win32Window.BackingPhysicalWidth : 0;
             var backingH = _win32Window.IsDirectCompositionActive ? _win32Window.BackingPhysicalHeight : 0;
-            backend.AttachWin32VulkanWindow(
+            var win32Desc = new Win32RenderSurface(
                 _win32Window.HInstance,
+                _win32Window.Hwnd,
                 _win32Window.PresentationHwnd,
+                _win32Window.IsDirectCompositionActive);
+            surface = NativeRenderSurface.CreateWin32(
+                in win32Desc,
                 _win32Window.PhysicalWidth,
                 _win32Window.PhysicalHeight,
                 _win32Window.ScaleFactor,
-                backingPhysicalWidth: backingW,
-                backingPhysicalHeight: backingH);
-            _attachedBackend = backend;
+                backingW,
+                backingH);
         }
         else if (_nativeWindow is MacOsNativeWindow macWindow && OperatingSystem.IsMacOS())
         {
             var drawableSource = macWindow.CreateMetalDrawableSource();
             _surfaceProvider?.Dispose();
             _surfaceProvider = drawableSource;
-            backend.AttachMetalDrawableSource(
+            surface = NativeRenderSurface.CreateMetal(
                 drawableSource,
                 macWindow.PhysicalWidth,
                 macWindow.PhysicalHeight,
                 macWindow.ScaleFactor);
-            _attachedBackend = backend;
         }
         else if (_nativeWindow is LinuxWaylandWindow wlWindow && OperatingSystem.IsLinux())
         {
             var vkProvider = wlWindow.CreateVulkanSurfaceProvider();
             _surfaceProvider?.Dispose();
             _surfaceProvider = vkProvider;
-            backend.AttachVulkanSurface(
+            surface = NativeRenderSurface.CreateVulkan(
                 vkProvider,
                 wlWindow.PhysicalWidth,
                 wlWindow.PhysicalHeight,
                 wlWindow.ScaleFactor);
-            _attachedBackend = backend;
         }
         else if (_nativeWindow is LinuxX11Window x11Window && OperatingSystem.IsLinux())
         {
             var vkProvider = x11Window.CreateVulkanSurfaceProvider();
             _surfaceProvider?.Dispose();
             _surfaceProvider = vkProvider;
-            backend.AttachVulkanSurface(
+            surface = NativeRenderSurface.CreateVulkan(
                 vkProvider,
                 x11Window.PhysicalWidth,
                 x11Window.PhysicalHeight,
                 x11Window.ScaleFactor);
-            _attachedBackend = backend;
         }
         else if (_nativeWindow is not null)
         {
-            // Keep resize forwarding wired for custom/test INativeDesktopWindow hosts.
+            surface = NativeRenderSurface.CreateHeadless(
+                _nativeWindow.PhysicalWidth,
+                _nativeWindow.PhysicalHeight,
+                _nativeWindow.ScaleFactor);
+            forwardInitialSizeForCustomWindow = true;
+        }
+        else
+        {
+            var physW = Math.Max(1, (int)MathF.Round(CurrentMetrics.LogicalWidth * CurrentMetrics.ScaleFactor));
+            var physH = Math.Max(1, (int)MathF.Round(CurrentMetrics.LogicalHeight * CurrentMetrics.ScaleFactor));
+            surface = NativeRenderSurface.CreateHeadless(physW, physH, CurrentMetrics.ScaleFactor);
+        }
+
+        var backend = factory.CreateBackend(in surface, in options);
+        if (_nativeWindow is not null)
+        {
+            if (forwardInitialSizeForCustomWindow)
+            {
+                backend.OnSurfaceChanged(_nativeWindow.PhysicalWidth, _nativeWindow.PhysicalHeight, _nativeWindow.ScaleFactor);
+            }
             _attachedBackend = backend;
         }
 

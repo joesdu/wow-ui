@@ -1,7 +1,10 @@
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using WowUI.Core;
 using WowUI.Platform.Abstractions;
+using WowUI.Rendering.Abstractions;
 #if BROWSER
 using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
@@ -59,10 +62,61 @@ internal sealed partial class BrowserInteropJsonContext : JsonSerializerContext;
 /// so all browser platform flows (canvas presentation, rAF scheduling, hidden &lt;input&gt; IME, clipboard,
 /// web font fetching, and ARIA mirror diffing) are 100% deterministically testable on desktop hosts.
 /// </summary>
-public interface IBrowserJsHost
+public interface IBrowserJsHost : INativeWebGl2GpuBridge
 {
     /// <summary>True when running against a live browser WebGL2 canvas (for GPU-accelerated textured quad presentation or Skia GL).</summary>
     bool SupportsWebGl2 { get; }
+
+    /// <inheritdoc />
+    bool INativeWebGl2GpuBridge.IsLiveWebGl2Available => SupportsWebGl2;
+
+    /// <inheritdoc />
+    bool INativeWebGl2GpuBridge.InitializeWebGl2Pipeline(string vertexShaderGlslEs300, string fragmentShaderGlslEs300) => false;
+
+    /// <inheritdoc />
+    void INativeWebGl2GpuBridge.ResizeWebGl2Viewport(int physicalWidth, int physicalHeight, float devicePixelRatio) { }
+
+    /// <inheritdoc />
+    void INativeWebGl2GpuBridge.UploadWebGl2Atlas(
+        bool isColorRgba,
+        int fullWidth,
+        int fullHeight,
+        ReadOnlySpan<byte> fullPixels,
+        int dirtyX,
+        int dirtyY,
+        int dirtyW,
+        int dirtyH,
+        uint version)
+    {
+    }
+
+    /// <inheritdoc />
+    ulong INativeWebGl2GpuBridge.UploadWebGl2Texture(ulong existingHandle, int width, int height, ReadOnlySpan<byte> premultipliedRgba8888) => 0UL;
+
+    /// <inheritdoc />
+    void INativeWebGl2GpuBridge.ReleaseWebGl2Texture(ulong textureHandle) { }
+
+    /// <inheritdoc />
+    bool INativeWebGl2GpuBridge.SubmitWebGl2FrameBatches(
+        ReadOnlySpan<byte> rootInstancesBytes,
+        int rootInstanceCount,
+        ReadOnlySpan<byte> batchesBytes,
+        int totalBatchCount,
+        int rootBatchStart,
+        int rootBatchCount,
+        ReadOnlySpan<byte> offscreenInstancesBytes,
+        int offscreenInstanceCount,
+        ReadOnlySpan<byte> offscreenPassesBytes,
+        int offscreenPassCount,
+        uint clearColorRgba,
+        int viewportPhysicalWidth,
+        int viewportPhysicalHeight,
+        bool captureFrame,
+        out byte[]? capturedRgbaPixels)
+    {
+        capturedRgbaPixels = null;
+        return false;
+    }
 
     /// <summary>
     /// True only when an Emscripten / native WebGL2 GL context has been registered and made current for
@@ -174,9 +228,31 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
     private readonly List<LayoutRect> _imeCaretHistory = new();
     private readonly Queue<IReadOnlyList<SelectedFileInfo>> _queuedFilePickerResults = new();
     private readonly List<(string FileName, string? ContentType, byte[]? ContentBytes)> _saveDownloads = new();
+    private readonly Dictionary<ulong, (int Width, int Height)> _mockGpuTextures = new();
+    private ulong _nextMockGpuTextureHandle;
+    private bool _webGl2PipelineInitialized;
+    private byte[] _lastPresentedRgba = [];
     private int _nextRafId = 1;
     private string? _clipboardText;
     private NotificationPermissionStatus _notificationPermission = NotificationPermissionStatus.NotDetermined;
+
+    /// <summary>
+    /// When true, disables the simulated <see cref="INativeWebGl2GpuBridge"/> on this in-memory host so
+    /// <c>WowUI.Rendering.Gpu</c> falls back to <c>HeadlessGpuDevice</c>.
+    /// </summary>
+    public bool DisableWebGl2GpuBridge { get; set; }
+
+    /// <summary>
+    /// When true, disables simulated Canvas2D system typography on this in-memory host so
+    /// <c>BrowserCanvasTextEngine</c> falls back to <c>ManagedFallbackTextEngine</c>.
+    /// </summary>
+    public bool DisableCanvasTypography { get; set; }
+
+    /// <summary>
+    /// When true (default), <see cref="INativeWebGl2GpuBridge.SubmitWebGl2FrameBatches"/> supports deterministic
+    /// RGBA8888 software preview readback for headless CLI and unit-test verification.
+    /// </summary>
+    public bool EnableMockWebGl2Readback { get; set; } = true;
 
     /// <summary>
     /// When true (default), <see cref="RequestAnimationFrame"/> invokes callbacks immediately so synchronous
@@ -262,6 +338,18 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
     /// <summary>All file save downloads triggered via <see cref="SaveFileDownload"/>.</summary>
     public IReadOnlyList<(string FileName, string? ContentType, byte[]? ContentBytes)> SaveDownloads => _saveDownloads;
 
+    /// <summary>True once <see cref="INativeWebGl2GpuBridge.InitializeWebGl2Pipeline"/> has succeeded on this mock host.</summary>
+    public bool IsMockWebGl2PipelineInitialized => _webGl2PipelineInitialized;
+
+    /// <summary>Most recently presented or synthesized RGBA8888 frame pixels on this mock host.</summary>
+    public ReadOnlySpan<byte> LastPresentedRgbaPixels => _lastPresentedRgba;
+
+    bool INativeWebGl2GpuBridge.IsLiveWebGl2Available => !DisableWebGl2GpuBridge;
+
+    bool INativeWebGl2GpuBridge.SupportsCanvasTypography => !DisableCanvasTypography;
+
+    bool INativeWebGl2GpuBridge.SupportsWebGl2Readback => !DisableWebGl2GpuBridge && EnableMockWebGl2Readback;
+
     /// <summary>Queues a deterministic file picker result for the next <see cref="OpenFilePickerAsync"/> call.</summary>
     public void EnqueueFilePickerResult(params SelectedFileInfo[] files)
         => _queuedFilePickerResults.Enqueue(files ?? Array.Empty<SelectedFileInfo>());
@@ -308,6 +396,14 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
         LastPresentedByteLength = rgbaPixels.Length;
         LastPresentedWidth = physicalWidth;
         LastPresentedHeight = physicalHeight;
+        if (!rgbaPixels.IsEmpty)
+        {
+            if (_lastPresentedRgba.Length != rgbaPixels.Length)
+            {
+                _lastPresentedRgba = new byte[rgbaPixels.Length];
+            }
+            rgbaPixels.CopyTo(_lastPresentedRgba);
+        }
     }
 
     /// <inheritdoc />
@@ -475,6 +571,439 @@ public sealed class InMemoryBrowserJsHost : IBrowserJsHost
     /// <summary>Serializes <paramref name="patches"/> with the Native AOT-safe source-generated JSON context.</summary>
     public static string SerializeAriaPatchesJson(IReadOnlyList<BrowserAriaPatch> patches)
         => JsonSerializer.Serialize(patches, BrowserInteropJsonContext.Default.IReadOnlyListBrowserAriaPatch);
+
+    bool INativeWebGl2GpuBridge.InitializeWebGl2Pipeline(string vertexShaderGlslEs300, string fragmentShaderGlslEs300)
+    {
+        if (DisableWebGl2GpuBridge
+            || string.IsNullOrWhiteSpace(vertexShaderGlslEs300)
+            || string.IsNullOrWhiteSpace(fragmentShaderGlslEs300))
+        {
+            return false;
+        }
+
+        _webGl2PipelineInitialized = true;
+        return true;
+    }
+
+    void INativeWebGl2GpuBridge.ResizeWebGl2Viewport(int physicalWidth, int physicalHeight, float devicePixelRatio)
+    {
+        LastDevicePixelRatio = devicePixelRatio > 0f ? devicePixelRatio : 1f;
+        if (physicalWidth > 0 && physicalHeight > 0)
+        {
+            LastPresentedWidth = physicalWidth;
+            LastPresentedHeight = physicalHeight;
+        }
+    }
+
+    void INativeWebGl2GpuBridge.UploadWebGl2Atlas(
+        bool isColorRgba,
+        int fullWidth,
+        int fullHeight,
+        ReadOnlySpan<byte> fullPixels,
+        int dirtyX,
+        int dirtyY,
+        int dirtyW,
+        int dirtyH,
+        uint version)
+    {
+        _ = isColorRgba;
+        _ = fullWidth;
+        _ = fullHeight;
+        _ = fullPixels;
+        _ = dirtyX;
+        _ = dirtyY;
+        _ = dirtyW;
+        _ = dirtyH;
+        _ = version;
+    }
+
+    ulong INativeWebGl2GpuBridge.UploadWebGl2Texture(
+        ulong existingHandle,
+        int width,
+        int height,
+        ReadOnlySpan<byte> premultipliedRgba8888)
+    {
+        if (DisableWebGl2GpuBridge || width <= 0 || height <= 0 || premultipliedRgba8888.Length < width * height * 4)
+        {
+            return 0UL;
+        }
+
+        var handle = existingHandle != 0UL && _mockGpuTextures.ContainsKey(existingHandle)
+            ? existingHandle
+            : ++_nextMockGpuTextureHandle;
+        _mockGpuTextures[handle] = (width, height);
+        return handle;
+    }
+
+    void INativeWebGl2GpuBridge.ReleaseWebGl2Texture(ulong textureHandle)
+    {
+        if (textureHandle != 0UL)
+        {
+            _ = _mockGpuTextures.Remove(textureHandle);
+        }
+    }
+
+    bool INativeWebGl2GpuBridge.SubmitWebGl2FrameBatches(
+        ReadOnlySpan<byte> rootInstancesBytes,
+        int rootInstanceCount,
+        ReadOnlySpan<byte> batchesBytes,
+        int totalBatchCount,
+        int rootBatchStart,
+        int rootBatchCount,
+        ReadOnlySpan<byte> offscreenInstancesBytes,
+        int offscreenInstanceCount,
+        ReadOnlySpan<byte> offscreenPassesBytes,
+        int offscreenPassCount,
+        uint clearColorRgba,
+        int viewportPhysicalWidth,
+        int viewportPhysicalHeight,
+        bool captureFrame,
+        out byte[]? capturedRgbaPixels)
+    {
+        _ = batchesBytes;
+        _ = totalBatchCount;
+        _ = rootBatchStart;
+        _ = rootBatchCount;
+        _ = offscreenInstancesBytes;
+        _ = offscreenInstanceCount;
+        _ = offscreenPassesBytes;
+        _ = offscreenPassCount;
+
+        capturedRgbaPixels = null;
+        if (DisableWebGl2GpuBridge || !_webGl2PipelineInitialized || viewportPhysicalWidth <= 0 || viewportPhysicalHeight <= 0)
+        {
+            return false;
+        }
+
+        WebGl2PresentedFrameCount++;
+        LastPresentedWidth = viewportPhysicalWidth;
+        LastPresentedHeight = viewportPhysicalHeight;
+
+        var needsSoftwarePreview = (captureFrame && EnableMockWebGl2Readback) || !SupportsWebGl2;
+        if (needsSoftwarePreview)
+        {
+            var preview = RasterizeDeterministicPreviewRgba(
+                rootInstancesBytes,
+                rootInstanceCount,
+                clearColorRgba,
+                viewportPhysicalWidth,
+                viewportPhysicalHeight);
+
+            if (!SupportsWebGl2)
+            {
+                PresentRgbaPixels(preview, viewportPhysicalWidth, viewportPhysicalHeight);
+            }
+
+            if (captureFrame && EnableMockWebGl2Readback)
+            {
+                capturedRgbaPixels = preview;
+            }
+        }
+
+        return true;
+    }
+
+    void INativeWebGl2GpuBridge.TrimWebGl2Resources() => _mockGpuTextures.TrimExcess();
+
+    float INativeWebGl2GpuBridge.MeasureSystemTextAdvance(
+        string text,
+        string fontFamily,
+        float fontSizePx,
+        int fontWeight,
+        bool italic)
+    {
+        _ = italic;
+        if (DisableCanvasTypography)
+        {
+            return -1f;
+        }
+        if (string.IsNullOrEmpty(text))
+        {
+            return 0f;
+        }
+
+        var size = MathF.Max(1f, fontSizePx);
+        var isMono = !string.IsNullOrWhiteSpace(fontFamily)
+            && (fontFamily.Contains("mono", StringComparison.OrdinalIgnoreCase)
+                || fontFamily.Contains("Consolas", StringComparison.OrdinalIgnoreCase)
+                || fontFamily.Contains("Cascadia", StringComparison.OrdinalIgnoreCase));
+        var weightScale = fontWeight >= 600 ? 1.04f : 1.0f;
+
+        var total = 0f;
+        for (var i = 0; i < text.Length;)
+        {
+            var emojiLen = FontFallbackResolver.TryReadEmojiClusterLength(text.AsSpan(), i);
+            if (emojiLen > 0)
+            {
+                total += size * 1.05f;
+                i += emojiLen;
+                continue;
+            }
+
+            var c = text[i];
+            int cp;
+            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                cp = char.ConvertToUtf32(c, text[i + 1]);
+                i += 2;
+            }
+            else
+            {
+                cp = c;
+                i++;
+            }
+
+            if (cp is 0xFE0E or 0xFE0F or 0x200D)
+            {
+                continue;
+            }
+
+            if (isMono)
+            {
+                total += (cp >= 0x2E80 ? size : size * 0.60f) * weightScale;
+            }
+            else if ((cp >= 0x2E80 && cp <= 0xFFEF) || (cp >= 0x1F000 && cp <= 0x3FFFF))
+            {
+                total += size;
+            }
+            else if (cp is ' ' or 'i' or 'l' or 'I' or '.' or ',' or ':' or ';' or '!' or '|' or '\'' or '`' or 't' or 'f' or 'j' or 'r')
+            {
+                total += size * 0.35f * weightScale;
+            }
+            else if (cp is 'W' or 'M' or 'm' or 'w' or '@' or '%')
+            {
+                total += size * 0.85f * weightScale;
+            }
+            else
+            {
+                total += size * 0.58f * weightScale;
+            }
+        }
+
+        return total;
+    }
+
+    bool INativeWebGl2GpuBridge.TryRasterizeSystemGlyph(
+        string clusterText,
+        string fontFamily,
+        float fontSizePhysPx,
+        int fontWeight,
+        bool italic,
+        Span<byte> destinationBuffer,
+        out WebGl2SystemGlyphMetrics metrics)
+    {
+        if (DisableCanvasTypography || string.IsNullOrEmpty(clusterText))
+        {
+            metrics = default;
+            return false;
+        }
+
+        var adv = ((INativeWebGl2GpuBridge)this).MeasureSystemTextAdvance(clusterText, fontFamily, fontSizePhysPx, fontWeight, italic);
+        if (clusterText.Length == 1 && char.IsWhiteSpace(clusterText[0]))
+        {
+            metrics = new WebGl2SystemGlyphMetrics(0, 0, 0f, 0f, MathF.Max(0f, adv), IsColorRgba: false);
+            return true;
+        }
+
+        var isColor = FontFallbackResolver.ContainsEmojiGlyph(clusterText.AsSpan());
+        var glyphW = Math.Clamp((int)MathF.Round(MathF.Max(2f, adv)), 2, 128);
+        var glyphH = Math.Clamp((int)MathF.Round(MathF.Max(2f, fontSizePhysPx * (isColor ? 0.92f : 0.76f))), 2, 128);
+        var bearingY = -MathF.Round(fontSizePhysPx * (isColor ? 0.82f : 0.72f));
+        var requiredBytes = isColor ? glyphW * glyphH * 4 : glyphW * glyphH;
+        if (destinationBuffer.Length < requiredBytes)
+        {
+            metrics = default;
+            return false;
+        }
+
+        var seed = (uint)clusterText[0];
+        if (isColor)
+        {
+            var r = (byte)(80 + (seed * 53u) % 160u);
+            var g = (byte)(70 + (seed * 97u) % 160u);
+            var b = (byte)(90 + (seed * 131u) % 150u);
+            var slice = destinationBuffer[..requiredBytes];
+            for (var p = 0; p + 3 < slice.Length; p += 4)
+            {
+                slice[p] = r;
+                slice[p + 1] = g;
+                slice[p + 2] = b;
+                slice[p + 3] = 255;
+            }
+        }
+        else
+        {
+            destinationBuffer[..requiredBytes].Fill(216);
+        }
+
+        metrics = new WebGl2SystemGlyphMetrics(glyphW, glyphH, BearingXPhys: 0f, BearingYPhys: bearingY, AdvanceXPhys: MathF.Max(0f, adv), isColor);
+        return true;
+    }
+
+    private static byte[] RasterizeDeterministicPreviewRgba(
+        ReadOnlySpan<byte> rootInstancesBytes,
+        int rootInstanceCount,
+        uint clearColorRgba,
+        int width,
+        int height)
+    {
+        var totalBytes = checked(width * height * 4);
+        var pixels = new byte[totalBytes];
+
+        var clearA = (byte)((clearColorRgba >> 24) & 0xFFu);
+        var clearR = (byte)((clearColorRgba >> 16) & 0xFFu);
+        var clearG = (byte)((clearColorRgba >> 8) & 0xFFu);
+        var clearB = (byte)(clearColorRgba & 0xFFu);
+
+        for (var i = 0; i + 3 < totalBytes; i += 4)
+        {
+            pixels[i] = clearR;
+            pixels[i + 1] = clearG;
+            pixels[i + 2] = clearB;
+            pixels[i + 3] = clearA;
+        }
+
+        const int InstanceStride = 128;
+        var availableCount = Math.Min(rootInstanceCount, rootInstancesBytes.Length / InstanceStride);
+        if (availableCount <= 0)
+        {
+            return pixels;
+        }
+
+        var floats = MemoryMarshal.Cast<byte, float>(rootInstancesBytes[..(availableCount * InstanceStride)]);
+        for (var inst = 0; inst < availableCount; inst++)
+        {
+            var baseIdx = inst * 32;
+            var lx = floats[baseIdx];
+            var ly = floats[baseIdx + 1];
+            var lw = floats[baseIdx + 2];
+            var lh = floats[baseIdx + 3];
+            if (lw <= 0f || lh <= 0f)
+            {
+                continue;
+            }
+
+            var pr = Math.Clamp(floats[baseIdx + 8], 0f, 1f);
+            var pg = Math.Clamp(floats[baseIdx + 9], 0f, 1f);
+            var pb = Math.Clamp(floats[baseIdx + 10], 0f, 1f);
+            var pa = Math.Clamp(floats[baseIdx + 11], 0f, 1f);
+
+            var m11 = floats[baseIdx + 20];
+            var m22 = floats[baseIdx + 23];
+            var tx = floats[baseIdx + 24];
+            var ty = floats[baseIdx + 25];
+            var kind = (int)MathF.Round(floats[baseIdx + 26]);
+
+            if (kind == 6)
+            {
+                // Modulate text glyph mask coverage so text visibly contrasts with background without solid block fill.
+                pr *= 0.82f;
+                pg *= 0.82f;
+                pb *= 0.82f;
+                pa *= 0.82f;
+            }
+
+            if (pa <= 0.004f)
+            {
+                continue;
+            }
+
+            var clipL = floats[baseIdx + 28];
+            var clipT = floats[baseIdx + 29];
+            var clipR = floats[baseIdx + 30];
+            var clipB = floats[baseIdx + 31];
+
+            var sx = MathF.Abs(m11) > 1e-4f ? m11 : 1f;
+            var sy = MathF.Abs(m22) > 1e-4f ? m22 : 1f;
+            var px0 = lx * sx + tx;
+            var py0 = ly * sy + ty;
+            var px1 = (lx + lw) * sx + tx;
+            var py1 = (ly + lh) * sy + ty;
+            if (px1 < px0) (px0, px1) = (px1, px0);
+            if (py1 < py0) (py0, py1) = (py1, py0);
+
+            var x0 = Math.Clamp((int)MathF.Floor(MathF.Max(px0, clipL)), 0, width);
+            var y0 = Math.Clamp((int)MathF.Floor(MathF.Max(py0, clipT)), 0, height);
+            var x1 = Math.Clamp((int)MathF.Ceiling(MathF.Min(px1, clipR)), x0, width);
+            var y1 = Math.Clamp((int)MathF.Ceiling(MathF.Min(py1, clipB)), y0, height);
+            if (x1 <= x0 || y1 <= y0)
+            {
+                continue;
+            }
+
+            var srcR = (int)MathF.Round(pr * 255f);
+            var srcG = (int)MathF.Round(pg * 255f);
+            var srcB = (int)MathF.Round(pb * 255f);
+            var srcA = (int)MathF.Round(pa * 255f);
+            var invA = 255 - srcA;
+
+            if (kind == 1)
+            {
+                // Stroked border rectangle: paint only the 4 border edges rather than overwriting interior fill.
+                var strokePx = Math.Max(1, (int)MathF.Round(MathF.Max(1f, floats[baseIdx + 16]) * MathF.Abs(sx)));
+                for (var y = y0; y < y1; y++)
+                {
+                    var rowOff = y * width * 4;
+                    var isTopOrBottom = y < y0 + strokePx || y >= y1 - strokePx;
+                    if (isTopOrBottom)
+                    {
+                        BlendSpanPremul(pixels, rowOff, x0, x1, srcR, srcG, srcB, srcA, invA);
+                    }
+                    else
+                    {
+                        BlendSpanPremul(pixels, rowOff, x0, Math.Min(x1, x0 + strokePx), srcR, srcG, srcB, srcA, invA);
+                        BlendSpanPremul(pixels, rowOff, Math.Max(x0 + strokePx, x1 - strokePx), x1, srcR, srcG, srcB, srcA, invA);
+                    }
+                }
+                continue;
+            }
+
+            for (var y = y0; y < y1; y++)
+            {
+                var rowOff = y * width * 4;
+                BlendSpanPremul(pixels, rowOff, x0, x1, srcR, srcG, srcB, srcA, invA);
+            }
+        }
+
+        return pixels;
+    }
+
+    private static void BlendSpanPremul(
+        byte[] pixels,
+        int rowByteOffset,
+        int x0,
+        int x1,
+        int srcR,
+        int srcG,
+        int srcB,
+        int srcA,
+        int invA)
+    {
+        if (invA <= 0)
+        {
+            var r = (byte)Math.Clamp(srcR, 0, 255);
+            var g = (byte)Math.Clamp(srcG, 0, 255);
+            var b = (byte)Math.Clamp(srcB, 0, 255);
+            for (var x = x0; x < x1; x++)
+            {
+                var di = rowByteOffset + x * 4;
+                pixels[di] = r;
+                pixels[di + 1] = g;
+                pixels[di + 2] = b;
+                pixels[di + 3] = 255;
+            }
+            return;
+        }
+
+        for (var x = x0; x < x1; x++)
+        {
+            var di = rowByteOffset + x * 4;
+            pixels[di] = (byte)Math.Min(255, srcR + ((pixels[di] * invA + 127) / 255));
+            pixels[di + 1] = (byte)Math.Min(255, srcG + ((pixels[di + 1] * invA + 127) / 255));
+            pixels[di + 2] = (byte)Math.Min(255, srcB + ((pixels[di + 2] * invA + 127) / 255));
+            pixels[di + 3] = (byte)Math.Min(255, srcA + ((pixels[di + 3] * invA + 127) / 255));
+        }
+    }
 }
 
 /// <summary>
@@ -663,6 +1192,77 @@ public static partial class BrowserWasmJsNative
     [JSImport("saveFileDownload", ModuleName)]
     internal static partial bool SaveFileDownload(string suggestedFileName, string contentType, string base64Content);
 
+    [JSImport("supportsWebGl2Readback", ModuleName)]
+    internal static partial bool SupportsWebGl2Readback();
+
+    [JSImport("supportsCanvasTypography", ModuleName)]
+    internal static partial bool SupportsCanvasTypography();
+
+    [JSImport("measureSystemText", ModuleName)]
+    internal static partial double MeasureSystemText(string text, string fontFamily, double fontSizePx, int fontWeight, bool italic);
+
+    [JSImport("rasterizeSystemGlyphToSlot", ModuleName)]
+    internal static partial int RasterizeSystemGlyphToSlot(
+        string clusterText,
+        string fontFamily,
+        double fontSizePhysPx,
+        int fontWeight,
+        bool italic,
+        [JSMarshalAs<JSType.MemoryView>] ArraySegment<byte> metricsDestination,
+        [JSMarshalAs<JSType.MemoryView>] ArraySegment<byte> pixelsDestination);
+
+    [JSImport("initGpuSdfPipeline", ModuleName)]
+    internal static partial bool InitGpuSdfPipeline(string vertexShaderGlslEs300, string fragmentShaderGlslEs300);
+
+    [JSImport("resizeWebGl2Viewport", ModuleName)]
+    internal static partial void ResizeWebGl2Viewport(int physicalWidth, int physicalHeight, double devicePixelRatio);
+
+    [JSImport("uploadGpuAtlas", ModuleName)]
+    internal static partial void UploadGpuAtlas(
+        bool isColorRgba,
+        int fullWidth,
+        int fullHeight,
+        [JSMarshalAs<JSType.MemoryView>] ArraySegment<byte> pixelBytes,
+        int dirtyX,
+        int dirtyY,
+        int dirtyW,
+        int dirtyH,
+        int version);
+
+    [JSImport("uploadGpuTexture", ModuleName)]
+    internal static partial int UploadGpuTexture(
+        int existingHandle,
+        int width,
+        int height,
+        [JSMarshalAs<JSType.MemoryView>] ArraySegment<byte> premultipliedRgbaBytes);
+
+    [JSImport("releaseGpuTexture", ModuleName)]
+    internal static partial void ReleaseGpuTexture(int textureHandle);
+
+    [JSImport("submitGpuSdfFrame", ModuleName)]
+    internal static partial int SubmitGpuSdfFrame(
+        [JSMarshalAs<JSType.MemoryView>] ArraySegment<byte> rootInstancesBytes,
+        int rootInstanceCount,
+        [JSMarshalAs<JSType.MemoryView>] ArraySegment<byte> batchesBytes,
+        int totalBatchCount,
+        int rootBatchStart,
+        int rootBatchCount,
+        [JSMarshalAs<JSType.MemoryView>] ArraySegment<byte> offscreenInstancesBytes,
+        int offscreenInstanceCount,
+        [JSMarshalAs<JSType.MemoryView>] ArraySegment<byte> offscreenPassesBytes,
+        int offscreenPassCount,
+        int clearColorRgba,
+        int viewportPhysicalWidth,
+        int viewportPhysicalHeight,
+        bool captureFrame);
+
+    [JSImport("copyCapturedGpuFrame", ModuleName)]
+    internal static partial int CopyCapturedGpuFrame(
+        [JSMarshalAs<JSType.MemoryView>] ArraySegment<byte> destination);
+
+    [JSImport("trimGpuSdfResources", ModuleName)]
+    internal static partial void TrimGpuSdfResources();
+
     internal static BrowserPlatformHost? ActiveHost { get; set; }
 
     /// <summary>JS-exported callback invoked by <c>window.requestAnimationFrame</c>.</summary>
@@ -754,11 +1354,25 @@ public sealed class WasmBrowserJsHost : IBrowserJsHost
     private readonly BrowserRafScheduler _rafScheduler = new(
         BrowserWasmJsNative.ScheduleAnimationFrame,
         BrowserWasmJsNative.CancelAnimationFrame);
+    private readonly byte[] _glyphMetricsScratch = new byte[24];
     private byte[] _presentScratch = [];
+    private byte[] _atlasUploadScratch = [];
+    private byte[] _textureUploadScratch = [];
+    private byte[] _glyphPixelsScratch = [];
+    private byte[] _rootInstancesScratch = [];
+    private byte[] _batchesScratch = [];
+    private byte[] _offscreenInstancesScratch = [];
+    private byte[] _offscreenPassesScratch = [];
     private int _nextFontFetchId = 1;
 
     /// <inheritdoc />
     public bool SupportsWebGl2 => BrowserWasmJsNative.SupportsWebGl2();
+
+    bool INativeWebGl2GpuBridge.IsLiveWebGl2Available => SupportsWebGl2;
+
+    bool INativeWebGl2GpuBridge.SupportsCanvasTypography => BrowserWasmJsNative.SupportsCanvasTypography();
+
+    bool INativeWebGl2GpuBridge.SupportsWebGl2Readback => BrowserWasmJsNative.SupportsWebGl2Readback();
 
     /// <summary>Reads the initial browser canvas logical width, logical height, and devicePixelRatio from JS.</summary>
     public static (float Width, float Height, float DevicePixelRatio) ReadInitialViewport()
@@ -944,6 +1558,237 @@ public sealed class WasmBrowserJsHost : IBrowserJsHost
         if (string.IsNullOrWhiteSpace(suggestedFileName)) return false;
         var base64 = contentBytes is { Length: > 0 } ? Convert.ToBase64String(contentBytes) : string.Empty;
         return BrowserWasmJsNative.SaveFileDownload(suggestedFileName, contentType ?? "application/octet-stream", base64);
+    }
+
+    bool INativeWebGl2GpuBridge.InitializeWebGl2Pipeline(string vertexShaderGlslEs300, string fragmentShaderGlslEs300)
+        => BrowserWasmJsNative.InitGpuSdfPipeline(vertexShaderGlslEs300, fragmentShaderGlslEs300);
+
+    void INativeWebGl2GpuBridge.ResizeWebGl2Viewport(int physicalWidth, int physicalHeight, float devicePixelRatio)
+        => BrowserWasmJsNative.ResizeWebGl2Viewport(physicalWidth, physicalHeight, devicePixelRatio);
+
+    void INativeWebGl2GpuBridge.UploadWebGl2Atlas(
+        bool isColorRgba,
+        int fullWidth,
+        int fullHeight,
+        ReadOnlySpan<byte> fullPixels,
+        int dirtyX,
+        int dirtyY,
+        int dirtyW,
+        int dirtyH,
+        uint version)
+    {
+        if (fullWidth <= 0 || fullHeight <= 0 || fullPixels.IsEmpty) return;
+
+        var bpp = isColorRgba ? 4 : 1;
+        var fullByteLen = fullWidth * fullHeight * bpp;
+        if (fullPixels.Length < fullByteLen) return;
+
+        var isFullUpload = dirtyX == 0 && dirtyY == 0 && dirtyW == fullWidth && dirtyH == fullHeight;
+        if (isFullUpload)
+        {
+            var seg = CopySpanToScratch(ref _atlasUploadScratch, fullPixels[..fullByteLen]);
+            BrowserWasmJsNative.UploadGpuAtlas(isColorRgba, fullWidth, fullHeight, seg, 0, 0, fullWidth, fullHeight, unchecked((int)version));
+            return;
+        }
+
+        if (dirtyW <= 0 || dirtyH <= 0) return;
+        var x0 = Math.Clamp(dirtyX, 0, fullWidth);
+        var y0 = Math.Clamp(dirtyY, 0, fullHeight);
+        var w = Math.Clamp(dirtyW, 0, fullWidth - x0);
+        var h = Math.Clamp(dirtyH, 0, fullHeight - y0);
+        if (w <= 0 || h <= 0) return;
+
+        var subRowBytes = w * bpp;
+        var subTotalBytes = subRowBytes * h;
+        if (_atlasUploadScratch.Length < subTotalBytes)
+        {
+            _atlasUploadScratch = new byte[subTotalBytes];
+        }
+
+        var fullStride = fullWidth * bpp;
+        for (var row = 0; row < h; row++)
+        {
+            fullPixels.Slice((y0 + row) * fullStride + x0 * bpp, subRowBytes)
+                .CopyTo(_atlasUploadScratch.AsSpan(row * subRowBytes, subRowBytes));
+        }
+
+        BrowserWasmJsNative.UploadGpuAtlas(
+            isColorRgba,
+            fullWidth,
+            fullHeight,
+            new ArraySegment<byte>(_atlasUploadScratch, 0, subTotalBytes),
+            x0,
+            y0,
+            w,
+            h,
+            unchecked((int)version));
+    }
+
+    ulong INativeWebGl2GpuBridge.UploadWebGl2Texture(
+        ulong existingHandle,
+        int width,
+        int height,
+        ReadOnlySpan<byte> premultipliedRgba8888)
+    {
+        if (width <= 0 || height <= 0) return 0UL;
+        var byteLen = width * height * 4;
+        if (premultipliedRgba8888.Length < byteLen) return 0UL;
+
+        var seg = CopySpanToScratch(ref _textureUploadScratch, premultipliedRgba8888[..byteLen]);
+        var created = BrowserWasmJsNative.UploadGpuTexture((int)existingHandle, width, height, seg);
+        return created > 0 ? (ulong)created : 0UL;
+    }
+
+    void INativeWebGl2GpuBridge.ReleaseWebGl2Texture(ulong textureHandle)
+    {
+        if (textureHandle > 0UL && textureHandle <= int.MaxValue)
+        {
+            BrowserWasmJsNative.ReleaseGpuTexture((int)textureHandle);
+        }
+    }
+
+    bool INativeWebGl2GpuBridge.SubmitWebGl2FrameBatches(
+        ReadOnlySpan<byte> rootInstancesBytes,
+        int rootInstanceCount,
+        ReadOnlySpan<byte> batchesBytes,
+        int totalBatchCount,
+        int rootBatchStart,
+        int rootBatchCount,
+        ReadOnlySpan<byte> offscreenInstancesBytes,
+        int offscreenInstanceCount,
+        ReadOnlySpan<byte> offscreenPassesBytes,
+        int offscreenPassCount,
+        uint clearColorRgba,
+        int viewportPhysicalWidth,
+        int viewportPhysicalHeight,
+        bool captureFrame,
+        out byte[]? capturedRgbaPixels)
+    {
+        capturedRgbaPixels = null;
+        var rootSeg = CopySpanToScratch(ref _rootInstancesScratch, rootInstancesBytes);
+        var batchesSeg = CopySpanToScratch(ref _batchesScratch, batchesBytes);
+        var offInstSeg = CopySpanToScratch(ref _offscreenInstancesScratch, offscreenInstancesBytes);
+        var offPassesSeg = CopySpanToScratch(ref _offscreenPassesScratch, offscreenPassesBytes);
+
+        var status = BrowserWasmJsNative.SubmitGpuSdfFrame(
+            rootSeg,
+            rootInstanceCount,
+            batchesSeg,
+            totalBatchCount,
+            rootBatchStart,
+            rootBatchCount,
+            offInstSeg,
+            offscreenInstanceCount,
+            offPassesSeg,
+            offscreenPassCount,
+            unchecked((int)clearColorRgba),
+            viewportPhysicalWidth,
+            viewportPhysicalHeight,
+            captureFrame);
+
+        if (status <= 0)
+        {
+            return false;
+        }
+
+        var expectedBytes = viewportPhysicalWidth * viewportPhysicalHeight * 4;
+        if (captureFrame && status >= expectedBytes && expectedBytes > 0)
+        {
+            var captured = new byte[status];
+            var copied = BrowserWasmJsNative.CopyCapturedGpuFrame(new ArraySegment<byte>(captured, 0, status));
+            if (copied == status)
+            {
+                capturedRgbaPixels = captured;
+            }
+        }
+
+        return true;
+    }
+
+    void INativeWebGl2GpuBridge.TrimWebGl2Resources()
+    {
+        _atlasUploadScratch = [];
+        _textureUploadScratch = [];
+        _glyphPixelsScratch = [];
+        _rootInstancesScratch = [];
+        _batchesScratch = [];
+        _offscreenInstancesScratch = [];
+        _offscreenPassesScratch = [];
+        BrowserWasmJsNative.TrimGpuSdfResources();
+    }
+
+    float INativeWebGl2GpuBridge.MeasureSystemTextAdvance(
+        string text,
+        string fontFamily,
+        float fontSizePx,
+        int fontWeight,
+        bool italic)
+        => (float)BrowserWasmJsNative.MeasureSystemText(text ?? string.Empty, fontFamily ?? string.Empty, fontSizePx, fontWeight, italic);
+
+    bool INativeWebGl2GpuBridge.TryRasterizeSystemGlyph(
+        string clusterText,
+        string fontFamily,
+        float fontSizePhysPx,
+        int fontWeight,
+        bool italic,
+        Span<byte> destinationBuffer,
+        out WebGl2SystemGlyphMetrics metrics)
+    {
+        metrics = default;
+        if (string.IsNullOrEmpty(clusterText) || destinationBuffer.IsEmpty)
+        {
+            return false;
+        }
+
+        if (_glyphPixelsScratch.Length < destinationBuffer.Length)
+        {
+            _glyphPixelsScratch = new byte[destinationBuffer.Length];
+        }
+
+        var written = BrowserWasmJsNative.RasterizeSystemGlyphToSlot(
+            clusterText,
+            fontFamily ?? string.Empty,
+            fontSizePhysPx,
+            fontWeight,
+            italic,
+            new ArraySegment<byte>(_glyphMetricsScratch, 0, 24),
+            new ArraySegment<byte>(_glyphPixelsScratch, 0, destinationBuffer.Length));
+
+        if (written < 0 || written > destinationBuffer.Length)
+        {
+            return false;
+        }
+
+        var hdr = _glyphMetricsScratch.AsSpan(0, 24);
+        var pixelW = BinaryPrimitives.ReadInt32LittleEndian(hdr[..4]);
+        var pixelH = BinaryPrimitives.ReadInt32LittleEndian(hdr.Slice(4, 4));
+        var bearingX = BinaryPrimitives.ReadSingleLittleEndian(hdr.Slice(8, 4));
+        var bearingY = BinaryPrimitives.ReadSingleLittleEndian(hdr.Slice(12, 4));
+        var advanceX = BinaryPrimitives.ReadSingleLittleEndian(hdr.Slice(16, 4));
+        var isColor = BinaryPrimitives.ReadInt32LittleEndian(hdr.Slice(20, 4)) != 0;
+
+        if (written > 0)
+        {
+            _glyphPixelsScratch.AsSpan(0, written).CopyTo(destinationBuffer);
+        }
+
+        metrics = new WebGl2SystemGlyphMetrics(pixelW, pixelH, bearingX, bearingY, advanceX, isColor);
+        return true;
+    }
+
+    private static ArraySegment<byte> CopySpanToScratch(ref byte[] scratch, ReadOnlySpan<byte> source)
+    {
+        if (source.IsEmpty)
+        {
+            return new ArraySegment<byte>(Array.Empty<byte>(), 0, 0);
+        }
+
+        if (scratch.Length < source.Length)
+        {
+            scratch = new byte[source.Length];
+        }
+        source.CopyTo(scratch);
+        return new ArraySegment<byte>(scratch, 0, source.Length);
     }
 
     private static NotificationPermissionStatus ParseBrowserPermission(string? permission) => permission switch

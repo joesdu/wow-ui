@@ -35,6 +35,6 @@ public sealed class WowUIBrowserOptions
     /// <summary>Optional custom or mock <see cref="IBrowserJsHost"/> (defaults to <c>WasmBrowserJsHost</c> in browser or <c>InMemoryBrowserJsHost</c> on desktop).</summary>
     public IBrowserJsHost? JsHost { get; set; }
 
-    /// <summary>Optional font registry options passed to <see cref="WowUI.Rendering.Web.SkiaWasmRenderBackend"/>.</summary>
+    /// <summary>Optional font registry options passed to the active browser <see cref="IRenderBackend"/>.</summary>
     public FontRegistryOptions? Fonts { get; set; }
 }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.Metrics;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -11,6 +12,7 @@ using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Gpu;
 
 namespace WowUI.Desktop;
 
@@ -152,7 +154,14 @@ public sealed class WowUIDesktopApplication : IDisposable
             Options.ConfigureNativeWindow?.Invoke(window);
             backend = Options.Headless
                 ? new HeadlessRenderBackend()
-                : platform.CreateRenderBackend(Options.ExecutionMode, Options.Fonts);
+                : platform.CreateRenderBackend(
+                    _host.Services.GetRequiredService<IWowUIRenderBackendFactory>(),
+                    new RenderBackendCreationOptions(
+                        ExecutionMode: Options.ExecutionMode,
+                        Fonts: Options.Fonts,
+                        MaxTextureCacheBytes: Options.MaxTextureCacheBytes,
+                        TrimCachesOnMinimize: Options.TrimMemoryOnMinimize,
+                        PreferUncappedPresentMode: Options.TargetFps != WowUIDesktopOptions.VSyncFps));
             var backendCreated = Stopwatch.GetTimestamp();
             session = new WowUIDesktopSession(
                 window,
@@ -278,7 +287,14 @@ public sealed class WowUIDesktopApplication : IDisposable
             secOptions.ConfigureNativeWindow?.Invoke(window);
             backend = secOptions.Headless
                 ? new HeadlessRenderBackend()
-                : platform.CreateRenderBackend(secOptions.ExecutionMode, secOptions.Fonts);
+                : platform.CreateRenderBackend(
+                    _host.Services.GetRequiredService<IWowUIRenderBackendFactory>(),
+                    new RenderBackendCreationOptions(
+                        ExecutionMode: secOptions.ExecutionMode,
+                        Fonts: secOptions.Fonts,
+                        MaxTextureCacheBytes: secOptions.MaxTextureCacheBytes,
+                        TrimCachesOnMinimize: secOptions.TrimMemoryOnMinimize,
+                        PreferUncappedPresentMode: secOptions.TargetFps != WowUIDesktopOptions.VSyncFps));
             var backendCreated = Stopwatch.GetTimestamp();
             session = new WowUIDesktopSession(
                 window,
@@ -406,6 +422,11 @@ public sealed class WowUIDesktopApplicationBuilder : IWowUIBuilder, IHostApplica
         Window.Headless = headless;
 
         Services.AddSingleton(Window);
+        if (WowUIDesktopFeatureSwitches.IsDefaultGpuSupported)
+        {
+            Services.TryAddSingleton<IWowUIRenderBackendFactory>(GpuRenderBackendFactory.Instance);
+            DesktopPlatformHost.DefaultRenderBackendFactory ??= GpuRenderBackendFactory.Instance;
+        }
         Services.AddSingleton<WowUIDesktopWindowManager>();
         Services.AddSingleton<IWowUIWindowManager>(static sp => sp.GetRequiredService<WowUIDesktopWindowManager>());
         Services.AddSingleton<WowUIDesktopServices>();

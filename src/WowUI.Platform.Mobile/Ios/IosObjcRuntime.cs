@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using WowUI.Rendering.Impeller;
+using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Platform.Mobile.Ios;
 
@@ -256,11 +256,11 @@ public sealed class LiveIosMetalLayerDriver : IIosMetalLayerDriver
 
 /// <summary>
 /// Manages per-frame <c>CAMetalDrawable</c> acquisition, Retina <c>contentsScale</c>/<c>drawableSize</c> resizing,
-/// and background Metal suspension for an iOS <c>CAMetalLayer</c>, implementing <see cref="IMetalDrawableSource"/>.
+/// and background Metal suspension for an iOS <c>CAMetalLayer</c>, implementing <see cref="INativeMetalDrawableSource"/>.
 /// Thread-safe across concurrent UI-thread lifecycle/resize calls and Raster-thread drawable acquisition in
 /// <c>DualThreadPipelined</c> mode.
 /// </summary>
-public sealed class IosMetalDrawableSource : IMetalDrawableSource
+public sealed class IosMetalDrawableSource : INativeMetalDrawableSource
 {
     private readonly IIosMetalLayerDriver _driver;
     private readonly Lock _geometryLock = new();
@@ -423,7 +423,7 @@ public sealed class IosMetalDrawableSource : IMetalDrawableSource
     }
 
     /// <summary>
-    /// Updates cached drawable dimensions/scale when invoked by <see cref="ImpellerRenderBackend"/> (which may execute
+    /// Updates cached drawable dimensions/scale when invoked by an <see cref="IRenderBackend"/> (which may execute
     /// on the dedicated Raster thread). Never mutates Objective-C <c>CAMetalLayer</c> properties off the UI thread;
     /// UI-thread layer mutations happen exclusively in <see cref="ApplyLayerGeometryOnMainThread"/> and construction.
     /// </summary>

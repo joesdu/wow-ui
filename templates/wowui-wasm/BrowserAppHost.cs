@@ -1,89 +1,99 @@
+using Microsoft.Extensions.DependencyInjection;
 using WowUI.AntDesign;
+using WowUI.Browser;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Platform.Browser;
-using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
-using WowUI.Rendering.Web;
 using WowUI.Style;
 
 namespace WowUIWasmApp;
 
-/// <summary>Browser Skwasm host mounting <see cref="AppView"/> over <see cref="BrowserPlatformHost"/> and <see cref="SkiaWasmRenderBackend"/>.</summary>
+/// <summary>
+/// Browser WebAssembly host mounting <see cref="AppView"/> over <see cref="WowUIBrowserApplication"/>
+/// (WebGL 2.0 analytical SDF hardware GPU backend + native OS Canvas2D typography + Ant Design).
+/// </summary>
 public sealed class BrowserAppHost : IDisposable
 {
+    private readonly WowUIBrowserApplication _app;
+    private readonly WowUIBrowserSession _session;
     private readonly ConfigProvider _configProvider;
-    private readonly ReactiveScheduler _scheduler;
     private bool _dark;
     private bool _disposed;
 
     public BrowserAppHost(float width = 960f, float height = 540f, float scaleFactor = 1f, IBrowserJsHost? jsHost = null)
     {
-        PlatformHost = new BrowserPlatformHost(width, height, scaleFactor, jsHost);
-        SkiaBackend = (SkiaWasmRenderBackend)PlatformHost.CreateRenderBackend();
-        _scheduler = new ReactiveScheduler();
-        using var scope = _scheduler.EnterScope();
+        var builder = WowUIBrowserApplication.CreateBuilder();
+        builder.ConfigureBrowser(b =>
+        {
+            b.Width = width;
+            b.Height = height;
+            b.DevicePixelRatio = scaleFactor;
+            b.UseLiveBrowserViewport = false;
+            b.AccessibilityTitle = "WowUI WebAssembly App";
+            b.StretchRootToViewport = true;
+            b.JsHost = jsHost;
+        });
+        builder.UseAntDesign(o =>
+        {
+            o.Theme = new ThemeConfig { Algorithms = [ThemeAlgorithm.Default] };
+        });
 
-        Arena = new NodeArena();
-        Layout = new FlexLayoutEngine(SkiaBackend.TextMeasurer);
-        Pipeline = new RenderFramePipeline(Arena, _scheduler, Layout, SkiaBackend);
-        _configProvider = new ConfigProvider(new ThemeConfig { Algorithms = [ThemeAlgorithm.Default] });
+        _app = builder.Build();
+        _session = _app.CreateSession();
+        _configProvider = _app.Services.GetRequiredService<ConfigProvider>();
 
-        Root = Arena.CreateNode(ElementTag.Root, "BrowserRoot");
-        View = new AppView { OnToggleTheme = ToggleTheme };
-        View.Mount(Arena, Root);
+        using (_session.EnterSchedulerScope())
+        {
+            View = new AppView { OnToggleTheme = ToggleTheme };
+            _session.Mount(View, ownsComponent: true);
+        }
+
         ApplyTheme(dark: false);
     }
 
-    public BrowserPlatformHost PlatformHost { get; }
-    public SkiaWasmRenderBackend SkiaBackend { get; }
-    public NodeArena Arena { get; }
-    public FlexLayoutEngine Layout { get; }
-    public RenderFramePipeline Pipeline { get; }
-    public NodeId Root { get; }
+    public WowUIBrowserSession Session => _session;
+    public BrowserPlatformHost PlatformHost => _session.Platform;
+    public IRenderBackend Backend => _session.Backend;
+    public NodeArena Arena => _session.Arena;
+    public FlexLayoutEngine Layout => _session.Layout;
+    public RenderFramePipeline Pipeline => _session.Pipeline;
+    public NodeId Root => _session.Context.Root;
     public AppView View { get; }
 
     public void ToggleTheme() => ApplyTheme(!_dark);
 
     public void ApplyTheme(bool dark)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         _dark = dark;
-        using var scope = _scheduler.EnterScope();
-        _configProvider.UpdateTheme(new ThemeConfig
+        using (_session.EnterSchedulerScope())
         {
-            Algorithms = [dark ? ThemeAlgorithm.Dark : ThemeAlgorithm.Default]
-        });
-        var theme = _configProvider.Theme.Value;
-        Pipeline.ClearColorRgba = theme.Alias.ColorBgLayout.Packed;
-        AntdFullThemeRegistry.RegisterAllSheets(Arena, in theme, _configProvider.StyleCache, _configProvider);
-        View.ApplyTheme(Arena, in theme, _configProvider.StyleCache);
-        StyleResolver.ResolveTree(Arena, Root);
-        Pipeline.RequestFrame();
+            _configProvider.UpdateTheme(new ThemeConfig
+            {
+                Algorithms = [dark ? ThemeAlgorithm.Dark : ThemeAlgorithm.Default]
+            });
+        }
+        _session.ApplyTheme();
     }
 
     public FrameMetrics RenderFrame()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        using var scope = _scheduler.EnterScope();
-        var m = PlatformHost.CurrentMetrics;
-        StyleResolver.SetInlineStyle(Arena, Root, new StyleDeclaration { Width = m.LogicalWidth, Height = m.LogicalHeight });
-        if (!View.RootNode.IsNone && Arena.IsAlive(View.RootNode))
-        {
-            StyleResolver.SetInlineStyle(Arena, View.RootNode, new StyleDeclaration { Width = m.LogicalWidth, Height = m.LogicalHeight });
-        }
-        StyleResolver.ResolveDirtyTree(Arena, Root);
-        Pipeline.RequestFrame();
-        return Pipeline.TickFrame(Root, m.LogicalWidth, m.LogicalHeight, m.ScaleFactor);
+        return _session.RenderFrame(forceRender: true);
+    }
+
+    public FrameCaptureResult CaptureRenderedFrame()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _session.CaptureRenderedFrame();
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        using var scope = _scheduler.EnterScope();
-        View.Unmount(Arena);
-        View.Dispose();
-        SkiaBackend.Dispose();
-        PlatformHost.Dispose();
+        _session.Dispose();
+        _app.Dispose();
     }
 }

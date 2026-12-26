@@ -8,7 +8,7 @@ using WowUI.Desktop;
 using WowUI.Platform.Desktop;
 using WowUI.Core;
 using WowUI.Reactive.R3;
-using WowUI.Rendering.Impeller;
+using WowUI.Rendering.Abstractions;
 
 // Zero-argument interactive launch: every theme, accent, corner, tab, FPS, render-thread,
 // multi-window, latency, screenshot, and F12 DevTools toggle lives directly in the UI.
@@ -59,11 +59,8 @@ int RunWindow(WowUIDesktopSession session)
     void SyncRuntimeControls()
     {
         var fpsLabel = WowUIDesktopOptions.FormatTargetFps(session.TargetFps);
-        var impeller = session.Backend as ImpellerRenderBackend;
-        var isSingle = impeller is { ExecutionMode: RenderExecutionMode.SingleThreaded };
-        var execLabel = impeller is not null
-            ? (isSingle ? "SingleThread" : "DualThread")
-            : session.Backend.BackendName;
+        var isSingle = session.Backend.ExecutionMode == RenderExecutionMode.SingleThreaded;
+        var execLabel = isSingle ? "SingleThread" : "DualThread";
 
         workbench.TargetFpsLabel = fpsLabel;
         workbench.IsCustomFps = session.TargetFps != WowUIDesktopOptions.VSyncFps;
@@ -89,16 +86,13 @@ int RunWindow(WowUIDesktopSession session)
     };
     workbench.OnToggleExecutionMode = () =>
     {
-        if (session.Backend is ImpellerRenderBackend impeller)
-        {
-            var next = impeller.ExecutionMode == RenderExecutionMode.SingleThreaded
-                ? RenderExecutionMode.DualThreadPipelined
-                : RenderExecutionMode.SingleThreaded;
-            impeller.SetExecutionMode(next);
-            SyncRuntimeControls();
-            workbench.RuntimeStatusBanner = $"Impeller execution mode switched -> {workbench.ExecutionModeLabel}";
-            session.Pipeline.RequestFrame();
-        }
+        var next = session.Backend.ExecutionMode == RenderExecutionMode.SingleThreaded
+            ? RenderExecutionMode.DualThreadPipelined
+            : RenderExecutionMode.SingleThreaded;
+        session.Backend.SetExecutionMode(next);
+        SyncRuntimeControls();
+        workbench.RuntimeStatusBanner = $"Render execution mode switched -> {workbench.ExecutionModeLabel}";
+        session.Pipeline.RequestFrame();
     };
     workbench.OnOpenSecondaryWindow = () =>
     {
@@ -154,7 +148,7 @@ int RunWindow(WowUIDesktopSession session)
     SyncRuntimeControls();
 
     var exit = session.Run();
-    var presented = session.Backend is ImpellerRenderBackend imp ? imp.GpuPresentedFrames : session.RenderedFrames;
+    var presented = session.Backend.IsNativeGpuActive ? session.Backend.GpuPresentedFrames : session.RenderedFrames;
     Console.WriteLine(
         $"[R3ArcDemo] {(exit == 0 ? "PASS" : "FAIL")} | Rendered={session.RenderedFrames} | Presented={presented} | R3Frames={workbench.FrameProvider.GetFrameCount()} | Samples={workbench.TelemetrySampleCount} | WorkItems={workbench.FrameProvider.ActiveWorkItemCount}");
     return exit;

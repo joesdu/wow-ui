@@ -9,6 +9,7 @@ using WowUI.Platform.Abstractions;
 using WowUI.Platform.Browser;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Gpu;
 using WowUI.Rendering.Web;
 using WowUI.Style;
 
@@ -36,7 +37,8 @@ public sealed class ResponsiveWorkspaceHost : IDisposable
         float logicalHeight = 640f,
         float devicePixelRatio = 1.5f,
         IBrowserJsHost? jsHost = null,
-        FontRegistryOptions? fontOptions = null)
+        FontRegistryOptions? fontOptions = null,
+        bool useGpuRenderer = false)
     {
         var builder = WowUIBrowserApplication.CreateBuilder();
         builder.ConfigureBrowser(b =>
@@ -50,6 +52,14 @@ public sealed class ResponsiveWorkspaceHost : IDisposable
             b.JsHost = jsHost;
             b.Fonts = fontOptions;
         });
+        if (useGpuRenderer)
+        {
+            builder.UseGpuRenderer();
+        }
+        else
+        {
+            builder.UseSkiaWasm();
+        }
 
         builder.UseAntDesign(o =>
         {
@@ -97,8 +107,11 @@ public sealed class ResponsiveWorkspaceHost : IDisposable
     /// <summary>Browser platform host managing canvas metrics, rAF, fonts, and events.</summary>
     public BrowserPlatformHost PlatformHost => _session.Platform;
 
-    /// <summary>Primary Skwasm / SkiaSharp render backend.</summary>
-    public SkiaWasmRenderBackend SkiaBackend => _session.SkiaBackend;
+    /// <summary>Active browser render backend attached to this workspace session.</summary>
+    public IRenderBackend Backend => _session.Backend;
+
+    /// <summary>Primary opt-in Skwasm / SkiaSharp render backend.</summary>
+    public SkiaWasmRenderBackend SkiaBackend => _session.GetSkiaBackend();
 
     /// <summary>UI node arena for the mounted workspace tree.</summary>
     public NodeArena Arena => _session.Arena;

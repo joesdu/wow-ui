@@ -386,9 +386,9 @@ public sealed class SkiaWasmBackendTests
         Assert.Equal(800f, jsHost.LastLogicalWidth);
         Assert.Equal(600f, jsHost.LastLogicalHeight);
 
-        using var backend = host.CreateRenderBackend();
+        using var backend = host.CreateRenderBackend(SkiaWasmRenderBackendFactory.Instance);
         var skia = Assert.IsType<SkiaWasmRenderBackend>(backend);
-        Assert.Same(skia, host.SkiaBackend);
+        Assert.Same(skia, host.GetSkiaBackend());
 
         // Resize + HiDPI DPR change propagates to JS canvas and Skia surface
         host.OnViewportResized(640f, 360f, 2f);
@@ -423,7 +423,7 @@ public sealed class SkiaWasmBackendTests
         Assert.False(host.Clipboard.TryGetText(out _));
 
         // Legacy WOW2 backend remains available and intact
-        using var legacy = BrowserPlatformHost.CreateLegacyWebGpuBackend();
+        using var legacy = new WebGpuRenderBackend();
         Assert.IsType<WebGpuRenderBackend>(legacy);
 
         // DOM key mapping parity

@@ -35,17 +35,15 @@
       "headlessExpectedPattern": "\\[Headless Frame #1\\]",
       "maxDeployableMb": 17.0,
       "maxColdStartMedianMs": 300.0,
-      "baselineDeployableMb": 16.45,
-      "baselineExeMb": 9.90,
-      "baselineColdStartMedianMs": 192.0
+      "baselineDeployableMb": 16.86,
+      "baselineExeMb": 10.30,
+      "baselineColdStartMedianMs": 211.0
     },
     {
       "id": "demo-gallery",
       "project": "samples/WowUI.Demo.Gallery",
       "executable": "WowUI.Demo.Gallery.exe",
-      "additionalDeployFiles": [
-        "impeller.dll"
-      ],
+      "additionalDeployFiles": [],
       "requiresGpu": true,
       "startupKind": "GpuTimeToFirstFrame",
       "startupArgs": [
@@ -56,19 +54,17 @@
         "--headless"
       ],
       "headlessExpectedPattern": "\\[GalleryHeadless\\] PASS",
-      "maxDeployableMb": 19.5,
+      "maxDeployableMb": 15.0,
       "maxColdStartMedianMs": 300.0,
-      "baselineDeployableMb": 18.85,
-      "baselineExeMb": 12.29,
-      "baselineColdStartMedianMs": 225.0
+      "baselineDeployableMb": 13.05,
+      "baselineExeMb": 13.05,
+      "baselineColdStartMedianMs": 126.0
     },
     {
       "id": "demo-hotreload",
       "project": "samples/WowUI.Demo.HotReload",
       "executable": "WowUI.Demo.HotReload.exe",
-      "additionalDeployFiles": [
-        "impeller.dll"
-      ],
+      "additionalDeployFiles": [],
       "requiresGpu": true,
       "startupKind": "GpuTimeToFirstFrame",
       "startupArgs": [
@@ -80,11 +76,11 @@
         "--headless"
       ],
       "headlessExpectedPattern": "HotReloadEnabled=False[\\s\\S]*\\[Headless HotReload\\]",
-      "maxDeployableMb": 11.75,
+      "maxDeployableMb": 7.5,
       "maxColdStartMedianMs": 300.0,
-      "baselineDeployableMb": 11.52,
-      "baselineExeMb": 4.97,
-      "baselineColdStartMedianMs": 184.0
+      "baselineDeployableMb": 5.61,
+      "baselineExeMb": 5.61,
+      "baselineColdStartMedianMs": 108.0
     },
     {
       "id": "wowui-lsp",
@@ -101,9 +97,9 @@
       "headlessExpectedPattern": "",
       "maxDeployableMb": 5.5,
       "maxColdStartMedianMs": 80.0,
-      "baselineDeployableMb": 3.86,
-      "baselineExeMb": 3.86,
-      "baselineColdStartMedianMs": 25.26
+      "baselineDeployableMb": 4.84,
+      "baselineExeMb": 4.84,
+      "baselineColdStartMedianMs": 25.4
     }
   ]
 }

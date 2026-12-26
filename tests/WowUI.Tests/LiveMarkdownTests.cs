@@ -1602,29 +1602,40 @@ public sealed class LiveMarkdownTests
 
         for (var round = 0; round < 12; round++)
         {
-            var arena = new NodeArena();
-            var root = arena.CreateNode(ElementTag.Root, "Root");
-            var pipeline = new RenderFramePipeline(arena, new ReactiveScheduler(), new FlexLayoutEngine(), new HeadlessCountingBackend());
-            var tcs = new TaskCompletionSource<MarkdownImageData?>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            using var renderer = new MarkdownRenderer
+            var currentRound = round;
+            await Task.Run(() =>
             {
-                ImageLoader = asyncLoader,
-                OnImageLoaded = (_, data) => tcs.TrySetResult(data),
-                Markdown = $"Async raster: ![Pixel](bg://img-{round}.bmp)"
-            };
-            _ = renderer.Mount(arena, root);
-            _ = pipeline.TickFrame(root, 400f, 300f, 1f);
+                var arena = new NodeArena();
+                var root = arena.CreateNode(ElementTag.Root, "Root");
+                var scheduler = new ReactiveScheduler();
+                using var scope = scheduler.EnterScope();
+                var pipeline = new RenderFramePipeline(arena, scheduler, new FlexLayoutEngine(), new HeadlessCountingBackend());
+                using var loadedGate = new ManualResetEventSlim(false);
+                MarkdownImageData? loadedData = null;
 
-            var loadedData = tcs.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
-            Assert.NotNull(loadedData);
-            _ = pipeline.TickFrame(root, 400f, 300f, 1f);
+                using var renderer = new MarkdownRenderer
+                {
+                    ImageLoader = asyncLoader,
+                    OnImageLoaded = (_, data) =>
+                    {
+                        Volatile.Write(ref loadedData, data);
+                        loadedGate.Set();
+                    },
+                    Markdown = $"Async raster: ![Pixel](bg://img-{currentRound}.bmp)"
+                };
+                _ = renderer.Mount(arena, root);
+                _ = pipeline.TickFrame(root, 400f, 300f, 1f);
 
-            var para = Assert.IsType<ParagraphBlockNode>(Assert.Single(renderer.DocumentNode.Children));
-            var imgNode = FindArenaNode(arena, para.Control.NodeId, "MarkdownImage");
-            Assert.False(imgNode.IsNone, $"Round {round} failed to mount MarkdownImage on UI thread.");
-            Assert.Equal(0, asyncLoader.InFlightCount);
-            renderer.Unmount(arena);
+                Assert.True(loadedGate.Wait(TimeSpan.FromSeconds(5)), $"Round {currentRound} timed out waiting for async image.");
+                Assert.NotNull(Volatile.Read(ref loadedData));
+                _ = pipeline.TickFrame(root, 400f, 300f, 1f);
+
+                var para = Assert.IsType<ParagraphBlockNode>(Assert.Single(renderer.DocumentNode.Children));
+                var imgNode = FindArenaNode(arena, para.Control.NodeId, "MarkdownImage");
+                Assert.False(imgNode.IsNone, $"Round {currentRound} failed to mount MarkdownImage on UI thread.");
+                Assert.Equal(0, asyncLoader.InFlightCount);
+                renderer.Unmount(arena);
+            }, CancellationToken.None);
         }
     }
 

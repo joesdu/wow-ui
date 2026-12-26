@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Hosting;
@@ -8,13 +9,12 @@ using WowUI.Platform.Mobile.Android;
 using WowUI.Platform.Mobile.Ios;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
-using WowUI.Rendering.Impeller;
 using WowUI.Style;
 
 namespace WowUI.Mobile;
 
 /// <summary>
-/// One running WowUI mobile UI session (Android or iOS): node arena, reactive scheduler, Impeller backend,
+/// One running WowUI mobile UI session (Android or iOS): node arena, reactive scheduler, pluggable GPU render backend,
 /// Flexbox layout engine, on-demand frame pipeline, multi-touch gesture router, safe-area/keyboard padding,
 /// registered design systems, and mounted root component.
 /// </summary>
@@ -65,7 +65,8 @@ public sealed class WowUIMobileSession : IDisposable
         _options = options;
         _designSystems = designSystems.ToArray();
 
-        Backend = (ImpellerRenderBackend)platform.CreateRenderBackend();
+        var backendFactory = services.GetService<IWowUIRenderBackendFactory>();
+        Backend = platform.CreateRenderBackend(backendFactory);
         Arena = new NodeArena();
         var fileDialogs = ((IPlatformHost)platform).FileDialogs;
         _fileDialogAmbientHandle = FileDialogAmbient.Register(Arena, fileDialogs);
@@ -260,8 +261,8 @@ public sealed class WowUIMobileSession : IDisposable
     /// <summary>Underlying mobile platform host (Android or iOS).</summary>
     public MobilePlatformHost Platform { get; }
 
-    /// <summary>Impeller GPU/headless render backend preserved across surface destroy/recreate cycles.</summary>
-    public ImpellerRenderBackend Backend { get; }
+    /// <summary>Active GPU/headless render backend preserved across surface destroy/recreate cycles.</summary>
+    public IRenderBackend Backend { get; }
 
     public WowUIContext Context { get; }
     public NodeArena Arena { get; }

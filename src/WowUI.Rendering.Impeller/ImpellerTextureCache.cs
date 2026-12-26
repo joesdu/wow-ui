@@ -66,7 +66,8 @@ internal sealed class ImpellerTextureCache : IDisposable
         ImageKey key,
         uint version,
         DecodedImage image,
-        out bool isTransient)
+        out bool isTransient,
+        ImageSourceRegistry? cpuRegistry = null)
     {
         isTransient = false;
 
@@ -80,6 +81,12 @@ internal sealed class ImpellerTextureCache : IDisposable
             {
                 _hits++;
                 MoveToHead(existing);
+                if (context is not null
+                    && existing.Texture is not null
+                    && cpuRegistry is { EvictCpuPixelsAfterGpuUpload: true })
+                {
+                    cpuRegistry.EvictIfUnchanged(key, image.ContentId);
+                }
                 return existing.Texture;
             }
 
@@ -145,6 +152,10 @@ internal sealed class ImpellerTextureCache : IDisposable
             _map[key] = entry;
             InsertAtHead(entry);
             _currentBytes += byteSize;
+            if (nativeTex is not null && cpuRegistry is { EvictCpuPixelsAfterGpuUpload: true })
+            {
+                cpuRegistry.EvictIfUnchanged(key, image.ContentId);
+            }
         }
         else if (nativeTex is not null)
         {

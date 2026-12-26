@@ -18,6 +18,13 @@ public sealed class ArcDesignOptions
 
     /// <summary>Optional application-wide <see cref="ArcDirection"/> override. When <see langword="null"/>, direction follows <see cref="WowUIContext.Direction"/> or <see cref="ArcDirection.Ltr"/>.</summary>
     public ArcDirection? Direction { get; set; }
+
+    /// <summary>
+    /// When <see langword="true"/>, eagerly compiles and registers all 276 Arc Design component stylesheets on startup
+    /// and theme switches. Defaults to <see langword="false"/> so only foundation stylesheets and actually mounted
+    /// components allocate stylesheets on demand.
+    /// </summary>
+    public bool EagerRegisterAllStyleSheets { get; set; }
 }
 
 /// <summary>Registers Arc Design as the design system of a WowUI application.</summary>
@@ -129,7 +136,18 @@ public sealed class ArcDesignSystem : IWowUIDesignSystem
         context.Background = arcToken.Background;
         context.Foreground = arcToken.Foreground;
 
-        ArcFullThemeRegistry.RegisterAllSheets(context.Arena, in theme, _provider.StyleCache, _provider);
+        if (_options?.EagerRegisterAllStyleSheets == true)
+        {
+            ArcFullThemeRegistry.RegisterAllSheets(context.Arena, in theme, _provider.StyleCache, _provider);
+        }
+        else
+        {
+            var patchHash = patch.GetHash();
+            ArcStyleRegistryHelper.RegisterGlobal(context.Arena, in theme, _provider.StyleCache, ArcThemeProvider.StyleKey, in arcToken, patchHash, ArcThemeProvider.GenerateStyles);
+            ArcStyleRegistryHelper.RegisterGlobal(context.Arena, in theme, _provider.StyleCache, ArcIcon.StyleKey, in arcToken, patchHash, ArcIcon.GenerateStyles);
+            StyleResolver.RefreshLazyScopedStyleSheets(context.Arena);
+            ArcComponentBase.NotifyArenaThemeApplied(context.Arena, in theme);
+        }
         if (rootComponent is IArcThemedComponent arc)
         {
             arc.ApplyTheme(context.Arena, _provider);

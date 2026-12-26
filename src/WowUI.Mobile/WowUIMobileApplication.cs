@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.Metrics;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -10,8 +11,21 @@ using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Platform.Mobile.Android;
 using WowUI.Platform.Mobile.Ios;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Gpu;
 
 namespace WowUI.Mobile;
+
+/// <summary>
+/// Trimmer-aware feature switch allowing mobile apps that explicitly install <c>WowUI.Rendering.Impeller</c>
+/// to trim away the default <c>WowUI.Rendering.Gpu</c> engine under Native AOT / ILLink.
+/// </summary>
+internal static partial class WowUIMobileFeatureSwitches
+{
+    [FeatureSwitchDefinition("WowUI.Rendering.DefaultGpu.IsSupported")]
+    internal static bool IsDefaultGpuSupported
+        => AppContext.TryGetSwitch("WowUI.Rendering.DefaultGpu.IsSupported", out var isEnabled) ? isEnabled : true;
+}
 
 /// <summary>
 /// Unified mobile application built on <see cref="IWowUIBuilder"/> and <see cref="IHost"/> for Android and iOS.
@@ -189,6 +203,11 @@ public sealed class WowUIMobileApplicationBuilder : IWowUIBuilder, IHostApplicat
         }
 
         Services.AddSingleton(Mobile);
+        if (WowUIMobileFeatureSwitches.IsDefaultGpuSupported)
+        {
+            Services.TryAddSingleton<IWowUIRenderBackendFactory>(GpuRenderBackendFactory.Instance);
+            MobilePlatformHost.DefaultRenderBackendFactory ??= GpuRenderBackendFactory.Instance;
+        }
         Services.AddSingleton<WowUIMobileServices>();
         Services.AddSingleton<IWowUIMobileServices>(static sp => sp.GetRequiredService<WowUIMobileServices>());
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Context);

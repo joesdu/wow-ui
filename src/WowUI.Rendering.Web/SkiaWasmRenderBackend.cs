@@ -303,7 +303,12 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
     private long _displayListCacheHits;
     private long _displayListCacheMisses;
     private double _lastRasterMs;
+    private bool _captureNextFramePending;
+    private bool _hasCapturedFrameResult;
+    private FrameCaptureResult _capturedFrameResult;
     private bool _disposed;
+
+    internal event Action? Disposing;
 
     /// <summary>Creates a new Skwasm / SkiaSharp rendering backend.</summary>
     public SkiaWasmRenderBackend(
@@ -496,6 +501,91 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
     }
 
     /// <inheritdoc />
+    public bool RegisterFontBytes(
+        string familyAlias,
+        ReadOnlySpan<byte> fontBytes,
+        int weight = 400,
+        TextFontStyle style = TextFontStyle.Normal,
+        FontScriptCoverage coverage = FontScriptCoverage.All)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(familyAlias) || fontBytes.IsEmpty)
+        {
+            return false;
+        }
+
+        var loaded = _fontManager.RegisterFontBytes(familyAlias, fontBytes, weight, style, coverage);
+        if (loaded)
+        {
+            InvalidateTextCaches();
+        }
+        return loaded;
+    }
+
+    /// <inheritdoc />
+    public bool SupportsSurfaceCapture => !_disposed && _surface is not null && _surfacePhysicalWidth > 0 && _surfacePhysicalHeight > 0;
+
+    /// <inheritdoc />
+    public void RequestNextFrameCapture()
+    {
+        if (_disposed) return;
+        _hasCapturedFrameResult = false;
+        _capturedFrameResult = default;
+        _captureNextFramePending = true;
+    }
+
+    /// <inheritdoc />
+    public bool TryConsumeCapturedFrame(out FrameCaptureResult result)
+    {
+        if (_hasCapturedFrameResult)
+        {
+            result = _capturedFrameResult;
+            _hasCapturedFrameResult = false;
+            _capturedFrameResult = default;
+            return result.Succeeded;
+        }
+
+        result = FrameCaptureResult.Failure("No SkiaWasm surface capture has completed yet.");
+        return false;
+    }
+
+    /// <inheritdoc />
+    public bool TryCapturePresentedFrame(out FrameCaptureResult result)
+    {
+        if (_disposed || _surface is null || _surfacePhysicalWidth <= 0 || _surfacePhysicalHeight <= 0)
+        {
+            result = FrameCaptureResult.Failure("SkiaWasm surface is not initialized or minimized.");
+            return false;
+        }
+
+        var totalBytes = checked(_surfacePhysicalWidth * _surfacePhysicalHeight * 4);
+        var span = PixelBufferRgba;
+        if (!span.IsEmpty && span.Length >= totalBytes)
+        {
+            var bgra = new byte[totalBytes];
+            for (var i = 0; i + 3 < totalBytes; i += 4)
+            {
+                bgra[i] = span[i + 2];
+                bgra[i + 1] = span[i + 1];
+                bgra[i + 2] = span[i];
+                bgra[i + 3] = span[i + 3];
+            }
+            result = FrameCaptureResult.Success(new CapturedFrame(_surfacePhysicalWidth, _surfacePhysicalHeight, CapturedPixelFormat.Bgra8888, bgra));
+            return true;
+        }
+
+        using var readback = new SKBitmap(_surfacePhysicalWidth, _surfacePhysicalHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
+        if (_surface.ReadPixels(readback.Info, readback.GetPixels(), readback.RowBytes, 0, 0))
+        {
+            var copy = readback.GetPixelSpan().ToArray();
+            result = FrameCaptureResult.Success(new CapturedFrame(_surfacePhysicalWidth, _surfacePhysicalHeight, CapturedPixelFormat.Bgra8888, copy));
+            return true;
+        }
+
+        result = FrameCaptureResult.Failure("Failed to read pixels from SkiaWasm surface.");
+        return false;
+    }
+
+    /// <inheritdoc />
     public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor = 1f)
     {
         if (_disposed) return;
@@ -572,6 +662,13 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         _submittedFrames++;
         _lastCommandCount = displayList.CommandCount;
         _lastRasterMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+
+        if (_captureNextFramePending)
+        {
+            _captureNextFramePending = false;
+            _ = TryCapturePresentedFrame(out _capturedFrameResult);
+            _hasCapturedFrameResult = true;
+        }
 
         FramePresented?.Invoke(_surfacePhysicalWidth, _surfacePhysicalHeight, clampedScale);
     }
@@ -813,6 +910,8 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
     {
         if (_disposed) return;
         _disposed = true;
+        Disposing?.Invoke();
+        Disposing = null;
 
         foreach (var layer in _pictureLayerCache.Values)
         {

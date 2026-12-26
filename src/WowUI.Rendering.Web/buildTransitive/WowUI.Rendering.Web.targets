@@ -1,0 +1,17 @@
+<Project Condition="'$(_WowUiSkiaWasmTargetsImported)' != 'true'">
+  <PropertyGroup>
+    <_WowUiSkiaWasmTargetsImported>true</_WowUiSkiaWasmTargetsImported>
+  </PropertyGroup>
+
+  <!-- When an executable application explicitly installs WowUI.Rendering.Web (opting into builder.UseSkiaWasm()),
+       trim away the unused default WowUI.Rendering.Gpu backend under Trimmed / WASM publish unless the app explicitly
+       requests both renderers via <WowUIEnableDefaultGpu>true</WowUIEnableDefaultGpu>. -->
+  <ItemGroup Condition="('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe')
+                    and '$(IsTestProject)' != 'true'
+                    and '$(WowUIEnableDefaultGpu)' != 'true'">
+    <RuntimeHostConfigurationOption Remove="WowUI.Rendering.DefaultGpu.IsSupported" />
+    <RuntimeHostConfigurationOption Include="WowUI.Rendering.DefaultGpu.IsSupported"
+                                    Value="false"
+                                    Trim="true" />
+  </ItemGroup>
+</Project>

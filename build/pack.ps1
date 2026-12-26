@@ -318,15 +318,16 @@ $steps.Add(@{ Name = 'Verify nupkg layout'; Action = {
                 }
             }
 
-            # Pluggable rendering engine invariant (MEM-03/MEM-05): WowUI.Desktop defaults to WowUI.Rendering.Gpu
-            # and neither WowUI.Desktop nor WowUI.Platform.Desktop may hard-depend on WowUI.Rendering.Impeller or Avalonia.NImpeller.
-            if ($id -eq 'WowUI.Desktop') {
+            # Pluggable rendering engine invariant (MEM-03/MEM-05/MEM-07/MEM-08):
+            # All 3 unified hosts (WowUI.Desktop, WowUI.Mobile, WowUI.Browser) default to WowUI.Rendering.Gpu,
+            # and none of the host or platform packages may hard-depend on opt-in Impeller or SkiaSharp backends.
+            if ($id -eq 'WowUI.Desktop' -or $id -eq 'WowUI.Mobile' -or $id -eq 'WowUI.Browser') {
                 if ($nuspecText -notmatch '<dependency id="WowUI\.Rendering\.Gpu"') {
-                    return New-StepResult $false 'WowUI.Desktop nuspec must depend on default WowUI.Rendering.Gpu backend' @($nuspecText)
+                    return New-StepResult $false "$id nuspec must depend on default WowUI.Rendering.Gpu backend" @($nuspecText)
                 }
             }
-            if ($id -eq 'WowUI.Desktop' -or $id -eq 'WowUI.Platform.Desktop') {
-                foreach ($optInDep in @('WowUI.Rendering.Impeller', 'Avalonia.NImpeller')) {
+            if ($id -eq 'WowUI.Desktop' -or $id -eq 'WowUI.Platform.Desktop' -or $id -eq 'WowUI.Mobile' -or $id -eq 'WowUI.Platform.Mobile' -or $id -eq 'WowUI.Browser' -or $id -eq 'WowUI.Platform.Browser') {
+                foreach ($optInDep in @('WowUI.Rendering.Impeller', 'Avalonia.NImpeller', 'WowUI.Rendering.Web', 'SkiaSharp')) {
                     if ($nuspecText -match ('<dependency id="' + [regex]::Escape($optInDep) + '"')) {
                         return New-StepResult $false "$id nuspec must not hard-depend on opt-in package '$optInDep'" @($nuspecText)
                     }

@@ -226,121 +226,243 @@ public sealed class StyleDeclaration
 
     private const ulong MotionGroupMask2 = Bit2TransitionLonghand | Bit2AnimationLonghand;
 
+    private sealed class ExtendedFields
+    {
+        public Optional<CssLength> _widthLength;
+        public Optional<CssLength> _heightLength;
+        public Optional<CssLength> _gapLength;
+        public Optional<CssEdgeInsets> _paddingLength;
+        public Optional<CssEdgeInsets> _marginLength;
+        public Optional<CssEdgeInsets> _borderLength;
+        public Optional<CssLength> _borderRadiusLength;
+        public Optional<CssLength> _fontSizeLength;
+        public Optional<float> _translateX;
+        public Optional<float> _translateY;
+        public Optional<float> _scaleX;
+        public Optional<float> _scaleY;
+        public Optional<float> _rotationDeg;
+        public Optional<LayoutDirection> _direction;
+        public Optional<BoxShadowToken> _boxShadow;
+        public Optional<float> _borderTop;
+        public Optional<float> _borderRight;
+        public Optional<float> _borderBottom;
+        public Optional<float> _borderLeft;
+        public Optional<CssLength> _borderTopLength;
+        public Optional<CssLength> _borderRightLength;
+        public Optional<CssLength> _borderBottomLength;
+        public Optional<CssLength> _borderLeftLength;
+        public Optional<ColorRgba> _borderTopColor;
+        public Optional<ColorRgba> _borderRightColor;
+        public Optional<ColorRgba> _borderBottomColor;
+        public Optional<ColorRgba> _borderLeftColor;
+        public Optional<CssTextAlign> _textAlign;
+        public Optional<CssWhiteSpace> _whiteSpace;
+        public Optional<CssTextOverflow> _textOverflow;
+        public Optional<string?> _backgroundGradientCss;
+        public TransitionSpec[]? _transitions;
+        public Optional<AnimationSpec> _animation;
+        public Optional<float> _paddingTop;
+        public Optional<float> _paddingRight;
+        public Optional<float> _paddingBottom;
+        public Optional<float> _paddingLeft;
+        public Optional<CssLength> _paddingTopLength;
+        public Optional<CssLength> _paddingRightLength;
+        public Optional<CssLength> _paddingBottomLength;
+        public Optional<CssLength> _paddingLeftLength;
+        public Optional<float> _marginTop;
+        public Optional<float> _marginRight;
+        public Optional<float> _marginBottom;
+        public Optional<float> _marginLeft;
+        public Optional<CssLength> _marginTopLength;
+        public Optional<CssLength> _marginRightLength;
+        public Optional<CssLength> _marginBottomLength;
+        public Optional<CssLength> _marginLeftLength;
+        public Optional<CssBorderStyle> _borderStyle;
+        public Optional<CssBorderStyle> _borderTopStyle;
+        public Optional<CssBorderStyle> _borderRightStyle;
+        public Optional<CssBorderStyle> _borderBottomStyle;
+        public Optional<CssBorderStyle> _borderLeftStyle;
+        public Optional<float> _skewXDeg;
+        public Optional<float> _skewYDeg;
+        public Optional<float> _originXRatio;
+        public Optional<float> _originYRatio;
+        public Optional<System.Numerics.Matrix3x2> _transformMatrix;
+        public Optional<AnimatableProperty> _transitionProperty;
+        public Optional<float> _transitionDurationMs;
+        public Optional<CssEasing> _transitionTimingFunction;
+        public Optional<float> _transitionDelayMs;
+        public Optional<string?> _animationName;
+        public Optional<float> _animationDurationMs;
+        public Optional<CssEasing> _animationTimingFunction;
+        public Optional<float> _animationDelayMs;
+        public Optional<float> _animationIterationCount;
+        public Optional<AnimationDirection> _animationDirection;
+        public Optional<AnimationFillMode> _animationFillMode;
+        public Optional<AnimationPlayState> _animationPlayState;
+        public Optional<CssFontStyle> _fontStyle;
+        public Optional<CssTextDecorationLine> _textDecorationLine;
+        public Optional<ColorRgba> _textDecorationColor;
+        public Optional<CssTextTransform> _textTransform;
+        public Optional<float> _letterSpacing;
+        public Optional<CssLength> _letterSpacingLength;
+        public Optional<CssWordBreak> _wordBreak;
+        public Optional<CssOverflowWrap> _overflowWrap;
+        public Optional<TextShadowToken> _textShadow;
+        public Optional<CssVisibility> _visibility;
+        public Optional<CssPointerEvents> _pointerEvents;
+        public Optional<CssCursor> _cursor;
+        public Optional<float> _outlineWidth;
+        public Optional<CssBorderStyle> _outlineStyle;
+        public Optional<ColorRgba> _outlineColor;
+        public Optional<float> _outlineOffset;
+        public Optional<CssLength> _outlineOffsetLength;
+        public Optional<float> _borderTopLeftRadius;
+        public Optional<float> _borderTopRightRadius;
+        public Optional<float> _borderBottomRightRadius;
+        public Optional<float> _borderBottomLeftRadius;
+        public Dictionary<string, string>? _customProperties;
+        public List<(string Property, string RawValue)>? _varBindings;
+
+        public void CopyFrom(ExtendedFields source)
+        {
+            _widthLength = source._widthLength;
+            _heightLength = source._heightLength;
+            _gapLength = source._gapLength;
+            _paddingLength = source._paddingLength;
+            _marginLength = source._marginLength;
+            _borderLength = source._borderLength;
+            _borderRadiusLength = source._borderRadiusLength;
+            _fontSizeLength = source._fontSizeLength;
+            _translateX = source._translateX;
+            _translateY = source._translateY;
+            _scaleX = source._scaleX;
+            _scaleY = source._scaleY;
+            _rotationDeg = source._rotationDeg;
+            _direction = source._direction;
+            _boxShadow = source._boxShadow;
+            _borderTop = source._borderTop;
+            _borderRight = source._borderRight;
+            _borderBottom = source._borderBottom;
+            _borderLeft = source._borderLeft;
+            _borderTopLength = source._borderTopLength;
+            _borderRightLength = source._borderRightLength;
+            _borderBottomLength = source._borderBottomLength;
+            _borderLeftLength = source._borderLeftLength;
+            _borderTopColor = source._borderTopColor;
+            _borderRightColor = source._borderRightColor;
+            _borderBottomColor = source._borderBottomColor;
+            _borderLeftColor = source._borderLeftColor;
+            _textAlign = source._textAlign;
+            _whiteSpace = source._whiteSpace;
+            _textOverflow = source._textOverflow;
+            _backgroundGradientCss = source._backgroundGradientCss;
+            if (source._transitions is null)
+            {
+                _transitions = null;
+            }
+            else if (source._transitions.Length == 0)
+            {
+                _transitions = Array.Empty<TransitionSpec>();
+            }
+            else
+            {
+                var copy = new TransitionSpec[source._transitions.Length];
+                Array.Copy(source._transitions, copy, copy.Length);
+                _transitions = copy;
+            }
+            _animation = source._animation;
+            _paddingTop = source._paddingTop;
+            _paddingRight = source._paddingRight;
+            _paddingBottom = source._paddingBottom;
+            _paddingLeft = source._paddingLeft;
+            _paddingTopLength = source._paddingTopLength;
+            _paddingRightLength = source._paddingRightLength;
+            _paddingBottomLength = source._paddingBottomLength;
+            _paddingLeftLength = source._paddingLeftLength;
+            _marginTop = source._marginTop;
+            _marginRight = source._marginRight;
+            _marginBottom = source._marginBottom;
+            _marginLeft = source._marginLeft;
+            _marginTopLength = source._marginTopLength;
+            _marginRightLength = source._marginRightLength;
+            _marginBottomLength = source._marginBottomLength;
+            _marginLeftLength = source._marginLeftLength;
+            _borderStyle = source._borderStyle;
+            _borderTopStyle = source._borderTopStyle;
+            _borderRightStyle = source._borderRightStyle;
+            _borderBottomStyle = source._borderBottomStyle;
+            _borderLeftStyle = source._borderLeftStyle;
+            _skewXDeg = source._skewXDeg;
+            _skewYDeg = source._skewYDeg;
+            _originXRatio = source._originXRatio;
+            _originYRatio = source._originYRatio;
+            _transformMatrix = source._transformMatrix;
+            _transitionProperty = source._transitionProperty;
+            _transitionDurationMs = source._transitionDurationMs;
+            _transitionTimingFunction = source._transitionTimingFunction;
+            _transitionDelayMs = source._transitionDelayMs;
+            _animationName = source._animationName;
+            _animationDurationMs = source._animationDurationMs;
+            _animationTimingFunction = source._animationTimingFunction;
+            _animationDelayMs = source._animationDelayMs;
+            _animationIterationCount = source._animationIterationCount;
+            _animationDirection = source._animationDirection;
+            _animationFillMode = source._animationFillMode;
+            _animationPlayState = source._animationPlayState;
+            _fontStyle = source._fontStyle;
+            _textDecorationLine = source._textDecorationLine;
+            _textDecorationColor = source._textDecorationColor;
+            _textTransform = source._textTransform;
+            _letterSpacing = source._letterSpacing;
+            _letterSpacingLength = source._letterSpacingLength;
+            _wordBreak = source._wordBreak;
+            _overflowWrap = source._overflowWrap;
+            _textShadow = source._textShadow;
+            _visibility = source._visibility;
+            _pointerEvents = source._pointerEvents;
+            _cursor = source._cursor;
+            _outlineWidth = source._outlineWidth;
+            _outlineStyle = source._outlineStyle;
+            _outlineColor = source._outlineColor;
+            _outlineOffset = source._outlineOffset;
+            _outlineOffsetLength = source._outlineOffsetLength;
+            _borderTopLeftRadius = source._borderTopLeftRadius;
+            _borderTopRightRadius = source._borderTopRightRadius;
+            _borderBottomRightRadius = source._borderBottomRightRadius;
+            _borderBottomLeftRadius = source._borderBottomLeftRadius;
+            _customProperties = source._customProperties is not null
+                ? new Dictionary<string, string>(source._customProperties, StringComparer.Ordinal)
+                : null;
+            _varBindings = source._varBindings is not null
+                ? new List<(string, string)>(source._varBindings)
+                : null;
+        }
+    }
+
     private ulong _setMask;
     private ulong _setMask2;
     private Optional<bool> _isFlexRow;
     private Optional<float> _width;
-    private Optional<CssLength> _widthLength;
     private Optional<float> _height;
-    private Optional<CssLength> _heightLength;
     private Optional<float> _gap;
-    private Optional<CssLength> _gapLength;
     private Optional<float> _flexGrow;
     private Optional<EdgeInsets> _padding;
-    private Optional<CssEdgeInsets> _paddingLength;
     private Optional<EdgeInsets> _margin;
-    private Optional<CssEdgeInsets> _marginLength;
     private Optional<EdgeInsets> _border;
-    private Optional<CssEdgeInsets> _borderLength;
     private Optional<ColorRgba> _background;
     private Optional<ColorRgba> _borderColor;
     private Optional<ColorRgba> _color;
     private Optional<float> _borderRadius;
-    private Optional<CssLength> _borderRadiusLength;
     private Optional<float> _fontSize;
-    private Optional<CssLength> _fontSizeLength;
     private Optional<int> _fontWeight;
     private Optional<float> _lineHeight;
     private Optional<ushort> _fontFamilyAtom;
     private Optional<float> _opacity;
-    private Optional<float> _translateX;
-    private Optional<float> _translateY;
-    private Optional<float> _scaleX;
-    private Optional<float> _scaleY;
-    private Optional<float> _rotationDeg;
     private Optional<byte> _justifyContent;
     private Optional<byte> _alignItems;
-    private Optional<LayoutDirection> _direction;
-    private Optional<BoxShadowToken> _boxShadow;
-    private Optional<float> _borderTop;
-    private Optional<float> _borderRight;
-    private Optional<float> _borderBottom;
-    private Optional<float> _borderLeft;
-    private Optional<CssLength> _borderTopLength;
-    private Optional<CssLength> _borderRightLength;
-    private Optional<CssLength> _borderBottomLength;
-    private Optional<CssLength> _borderLeftLength;
-    private Optional<ColorRgba> _borderTopColor;
-    private Optional<ColorRgba> _borderRightColor;
-    private Optional<ColorRgba> _borderBottomColor;
-    private Optional<ColorRgba> _borderLeftColor;
-    private Optional<CssTextAlign> _textAlign;
-    private Optional<CssWhiteSpace> _whiteSpace;
-    private Optional<CssTextOverflow> _textOverflow;
-    private Optional<string?> _backgroundGradientCss;
-    private TransitionSpec[]? _transitions;
-    private Optional<AnimationSpec> _animation;
-    private Optional<float> _paddingTop;
-    private Optional<float> _paddingRight;
-    private Optional<float> _paddingBottom;
-    private Optional<float> _paddingLeft;
-    private Optional<CssLength> _paddingTopLength;
-    private Optional<CssLength> _paddingRightLength;
-    private Optional<CssLength> _paddingBottomLength;
-    private Optional<CssLength> _paddingLeftLength;
-    private Optional<float> _marginTop;
-    private Optional<float> _marginRight;
-    private Optional<float> _marginBottom;
-    private Optional<float> _marginLeft;
-    private Optional<CssLength> _marginTopLength;
-    private Optional<CssLength> _marginRightLength;
-    private Optional<CssLength> _marginBottomLength;
-    private Optional<CssLength> _marginLeftLength;
-    private Optional<CssBorderStyle> _borderStyle;
-    private Optional<CssBorderStyle> _borderTopStyle;
-    private Optional<CssBorderStyle> _borderRightStyle;
-    private Optional<CssBorderStyle> _borderBottomStyle;
-    private Optional<CssBorderStyle> _borderLeftStyle;
-    private Optional<float> _skewXDeg;
-    private Optional<float> _skewYDeg;
-    private Optional<float> _originXRatio;
-    private Optional<float> _originYRatio;
-    private Optional<System.Numerics.Matrix3x2> _transformMatrix;
-    private Optional<AnimatableProperty> _transitionProperty;
-    private Optional<float> _transitionDurationMs;
-    private Optional<CssEasing> _transitionTimingFunction;
-    private Optional<float> _transitionDelayMs;
-    private Optional<string?> _animationName;
-    private Optional<float> _animationDurationMs;
-    private Optional<CssEasing> _animationTimingFunction;
-    private Optional<float> _animationDelayMs;
-    private Optional<float> _animationIterationCount;
-    private Optional<AnimationDirection> _animationDirection;
-    private Optional<AnimationFillMode> _animationFillMode;
-    private Optional<AnimationPlayState> _animationPlayState;
-    private Optional<CssFontStyle> _fontStyle;
-    private Optional<CssTextDecorationLine> _textDecorationLine;
-    private Optional<ColorRgba> _textDecorationColor;
-    private Optional<CssTextTransform> _textTransform;
-    private Optional<float> _letterSpacing;
-    private Optional<CssLength> _letterSpacingLength;
-    private Optional<CssWordBreak> _wordBreak;
-    private Optional<CssOverflowWrap> _overflowWrap;
-    private Optional<TextShadowToken> _textShadow;
-    private Optional<CssVisibility> _visibility;
-    private Optional<CssPointerEvents> _pointerEvents;
-    private Optional<CssCursor> _cursor;
-    private Optional<float> _outlineWidth;
-    private Optional<CssBorderStyle> _outlineStyle;
-    private Optional<ColorRgba> _outlineColor;
-    private Optional<float> _outlineOffset;
-    private Optional<CssLength> _outlineOffsetLength;
-    private Optional<float> _borderTopLeftRadius;
-    private Optional<float> _borderTopRightRadius;
-    private Optional<float> _borderBottomRightRadius;
-    private Optional<float> _borderBottomLeftRadius;
-    private Dictionary<string, string>? _customProperties;
-    private List<(string Property, string RawValue)>? _varBindings;
+    private ExtendedFields? _ext;
+
+    internal bool HasExtendedFields => _ext is not null;
 
     private void UpdateMask(ulong bit, bool hasValue)
     {
@@ -356,25 +478,57 @@ public sealed class StyleDeclaration
 
     public Optional<bool> IsFlexRow { get => _isFlexRow; set { _isFlexRow = value; UpdateMask(BitIsFlexRow, value.HasValue); } }
     public Optional<float> Width { get => _width; set { _width = value; UpdateMask(BitWidth, value.HasValue); } }
-    public Optional<CssLength> WidthLength { get => _widthLength; set { _widthLength = value; UpdateMask(BitWidthLength, value.HasValue); } }
+    public Optional<CssLength> WidthLength
+    {
+        get => _ext is not null ? _ext._widthLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._widthLength = value; else if (_ext is not null) _ext._widthLength = default; UpdateMask(BitWidthLength, value.HasValue); }
+    }
     public Optional<float> Height { get => _height; set { _height = value; UpdateMask(BitHeight, value.HasValue); } }
-    public Optional<CssLength> HeightLength { get => _heightLength; set { _heightLength = value; UpdateMask(BitHeightLength, value.HasValue); } }
+    public Optional<CssLength> HeightLength
+    {
+        get => _ext is not null ? _ext._heightLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._heightLength = value; else if (_ext is not null) _ext._heightLength = default; UpdateMask(BitHeightLength, value.HasValue); }
+    }
     public Optional<float> Gap { get => _gap; set { _gap = value; UpdateMask(BitGap, value.HasValue); } }
-    public Optional<CssLength> GapLength { get => _gapLength; set { _gapLength = value; UpdateMask(BitGapLength, value.HasValue); } }
+    public Optional<CssLength> GapLength
+    {
+        get => _ext is not null ? _ext._gapLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._gapLength = value; else if (_ext is not null) _ext._gapLength = default; UpdateMask(BitGapLength, value.HasValue); }
+    }
     public Optional<float> FlexGrow { get => _flexGrow; set { _flexGrow = value; UpdateMask(BitFlexGrow, value.HasValue); } }
     public Optional<EdgeInsets> Padding { get => _padding; set { _padding = value; UpdateMask(BitPadding, value.HasValue); } }
-    public Optional<CssEdgeInsets> PaddingLength { get => _paddingLength; set { _paddingLength = value; UpdateMask(BitPaddingLength, value.HasValue); } }
+    public Optional<CssEdgeInsets> PaddingLength
+    {
+        get => _ext is not null ? _ext._paddingLength : Optional<CssEdgeInsets>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._paddingLength = value; else if (_ext is not null) _ext._paddingLength = default; UpdateMask(BitPaddingLength, value.HasValue); }
+    }
     public Optional<EdgeInsets> Margin { get => _margin; set { _margin = value; UpdateMask(BitMargin, value.HasValue); } }
-    public Optional<CssEdgeInsets> MarginLength { get => _marginLength; set { _marginLength = value; UpdateMask(BitMarginLength, value.HasValue); } }
+    public Optional<CssEdgeInsets> MarginLength
+    {
+        get => _ext is not null ? _ext._marginLength : Optional<CssEdgeInsets>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._marginLength = value; else if (_ext is not null) _ext._marginLength = default; UpdateMask(BitMarginLength, value.HasValue); }
+    }
     public Optional<EdgeInsets> Border { get => _border; set { _border = value; UpdateMask(BitBorder, value.HasValue); } }
-    public Optional<CssEdgeInsets> BorderLength { get => _borderLength; set { _borderLength = value; UpdateMask(BitBorderLength, value.HasValue); } }
+    public Optional<CssEdgeInsets> BorderLength
+    {
+        get => _ext is not null ? _ext._borderLength : Optional<CssEdgeInsets>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderLength = value; else if (_ext is not null) _ext._borderLength = default; UpdateMask(BitBorderLength, value.HasValue); }
+    }
     public Optional<ColorRgba> Background { get => _background; set { _background = value; UpdateMask(BitBackground, value.HasValue); } }
     public Optional<ColorRgba> BorderColor { get => _borderColor; set { _borderColor = value; UpdateMask(BitBorderColor, value.HasValue); } }
     public Optional<ColorRgba> Color { get => _color; set { _color = value; UpdateMask(BitColor, value.HasValue); } }
     public Optional<float> BorderRadius { get => _borderRadius; set { _borderRadius = value; UpdateMask(BitBorderRadius, value.HasValue); } }
-    public Optional<CssLength> BorderRadiusLength { get => _borderRadiusLength; set { _borderRadiusLength = value; UpdateMask(BitBorderRadiusLength, value.HasValue); } }
+    public Optional<CssLength> BorderRadiusLength
+    {
+        get => _ext is not null ? _ext._borderRadiusLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderRadiusLength = value; else if (_ext is not null) _ext._borderRadiusLength = default; UpdateMask(BitBorderRadiusLength, value.HasValue); }
+    }
     public Optional<float> FontSize { get => _fontSize; set { _fontSize = value; UpdateMask(BitFontSize, value.HasValue); } }
-    public Optional<CssLength> FontSizeLength { get => _fontSizeLength; set { _fontSizeLength = value; UpdateMask(BitFontSizeLength, value.HasValue); } }
+    public Optional<CssLength> FontSizeLength
+    {
+        get => _ext is not null ? _ext._fontSizeLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._fontSizeLength = value; else if (_ext is not null) _ext._fontSizeLength = default; UpdateMask(BitFontSizeLength, value.HasValue); }
+    }
     public Optional<int> FontWeight { get => _fontWeight; set { _fontWeight = value; UpdateMask(BitFontWeight, value.HasValue); } }
     public Optional<float> LineHeight { get => _lineHeight; set { _lineHeight = value; UpdateMask(BitLineHeight, value.HasValue); } }
 
@@ -400,108 +554,437 @@ public sealed class StyleDeclaration
     }
 
     public Optional<float> Opacity { get => _opacity; set { _opacity = value; UpdateMask(BitOpacity, value.HasValue); } }
-    public Optional<float> TranslateX { get => _translateX; set { _translateX = value; UpdateMask(BitTranslateX, value.HasValue); } }
-    public Optional<float> TranslateY { get => _translateY; set { _translateY = value; UpdateMask(BitTranslateY, value.HasValue); } }
-    public Optional<float> ScaleX { get => _scaleX; set { _scaleX = value; UpdateMask(BitScaleX, value.HasValue); } }
-    public Optional<float> ScaleY { get => _scaleY; set { _scaleY = value; UpdateMask(BitScaleY, value.HasValue); } }
-    public Optional<float> RotationDeg { get => _rotationDeg; set { _rotationDeg = value; UpdateMask(BitRotationDeg, value.HasValue); } }
+    public Optional<float> TranslateX
+    {
+        get => _ext is not null ? _ext._translateX : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._translateX = value; else if (_ext is not null) _ext._translateX = default; UpdateMask(BitTranslateX, value.HasValue); }
+    }
+    public Optional<float> TranslateY
+    {
+        get => _ext is not null ? _ext._translateY : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._translateY = value; else if (_ext is not null) _ext._translateY = default; UpdateMask(BitTranslateY, value.HasValue); }
+    }
+    public Optional<float> ScaleX
+    {
+        get => _ext is not null ? _ext._scaleX : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._scaleX = value; else if (_ext is not null) _ext._scaleX = default; UpdateMask(BitScaleX, value.HasValue); }
+    }
+    public Optional<float> ScaleY
+    {
+        get => _ext is not null ? _ext._scaleY : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._scaleY = value; else if (_ext is not null) _ext._scaleY = default; UpdateMask(BitScaleY, value.HasValue); }
+    }
+    public Optional<float> RotationDeg
+    {
+        get => _ext is not null ? _ext._rotationDeg : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._rotationDeg = value; else if (_ext is not null) _ext._rotationDeg = default; UpdateMask(BitRotationDeg, value.HasValue); }
+    }
     public Optional<byte> JustifyContent { get => _justifyContent; set { _justifyContent = value; UpdateMask(BitJustifyContent, value.HasValue); } }
     public Optional<byte> AlignItems { get => _alignItems; set { _alignItems = value; UpdateMask(BitAlignItems, value.HasValue); } }
 
     /// <summary>Inherited CSS <c>direction</c> (<see cref="LayoutDirection.Ltr"/> or <see cref="LayoutDirection.Rtl"/>).</summary>
-    public Optional<LayoutDirection> Direction { get => _direction; set { _direction = value; UpdateMask(BitDirection, value.HasValue); } }
+    public Optional<LayoutDirection> Direction
+    {
+        get => _ext is not null ? _ext._direction : Optional<LayoutDirection>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._direction = value; else if (_ext is not null) _ext._direction = default; UpdateMask(BitDirection, value.HasValue); }
+    }
 
-    public Optional<BoxShadowToken> BoxShadow { get => _boxShadow; set { _boxShadow = value; UpdateMask(BitBoxShadow, value.HasValue); } }
-    public Optional<float> BorderTop { get => _borderTop; set { _borderTop = value; UpdateMask(BitBorderTop, value.HasValue); } }
-    public Optional<float> BorderRight { get => _borderRight; set { _borderRight = value; UpdateMask(BitBorderRight, value.HasValue); } }
-    public Optional<float> BorderBottom { get => _borderBottom; set { _borderBottom = value; UpdateMask(BitBorderBottom, value.HasValue); } }
-    public Optional<float> BorderLeft { get => _borderLeft; set { _borderLeft = value; UpdateMask(BitBorderLeft, value.HasValue); } }
-    public Optional<CssLength> BorderTopLength { get => _borderTopLength; set { _borderTopLength = value; UpdateMask(BitBorderTopLength, value.HasValue); } }
-    public Optional<CssLength> BorderRightLength { get => _borderRightLength; set { _borderRightLength = value; UpdateMask(BitBorderRightLength, value.HasValue); } }
-    public Optional<CssLength> BorderBottomLength { get => _borderBottomLength; set { _borderBottomLength = value; UpdateMask(BitBorderBottomLength, value.HasValue); } }
-    public Optional<CssLength> BorderLeftLength { get => _borderLeftLength; set { _borderLeftLength = value; UpdateMask(BitBorderLeftLength, value.HasValue); } }
-    public Optional<ColorRgba> BorderTopColor { get => _borderTopColor; set { _borderTopColor = value; UpdateMask(BitBorderTopColor, value.HasValue); } }
-    public Optional<ColorRgba> BorderRightColor { get => _borderRightColor; set { _borderRightColor = value; UpdateMask(BitBorderRightColor, value.HasValue); } }
-    public Optional<ColorRgba> BorderBottomColor { get => _borderBottomColor; set { _borderBottomColor = value; UpdateMask(BitBorderBottomColor, value.HasValue); } }
-    public Optional<ColorRgba> BorderLeftColor { get => _borderLeftColor; set { _borderLeftColor = value; UpdateMask(BitBorderLeftColor, value.HasValue); } }
-    public Optional<CssTextAlign> TextAlign { get => _textAlign; set { _textAlign = value; UpdateMask(BitTextAlign, value.HasValue); } }
-    public Optional<CssWhiteSpace> WhiteSpace { get => _whiteSpace; set { _whiteSpace = value; UpdateMask(BitWhiteSpace, value.HasValue); } }
-    public Optional<CssTextOverflow> TextOverflow { get => _textOverflow; set { _textOverflow = value; UpdateMask(BitTextOverflow, value.HasValue); } }
-    public Optional<string?> BackgroundGradientCss { get => _backgroundGradientCss; set { _backgroundGradientCss = value; UpdateMask(BitBackgroundGradient, value.HasValue); } }
-    public Optional<float> PaddingTop { get => _paddingTop; set { _paddingTop = value; UpdateMask2(Bit2PaddingTop, value.HasValue); } }
-    public Optional<float> PaddingRight { get => _paddingRight; set { _paddingRight = value; UpdateMask2(Bit2PaddingRight, value.HasValue); } }
-    public Optional<float> PaddingBottom { get => _paddingBottom; set { _paddingBottom = value; UpdateMask2(Bit2PaddingBottom, value.HasValue); } }
-    public Optional<float> PaddingLeft { get => _paddingLeft; set { _paddingLeft = value; UpdateMask2(Bit2PaddingLeft, value.HasValue); } }
-    public Optional<CssLength> PaddingTopLength { get => _paddingTopLength; set { _paddingTopLength = value; UpdateMask2(Bit2PaddingTopLength, value.HasValue); } }
-    public Optional<CssLength> PaddingRightLength { get => _paddingRightLength; set { _paddingRightLength = value; UpdateMask2(Bit2PaddingRightLength, value.HasValue); } }
-    public Optional<CssLength> PaddingBottomLength { get => _paddingBottomLength; set { _paddingBottomLength = value; UpdateMask2(Bit2PaddingBottomLength, value.HasValue); } }
-    public Optional<CssLength> PaddingLeftLength { get => _paddingLeftLength; set { _paddingLeftLength = value; UpdateMask2(Bit2PaddingLeftLength, value.HasValue); } }
-    public Optional<float> MarginTop { get => _marginTop; set { _marginTop = value; UpdateMask2(Bit2MarginTop, value.HasValue); } }
-    public Optional<float> MarginRight { get => _marginRight; set { _marginRight = value; UpdateMask2(Bit2MarginRight, value.HasValue); } }
-    public Optional<float> MarginBottom { get => _marginBottom; set { _marginBottom = value; UpdateMask2(Bit2MarginBottom, value.HasValue); } }
-    public Optional<float> MarginLeft { get => _marginLeft; set { _marginLeft = value; UpdateMask2(Bit2MarginLeft, value.HasValue); } }
-    public Optional<CssLength> MarginTopLength { get => _marginTopLength; set { _marginTopLength = value; UpdateMask2(Bit2MarginTopLength, value.HasValue); } }
-    public Optional<CssLength> MarginRightLength { get => _marginRightLength; set { _marginRightLength = value; UpdateMask2(Bit2MarginRightLength, value.HasValue); } }
-    public Optional<CssLength> MarginBottomLength { get => _marginBottomLength; set { _marginBottomLength = value; UpdateMask2(Bit2MarginBottomLength, value.HasValue); } }
-    public Optional<CssLength> MarginLeftLength { get => _marginLeftLength; set { _marginLeftLength = value; UpdateMask2(Bit2MarginLeftLength, value.HasValue); } }
-    public Optional<CssBorderStyle> BorderStyle { get => _borderStyle; set { _borderStyle = value; UpdateMask2(Bit2BorderStyle, value.HasValue); } }
-    public Optional<CssBorderStyle> BorderTopStyle { get => _borderTopStyle; set { _borderTopStyle = value; UpdateMask2(Bit2BorderTopStyle, value.HasValue); } }
-    public Optional<CssBorderStyle> BorderRightStyle { get => _borderRightStyle; set { _borderRightStyle = value; UpdateMask2(Bit2BorderRightStyle, value.HasValue); } }
-    public Optional<CssBorderStyle> BorderBottomStyle { get => _borderBottomStyle; set { _borderBottomStyle = value; UpdateMask2(Bit2BorderBottomStyle, value.HasValue); } }
-    public Optional<CssBorderStyle> BorderLeftStyle { get => _borderLeftStyle; set { _borderLeftStyle = value; UpdateMask2(Bit2BorderLeftStyle, value.HasValue); } }
+    public Optional<BoxShadowToken> BoxShadow
+    {
+        get => _ext is not null ? _ext._boxShadow : Optional<BoxShadowToken>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._boxShadow = value; else if (_ext is not null) _ext._boxShadow = default; UpdateMask(BitBoxShadow, value.HasValue); }
+    }
+    public Optional<float> BorderTop
+    {
+        get => _ext is not null ? _ext._borderTop : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderTop = value; else if (_ext is not null) _ext._borderTop = default; UpdateMask(BitBorderTop, value.HasValue); }
+    }
+    public Optional<float> BorderRight
+    {
+        get => _ext is not null ? _ext._borderRight : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderRight = value; else if (_ext is not null) _ext._borderRight = default; UpdateMask(BitBorderRight, value.HasValue); }
+    }
+    public Optional<float> BorderBottom
+    {
+        get => _ext is not null ? _ext._borderBottom : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderBottom = value; else if (_ext is not null) _ext._borderBottom = default; UpdateMask(BitBorderBottom, value.HasValue); }
+    }
+    public Optional<float> BorderLeft
+    {
+        get => _ext is not null ? _ext._borderLeft : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderLeft = value; else if (_ext is not null) _ext._borderLeft = default; UpdateMask(BitBorderLeft, value.HasValue); }
+    }
+    public Optional<CssLength> BorderTopLength
+    {
+        get => _ext is not null ? _ext._borderTopLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderTopLength = value; else if (_ext is not null) _ext._borderTopLength = default; UpdateMask(BitBorderTopLength, value.HasValue); }
+    }
+    public Optional<CssLength> BorderRightLength
+    {
+        get => _ext is not null ? _ext._borderRightLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderRightLength = value; else if (_ext is not null) _ext._borderRightLength = default; UpdateMask(BitBorderRightLength, value.HasValue); }
+    }
+    public Optional<CssLength> BorderBottomLength
+    {
+        get => _ext is not null ? _ext._borderBottomLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderBottomLength = value; else if (_ext is not null) _ext._borderBottomLength = default; UpdateMask(BitBorderBottomLength, value.HasValue); }
+    }
+    public Optional<CssLength> BorderLeftLength
+    {
+        get => _ext is not null ? _ext._borderLeftLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderLeftLength = value; else if (_ext is not null) _ext._borderLeftLength = default; UpdateMask(BitBorderLeftLength, value.HasValue); }
+    }
+    public Optional<ColorRgba> BorderTopColor
+    {
+        get => _ext is not null ? _ext._borderTopColor : Optional<ColorRgba>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderTopColor = value; else if (_ext is not null) _ext._borderTopColor = default; UpdateMask(BitBorderTopColor, value.HasValue); }
+    }
+    public Optional<ColorRgba> BorderRightColor
+    {
+        get => _ext is not null ? _ext._borderRightColor : Optional<ColorRgba>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderRightColor = value; else if (_ext is not null) _ext._borderRightColor = default; UpdateMask(BitBorderRightColor, value.HasValue); }
+    }
+    public Optional<ColorRgba> BorderBottomColor
+    {
+        get => _ext is not null ? _ext._borderBottomColor : Optional<ColorRgba>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderBottomColor = value; else if (_ext is not null) _ext._borderBottomColor = default; UpdateMask(BitBorderBottomColor, value.HasValue); }
+    }
+    public Optional<ColorRgba> BorderLeftColor
+    {
+        get => _ext is not null ? _ext._borderLeftColor : Optional<ColorRgba>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderLeftColor = value; else if (_ext is not null) _ext._borderLeftColor = default; UpdateMask(BitBorderLeftColor, value.HasValue); }
+    }
+    public Optional<CssTextAlign> TextAlign
+    {
+        get => _ext is not null ? _ext._textAlign : Optional<CssTextAlign>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._textAlign = value; else if (_ext is not null) _ext._textAlign = default; UpdateMask(BitTextAlign, value.HasValue); }
+    }
+    public Optional<CssWhiteSpace> WhiteSpace
+    {
+        get => _ext is not null ? _ext._whiteSpace : Optional<CssWhiteSpace>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._whiteSpace = value; else if (_ext is not null) _ext._whiteSpace = default; UpdateMask(BitWhiteSpace, value.HasValue); }
+    }
+    public Optional<CssTextOverflow> TextOverflow
+    {
+        get => _ext is not null ? _ext._textOverflow : Optional<CssTextOverflow>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._textOverflow = value; else if (_ext is not null) _ext._textOverflow = default; UpdateMask(BitTextOverflow, value.HasValue); }
+    }
+    public Optional<string?> BackgroundGradientCss
+    {
+        get => _ext is not null ? _ext._backgroundGradientCss : Optional<string?>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._backgroundGradientCss = value; else if (_ext is not null) _ext._backgroundGradientCss = default; UpdateMask(BitBackgroundGradient, value.HasValue); }
+    }
+    public Optional<float> PaddingTop
+    {
+        get => _ext is not null ? _ext._paddingTop : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._paddingTop = value; else if (_ext is not null) _ext._paddingTop = default; UpdateMask2(Bit2PaddingTop, value.HasValue); }
+    }
+    public Optional<float> PaddingRight
+    {
+        get => _ext is not null ? _ext._paddingRight : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._paddingRight = value; else if (_ext is not null) _ext._paddingRight = default; UpdateMask2(Bit2PaddingRight, value.HasValue); }
+    }
+    public Optional<float> PaddingBottom
+    {
+        get => _ext is not null ? _ext._paddingBottom : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._paddingBottom = value; else if (_ext is not null) _ext._paddingBottom = default; UpdateMask2(Bit2PaddingBottom, value.HasValue); }
+    }
+    public Optional<float> PaddingLeft
+    {
+        get => _ext is not null ? _ext._paddingLeft : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._paddingLeft = value; else if (_ext is not null) _ext._paddingLeft = default; UpdateMask2(Bit2PaddingLeft, value.HasValue); }
+    }
+    public Optional<CssLength> PaddingTopLength
+    {
+        get => _ext is not null ? _ext._paddingTopLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._paddingTopLength = value; else if (_ext is not null) _ext._paddingTopLength = default; UpdateMask2(Bit2PaddingTopLength, value.HasValue); }
+    }
+    public Optional<CssLength> PaddingRightLength
+    {
+        get => _ext is not null ? _ext._paddingRightLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._paddingRightLength = value; else if (_ext is not null) _ext._paddingRightLength = default; UpdateMask2(Bit2PaddingRightLength, value.HasValue); }
+    }
+    public Optional<CssLength> PaddingBottomLength
+    {
+        get => _ext is not null ? _ext._paddingBottomLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._paddingBottomLength = value; else if (_ext is not null) _ext._paddingBottomLength = default; UpdateMask2(Bit2PaddingBottomLength, value.HasValue); }
+    }
+    public Optional<CssLength> PaddingLeftLength
+    {
+        get => _ext is not null ? _ext._paddingLeftLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._paddingLeftLength = value; else if (_ext is not null) _ext._paddingLeftLength = default; UpdateMask2(Bit2PaddingLeftLength, value.HasValue); }
+    }
+    public Optional<float> MarginTop
+    {
+        get => _ext is not null ? _ext._marginTop : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._marginTop = value; else if (_ext is not null) _ext._marginTop = default; UpdateMask2(Bit2MarginTop, value.HasValue); }
+    }
+    public Optional<float> MarginRight
+    {
+        get => _ext is not null ? _ext._marginRight : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._marginRight = value; else if (_ext is not null) _ext._marginRight = default; UpdateMask2(Bit2MarginRight, value.HasValue); }
+    }
+    public Optional<float> MarginBottom
+    {
+        get => _ext is not null ? _ext._marginBottom : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._marginBottom = value; else if (_ext is not null) _ext._marginBottom = default; UpdateMask2(Bit2MarginBottom, value.HasValue); }
+    }
+    public Optional<float> MarginLeft
+    {
+        get => _ext is not null ? _ext._marginLeft : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._marginLeft = value; else if (_ext is not null) _ext._marginLeft = default; UpdateMask2(Bit2MarginLeft, value.HasValue); }
+    }
+    public Optional<CssLength> MarginTopLength
+    {
+        get => _ext is not null ? _ext._marginTopLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._marginTopLength = value; else if (_ext is not null) _ext._marginTopLength = default; UpdateMask2(Bit2MarginTopLength, value.HasValue); }
+    }
+    public Optional<CssLength> MarginRightLength
+    {
+        get => _ext is not null ? _ext._marginRightLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._marginRightLength = value; else if (_ext is not null) _ext._marginRightLength = default; UpdateMask2(Bit2MarginRightLength, value.HasValue); }
+    }
+    public Optional<CssLength> MarginBottomLength
+    {
+        get => _ext is not null ? _ext._marginBottomLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._marginBottomLength = value; else if (_ext is not null) _ext._marginBottomLength = default; UpdateMask2(Bit2MarginBottomLength, value.HasValue); }
+    }
+    public Optional<CssLength> MarginLeftLength
+    {
+        get => _ext is not null ? _ext._marginLeftLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._marginLeftLength = value; else if (_ext is not null) _ext._marginLeftLength = default; UpdateMask2(Bit2MarginLeftLength, value.HasValue); }
+    }
+    public Optional<CssBorderStyle> BorderStyle
+    {
+        get => _ext is not null ? _ext._borderStyle : Optional<CssBorderStyle>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderStyle = value; else if (_ext is not null) _ext._borderStyle = default; UpdateMask2(Bit2BorderStyle, value.HasValue); }
+    }
+    public Optional<CssBorderStyle> BorderTopStyle
+    {
+        get => _ext is not null ? _ext._borderTopStyle : Optional<CssBorderStyle>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderTopStyle = value; else if (_ext is not null) _ext._borderTopStyle = default; UpdateMask2(Bit2BorderTopStyle, value.HasValue); }
+    }
+    public Optional<CssBorderStyle> BorderRightStyle
+    {
+        get => _ext is not null ? _ext._borderRightStyle : Optional<CssBorderStyle>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderRightStyle = value; else if (_ext is not null) _ext._borderRightStyle = default; UpdateMask2(Bit2BorderRightStyle, value.HasValue); }
+    }
+    public Optional<CssBorderStyle> BorderBottomStyle
+    {
+        get => _ext is not null ? _ext._borderBottomStyle : Optional<CssBorderStyle>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderBottomStyle = value; else if (_ext is not null) _ext._borderBottomStyle = default; UpdateMask2(Bit2BorderBottomStyle, value.HasValue); }
+    }
+    public Optional<CssBorderStyle> BorderLeftStyle
+    {
+        get => _ext is not null ? _ext._borderLeftStyle : Optional<CssBorderStyle>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderLeftStyle = value; else if (_ext is not null) _ext._borderLeftStyle = default; UpdateMask2(Bit2BorderLeftStyle, value.HasValue); }
+    }
     public bool BackgroundUsesCurrentColor { get => (_setMask2 & Bit2BackgroundCurrentColor) != 0UL; set => UpdateMask2(Bit2BackgroundCurrentColor, value); }
     public bool BorderColorUsesCurrentColor { get => (_setMask2 & Bit2BorderCurrentColor) != 0UL; set => UpdateMask2(Bit2BorderCurrentColor, value); }
     public bool BorderTopColorUsesCurrentColor { get => (_setMask2 & Bit2BorderTopCurrentColor) != 0UL; set => UpdateMask2(Bit2BorderTopCurrentColor, value); }
     public bool BorderRightColorUsesCurrentColor { get => (_setMask2 & Bit2BorderRightCurrentColor) != 0UL; set => UpdateMask2(Bit2BorderRightCurrentColor, value); }
     public bool BorderBottomColorUsesCurrentColor { get => (_setMask2 & Bit2BorderBottomCurrentColor) != 0UL; set => UpdateMask2(Bit2BorderBottomCurrentColor, value); }
     public bool BorderLeftColorUsesCurrentColor { get => (_setMask2 & Bit2BorderLeftCurrentColor) != 0UL; set => UpdateMask2(Bit2BorderLeftCurrentColor, value); }
-    public Optional<float> SkewXDeg { get => _skewXDeg; set { _skewXDeg = value; UpdateMask2(Bit2SkewX, value.HasValue); } }
-    public Optional<float> SkewYDeg { get => _skewYDeg; set { _skewYDeg = value; UpdateMask2(Bit2SkewY, value.HasValue); } }
-    public Optional<float> OriginXRatio { get => _originXRatio; set { _originXRatio = value; UpdateMask2(Bit2OriginX, value.HasValue); } }
-    public Optional<float> OriginYRatio { get => _originYRatio; set { _originYRatio = value; UpdateMask2(Bit2OriginY, value.HasValue); } }
-    public Optional<System.Numerics.Matrix3x2> TransformMatrix { get => _transformMatrix; set { _transformMatrix = value; UpdateMask2(Bit2TransformMatrix, value.HasValue); } }
-    public Optional<AnimatableProperty> TransitionProperty { get => _transitionProperty; set { _transitionProperty = value; RefreshTransitionLonghandMask(); } }
-    public Optional<float> TransitionDurationMs { get => _transitionDurationMs; set { _transitionDurationMs = value; RefreshTransitionLonghandMask(); } }
-    public Optional<CssEasing> TransitionTimingFunction { get => _transitionTimingFunction; set { _transitionTimingFunction = value; RefreshTransitionLonghandMask(); } }
-    public Optional<float> TransitionDelayMs { get => _transitionDelayMs; set { _transitionDelayMs = value; RefreshTransitionLonghandMask(); } }
-    public Optional<string?> AnimationName { get => _animationName; set { _animationName = value; RefreshAnimationLonghandMask(); } }
-    public Optional<float> AnimationDurationMs { get => _animationDurationMs; set { _animationDurationMs = value; RefreshAnimationLonghandMask(); } }
-    public Optional<CssEasing> AnimationTimingFunction { get => _animationTimingFunction; set { _animationTimingFunction = value; RefreshAnimationLonghandMask(); } }
-    public Optional<float> AnimationDelayMs { get => _animationDelayMs; set { _animationDelayMs = value; RefreshAnimationLonghandMask(); } }
-    public Optional<float> AnimationIterationCount { get => _animationIterationCount; set { _animationIterationCount = value; RefreshAnimationLonghandMask(); } }
-    public Optional<AnimationDirection> AnimationDirection { get => _animationDirection; set { _animationDirection = value; RefreshAnimationLonghandMask(); } }
-    public Optional<AnimationFillMode> AnimationFillMode { get => _animationFillMode; set { _animationFillMode = value; RefreshAnimationLonghandMask(); } }
-    public Optional<AnimationPlayState> AnimationPlayState { get => _animationPlayState; set { _animationPlayState = value; RefreshAnimationLonghandMask(); } }
-    public Optional<CssFontStyle> FontStyle { get => _fontStyle; set { _fontStyle = value; UpdateMask2(Bit2FontStyle, value.HasValue); } }
-    public Optional<CssTextDecorationLine> TextDecorationLine { get => _textDecorationLine; set { _textDecorationLine = value; UpdateMask2(Bit2TextDecorationLine, value.HasValue); } }
-    public Optional<ColorRgba> TextDecorationColor { get => _textDecorationColor; set { _textDecorationColor = value; UpdateMask2(Bit2TextDecorationColor, value.HasValue); } }
-    public Optional<CssTextTransform> TextTransform { get => _textTransform; set { _textTransform = value; UpdateMask2(Bit2TextTransform, value.HasValue); } }
-    public Optional<float> LetterSpacing { get => _letterSpacing; set { _letterSpacing = value; UpdateMask2(Bit2LetterSpacing, value.HasValue); } }
-    public Optional<CssLength> LetterSpacingLength { get => _letterSpacingLength; set { _letterSpacingLength = value; UpdateMask2(Bit2LetterSpacingLength, value.HasValue); } }
-    public Optional<CssWordBreak> WordBreak { get => _wordBreak; set { _wordBreak = value; UpdateMask2(Bit2WordBreak, value.HasValue); } }
-    public Optional<CssOverflowWrap> OverflowWrap { get => _overflowWrap; set { _overflowWrap = value; UpdateMask2(Bit2OverflowWrap, value.HasValue); } }
-    public Optional<TextShadowToken> TextShadow { get => _textShadow; set { _textShadow = value; UpdateMask2(Bit2TextShadow, value.HasValue); } }
-    public Optional<CssVisibility> Visibility { get => _visibility; set { _visibility = value; UpdateMask2(Bit2Visibility, value.HasValue); } }
-    public Optional<CssPointerEvents> PointerEvents { get => _pointerEvents; set { _pointerEvents = value; UpdateMask2(Bit2PointerEvents, value.HasValue); } }
-    public Optional<CssCursor> Cursor { get => _cursor; set { _cursor = value; UpdateMask2(Bit2Cursor, value.HasValue); } }
-    public Optional<float> OutlineWidth { get => _outlineWidth; set { _outlineWidth = value; UpdateMask2(Bit2OutlineWidth, value.HasValue); } }
-    public Optional<CssBorderStyle> OutlineStyle { get => _outlineStyle; set { _outlineStyle = value; UpdateMask2(Bit2OutlineStyle, value.HasValue); } }
-    public Optional<ColorRgba> OutlineColor { get => _outlineColor; set { _outlineColor = value; UpdateMask2(Bit2OutlineColor, value.HasValue); } }
-    public Optional<float> OutlineOffset { get => _outlineOffset; set { _outlineOffset = value; UpdateMask2(Bit2OutlineOffset, value.HasValue); } }
-    public Optional<CssLength> OutlineOffsetLength { get => _outlineOffsetLength; set { _outlineOffsetLength = value; UpdateMask2(Bit2OutlineOffsetLength, value.HasValue); } }
-    public Optional<float> BorderTopLeftRadius { get => _borderTopLeftRadius; set { _borderTopLeftRadius = value; UpdateMask2(Bit2BorderTopLeftRadius, value.HasValue); } }
-    public Optional<float> BorderTopRightRadius { get => _borderTopRightRadius; set { _borderTopRightRadius = value; UpdateMask2(Bit2BorderTopRightRadius, value.HasValue); } }
-    public Optional<float> BorderBottomRightRadius { get => _borderBottomRightRadius; set { _borderBottomRightRadius = value; UpdateMask2(Bit2BorderBottomRightRadius, value.HasValue); } }
-    public Optional<float> BorderBottomLeftRadius { get => _borderBottomLeftRadius; set { _borderBottomLeftRadius = value; UpdateMask2(Bit2BorderBottomLeftRadius, value.HasValue); } }
+    public Optional<float> SkewXDeg
+    {
+        get => _ext is not null ? _ext._skewXDeg : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._skewXDeg = value; else if (_ext is not null) _ext._skewXDeg = default; UpdateMask2(Bit2SkewX, value.HasValue); }
+    }
+    public Optional<float> SkewYDeg
+    {
+        get => _ext is not null ? _ext._skewYDeg : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._skewYDeg = value; else if (_ext is not null) _ext._skewYDeg = default; UpdateMask2(Bit2SkewY, value.HasValue); }
+    }
+    public Optional<float> OriginXRatio
+    {
+        get => _ext is not null ? _ext._originXRatio : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._originXRatio = value; else if (_ext is not null) _ext._originXRatio = default; UpdateMask2(Bit2OriginX, value.HasValue); }
+    }
+    public Optional<float> OriginYRatio
+    {
+        get => _ext is not null ? _ext._originYRatio : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._originYRatio = value; else if (_ext is not null) _ext._originYRatio = default; UpdateMask2(Bit2OriginY, value.HasValue); }
+    }
+    public Optional<System.Numerics.Matrix3x2> TransformMatrix
+    {
+        get => _ext is not null ? _ext._transformMatrix : Optional<System.Numerics.Matrix3x2>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._transformMatrix = value; else if (_ext is not null) _ext._transformMatrix = default; UpdateMask2(Bit2TransformMatrix, value.HasValue); }
+    }
+    public Optional<AnimatableProperty> TransitionProperty
+    {
+        get => _ext is not null ? _ext._transitionProperty : Optional<AnimatableProperty>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._transitionProperty = value; else if (_ext is not null) _ext._transitionProperty = default; RefreshTransitionLonghandMask(); }
+    }
+    public Optional<float> TransitionDurationMs
+    {
+        get => _ext is not null ? _ext._transitionDurationMs : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._transitionDurationMs = value; else if (_ext is not null) _ext._transitionDurationMs = default; RefreshTransitionLonghandMask(); }
+    }
+    public Optional<CssEasing> TransitionTimingFunction
+    {
+        get => _ext is not null ? _ext._transitionTimingFunction : Optional<CssEasing>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._transitionTimingFunction = value; else if (_ext is not null) _ext._transitionTimingFunction = default; RefreshTransitionLonghandMask(); }
+    }
+    public Optional<float> TransitionDelayMs
+    {
+        get => _ext is not null ? _ext._transitionDelayMs : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._transitionDelayMs = value; else if (_ext is not null) _ext._transitionDelayMs = default; RefreshTransitionLonghandMask(); }
+    }
+    public Optional<string?> AnimationName
+    {
+        get => _ext is not null ? _ext._animationName : Optional<string?>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._animationName = value; else if (_ext is not null) _ext._animationName = default; RefreshAnimationLonghandMask(); }
+    }
+    public Optional<float> AnimationDurationMs
+    {
+        get => _ext is not null ? _ext._animationDurationMs : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._animationDurationMs = value; else if (_ext is not null) _ext._animationDurationMs = default; RefreshAnimationLonghandMask(); }
+    }
+    public Optional<CssEasing> AnimationTimingFunction
+    {
+        get => _ext is not null ? _ext._animationTimingFunction : Optional<CssEasing>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._animationTimingFunction = value; else if (_ext is not null) _ext._animationTimingFunction = default; RefreshAnimationLonghandMask(); }
+    }
+    public Optional<float> AnimationDelayMs
+    {
+        get => _ext is not null ? _ext._animationDelayMs : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._animationDelayMs = value; else if (_ext is not null) _ext._animationDelayMs = default; RefreshAnimationLonghandMask(); }
+    }
+    public Optional<float> AnimationIterationCount
+    {
+        get => _ext is not null ? _ext._animationIterationCount : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._animationIterationCount = value; else if (_ext is not null) _ext._animationIterationCount = default; RefreshAnimationLonghandMask(); }
+    }
+    public Optional<AnimationDirection> AnimationDirection
+    {
+        get => _ext is not null ? _ext._animationDirection : Optional<AnimationDirection>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._animationDirection = value; else if (_ext is not null) _ext._animationDirection = default; RefreshAnimationLonghandMask(); }
+    }
+    public Optional<AnimationFillMode> AnimationFillMode
+    {
+        get => _ext is not null ? _ext._animationFillMode : Optional<AnimationFillMode>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._animationFillMode = value; else if (_ext is not null) _ext._animationFillMode = default; RefreshAnimationLonghandMask(); }
+    }
+    public Optional<AnimationPlayState> AnimationPlayState
+    {
+        get => _ext is not null ? _ext._animationPlayState : Optional<AnimationPlayState>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._animationPlayState = value; else if (_ext is not null) _ext._animationPlayState = default; RefreshAnimationLonghandMask(); }
+    }
+    public Optional<CssFontStyle> FontStyle
+    {
+        get => _ext is not null ? _ext._fontStyle : Optional<CssFontStyle>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._fontStyle = value; else if (_ext is not null) _ext._fontStyle = default; UpdateMask2(Bit2FontStyle, value.HasValue); }
+    }
+    public Optional<CssTextDecorationLine> TextDecorationLine
+    {
+        get => _ext is not null ? _ext._textDecorationLine : Optional<CssTextDecorationLine>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._textDecorationLine = value; else if (_ext is not null) _ext._textDecorationLine = default; UpdateMask2(Bit2TextDecorationLine, value.HasValue); }
+    }
+    public Optional<ColorRgba> TextDecorationColor
+    {
+        get => _ext is not null ? _ext._textDecorationColor : Optional<ColorRgba>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._textDecorationColor = value; else if (_ext is not null) _ext._textDecorationColor = default; UpdateMask2(Bit2TextDecorationColor, value.HasValue); }
+    }
+    public Optional<CssTextTransform> TextTransform
+    {
+        get => _ext is not null ? _ext._textTransform : Optional<CssTextTransform>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._textTransform = value; else if (_ext is not null) _ext._textTransform = default; UpdateMask2(Bit2TextTransform, value.HasValue); }
+    }
+    public Optional<float> LetterSpacing
+    {
+        get => _ext is not null ? _ext._letterSpacing : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._letterSpacing = value; else if (_ext is not null) _ext._letterSpacing = default; UpdateMask2(Bit2LetterSpacing, value.HasValue); }
+    }
+    public Optional<CssLength> LetterSpacingLength
+    {
+        get => _ext is not null ? _ext._letterSpacingLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._letterSpacingLength = value; else if (_ext is not null) _ext._letterSpacingLength = default; UpdateMask2(Bit2LetterSpacingLength, value.HasValue); }
+    }
+    public Optional<CssWordBreak> WordBreak
+    {
+        get => _ext is not null ? _ext._wordBreak : Optional<CssWordBreak>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._wordBreak = value; else if (_ext is not null) _ext._wordBreak = default; UpdateMask2(Bit2WordBreak, value.HasValue); }
+    }
+    public Optional<CssOverflowWrap> OverflowWrap
+    {
+        get => _ext is not null ? _ext._overflowWrap : Optional<CssOverflowWrap>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._overflowWrap = value; else if (_ext is not null) _ext._overflowWrap = default; UpdateMask2(Bit2OverflowWrap, value.HasValue); }
+    }
+    public Optional<TextShadowToken> TextShadow
+    {
+        get => _ext is not null ? _ext._textShadow : Optional<TextShadowToken>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._textShadow = value; else if (_ext is not null) _ext._textShadow = default; UpdateMask2(Bit2TextShadow, value.HasValue); }
+    }
+    public Optional<CssVisibility> Visibility
+    {
+        get => _ext is not null ? _ext._visibility : Optional<CssVisibility>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._visibility = value; else if (_ext is not null) _ext._visibility = default; UpdateMask2(Bit2Visibility, value.HasValue); }
+    }
+    public Optional<CssPointerEvents> PointerEvents
+    {
+        get => _ext is not null ? _ext._pointerEvents : Optional<CssPointerEvents>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._pointerEvents = value; else if (_ext is not null) _ext._pointerEvents = default; UpdateMask2(Bit2PointerEvents, value.HasValue); }
+    }
+    public Optional<CssCursor> Cursor
+    {
+        get => _ext is not null ? _ext._cursor : Optional<CssCursor>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._cursor = value; else if (_ext is not null) _ext._cursor = default; UpdateMask2(Bit2Cursor, value.HasValue); }
+    }
+    public Optional<float> OutlineWidth
+    {
+        get => _ext is not null ? _ext._outlineWidth : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._outlineWidth = value; else if (_ext is not null) _ext._outlineWidth = default; UpdateMask2(Bit2OutlineWidth, value.HasValue); }
+    }
+    public Optional<CssBorderStyle> OutlineStyle
+    {
+        get => _ext is not null ? _ext._outlineStyle : Optional<CssBorderStyle>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._outlineStyle = value; else if (_ext is not null) _ext._outlineStyle = default; UpdateMask2(Bit2OutlineStyle, value.HasValue); }
+    }
+    public Optional<ColorRgba> OutlineColor
+    {
+        get => _ext is not null ? _ext._outlineColor : Optional<ColorRgba>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._outlineColor = value; else if (_ext is not null) _ext._outlineColor = default; UpdateMask2(Bit2OutlineColor, value.HasValue); }
+    }
+    public Optional<float> OutlineOffset
+    {
+        get => _ext is not null ? _ext._outlineOffset : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._outlineOffset = value; else if (_ext is not null) _ext._outlineOffset = default; UpdateMask2(Bit2OutlineOffset, value.HasValue); }
+    }
+    public Optional<CssLength> OutlineOffsetLength
+    {
+        get => _ext is not null ? _ext._outlineOffsetLength : Optional<CssLength>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._outlineOffsetLength = value; else if (_ext is not null) _ext._outlineOffsetLength = default; UpdateMask2(Bit2OutlineOffsetLength, value.HasValue); }
+    }
+    public Optional<float> BorderTopLeftRadius
+    {
+        get => _ext is not null ? _ext._borderTopLeftRadius : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderTopLeftRadius = value; else if (_ext is not null) _ext._borderTopLeftRadius = default; UpdateMask2(Bit2BorderTopLeftRadius, value.HasValue); }
+    }
+    public Optional<float> BorderTopRightRadius
+    {
+        get => _ext is not null ? _ext._borderTopRightRadius : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderTopRightRadius = value; else if (_ext is not null) _ext._borderTopRightRadius = default; UpdateMask2(Bit2BorderTopRightRadius, value.HasValue); }
+    }
+    public Optional<float> BorderBottomRightRadius
+    {
+        get => _ext is not null ? _ext._borderBottomRightRadius : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderBottomRightRadius = value; else if (_ext is not null) _ext._borderBottomRightRadius = default; UpdateMask2(Bit2BorderBottomRightRadius, value.HasValue); }
+    }
+    public Optional<float> BorderBottomLeftRadius
+    {
+        get => _ext is not null ? _ext._borderBottomLeftRadius : Optional<float>.None;
+        set { if (value.HasValue) (_ext ??= new ExtendedFields())._borderBottomLeftRadius = value; else if (_ext is not null) _ext._borderBottomLeftRadius = default; UpdateMask2(Bit2BorderBottomLeftRadius, value.HasValue); }
+    }
 
     internal bool HasCustomPropsOrVars => (_setMask2 & Bit2CustomPropsOrVars) != 0UL;
-    internal Dictionary<string, string>? CustomProperties => _customProperties;
-    internal List<(string Property, string RawValue)>? VarBindings => _varBindings;
+    internal Dictionary<string, string>? CustomProperties => _ext?._customProperties;
+    internal List<(string Property, string RawValue)>? VarBindings => _ext?._varBindings;
 
     public void SetCustomProperty(string name, string value)
     {
         if (string.IsNullOrWhiteSpace(name)) return;
-        (_customProperties ??= new Dictionary<string, string>(StringComparer.Ordinal))[name.Trim()] = value?.Trim() ?? string.Empty;
+        var ext = _ext ??= new ExtendedFields();
+        (ext._customProperties ??= new Dictionary<string, string>(StringComparer.Ordinal))[name.Trim()] = value?.Trim() ?? string.Empty;
         UpdateMask2(Bit2CustomPropsOrVars, true);
     }
 
@@ -509,88 +992,106 @@ public sealed class StyleDeclaration
     {
         if (string.IsNullOrWhiteSpace(cssProperty)) return;
         CssVariableResolver.s_applyExpandedHandler ??= CssVariableResolver.ApplyExpandedDeclaration;
-        (_varBindings ??= new List<(string, string)>(2)).Add((cssProperty.Trim().ToLowerInvariant(), rawValueWithVar?.Trim() ?? string.Empty));
+        var ext = _ext ??= new ExtendedFields();
+        (ext._varBindings ??= new List<(string, string)>(2)).Add((cssProperty.Trim().ToLowerInvariant(), rawValueWithVar?.Trim() ?? string.Empty));
         UpdateMask2(Bit2CustomPropsOrVars, true);
     }
 
     private void RefreshTransitionLonghandMask()
-        => UpdateMask2(Bit2TransitionLonghand, _transitionProperty.HasValue || _transitionDurationMs.HasValue || _transitionTimingFunction.HasValue || _transitionDelayMs.HasValue);
+    {
+        var ext = _ext;
+        UpdateMask2(
+            Bit2TransitionLonghand,
+            ext is not null && (ext._transitionProperty.HasValue || ext._transitionDurationMs.HasValue || ext._transitionTimingFunction.HasValue || ext._transitionDelayMs.HasValue));
+    }
 
     private void RefreshAnimationLonghandMask()
-        => UpdateMask2(Bit2AnimationLonghand, _animationName.HasValue || _animationDurationMs.HasValue || _animationTimingFunction.HasValue || _animationDelayMs.HasValue || _animationIterationCount.HasValue || _animationDirection.HasValue || _animationFillMode.HasValue || _animationPlayState.HasValue);
+    {
+        var ext = _ext;
+        UpdateMask2(
+            Bit2AnimationLonghand,
+            ext is not null && (ext._animationName.HasValue || ext._animationDurationMs.HasValue || ext._animationTimingFunction.HasValue || ext._animationDelayMs.HasValue || ext._animationIterationCount.HasValue || ext._animationDirection.HasValue || ext._animationFillMode.HasValue || ext._animationPlayState.HasValue));
+    }
 
     /// <summary>Declarative CSS <c>transition</c> list applied to matching nodes.</summary>
     public IReadOnlyList<TransitionSpec>? Transitions
     {
-        get => _transitions;
+        get => _ext?._transitions;
         set
         {
             if (value is null)
             {
-                _transitions = null;
+                if (_ext is not null) _ext._transitions = null;
+                UpdateMask(BitTransitions, false);
+                return;
             }
-            else if (value is TransitionSpec[] arr)
+
+            var ext = _ext ??= new ExtendedFields();
+            if (value is TransitionSpec[] arr)
             {
-                _transitions = arr;
+                ext._transitions = arr;
             }
             else
             {
                 var copy = new TransitionSpec[value.Count];
                 for (var i = 0; i < value.Count; i++) copy[i] = value[i];
-                _transitions = copy;
+                ext._transitions = copy;
             }
-            UpdateMask(BitTransitions, _transitions is not null);
+            UpdateMask(BitTransitions, true);
         }
     }
 
     /// <summary>Declarative CSS <c>animation</c> specification referencing a registered <see cref="KeyframeAnimation"/>.</summary>
     public Optional<AnimationSpec> Animation
     {
-        get => _animation;
+        get => _ext is not null ? _ext._animation : Optional<AnimationSpec>.None;
         set
         {
-            _animation = value;
+            if (value.HasValue) (_ext ??= new ExtendedFields())._animation = value;
+            else if (_ext is not null) _ext._animation = default;
             UpdateMask(BitAnimation, value.HasValue);
         }
     }
 
     internal bool HasMotion => (_setMask & MotionGroupMask) != 0UL || (_setMask2 & MotionGroupMask2) != 0UL;
-    internal TransitionSpec[]? TransitionsArray => _transitions;
+    internal TransitionSpec[]? TransitionsArray => _ext?._transitions;
 
     internal void AddTransition(TransitionSpec spec)
     {
-        if (_transitions is null || _transitions.Length == 0)
+        var ext = _ext ??= new ExtendedFields();
+        if (ext._transitions is null || ext._transitions.Length == 0)
         {
-            _transitions = [spec];
+            ext._transitions = [spec];
         }
         else
         {
-            var next = new TransitionSpec[_transitions.Length + 1];
-            Array.Copy(_transitions, next, _transitions.Length);
-            next[_transitions.Length] = spec;
-            _transitions = next;
+            var next = new TransitionSpec[ext._transitions.Length + 1];
+            Array.Copy(ext._transitions, next, ext._transitions.Length);
+            next[ext._transitions.Length] = spec;
+            ext._transitions = next;
         }
         UpdateMask(BitTransitions, hasValue: true);
     }
 
     internal void AddTransitions(ReadOnlySpan<TransitionSpec> specs)
     {
+        var ext = _ext ??= new ExtendedFields();
         if (specs.IsEmpty)
         {
-            _transitions = Array.Empty<TransitionSpec>();
+            ext._transitions = Array.Empty<TransitionSpec>();
             UpdateMask(BitTransitions, hasValue: true);
             return;
         }
-        if (_transitions is null || _transitions.Length == 0)
+        if (ext._transitions is null || ext._transitions.Length == 0)
         {
-            _transitions = specs.ToArray();
+            ext._transitions = specs.ToArray();
         }
         else
         {
-            var next = new TransitionSpec[_transitions.Length + specs.Length];
-            Array.Copy(_transitions, next, _transitions.Length);
-            specs.CopyTo(next.AsSpan(_transitions.Length));
-            _transitions = next;
+            var next = new TransitionSpec[ext._transitions.Length + specs.Length];
+            Array.Copy(ext._transitions, next, ext._transitions.Length);
+            specs.CopyTo(next.AsSpan(ext._transitions.Length));
+            ext._transitions = next;
         }
         UpdateMask(BitTransitions, hasValue: true);
     }
@@ -600,8 +1101,10 @@ public sealed class StyleDeclaration
         var mask = _setMask & MotionGroupMask;
         var mask2 = _setMask2 & MotionGroupMask2;
         if (mask == 0UL && mask2 == 0UL) return;
+        var ext = _ext;
+        if (ext is null) return;
 
-        if ((mask & BitTransitions) != 0UL) transitions = _transitions;
+        if ((mask & BitTransitions) != 0UL) transitions = ext._transitions;
         if ((mask2 & Bit2TransitionLonghand) != 0UL)
         {
             if (transitions is { Length: > 0 })
@@ -611,53 +1114,53 @@ public sealed class StyleDeclaration
                 {
                     var t = transitions[i];
                     merged[i] = new TransitionSpec(
-                        _transitionProperty.HasValue ? _transitionProperty.Value : t.Property,
-                        _transitionDurationMs.HasValue ? _transitionDurationMs.Value : t.DurationMs,
-                        _transitionDelayMs.HasValue ? _transitionDelayMs.Value : t.DelayMs,
-                        _transitionTimingFunction.HasValue ? _transitionTimingFunction.Value : t.Easing);
+                        ext._transitionProperty.HasValue ? ext._transitionProperty.Value : t.Property,
+                        ext._transitionDurationMs.HasValue ? ext._transitionDurationMs.Value : t.DurationMs,
+                        ext._transitionDelayMs.HasValue ? ext._transitionDelayMs.Value : t.DelayMs,
+                        ext._transitionTimingFunction.HasValue ? ext._transitionTimingFunction.Value : t.Easing);
                 }
                 transitions = merged;
             }
-            else if (_transitionProperty.HasValue || _transitionDurationMs.HasValue)
+            else if (ext._transitionProperty.HasValue || ext._transitionDurationMs.HasValue)
             {
-                var prop = _transitionProperty.HasValue ? _transitionProperty.Value : AnimatableProperty.All;
-                var dur = _transitionDurationMs.HasValue ? _transitionDurationMs.Value : 0f;
-                var del = _transitionDelayMs.HasValue ? _transitionDelayMs.Value : 0f;
-                var ease = _transitionTimingFunction.HasValue ? _transitionTimingFunction.Value : CssEasing.Ease;
+                var prop = ext._transitionProperty.HasValue ? ext._transitionProperty.Value : AnimatableProperty.All;
+                var dur = ext._transitionDurationMs.HasValue ? ext._transitionDurationMs.Value : 0f;
+                var del = ext._transitionDelayMs.HasValue ? ext._transitionDelayMs.Value : 0f;
+                var ease = ext._transitionTimingFunction.HasValue ? ext._transitionTimingFunction.Value : CssEasing.Ease;
                 transitions = prop == AnimatableProperty.None
                     ? Array.Empty<TransitionSpec>()
                     : [new TransitionSpec(prop, dur, del, ease)];
             }
         }
 
-        if ((mask & BitAnimation) != 0UL) animation = _animation;
+        if ((mask & BitAnimation) != 0UL) animation = ext._animation;
         if ((mask2 & Bit2AnimationLonghand) != 0UL)
         {
-            if (_animationName.HasValue && string.IsNullOrWhiteSpace(_animationName.Value))
+            if (ext._animationName.HasValue && string.IsNullOrWhiteSpace(ext._animationName.Value))
             {
                 animation = Optional<AnimationSpec>.None;
             }
             else
             {
                 var baseSpec = animation.HasValue ? animation.Value : (AnimationSpec?)null;
-                var animName = _animationName.HasValue ? _animationName.Value : baseSpec?.Name;
+                var animName = ext._animationName.HasValue ? ext._animationName.Value : baseSpec?.Name;
                 if (!string.IsNullOrWhiteSpace(animName))
                 {
                     animation = new AnimationSpec(
                         animName!,
-                        _animationDurationMs.HasValue ? _animationDurationMs.Value : (baseSpec?.DurationMs ?? 0f),
-                        _animationDelayMs.HasValue ? _animationDelayMs.Value : (baseSpec?.DelayMs ?? 0f),
-                        _animationTimingFunction.HasValue ? _animationTimingFunction.Value : (baseSpec?.Easing ?? CssEasing.Ease),
-                        _animationIterationCount.HasValue ? _animationIterationCount.Value : (baseSpec?.IterationCount ?? 1f),
-                        _animationDirection.HasValue ? _animationDirection.Value : (baseSpec?.Direction ?? WowUI.Style.AnimationDirection.Normal),
-                        _animationFillMode.HasValue ? _animationFillMode.Value : (baseSpec?.FillMode ?? WowUI.Style.AnimationFillMode.None),
-                        _animationPlayState.HasValue ? _animationPlayState.Value : (baseSpec?.PlayState ?? WowUI.Style.AnimationPlayState.Running));
+                        ext._animationDurationMs.HasValue ? ext._animationDurationMs.Value : (baseSpec?.DurationMs ?? 0f),
+                        ext._animationDelayMs.HasValue ? ext._animationDelayMs.Value : (baseSpec?.DelayMs ?? 0f),
+                        ext._animationTimingFunction.HasValue ? ext._animationTimingFunction.Value : (baseSpec?.Easing ?? CssEasing.Ease),
+                        ext._animationIterationCount.HasValue ? ext._animationIterationCount.Value : (baseSpec?.IterationCount ?? 1f),
+                        ext._animationDirection.HasValue ? ext._animationDirection.Value : (baseSpec?.Direction ?? WowUI.Style.AnimationDirection.Normal),
+                        ext._animationFillMode.HasValue ? ext._animationFillMode.Value : (baseSpec?.FillMode ?? WowUI.Style.AnimationFillMode.None),
+                        ext._animationPlayState.HasValue ? ext._animationPlayState.Value : (baseSpec?.PlayState ?? WowUI.Style.AnimationPlayState.Running));
                 }
             }
         }
     }
 
-    /// <summary>Creates an independent shallow copy of all active declarations in this rule/inline block.</summary>
+    /// <summary>Creates an independent copy of all active declarations in this rule/inline block.</summary>
     public StyleDeclaration Clone()
     {
         var copy = new StyleDeclaration();
@@ -672,117 +1175,31 @@ public sealed class StyleDeclaration
         _setMask2 = source._setMask2;
         _isFlexRow = source._isFlexRow;
         _width = source._width;
-        _widthLength = source._widthLength;
         _height = source._height;
-        _heightLength = source._heightLength;
         _gap = source._gap;
-        _gapLength = source._gapLength;
         _flexGrow = source._flexGrow;
         _padding = source._padding;
-        _paddingLength = source._paddingLength;
         _margin = source._margin;
-        _marginLength = source._marginLength;
         _border = source._border;
-        _borderLength = source._borderLength;
         _background = source._background;
         _borderColor = source._borderColor;
         _color = source._color;
         _borderRadius = source._borderRadius;
-        _borderRadiusLength = source._borderRadiusLength;
         _fontSize = source._fontSize;
-        _fontSizeLength = source._fontSizeLength;
         _fontWeight = source._fontWeight;
         _lineHeight = source._lineHeight;
         _fontFamilyAtom = source._fontFamilyAtom;
         _opacity = source._opacity;
-        _translateX = source._translateX;
-        _translateY = source._translateY;
-        _scaleX = source._scaleX;
-        _scaleY = source._scaleY;
-        _rotationDeg = source._rotationDeg;
         _justifyContent = source._justifyContent;
         _alignItems = source._alignItems;
-        _direction = source._direction;
-        _boxShadow = source._boxShadow;
-        _borderTop = source._borderTop;
-        _borderRight = source._borderRight;
-        _borderBottom = source._borderBottom;
-        _borderLeft = source._borderLeft;
-        _borderTopLength = source._borderTopLength;
-        _borderRightLength = source._borderRightLength;
-        _borderBottomLength = source._borderBottomLength;
-        _borderLeftLength = source._borderLeftLength;
-        _borderTopColor = source._borderTopColor;
-        _borderRightColor = source._borderRightColor;
-        _borderBottomColor = source._borderBottomColor;
-        _borderLeftColor = source._borderLeftColor;
-        _textAlign = source._textAlign;
-        _whiteSpace = source._whiteSpace;
-        _textOverflow = source._textOverflow;
-        _backgroundGradientCss = source._backgroundGradientCss;
-        _transitions = source._transitions;
-        _animation = source._animation;
-        _paddingTop = source._paddingTop;
-        _paddingRight = source._paddingRight;
-        _paddingBottom = source._paddingBottom;
-        _paddingLeft = source._paddingLeft;
-        _paddingTopLength = source._paddingTopLength;
-        _paddingRightLength = source._paddingRightLength;
-        _paddingBottomLength = source._paddingBottomLength;
-        _paddingLeftLength = source._paddingLeftLength;
-        _marginTop = source._marginTop;
-        _marginRight = source._marginRight;
-        _marginBottom = source._marginBottom;
-        _marginLeft = source._marginLeft;
-        _marginTopLength = source._marginTopLength;
-        _marginRightLength = source._marginRightLength;
-        _marginBottomLength = source._marginBottomLength;
-        _marginLeftLength = source._marginLeftLength;
-        _borderStyle = source._borderStyle;
-        _borderTopStyle = source._borderTopStyle;
-        _borderRightStyle = source._borderRightStyle;
-        _borderBottomStyle = source._borderBottomStyle;
-        _borderLeftStyle = source._borderLeftStyle;
-        _skewXDeg = source._skewXDeg;
-        _skewYDeg = source._skewYDeg;
-        _originXRatio = source._originXRatio;
-        _originYRatio = source._originYRatio;
-        _transformMatrix = source._transformMatrix;
-        _transitionProperty = source._transitionProperty;
-        _transitionDurationMs = source._transitionDurationMs;
-        _transitionTimingFunction = source._transitionTimingFunction;
-        _transitionDelayMs = source._transitionDelayMs;
-        _animationName = source._animationName;
-        _animationDurationMs = source._animationDurationMs;
-        _animationTimingFunction = source._animationTimingFunction;
-        _animationDelayMs = source._animationDelayMs;
-        _animationIterationCount = source._animationIterationCount;
-        _animationDirection = source._animationDirection;
-        _animationFillMode = source._animationFillMode;
-        _animationPlayState = source._animationPlayState;
-        _fontStyle = source._fontStyle;
-        _textDecorationLine = source._textDecorationLine;
-        _textDecorationColor = source._textDecorationColor;
-        _textTransform = source._textTransform;
-        _letterSpacing = source._letterSpacing;
-        _letterSpacingLength = source._letterSpacingLength;
-        _wordBreak = source._wordBreak;
-        _overflowWrap = source._overflowWrap;
-        _textShadow = source._textShadow;
-        _visibility = source._visibility;
-        _pointerEvents = source._pointerEvents;
-        _cursor = source._cursor;
-        _outlineWidth = source._outlineWidth;
-        _outlineStyle = source._outlineStyle;
-        _outlineColor = source._outlineColor;
-        _outlineOffset = source._outlineOffset;
-        _outlineOffsetLength = source._outlineOffsetLength;
-        _borderTopLeftRadius = source._borderTopLeftRadius;
-        _borderTopRightRadius = source._borderTopRightRadius;
-        _borderBottomRightRadius = source._borderBottomRightRadius;
-        _borderBottomLeftRadius = source._borderBottomLeftRadius;
-        _customProperties = source._customProperties is not null ? new Dictionary<string, string>(source._customProperties, StringComparer.Ordinal) : null;
-        _varBindings = source._varBindings is not null ? new List<(string, string)>(source._varBindings) : null;
+        if (source._ext is { } srcExt)
+        {
+            (_ext ??= new ExtendedFields()).CopyFrom(srcExt);
+        }
+        else
+        {
+            _ext = null;
+        }
     }
 
     internal void ApplyTo(
@@ -795,6 +1212,7 @@ public sealed class StyleDeclaration
         var mask = _setMask;
         var mask2 = _setMask2;
         if (mask == 0UL && mask2 == 0UL) return;
+        var ext = _ext;
 
         if ((mask & LayoutGroupMask) != 0UL || (mask2 & LayoutGroupMask2) != 0UL)
         {
@@ -806,12 +1224,12 @@ public sealed class StyleDeclaration
                 target.Width = _width.Value;
                 pending.HasWidth = false;
             }
-            else if ((mask & BitWidthLength) != 0u)
+            else if (ext is not null && (mask & BitWidthLength) != 0u)
             {
-                pending.Width = _widthLength.Value;
+                pending.Width = ext._widthLength.Value;
                 pending.HasWidth = true;
                 pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_widthLength.Value);
+                pending.Deps |= PendingLengthValues.TrackDeps(ext._widthLength.Value);
             }
 
             if ((mask & BitHeight) != 0u)
@@ -820,12 +1238,12 @@ public sealed class StyleDeclaration
                 target.Height = _height.Value;
                 pending.HasHeight = false;
             }
-            else if ((mask & BitHeightLength) != 0u)
+            else if (ext is not null && (mask & BitHeightLength) != 0u)
             {
-                pending.Height = _heightLength.Value;
+                pending.Height = ext._heightLength.Value;
                 pending.HasHeight = true;
                 pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_heightLength.Value);
+                pending.Deps |= PendingLengthValues.TrackDeps(ext._heightLength.Value);
             }
 
             if ((mask & BitGap) != 0u)
@@ -833,12 +1251,12 @@ public sealed class StyleDeclaration
                 target.Gap = _gap.Value;
                 pending.HasGap = false;
             }
-            else if ((mask & BitGapLength) != 0u)
+            else if (ext is not null && (mask & BitGapLength) != 0u)
             {
-                pending.Gap = _gapLength.Value;
+                pending.Gap = ext._gapLength.Value;
                 pending.HasGap = true;
                 pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_gapLength.Value);
+                pending.Deps |= PendingLengthValues.TrackDeps(ext._gapLength.Value);
             }
 
             if ((mask & BitFlexGrow) != 0u) target.FlexGrow = _flexGrow.Value;
@@ -852,72 +1270,75 @@ public sealed class StyleDeclaration
                 pending.HasPaddingBottom = false;
                 pending.HasPaddingLeft = false;
             }
-            else if ((mask & BitPaddingLength) != 0u)
+            else if (ext is not null && (mask & BitPaddingLength) != 0u)
             {
-                pending.Padding = _paddingLength.Value;
+                pending.Padding = ext._paddingLength.Value;
                 pending.HasPadding = true;
                 pending.HasPaddingTop = false;
                 pending.HasPaddingRight = false;
                 pending.HasPaddingBottom = false;
                 pending.HasPaddingLeft = false;
                 pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_paddingLength.Value);
+                pending.Deps |= PendingLengthValues.TrackDeps(ext._paddingLength.Value);
             }
 
-            if ((mask2 & Bit2PaddingTop) != 0UL)
+            if (ext is not null)
             {
-                target.Padding = target.Padding with { Top = _paddingTop.Value };
-                if (pending.HasPadding) { pending.PaddingTop = CssLength.Px(_paddingTop.Value); pending.HasPaddingTop = true; }
-                else pending.HasPaddingTop = false;
-            }
-            else if ((mask2 & Bit2PaddingTopLength) != 0UL)
-            {
-                pending.PaddingTop = _paddingTopLength.Value;
-                pending.HasPaddingTop = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_paddingTopLength.Value);
-            }
+                if ((mask2 & Bit2PaddingTop) != 0UL)
+                {
+                    target.Padding = target.Padding with { Top = ext._paddingTop.Value };
+                    if (pending.HasPadding) { pending.PaddingTop = CssLength.Px(ext._paddingTop.Value); pending.HasPaddingTop = true; }
+                    else pending.HasPaddingTop = false;
+                }
+                else if ((mask2 & Bit2PaddingTopLength) != 0UL)
+                {
+                    pending.PaddingTop = ext._paddingTopLength.Value;
+                    pending.HasPaddingTop = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._paddingTopLength.Value);
+                }
 
-            if ((mask2 & Bit2PaddingRight) != 0UL)
-            {
-                target.Padding = target.Padding with { Right = _paddingRight.Value };
-                if (pending.HasPadding) { pending.PaddingRight = CssLength.Px(_paddingRight.Value); pending.HasPaddingRight = true; }
-                else pending.HasPaddingRight = false;
-            }
-            else if ((mask2 & Bit2PaddingRightLength) != 0UL)
-            {
-                pending.PaddingRight = _paddingRightLength.Value;
-                pending.HasPaddingRight = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_paddingRightLength.Value);
-            }
+                if ((mask2 & Bit2PaddingRight) != 0UL)
+                {
+                    target.Padding = target.Padding with { Right = ext._paddingRight.Value };
+                    if (pending.HasPadding) { pending.PaddingRight = CssLength.Px(ext._paddingRight.Value); pending.HasPaddingRight = true; }
+                    else pending.HasPaddingRight = false;
+                }
+                else if ((mask2 & Bit2PaddingRightLength) != 0UL)
+                {
+                    pending.PaddingRight = ext._paddingRightLength.Value;
+                    pending.HasPaddingRight = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._paddingRightLength.Value);
+                }
 
-            if ((mask2 & Bit2PaddingBottom) != 0UL)
-            {
-                target.Padding = target.Padding with { Bottom = _paddingBottom.Value };
-                if (pending.HasPadding) { pending.PaddingBottom = CssLength.Px(_paddingBottom.Value); pending.HasPaddingBottom = true; }
-                else pending.HasPaddingBottom = false;
-            }
-            else if ((mask2 & Bit2PaddingBottomLength) != 0UL)
-            {
-                pending.PaddingBottom = _paddingBottomLength.Value;
-                pending.HasPaddingBottom = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_paddingBottomLength.Value);
-            }
+                if ((mask2 & Bit2PaddingBottom) != 0UL)
+                {
+                    target.Padding = target.Padding with { Bottom = ext._paddingBottom.Value };
+                    if (pending.HasPadding) { pending.PaddingBottom = CssLength.Px(ext._paddingBottom.Value); pending.HasPaddingBottom = true; }
+                    else pending.HasPaddingBottom = false;
+                }
+                else if ((mask2 & Bit2PaddingBottomLength) != 0UL)
+                {
+                    pending.PaddingBottom = ext._paddingBottomLength.Value;
+                    pending.HasPaddingBottom = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._paddingBottomLength.Value);
+                }
 
-            if ((mask2 & Bit2PaddingLeft) != 0UL)
-            {
-                target.Padding = target.Padding with { Left = _paddingLeft.Value };
-                if (pending.HasPadding) { pending.PaddingLeft = CssLength.Px(_paddingLeft.Value); pending.HasPaddingLeft = true; }
-                else pending.HasPaddingLeft = false;
-            }
-            else if ((mask2 & Bit2PaddingLeftLength) != 0UL)
-            {
-                pending.PaddingLeft = _paddingLeftLength.Value;
-                pending.HasPaddingLeft = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_paddingLeftLength.Value);
+                if ((mask2 & Bit2PaddingLeft) != 0UL)
+                {
+                    target.Padding = target.Padding with { Left = ext._paddingLeft.Value };
+                    if (pending.HasPadding) { pending.PaddingLeft = CssLength.Px(ext._paddingLeft.Value); pending.HasPaddingLeft = true; }
+                    else pending.HasPaddingLeft = false;
+                }
+                else if ((mask2 & Bit2PaddingLeftLength) != 0UL)
+                {
+                    pending.PaddingLeft = ext._paddingLeftLength.Value;
+                    pending.HasPaddingLeft = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._paddingLeftLength.Value);
+                }
             }
 
             if ((mask & BitMargin) != 0u)
@@ -929,72 +1350,75 @@ public sealed class StyleDeclaration
                 pending.HasMarginBottom = false;
                 pending.HasMarginLeft = false;
             }
-            else if ((mask & BitMarginLength) != 0u)
+            else if (ext is not null && (mask & BitMarginLength) != 0u)
             {
-                pending.Margin = _marginLength.Value;
+                pending.Margin = ext._marginLength.Value;
                 pending.HasMargin = true;
                 pending.HasMarginTop = false;
                 pending.HasMarginRight = false;
                 pending.HasMarginBottom = false;
                 pending.HasMarginLeft = false;
                 pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_marginLength.Value);
+                pending.Deps |= PendingLengthValues.TrackDeps(ext._marginLength.Value);
             }
 
-            if ((mask2 & Bit2MarginTop) != 0UL)
+            if (ext is not null)
             {
-                target.Margin = target.Margin with { Top = _marginTop.Value };
-                if (pending.HasMargin) { pending.MarginTop = CssLength.Px(_marginTop.Value); pending.HasMarginTop = true; }
-                else pending.HasMarginTop = false;
-            }
-            else if ((mask2 & Bit2MarginTopLength) != 0UL)
-            {
-                pending.MarginTop = _marginTopLength.Value;
-                pending.HasMarginTop = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_marginTopLength.Value);
-            }
+                if ((mask2 & Bit2MarginTop) != 0UL)
+                {
+                    target.Margin = target.Margin with { Top = ext._marginTop.Value };
+                    if (pending.HasMargin) { pending.MarginTop = CssLength.Px(ext._marginTop.Value); pending.HasMarginTop = true; }
+                    else pending.HasMarginTop = false;
+                }
+                else if ((mask2 & Bit2MarginTopLength) != 0UL)
+                {
+                    pending.MarginTop = ext._marginTopLength.Value;
+                    pending.HasMarginTop = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._marginTopLength.Value);
+                }
 
-            if ((mask2 & Bit2MarginRight) != 0UL)
-            {
-                target.Margin = target.Margin with { Right = _marginRight.Value };
-                if (pending.HasMargin) { pending.MarginRight = CssLength.Px(_marginRight.Value); pending.HasMarginRight = true; }
-                else pending.HasMarginRight = false;
-            }
-            else if ((mask2 & Bit2MarginRightLength) != 0UL)
-            {
-                pending.MarginRight = _marginRightLength.Value;
-                pending.HasMarginRight = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_marginRightLength.Value);
-            }
+                if ((mask2 & Bit2MarginRight) != 0UL)
+                {
+                    target.Margin = target.Margin with { Right = ext._marginRight.Value };
+                    if (pending.HasMargin) { pending.MarginRight = CssLength.Px(ext._marginRight.Value); pending.HasMarginRight = true; }
+                    else pending.HasMarginRight = false;
+                }
+                else if ((mask2 & Bit2MarginRightLength) != 0UL)
+                {
+                    pending.MarginRight = ext._marginRightLength.Value;
+                    pending.HasMarginRight = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._marginRightLength.Value);
+                }
 
-            if ((mask2 & Bit2MarginBottom) != 0UL)
-            {
-                target.Margin = target.Margin with { Bottom = _marginBottom.Value };
-                if (pending.HasMargin) { pending.MarginBottom = CssLength.Px(_marginBottom.Value); pending.HasMarginBottom = true; }
-                else pending.HasMarginBottom = false;
-            }
-            else if ((mask2 & Bit2MarginBottomLength) != 0UL)
-            {
-                pending.MarginBottom = _marginBottomLength.Value;
-                pending.HasMarginBottom = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_marginBottomLength.Value);
-            }
+                if ((mask2 & Bit2MarginBottom) != 0UL)
+                {
+                    target.Margin = target.Margin with { Bottom = ext._marginBottom.Value };
+                    if (pending.HasMargin) { pending.MarginBottom = CssLength.Px(ext._marginBottom.Value); pending.HasMarginBottom = true; }
+                    else pending.HasMarginBottom = false;
+                }
+                else if ((mask2 & Bit2MarginBottomLength) != 0UL)
+                {
+                    pending.MarginBottom = ext._marginBottomLength.Value;
+                    pending.HasMarginBottom = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._marginBottomLength.Value);
+                }
 
-            if ((mask2 & Bit2MarginLeft) != 0UL)
-            {
-                target.Margin = target.Margin with { Left = _marginLeft.Value };
-                if (pending.HasMargin) { pending.MarginLeft = CssLength.Px(_marginLeft.Value); pending.HasMarginLeft = true; }
-                else pending.HasMarginLeft = false;
-            }
-            else if ((mask2 & Bit2MarginLeftLength) != 0UL)
-            {
-                pending.MarginLeft = _marginLeftLength.Value;
-                pending.HasMarginLeft = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_marginLeftLength.Value);
+                if ((mask2 & Bit2MarginLeft) != 0UL)
+                {
+                    target.Margin = target.Margin with { Left = ext._marginLeft.Value };
+                    if (pending.HasMargin) { pending.MarginLeft = CssLength.Px(ext._marginLeft.Value); pending.HasMarginLeft = true; }
+                    else pending.HasMarginLeft = false;
+                }
+                else if ((mask2 & Bit2MarginLeftLength) != 0UL)
+                {
+                    pending.MarginLeft = ext._marginLeftLength.Value;
+                    pending.HasMarginLeft = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._marginLeftLength.Value);
+                }
             }
 
             if ((mask & BitBorder) != 0u)
@@ -1006,113 +1430,119 @@ public sealed class StyleDeclaration
                 pending.HasBorderBottom = false;
                 pending.HasBorderLeft = false;
             }
-            else if ((mask & BitBorderLength) != 0u)
+            else if (ext is not null && (mask & BitBorderLength) != 0u)
             {
-                pending.Border = _borderLength.Value;
+                pending.Border = ext._borderLength.Value;
                 pending.HasBorder = true;
                 pending.HasBorderTop = false;
                 pending.HasBorderRight = false;
                 pending.HasBorderBottom = false;
                 pending.HasBorderLeft = false;
                 pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_borderLength.Value);
+                pending.Deps |= PendingLengthValues.TrackDeps(ext._borderLength.Value);
             }
 
-            if ((mask & BitBorderTop) != 0UL)
+            if (ext is not null)
             {
-                target.Border = target.Border with { Top = _borderTop.Value };
-                if (pending.HasBorder)
+                if ((mask & BitBorderTop) != 0UL)
                 {
-                    pending.BorderTop = CssLength.Px(_borderTop.Value);
+                    target.Border = target.Border with { Top = ext._borderTop.Value };
+                    if (pending.HasBorder)
+                    {
+                        pending.BorderTop = CssLength.Px(ext._borderTop.Value);
+                        pending.HasBorderTop = true;
+                    }
+                    else
+                    {
+                        pending.HasBorderTop = false;
+                    }
+                }
+                else if ((mask & BitBorderTopLength) != 0UL)
+                {
+                    pending.BorderTop = ext._borderTopLength.Value;
                     pending.HasBorderTop = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._borderTopLength.Value);
                 }
-                else
-                {
-                    pending.HasBorderTop = false;
-                }
-            }
-            else if ((mask & BitBorderTopLength) != 0UL)
-            {
-                pending.BorderTop = _borderTopLength.Value;
-                pending.HasBorderTop = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_borderTopLength.Value);
-            }
 
-            if ((mask & BitBorderRight) != 0UL)
-            {
-                target.Border = target.Border with { Right = _borderRight.Value };
-                if (pending.HasBorder)
+                if ((mask & BitBorderRight) != 0UL)
                 {
-                    pending.BorderRight = CssLength.Px(_borderRight.Value);
+                    target.Border = target.Border with { Right = ext._borderRight.Value };
+                    if (pending.HasBorder)
+                    {
+                        pending.BorderRight = CssLength.Px(ext._borderRight.Value);
+                        pending.HasBorderRight = true;
+                    }
+                    else
+                    {
+                        pending.HasBorderRight = false;
+                    }
+                }
+                else if ((mask & BitBorderRightLength) != 0UL)
+                {
+                    pending.BorderRight = ext._borderRightLength.Value;
                     pending.HasBorderRight = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._borderRightLength.Value);
                 }
-                else
-                {
-                    pending.HasBorderRight = false;
-                }
-            }
-            else if ((mask & BitBorderRightLength) != 0UL)
-            {
-                pending.BorderRight = _borderRightLength.Value;
-                pending.HasBorderRight = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_borderRightLength.Value);
-            }
 
-            if ((mask & BitBorderBottom) != 0UL)
-            {
-                target.Border = target.Border with { Bottom = _borderBottom.Value };
-                if (pending.HasBorder)
+                if ((mask & BitBorderBottom) != 0UL)
                 {
-                    pending.BorderBottom = CssLength.Px(_borderBottom.Value);
+                    target.Border = target.Border with { Bottom = ext._borderBottom.Value };
+                    if (pending.HasBorder)
+                    {
+                        pending.BorderBottom = CssLength.Px(ext._borderBottom.Value);
+                        pending.HasBorderBottom = true;
+                    }
+                    else
+                    {
+                        pending.HasBorderBottom = false;
+                    }
+                }
+                else if ((mask & BitBorderBottomLength) != 0UL)
+                {
+                    pending.BorderBottom = ext._borderBottomLength.Value;
                     pending.HasBorderBottom = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._borderBottomLength.Value);
                 }
-                else
-                {
-                    pending.HasBorderBottom = false;
-                }
-            }
-            else if ((mask & BitBorderBottomLength) != 0UL)
-            {
-                pending.BorderBottom = _borderBottomLength.Value;
-                pending.HasBorderBottom = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_borderBottomLength.Value);
-            }
 
-            if ((mask & BitBorderLeft) != 0UL)
-            {
-                target.Border = target.Border with { Left = _borderLeft.Value };
-                if (pending.HasBorder)
+                if ((mask & BitBorderLeft) != 0UL)
                 {
-                    pending.BorderLeft = CssLength.Px(_borderLeft.Value);
+                    target.Border = target.Border with { Left = ext._borderLeft.Value };
+                    if (pending.HasBorder)
+                    {
+                        pending.BorderLeft = CssLength.Px(ext._borderLeft.Value);
+                        pending.HasBorderLeft = true;
+                    }
+                    else
+                    {
+                        pending.HasBorderLeft = false;
+                    }
+                }
+                else if ((mask & BitBorderLeftLength) != 0UL)
+                {
+                    pending.BorderLeft = ext._borderLeftLength.Value;
                     pending.HasBorderLeft = true;
+                    pending.HasAny = true;
+                    pending.Deps |= PendingLengthValues.TrackDeps(ext._borderLeftLength.Value);
                 }
-                else
-                {
-                    pending.HasBorderLeft = false;
-                }
-            }
-            else if ((mask & BitBorderLeftLength) != 0UL)
-            {
-                pending.BorderLeft = _borderLeftLength.Value;
-                pending.HasBorderLeft = true;
-                pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_borderLeftLength.Value);
             }
 
             if ((mask & BitJustifyContent) != 0u) target.JustifyContent = _justifyContent.Value;
             if ((mask & BitAlignItems) != 0u) target.AlignItems = _alignItems.Value;
-            if ((mask & BitDirection) != 0UL)
+            if (ext is not null)
             {
-                target.Direction = _direction.Value;
-                explicitInherited |= InheritedPropertyFlags.Direction;
-            }
-            if ((mask & BitWhiteSpace) != 0UL)
-            {
-                target.WhiteSpace = _whiteSpace.Value;
-                explicitInherited |= InheritedPropertyFlags.WhiteSpace;
+                if ((mask & BitDirection) != 0UL)
+                {
+                    target.Direction = ext._direction.Value;
+                    explicitInherited |= InheritedPropertyFlags.Direction;
+                }
+                if ((mask & BitWhiteSpace) != 0UL)
+                {
+                    target.WhiteSpace = ext._whiteSpace.Value;
+                    explicitInherited |= InheritedPropertyFlags.WhiteSpace;
+                }
             }
         }
 
@@ -1129,9 +1559,9 @@ public sealed class StyleDeclaration
                 target.BackgroundGradientCss = null;
                 target.CurrentColorMask |= 1 << 0;
             }
-            if ((mask & BitBackgroundGradient) != 0UL)
+            if (ext is not null && (mask & BitBackgroundGradient) != 0UL)
             {
-                target.BackgroundGradientCss = _backgroundGradientCss.Value;
+                target.BackgroundGradientCss = ext._backgroundGradientCss.Value;
             }
             if ((mask & BitBorderColor) != 0u)
             {
@@ -1144,57 +1574,60 @@ public sealed class StyleDeclaration
                 target.SideBorderColors = default;
                 target.CurrentColorMask = (byte)((target.CurrentColorMask & ~((1 << 2) | (1 << 3) | (1 << 4) | (1 << 5))) | (1 << 1));
             }
-            if ((mask & BitBorderTopColor) != 0UL)
+            if (ext is not null && (mask & BitBorderTopColor) != 0UL)
             {
-                target.SideBorderColors = target.SideBorderColors.WithTop(_borderTopColor.Value.Packed);
+                target.SideBorderColors = target.SideBorderColors.WithTop(ext._borderTopColor.Value.Packed);
                 target.CurrentColorMask &= unchecked((byte)~(1 << 2));
             }
             else if ((mask2 & Bit2BorderTopCurrentColor) != 0UL)
             {
                 target.CurrentColorMask |= 1 << 2;
             }
-            if ((mask & BitBorderRightColor) != 0UL)
+            if (ext is not null && (mask & BitBorderRightColor) != 0UL)
             {
-                target.SideBorderColors = target.SideBorderColors.WithRight(_borderRightColor.Value.Packed);
+                target.SideBorderColors = target.SideBorderColors.WithRight(ext._borderRightColor.Value.Packed);
                 target.CurrentColorMask &= unchecked((byte)~(1 << 3));
             }
             else if ((mask2 & Bit2BorderRightCurrentColor) != 0UL)
             {
                 target.CurrentColorMask |= 1 << 3;
             }
-            if ((mask & BitBorderBottomColor) != 0UL)
+            if (ext is not null && (mask & BitBorderBottomColor) != 0UL)
             {
-                target.SideBorderColors = target.SideBorderColors.WithBottom(_borderBottomColor.Value.Packed);
+                target.SideBorderColors = target.SideBorderColors.WithBottom(ext._borderBottomColor.Value.Packed);
                 target.CurrentColorMask &= unchecked((byte)~(1 << 4));
             }
             else if ((mask2 & Bit2BorderBottomCurrentColor) != 0UL)
             {
                 target.CurrentColorMask |= 1 << 4;
             }
-            if ((mask & BitBorderLeftColor) != 0UL)
+            if (ext is not null && (mask & BitBorderLeftColor) != 0UL)
             {
-                target.SideBorderColors = target.SideBorderColors.WithLeft(_borderLeftColor.Value.Packed);
+                target.SideBorderColors = target.SideBorderColors.WithLeft(ext._borderLeftColor.Value.Packed);
                 target.CurrentColorMask &= unchecked((byte)~(1 << 5));
             }
             else if ((mask2 & Bit2BorderLeftCurrentColor) != 0UL)
             {
                 target.CurrentColorMask |= 1 << 5;
             }
-            if ((mask2 & Bit2BorderStyle) != 0UL)
+            if (ext is not null)
             {
-                target.BorderStyle = _borderStyle.Value;
-                target.SideBorderStyles = default;
+                if ((mask2 & Bit2BorderStyle) != 0UL)
+                {
+                    target.BorderStyle = ext._borderStyle.Value;
+                    target.SideBorderStyles = default;
+                }
+                if ((mask2 & Bit2BorderTopStyle) != 0UL) target.SideBorderStyles = target.SideBorderStyles.WithTop(ext._borderTopStyle.Value);
+                if ((mask2 & Bit2BorderRightStyle) != 0UL) target.SideBorderStyles = target.SideBorderStyles.WithRight(ext._borderRightStyle.Value);
+                if ((mask2 & Bit2BorderBottomStyle) != 0UL) target.SideBorderStyles = target.SideBorderStyles.WithBottom(ext._borderBottomStyle.Value);
+                if ((mask2 & Bit2BorderLeftStyle) != 0UL) target.SideBorderStyles = target.SideBorderStyles.WithLeft(ext._borderLeftStyle.Value);
+                if ((mask & BitTextAlign) != 0UL)
+                {
+                    target.TextAlign = ext._textAlign.Value;
+                    explicitInherited |= InheritedPropertyFlags.TextAlign;
+                }
+                if ((mask & BitTextOverflow) != 0UL) target.TextOverflow = ext._textOverflow.Value;
             }
-            if ((mask2 & Bit2BorderTopStyle) != 0UL) target.SideBorderStyles = target.SideBorderStyles.WithTop(_borderTopStyle.Value);
-            if ((mask2 & Bit2BorderRightStyle) != 0UL) target.SideBorderStyles = target.SideBorderStyles.WithRight(_borderRightStyle.Value);
-            if ((mask2 & Bit2BorderBottomStyle) != 0UL) target.SideBorderStyles = target.SideBorderStyles.WithBottom(_borderBottomStyle.Value);
-            if ((mask2 & Bit2BorderLeftStyle) != 0UL) target.SideBorderStyles = target.SideBorderStyles.WithLeft(_borderLeftStyle.Value);
-            if ((mask & BitTextAlign) != 0UL)
-            {
-                target.TextAlign = _textAlign.Value;
-                explicitInherited |= InheritedPropertyFlags.TextAlign;
-            }
-            if ((mask & BitTextOverflow) != 0UL) target.TextOverflow = _textOverflow.Value;
             if ((mask & BitColor) != 0u)
             {
                 target.TextColorRgba = _color.Value.Packed;
@@ -1207,27 +1640,30 @@ public sealed class StyleDeclaration
                 target.CornerRadii = default;
                 pending.HasBorderRadius = false;
             }
-            else if ((mask & BitBorderRadiusLength) != 0u)
+            else if (ext is not null && (mask & BitBorderRadiusLength) != 0u)
             {
-                pending.BorderRadius = _borderRadiusLength.Value;
+                pending.BorderRadius = ext._borderRadiusLength.Value;
                 pending.HasBorderRadius = true;
                 target.CornerRadii = default;
                 pending.HasAny = true;
-                pending.Deps |= PendingLengthValues.TrackDeps(_borderRadiusLength.Value);
+                pending.Deps |= PendingLengthValues.TrackDeps(ext._borderRadiusLength.Value);
             }
-            if ((mask2 & Bit2BorderTopLeftRadius) != 0UL) target.CornerRadii = target.CornerRadii.WithTopLeft(_borderTopLeftRadius.Value);
-            if ((mask2 & Bit2BorderTopRightRadius) != 0UL) target.CornerRadii = target.CornerRadii.WithTopRight(_borderTopRightRadius.Value);
-            if ((mask2 & Bit2BorderBottomRightRadius) != 0UL) target.CornerRadii = target.CornerRadii.WithBottomRight(_borderBottomRightRadius.Value);
-            if ((mask2 & Bit2BorderBottomLeftRadius) != 0UL) target.CornerRadii = target.CornerRadii.WithBottomLeft(_borderBottomLeftRadius.Value);
+            if (ext is not null)
+            {
+                if ((mask2 & Bit2BorderTopLeftRadius) != 0UL) target.CornerRadii = target.CornerRadii.WithTopLeft(ext._borderTopLeftRadius.Value);
+                if ((mask2 & Bit2BorderTopRightRadius) != 0UL) target.CornerRadii = target.CornerRadii.WithTopRight(ext._borderTopRightRadius.Value);
+                if ((mask2 & Bit2BorderBottomRightRadius) != 0UL) target.CornerRadii = target.CornerRadii.WithBottomRight(ext._borderBottomRightRadius.Value);
+                if ((mask2 & Bit2BorderBottomLeftRadius) != 0UL) target.CornerRadii = target.CornerRadii.WithBottomLeft(ext._borderBottomLeftRadius.Value);
+            }
 
             if ((mask & BitFontSize) != 0u)
             {
                 target.FontSize = _fontSize.Value;
                 explicitInherited |= InheritedPropertyFlags.FontSize;
             }
-            else if ((mask & BitFontSizeLength) != 0u)
+            else if (ext is not null && (mask & BitFontSizeLength) != 0u)
             {
-                var fsLen = _fontSizeLength.Value;
+                var fsLen = ext._fontSizeLength.Value;
                 var fsCtx = new CssLengthContext(parentFontSize, parentFontSize, parentFontSize, rootFontSize);
                 if (fsLen.TryResolve(in fsCtx, out var resolvedFs, forFontSize: true))
                 {
@@ -1255,42 +1691,45 @@ public sealed class StyleDeclaration
             }
 
             if ((mask & BitOpacity) != 0UL) target.Opacity = _opacity.Value;
-            if ((mask & BitTranslateX) != 0UL) target.TranslateX = _translateX.Value;
-            if ((mask & BitTranslateY) != 0UL) target.TranslateY = _translateY.Value;
-            if ((mask & BitScaleX) != 0UL) { target.ScaleX = _scaleX.Value; target.HasTransformMatrix = false; }
-            if ((mask & BitScaleY) != 0UL) { target.ScaleY = _scaleY.Value; target.HasTransformMatrix = false; }
-            if ((mask & BitRotationDeg) != 0UL) { target.RotationDeg = _rotationDeg.Value; target.HasTransformMatrix = false; }
-            if ((mask2 & Bit2SkewX) != 0UL) { target.SkewXDeg = _skewXDeg.Value; target.HasTransformMatrix = false; }
-            if ((mask2 & Bit2SkewY) != 0UL) { target.SkewYDeg = _skewYDeg.Value; target.HasTransformMatrix = false; }
-            if ((mask2 & Bit2TransformMatrix) != 0UL)
+            if (ext is not null)
             {
-                var tm = _transformMatrix.Value;
-                target.HasTransformMatrix = true;
-                target.TransformM11 = tm.M11;
-                target.TransformM12 = tm.M12;
-                target.TransformM21 = tm.M21;
-                target.TransformM22 = tm.M22;
+                if ((mask & BitTranslateX) != 0UL) target.TranslateX = ext._translateX.Value;
+                if ((mask & BitTranslateY) != 0UL) target.TranslateY = ext._translateY.Value;
+                if ((mask & BitScaleX) != 0UL) { target.ScaleX = ext._scaleX.Value; target.HasTransformMatrix = false; }
+                if ((mask & BitScaleY) != 0UL) { target.ScaleY = ext._scaleY.Value; target.HasTransformMatrix = false; }
+                if ((mask & BitRotationDeg) != 0UL) { target.RotationDeg = ext._rotationDeg.Value; target.HasTransformMatrix = false; }
+                if ((mask2 & Bit2SkewX) != 0UL) { target.SkewXDeg = ext._skewXDeg.Value; target.HasTransformMatrix = false; }
+                if ((mask2 & Bit2SkewY) != 0UL) { target.SkewYDeg = ext._skewYDeg.Value; target.HasTransformMatrix = false; }
+                if ((mask2 & Bit2TransformMatrix) != 0UL)
+                {
+                    var tm = ext._transformMatrix.Value;
+                    target.HasTransformMatrix = true;
+                    target.TransformM11 = tm.M11;
+                    target.TransformM12 = tm.M12;
+                    target.TransformM21 = tm.M21;
+                    target.TransformM22 = tm.M22;
+                }
+                if ((mask2 & Bit2OriginX) != 0UL) target.OriginXRatio = ext._originXRatio.Value;
+                if ((mask2 & Bit2OriginY) != 0UL) target.OriginYRatio = ext._originYRatio.Value;
+                if ((mask & BitBoxShadow) != 0UL) target.BoxShadow = ext._boxShadow.Value;
+                if ((mask2 & Bit2FontStyle) != 0UL) { target.FontStyle = ext._fontStyle.Value; explicitInherited |= InheritedPropertyFlags.FontStyle; }
+                if ((mask2 & Bit2TextDecorationLine) != 0UL) target.TextDecorationLine = ext._textDecorationLine.Value;
+                if ((mask2 & Bit2TextDecorationColor) != 0UL) target.TextDecorationColorRgba = ext._textDecorationColor.Value.Packed;
+                if ((mask2 & Bit2TextTransform) != 0UL) { target.TextTransform = ext._textTransform.Value; explicitInherited |= InheritedPropertyFlags.TextTransform; }
+                if ((mask2 & Bit2LetterSpacing) != 0UL) { target.LetterSpacing = ext._letterSpacing.Value; pending.HasLetterSpacing = false; explicitInherited |= InheritedPropertyFlags.LetterSpacing; }
+                else if ((mask2 & Bit2LetterSpacingLength) != 0UL) { pending.LetterSpacing = ext._letterSpacingLength.Value; pending.HasLetterSpacing = true; pending.HasAny = true; pending.Deps |= PendingLengthValues.TrackDeps(ext._letterSpacingLength.Value); explicitInherited |= InheritedPropertyFlags.LetterSpacing; }
+                if ((mask2 & Bit2WordBreak) != 0UL) { target.WordBreak = ext._wordBreak.Value; explicitInherited |= InheritedPropertyFlags.WordBreak; }
+                if ((mask2 & Bit2OverflowWrap) != 0UL) { target.OverflowWrap = ext._overflowWrap.Value; explicitInherited |= InheritedPropertyFlags.OverflowWrap; }
+                if ((mask2 & Bit2TextShadow) != 0UL) target.TextShadow = ext._textShadow.Value;
+                if ((mask2 & Bit2Visibility) != 0UL) { target.Visibility = ext._visibility.Value; explicitInherited |= InheritedPropertyFlags.Visibility; }
+                if ((mask2 & Bit2PointerEvents) != 0UL) { target.PointerEvents = ext._pointerEvents.Value; explicitInherited |= InheritedPropertyFlags.PointerEvents; }
+                if ((mask2 & Bit2Cursor) != 0UL) { target.Cursor = ext._cursor.Value; explicitInherited |= InheritedPropertyFlags.Cursor; }
+                if ((mask2 & Bit2OutlineWidth) != 0UL) target.Outline = target.Outline with { Width = ext._outlineWidth.Value };
+                if ((mask2 & Bit2OutlineStyle) != 0UL) target.Outline = target.Outline with { Style = ext._outlineStyle.Value };
+                if ((mask2 & Bit2OutlineColor) != 0UL) target.Outline = target.Outline with { ColorRgba = ext._outlineColor.Value.Packed };
+                if ((mask2 & Bit2OutlineOffset) != 0UL) { target.Outline = target.Outline with { Offset = ext._outlineOffset.Value }; pending.HasOutlineOffset = false; }
+                else if ((mask2 & Bit2OutlineOffsetLength) != 0UL) { pending.OutlineOffset = ext._outlineOffsetLength.Value; pending.HasOutlineOffset = true; pending.HasAny = true; pending.Deps |= PendingLengthValues.TrackDeps(ext._outlineOffsetLength.Value); }
             }
-            if ((mask2 & Bit2OriginX) != 0UL) target.OriginXRatio = _originXRatio.Value;
-            if ((mask2 & Bit2OriginY) != 0UL) target.OriginYRatio = _originYRatio.Value;
-            if ((mask & BitBoxShadow) != 0UL) target.BoxShadow = _boxShadow.Value;
-            if ((mask2 & Bit2FontStyle) != 0UL) { target.FontStyle = _fontStyle.Value; explicitInherited |= InheritedPropertyFlags.FontStyle; }
-            if ((mask2 & Bit2TextDecorationLine) != 0UL) target.TextDecorationLine = _textDecorationLine.Value;
-            if ((mask2 & Bit2TextDecorationColor) != 0UL) target.TextDecorationColorRgba = _textDecorationColor.Value.Packed;
-            if ((mask2 & Bit2TextTransform) != 0UL) { target.TextTransform = _textTransform.Value; explicitInherited |= InheritedPropertyFlags.TextTransform; }
-            if ((mask2 & Bit2LetterSpacing) != 0UL) { target.LetterSpacing = _letterSpacing.Value; pending.HasLetterSpacing = false; explicitInherited |= InheritedPropertyFlags.LetterSpacing; }
-            else if ((mask2 & Bit2LetterSpacingLength) != 0UL) { pending.LetterSpacing = _letterSpacingLength.Value; pending.HasLetterSpacing = true; pending.HasAny = true; pending.Deps |= PendingLengthValues.TrackDeps(_letterSpacingLength.Value); explicitInherited |= InheritedPropertyFlags.LetterSpacing; }
-            if ((mask2 & Bit2WordBreak) != 0UL) { target.WordBreak = _wordBreak.Value; explicitInherited |= InheritedPropertyFlags.WordBreak; }
-            if ((mask2 & Bit2OverflowWrap) != 0UL) { target.OverflowWrap = _overflowWrap.Value; explicitInherited |= InheritedPropertyFlags.OverflowWrap; }
-            if ((mask2 & Bit2TextShadow) != 0UL) target.TextShadow = _textShadow.Value;
-            if ((mask2 & Bit2Visibility) != 0UL) { target.Visibility = _visibility.Value; explicitInherited |= InheritedPropertyFlags.Visibility; }
-            if ((mask2 & Bit2PointerEvents) != 0UL) { target.PointerEvents = _pointerEvents.Value; explicitInherited |= InheritedPropertyFlags.PointerEvents; }
-            if ((mask2 & Bit2Cursor) != 0UL) { target.Cursor = _cursor.Value; explicitInherited |= InheritedPropertyFlags.Cursor; }
-            if ((mask2 & Bit2OutlineWidth) != 0UL) target.Outline = target.Outline with { Width = _outlineWidth.Value };
-            if ((mask2 & Bit2OutlineStyle) != 0UL) target.Outline = target.Outline with { Style = _outlineStyle.Value };
-            if ((mask2 & Bit2OutlineColor) != 0UL) target.Outline = target.Outline with { ColorRgba = _outlineColor.Value.Packed };
-            if ((mask2 & Bit2OutlineOffset) != 0UL) { target.Outline = target.Outline with { Offset = _outlineOffset.Value }; pending.HasOutlineOffset = false; }
-            else if ((mask2 & Bit2OutlineOffsetLength) != 0UL) { pending.OutlineOffset = _outlineOffsetLength.Value; pending.HasOutlineOffset = true; pending.HasAny = true; pending.Deps |= PendingLengthValues.TrackDeps(_outlineOffsetLength.Value); }
         }
     }
 }
@@ -2219,10 +2658,15 @@ public sealed class StyleSheetCache
     private readonly Dictionary<CacheKey, StyleSheetHandle> _keyToHandle = new();
     private readonly Dictionary<StyleSheetHandle, ResolvedStyleSheet> _sheets = new();
     private readonly Queue<(CacheKey Key, StyleSheetHandle Handle)> _evictionQueue = new();
+    private uint[] _recentThemes = new uint[16];
+    private int _recentThemeCount;
     private uint _nextHandle = 1;
 
-    /// <summary>Maximum number of cached stylesheets retained before evicting the oldest entries (prevents unbounded growth during live color picking).</summary>
-    public int MaxCachedSheets { get; set; } = 4096;
+    /// <summary>Maximum number of cached stylesheets retained before evicting oldest entries (prevents unbounded growth during live color picking).</summary>
+    public int MaxCachedSheets { get; set; } = 512;
+
+    /// <summary>Maximum number of distinct theme hashes retained simultaneously before evicting the least-recently-used theme generation.</summary>
+    public int MaxRetainedThemes { get; set; } = 8;
 
     public int CachedSheetCount => _sheets.Count;
     public long CacheHits { get; private set; }
@@ -2239,6 +2683,7 @@ public sealed class StyleSheetCache
         if (_keyToHandle.TryGetValue(key, out var existing))
         {
             CacheHits++;
+            TouchExistingTheme(theme.ThemeHash);
             return existing;
         }
 
@@ -2248,12 +2693,19 @@ public sealed class StyleSheetCache
         {
             sheet = sheet.WithThemeHash(theme.ThemeHash);
         }
+
+        RecordThemeAndEnforceGenerations(theme.ThemeHash);
+
         var handle = new StyleSheetHandle(_nextHandle++);
         _keyToHandle[key] = handle;
         _sheets[handle] = sheet;
         _evictionQueue.Enqueue((key, handle));
 
         var maxSheets = Math.Max(1, MaxCachedSheets);
+        while (_sheets.Count > maxSheets && _recentThemeCount > 2)
+        {
+            EvictThemeAtIndex(0);
+        }
         while (_sheets.Count > maxSheets && _evictionQueue.Count > 0)
         {
             var oldest = _evictionQueue.Dequeue();
@@ -2266,8 +2718,167 @@ public sealed class StyleSheetCache
         return handle;
     }
 
+    private void TouchExistingTheme(uint themeHash)
+    {
+        var count = _recentThemeCount;
+        var arr = _recentThemes;
+        if (count > 0 && arr[count - 1] == themeHash)
+        {
+            return;
+        }
+
+        for (var i = count - 2; i >= 0; i--)
+        {
+            if (arr[i] == themeHash)
+            {
+                Array.Copy(arr, i + 1, arr, i, count - 1 - i);
+                arr[count - 1] = themeHash;
+                return;
+            }
+        }
+    }
+
+    private void RecordThemeAndEnforceGenerations(uint themeHash)
+    {
+        var count = _recentThemeCount;
+        var arr = _recentThemes;
+        for (var i = count - 1; i >= 0; i--)
+        {
+            if (arr[i] == themeHash)
+            {
+                if (i != count - 1)
+                {
+                    Array.Copy(arr, i + 1, arr, i, count - 1 - i);
+                    arr[count - 1] = themeHash;
+                }
+                return;
+            }
+        }
+
+        var maxThemes = Math.Max(1, MaxRetainedThemes);
+        while (_recentThemeCount >= maxThemes)
+        {
+            EvictThemeAtIndex(0);
+        }
+
+        if (_recentThemeCount == _recentThemes.Length)
+        {
+            Array.Resize(ref _recentThemes, _recentThemes.Length * 2);
+        }
+        _recentThemes[_recentThemeCount++] = themeHash;
+    }
+
+    private void EvictThemeAtIndex(int themeIndex)
+    {
+        var evictedTheme = _recentThemes[themeIndex];
+        var remaining = _recentThemeCount - 1 - themeIndex;
+        if (remaining > 0)
+        {
+            Array.Copy(_recentThemes, themeIndex + 1, _recentThemes, themeIndex, remaining);
+        }
+        _recentThemeCount--;
+
+        List<CacheKey>? toRemove = null;
+        foreach (var kv in _keyToHandle)
+        {
+            if (kv.Key.ThemeHash == evictedTheme)
+            {
+                toRemove ??= new List<CacheKey>();
+                toRemove.Add(kv.Key);
+            }
+        }
+
+        if (toRemove is not null)
+        {
+            for (var i = 0; i < toRemove.Count; i++)
+            {
+                if (_keyToHandle.Remove(toRemove[i], out var handle))
+                {
+                    _sheets.Remove(handle);
+                }
+            }
+            CompactEvictionQueueIfNeeded();
+        }
+    }
+
+    private void CompactEvictionQueueIfNeeded()
+    {
+        if (_evictionQueue.Count <= _sheets.Count * 2 + 16)
+        {
+            return;
+        }
+
+        var liveCount = _evictionQueue.Count;
+        for (var i = 0; i < liveCount; i++)
+        {
+            var entry = _evictionQueue.Dequeue();
+            if (_keyToHandle.TryGetValue(entry.Key, out var currentHandle) && currentHandle == entry.Handle)
+            {
+                _evictionQueue.Enqueue(entry);
+            }
+        }
+    }
+
     public bool TryGetSheet(StyleSheetHandle handle, out ResolvedStyleSheet? sheet)
         => _sheets.TryGetValue(handle, out sheet);
+
+    /// <summary>Evicts all cached stylesheets belonging to themes other than <paramref name="activeThemeHash"/>.</summary>
+    public void TrimInactiveThemes(ulong activeThemeHash)
+    {
+        List<CacheKey>? toRemove = null;
+        foreach (var kv in _keyToHandle)
+        {
+            if ((ulong)kv.Key.ThemeHash != activeThemeHash)
+            {
+                toRemove ??= new List<CacheKey>();
+                toRemove.Add(kv.Key);
+            }
+        }
+
+        if (toRemove is not null)
+        {
+            for (var i = 0; i < toRemove.Count; i++)
+            {
+                if (_keyToHandle.Remove(toRemove[i], out var handle))
+                {
+                    _sheets.Remove(handle);
+                }
+            }
+        }
+
+        var keptActive = false;
+        if (activeThemeHash <= uint.MaxValue)
+        {
+            var active32 = (uint)activeThemeHash;
+            for (var i = 0; i < _recentThemeCount; i++)
+            {
+                if (_recentThemes[i] == active32)
+                {
+                    keptActive = true;
+                    break;
+                }
+            }
+            if (keptActive)
+            {
+                _recentThemes[0] = active32;
+                _recentThemeCount = 1;
+            }
+        }
+        if (!keptActive)
+        {
+            _recentThemeCount = 0;
+        }
+
+        var count = _evictionQueue.Count;
+        for (var i = 0; i < count; i++)
+        {
+            var entry = _evictionQueue.Dequeue();
+            if (_keyToHandle.TryGetValue(entry.Key, out var currentHandle) && currentHandle == entry.Handle)
+            {
+                _evictionQueue.Enqueue(entry);
+            }
+        }
+    }
 
     /// <summary>Clears all cached stylesheets (e.g. during Debug Hot Reload).</summary>
     public void Clear()
@@ -2275,6 +2886,7 @@ public sealed class StyleSheetCache
         _keyToHandle.Clear();
         _sheets.Clear();
         _evictionQueue.Clear();
+        _recentThemeCount = 0;
     }
 
     /// <summary>Invalidates all cached stylesheets for the specified component scope and returns the number removed.</summary>
@@ -2300,6 +2912,7 @@ public sealed class StyleSheetCache
             }
         }
 
+        CompactEvictionQueueIfNeeded();
         return toRemove.Count;
     }
 }
@@ -2427,7 +3040,51 @@ public static class StyleResolver
         {
             return false;
         }
-        return arenaState.TryGetScopedSheet(scopeId, out var sheet) && sheet is not null;
+        return arenaState.HasRegisteredScopedSheet(scopeId);
+    }
+
+    /// <summary>Returns the number of component-scoped stylesheets currently materialized in <paramref name="arena"/>.</summary>
+    public static int GetRegisteredScopedStyleSheetCount(NodeArena arena)
+        => ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null
+            ? arenaState.RegisteredScopedSheetCount
+            : 0;
+
+    /// <summary>Returns the number of live node slots currently tracking sparse deferred relative/calculated CSS rule lengths in <paramref name="arena"/>.</summary>
+    public static int GetPendingLengthNodeCount(NodeArena arena)
+        => ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null
+            ? arenaState.RulePendingCount
+            : 0;
+
+    /// <summary>
+    /// Registers a zero-reflection lazy scoped stylesheet resolver queried when a node's non-zero <c>ScopeId</c>
+    /// misses the arena's registered scoped stylesheet map.
+    /// </summary>
+    public static void RegisterLazyScopedSheetResolver(NodeArena arena, Func<ushort, ResolvedStyleSheet?> resolver)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(resolver);
+        ArenaStyleState.GetOrCreate(arena).RegisterLazyScopedResolver(resolver);
+    }
+
+    /// <summary>Unregisters a previously added lazy scoped stylesheet resolver from <paramref name="arena"/>.</summary>
+    public static bool UnregisterLazyScopedSheetResolver(NodeArena arena, Func<ushort, ResolvedStyleSheet?> resolver)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(resolver);
+        return ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null
+            && arenaState.UnregisterLazyScopedResolver(resolver);
+    }
+
+    /// <summary>
+    /// Re-queries registered lazy scoped stylesheet resolvers for every component scope currently materialized
+    /// in <paramref name="arena"/> (for example during a theme switch) and returns the number of sheets refreshed.
+    /// </summary>
+    public static int RefreshLazyScopedStyleSheets(NodeArena arena)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        return ArenaStyleState.TryGet(arena, out var arenaState) && arenaState is not null
+            ? arenaState.RefreshLazyScopedSheets()
+            : 0;
     }
 
     /// <summary>Unregisters the scoped stylesheet for the specified component scope from this arena.</summary>
@@ -3312,6 +3969,12 @@ public static class StyleResolver
                 recomputed++;
             }
 
+            if (!hasAnyCombinators && arenaState.HasAnyCombinatorRules())
+            {
+                hasAnyCombinators = true;
+                SeedAncestorBloom(arena, arenaState, node, out ancestorClassMask, out ancestorAttrMask, out ancestorStateMask);
+            }
+
             nextParentStyle = finalComputed;
             nextInherited = changedInherited;
             selfBoxSizeChanged = prevComputedBefore.HasExplicitWidth != finalComputed.HasExplicitWidth
@@ -3726,6 +4389,12 @@ public static class StyleResolver
             out var nodeClassMask, out var nodeAttrMask, out var nodeState,
             out _, out _, out _);
         nodesResolved++;
+
+        if (!hasCombinators && cachedScopedSheet is { HasCombinatorRules: true })
+        {
+            hasCombinators = true;
+            SeedAncestorBloom(arena, arenaState, node, out ancestorClassMask, out ancestorAttrMask, out ancestorStateMask);
+        }
 
         ulong nextClassMask = ancestorClassMask;
         ulong nextAttrMask = ancestorAttrMask;

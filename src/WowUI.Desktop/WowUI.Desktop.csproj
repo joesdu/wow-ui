@@ -2,13 +2,13 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>WowUI.Desktop</RootNamespace>
-    <Description>One-package WowUI desktop application host (Windows / macOS / Linux): Microsoft.Extensions.Hosting generic host with dependency injection, configuration and logging, native GPU window, Impeller renderer, input routing, on-demand render loop and the .wowui source generator.</Description>
-    <PackageTags>wowui;desktop;hosting;dependency-injection;gpu;impeller;aot;dotnet</PackageTags>
+    <Description>One-package WowUI desktop application host (Windows / macOS / Linux): Microsoft.Extensions.Hosting generic host with dependency injection, configuration and logging, native GPU window, default lightweight 1x GPU renderer (pluggable via UseGpuRenderer / UseImpeller / UseRenderBackend), input routing, on-demand render loop and the .wowui source generator.</Description>
+    <PackageTags>wowui;desktop;hosting;dependency-injection;gpu;d3d11;metal;vulkan;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" />
     <ProjectReference Include="..\WowUI.Platform.Desktop\WowUI.Platform.Desktop.csproj" />
-    <ProjectReference Include="..\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj" />
+    <ProjectReference Include="..\WowUI.Rendering.Gpu\WowUI.Rendering.Gpu.csproj" />
     <!-- Flows the .wowui source generator (analyzers + buildTransitive props) to WowUI.Desktop package consumers.
          A normal (non-copied) reference keeps it in the restore graph so pack emits the dependency; the WowUI.Compiler
          package has no lib/ assets. In-repo projects referencing WowUI.Desktop still add the analyzer ProjectReference themselves. -->

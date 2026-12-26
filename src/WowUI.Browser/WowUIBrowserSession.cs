@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Hosting;
@@ -6,17 +7,17 @@ using WowUI.Platform.Abstractions;
 using WowUI.Platform.Browser;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
-using WowUI.Rendering.Web;
 using WowUI.Style;
 
 namespace WowUI.Browser;
 
 /// <summary>
-/// One running WowUI WebAssembly / Skwasm browser UI session: isolated reactive scheduler, node arena,
-/// SkiaSharp render backend, Flexbox layout engine, on-demand frame pipeline, DOM pointer/wheel/key routing,
-/// ARIA accessibility mirror sync, web font loader, file dialogs, and registered design systems.
+/// One running WowUI WebAssembly browser UI session: isolated reactive scheduler, node arena,
+/// pluggable <see cref="IRenderBackend"/> (WebGL 2.0 analytical SDF GPU by default, or SkiaWasm via <c>UseSkiaWasm()</c>),
+/// Flexbox layout engine, on-demand frame pipeline, DOM pointer/wheel/key routing, ARIA accessibility mirror sync,
+/// web font loader, file dialogs, and registered design systems.
 /// </summary>
-public sealed class WowUIBrowserSession : IDisposable
+public sealed class WowUIBrowserSession : IBrowserRenderSession, IDisposable
 {
     private readonly WowUIBrowserOptions _options;
     private readonly IWowUIDesignSystem[] _designSystems;
@@ -43,7 +44,8 @@ public sealed class WowUIBrowserSession : IDisposable
         _options = options;
         _designSystems = designSystems.ToArray();
 
-        SkiaBackend = (SkiaWasmRenderBackend)platform.CreateRenderBackend();
+        var backendFactory = services.GetService<IWowUIRenderBackendFactory>();
+        Backend = platform.CreateRenderBackend(backendFactory);
         Scheduler = scheduler;
         using var scope = Scheduler.EnterScope();
 
@@ -51,8 +53,8 @@ public sealed class WowUIBrowserSession : IDisposable
         _fileDialogAmbientHandle = FileDialogAmbient.Register(Arena, platform.FileDialogs);
         Dispatcher = platform.Dispatcher;
 
-        Layout = new FlexLayoutEngine(SkiaBackend.TextMeasurer);
-        Pipeline = new RenderFramePipeline(Arena, Scheduler, Layout, SkiaBackend);
+        Layout = new FlexLayoutEngine(Backend.TextMeasurer);
+        Pipeline = new RenderFramePipeline(Arena, Scheduler, Layout, Backend);
         _inputServicesAmbientHandle = InputServicesAmbient.Register(
             Arena,
             clipboard: platform.Clipboard,
@@ -128,7 +130,7 @@ public sealed class WowUIBrowserSession : IDisposable
     public event Action<FrameMetrics>? FrameRendered;
 
     public BrowserPlatformHost Platform { get; }
-    public SkiaWasmRenderBackend SkiaBackend { get; }
+    public IRenderBackend Backend { get; }
     public WowUIContext Context { get; }
     public NodeArena Arena { get; }
     public ReactiveScheduler Scheduler { get; }
@@ -208,7 +210,7 @@ public sealed class WowUIBrowserSession : IDisposable
         Platform.OnViewportResized(logicalWidth, logicalHeight, devicePixelRatio);
     }
 
-    /// <summary>Loads a web font URL asynchronously into SkiaSharp and triggers a fresh layout/paint pass.</summary>
+    /// <summary>Loads a web font URL asynchronously into the active <see cref="Backend"/> and triggers a fresh layout/paint pass.</summary>
     public Task<bool> LoadFontAsync(string fontFamily, string url, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -245,6 +247,31 @@ public sealed class WowUIBrowserSession : IDisposable
             FrameRendered?.Invoke(frame);
         }
         return frame;
+    }
+
+    /// <summary>
+    /// Captures the most recently rendered frame directly from <see cref="Backend"/> (or renders one forced frame with
+    /// readback armed when no presented frame is currently cached).
+    /// </summary>
+    public FrameCaptureResult CaptureRenderedFrame()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (Backend.TryCapturePresentedFrame(out var presented) && presented.Succeeded)
+        {
+            return presented;
+        }
+
+        Backend.RequestNextFrameCapture();
+        _ = RenderFrame(forceRender: true);
+        Backend.Flush();
+        if (Backend.TryConsumeCapturedFrame(out var consumed))
+        {
+            return consumed;
+        }
+
+        return Backend.TryCapturePresentedFrame(out var fallback)
+            ? fallback
+            : FrameCaptureResult.Failure(consumed.FailureReason ?? "Active browser render backend does not support frame capture.");
     }
 
     /// <summary>
@@ -316,7 +343,7 @@ public sealed class WowUIBrowserSession : IDisposable
         _inputServicesAmbientHandle.Dispose();
         _fileDialogAmbientHandle.Dispose();
         Platform.Dispose();
-        SkiaBackend.Dispose();
+        Backend.Dispose();
         Disposed?.Invoke();
         Disposed = null;
     }

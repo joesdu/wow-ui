@@ -15,7 +15,7 @@ public void HandleToggleTheme() => OnToggleTheme?.Invoke();
   <div class="wasm-page">
     <div class="wasm-card">
       <text class="wasm-title">WowUI WebAssembly App</text>
-      <text class="wasm-subtitle">Skwasm / SkiaSharp Canvas · Clicks: {ClickCount.Value}</text>
+      <text class="wasm-subtitle">WebGL 2.0 Hardware SDF Canvas · Clicks: {ClickCount.Value}</text>
       <div class="wasm-actions">
         <AntButton Type={AntButtonType.Primary} Text="Increment" OnClick={Increment} />
         <AntButton Text="Toggle Theme" OnClick={HandleToggleTheme} />

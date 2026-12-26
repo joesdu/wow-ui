@@ -1,6 +1,6 @@
 # WowUI 框架架构规划与技术设计蓝图
 
-> **目标定位**：基于 **.NET 11 / C# 15**、**Native AOT / WASM-AOT 优先**、原生五端以 **NImpeller（Flutter Impeller）** 为核心 GPU 渲染引擎（macOS / Linux 桌面窗口采用纯原生 `[LibraryImport]`，`D-05`）、WebAssembly 端以统一 `DisplayList` 指令流对接 **Skwasm / Skia WASM（`SkiaSharp` + `SkiaSharp.NativeAssets.WebAssembly`，`D-01`；保留 `WebGpuRenderBackend` 二进制协议兼容）** 的全平台（**Windows / macOS / Linux / Android / iOS / WebAssembly**）高性能声明式 UI 框架。提供 **React 风格声明式组件（`.wowui`）+ 对标 Ant Design 的 Design Token 驱动 CSS-in-C# / Token 化 CSS 样式系统 + 编译期零反射 MVVM / R3 首选（Rx.NET 兼容，`D-02`）响应式数据绑定**。六端实现与构建细则另见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)。
+> **目标定位**：基于 **.NET 11 / C# 15**、**Native AOT / WASM-AOT 优先**、采用**全六端统一可插拔硬件 GPU 渲染引擎架构（`D-13` / `D-14`）**——桌面、移动与 WebAssembly 全 6 端（`WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`）统一默认搭载零外部原生动态库依赖的 **`WowUI.Rendering.Gpu`（`1x` 单采样解析 SDF 硬件 GPU 引擎：Windows Direct3D 11 + DirectWrite + 预编译 DXBC、macOS/iOS Metal + CoreText、Linux/Android OpenGL ES 3.0 + `mmap` `.ttc`/COLR TrueType、WebAssembly WebGL 2.0 + `Canvas2D` 原生系统字体图集，桌面常态 `< 100 MB` 内存、Android NativeAOT APK `5.70 MB`、WASM `0 KB` 字体下载）**，同时支持按需一行切换独立包 **`WowUI.Rendering.Impeller`（Flutter Impeller，`builder.UseImpeller()`）**、**`WowUI.Rendering.Web`（Skwasm / SkiaSharp，`builder.UseSkiaWasm()`，`D-01`）** 或自定义 `IWowUIRenderBackendFactory`（`builder.UseRenderBackend(...)`）的全平台（**Windows / macOS / Linux / Android / iOS / WebAssembly**）高性能声明式 UI 框架。提供 **React 风格声明式组件（`.wowui`）+ 对标 Ant Design 的 Design Token 驱动 CSS-in-C# / Token 化 CSS 样式系统 + 编译期零反射 MVVM / R3 首选（Rx.NET 兼容，`D-02`）响应式数据绑定**。六端实现与构建细则另见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)。
 
 ---
 
@@ -17,9 +17,9 @@ WowUI 确立以下 **五项核心架构原则**：
 2. **AOT 零反射（Zero Reflection, Zero IL Emit）**
    - 完整兼容 .NET 11 `<PublishAot>true</PublishAot>` 与全量裁剪（Trimming）；
    - `.wowui` 模板、CSS 样式表、MVVM 绑定路径（`vm.User.Name`）全部在编译期生成强类型 C# 15 代码，杜绝运行时 `PropertyInfo` 反射与 `Expression.Compile()`。
-3. **NImpeller 驱动的无卡顿原生 GPU 渲染**
-   - 通过 `AvaloniaUI/NImpeller`（`impeller.h` C SDK 绑定）直连 Metal（macOS/iOS）、Vulkan（Windows/Linux/Android）及 OpenGL ES；
-   - 借助 Impeller 的**构建期预编译着色器（AOT Shaders）**彻底消除 Skia 时代的首帧着色器编译掉帧（Shader Jank），结合 `DisplayList` 录制缓存与 RepaintBoundary 实现极低 CPU/GPU 开销。
+3. **全六端统一可插拔零卡顿 GPU 渲染（`D-13` / `D-14`：`WowUI.Rendering.Gpu` 默认 + `Impeller` / `SkiaWasm` 按需）**
+   - 桌面、移动与浏览器全 6 端统一默认通过零第三方原生库依赖的 `WowUI.Rendering.Gpu` 直连 Direct3D 11（预编译 SM 5.0 DXBC 内嵌 PE `.rdata`）+ DirectWrite、macOS/iOS Metal + CoreText、Linux/Android OpenGL ES 3.0 + `mmap` TrueType（支持 `.ttc` 与 `COLR`/`CPAL` v0）及浏览器 WebGL 2.0 + `Canvas2D` 原生系统字体图集（`0 KB` 字体下载），将桌面应用物理内存压入 **30–65 MB（`< 100 MB`）**、Android NativeAOT APK 压至 **`5.70 MB`**；
+   - 同时保留独立按需包 `WowUI.Rendering.Impeller`（`builder.UseImpeller()`）与 `WowUI.Rendering.Web`（`builder.UseSkiaWasm()`，启用时均自动通过特性开关将未用默认引擎静态裁剪至 0 字节），并通过 `IWowUIRenderBackendFactory`（`builder.UseRenderBackend(...)`）开放自定义渲染引擎接入。
 4. **面向数据的紧凑内存模型（Data-Oriented UI Tree）**
    - 借鉴 ECS / Arena 思想，将布局盒、脏标记、变换矩阵、树拓扑索引存储在连续结构体数组中（`NodeId` 句柄），替代传统 WPF/Avalonia 庞大的重型 `DependencyObject` 对象图，大幅提升 CPU Cache 命中率并压低 GC 压力。
 5. **Token 驱动的 CSS-in-C# 样式引擎（对标 Ant Design，零字符串开销）**
@@ -49,12 +49,13 @@ flowchart TD
         INPUT["事件与输入系统 (HitTest / 冒泡捕获 / 焦点 / IME / 无障碍)"]
     end
 
-    subgraph RENDER["渲染抽象层与全平台后端 (6 Targets)"]
-        PIPELINE["帧渲染管线 (Layer Tree + DisplayList IR + 单/双线程模式)"]
-        NIMPELLER["WowUI.Rendering.Impeller (NImpeller / impeller.h)"]
+    subgraph RENDER["可插拔渲染抽象层与全平台后端 (6 Targets, D-13)"]
+        PIPELINE["帧渲染管线 (Layer Tree + DisplayList IR + IWowUIRenderBackendFactory SPI)"]
+        GPURENDER["WowUI.Rendering.Gpu (默认 1x 解析 SDF 引擎: D3D11+DWrite / Metal / GLES3)"]
+        NIMPELLER["WowUI.Rendering.Impeller (按需 NImpeller / 移动端默认)"]
         WEBRENDER["WowUI.Rendering.Web (Skwasm / Skia WASM 首选, 保留 WebGPU 二进制兼容)"]
         PAL["平台抽象层 PAL (Win / Mac / Linux / Android / iOS / Browser)"]
-        GPU["原生 GPU (Metal / Vulkan / GLES) & 浏览器 GPU (WebGPU / WebGL2)"]
+        GPU["原生 GPU (D3D11 / Metal / Vulkan / GLES3) & 浏览器 GPU (WebGPU / WebGL2)"]
     end
 
     WOWUI --> GEN
@@ -72,8 +73,10 @@ flowchart TD
     TREE --> STYLE
     STYLE --> LAYOUT
     LAYOUT --> PIPELINE
-    PIPELINE -->|"5 个原生端"| NIMPELLER
+    PIPELINE -->|"桌面默认 / 跨端轻量"| GPURENDER
+    PIPELINE -->|"按需 UseImpeller / 移动端"| NIMPELLER
     PIPELINE -->|"WebAssembly 端"| WEBRENDER
+    GPURENDER --> GPU
     NIMPELLER --> GPU
     WEBRENDER --> GPU
     PAL -->|"Surface / Vsync / 生命周期"| PIPELINE
@@ -487,9 +490,20 @@ NImpeller 仅负责 GPU 渲染和段落文本排版（`Paragraph`），**不包�
 
 ---
 
-## 6. 基于 NImpeller 的原生 GPU 渲染管线
+## 6. 可插拔原生 GPU 渲染管线（`WowUI.Rendering.Gpu` 与 `WowUI.Rendering.Impeller`，`D-13`）
 
-### 6.1 NImpeller 能力映射与原生封装
+### 6.0 可插拔渲染引擎 SPI 与默认 `1x` 解析 SDF 引擎（`WowUI.Rendering.Gpu`）
+
+为在核显（UMA）与高分屏（2K/4K）桌面环境下彻底消除 `4x MSAA` 离屏颜色/深度模板附件（`2560×1400` 下高达 `129 MB`）及双份 Vulkan ICD 驱动驻留，`WowUI.Rendering.Abstractions` 与 `WowUI.Hosting` 提供零耦合渲染后端 SPI（`IWowUIRenderBackendFactory`、`Win32RenderSurface`、`NativeRenderSurface`、`INativeVulkanSurfaceProvider`、`INativeMetalDrawableSource`、`INativeOpenGlesFramebufferProvider` 与 `builder.UseRenderBackend(...)`）：
+
+- **默认轻量跨平台硬件 GPU 引擎（`WowUI.Rendering.Gpu`，`builder.UseGpuRenderer(...)`）**：
+  - **零外部原生 DLL / 零 `4x MSAA` / 零深度模板附件**：通过统一 `GpuBatchCompiler` 将全部 19 类 `DisplayListCommandKind` 编译为 `1x` 单采样实例批次（`GpuPrimitiveInstance`，64 B/实例），在片段着色器中以解析有向距离场（Analytical SDF）实现亚像素抗锯齿圆角矩形、四类边框（`solid`/`dashed`/`dotted`/`double`）、任意角度线段、内联/多停靠点渐变、解析二维高斯积分内外 `box-shadow` 及圆角/`Difference` 差集裁剪；
+  - **矢量与字形动态图集（`GpuShelfAtlas` + `GpuAnalyticPathRasterizer`）**：惰性分配 `1024×1024` `R8` 覆盖率图集与 `512×256` `RGBA8` 彩色图集；SVG 矢量填充与描边路径经 256 级扫描线梯形面积解析光栅化后缓存复用，`RepaintBoundary` 直接缓存编译后的批次切片；
+  - **全平台原生后端与构建期预编译 DXBC**：Windows 端直连硬件 `d3d11.dll` + 2 缓冲 DXGI Flip Swapchain（兼容 DirectComposition 透明窗口、Staging 表面截图回读与最小化 `IDXGIDevice3::Trim()`）+ `dwrite.dll` 原生 COM vtable 文本排版（含 `IDWriteFactory5` 内存自定义字体加载器与 `COLR` 彩色 Emoji），并将 `-O3` 预编译 SM 5.0 DXBC 字节码内嵌至 PE `.rdata` 只读段（`GpuShaders.Dxbc.cs`，彻底省去运行时加载 `5.52 MB` `d3dcompiler_47.dll` 与 `~275 ms` FXC 编译）；macOS/iOS 端对接原生 Metal（`AppleMetalGpuDevice`），Linux/Android 端对接 OpenGL ES 3.0 + 纯 C# TrueType 字形引擎（`UnixOpenGlesGpuDevice` + `TrueTypeFontParser`）。
+- **按需独立包（`WowUI.Rendering.Impeller`，`builder.UseImpeller(...)`）**：
+  - 桌面应用显式安装 `WowUI.Rendering.Impeller` 并调用 `builder.UseImpeller()` 即可切换至 Flutter Impeller 管线；随包 `buildTransitive/WowUI.Rendering.Impeller.targets` 自动注入 `WowUI.Rendering.DefaultGpu.IsSupported=false`，在 Native AOT / Trimmed 发布时将未使用的默认 `WowUI.Rendering.Gpu` 静态裁剪至 0 字节。
+
+### 6.1 NImpeller 能力映射与原生封装（`WowUI.Rendering.Impeller`）
 
 基于 `AvaloniaUI/NImpeller`（封装 `impeller.h`），WowUI 渲染后端直接操作 Impeller 的核心原语：
 
@@ -600,10 +614,13 @@ WowUI (顶层跨平台聚合包，0 平台后端污染，0 空壳 DLL)
       + WowUI.Style + WowUI.Layout + WowUI.Rendering.Abstractions + WowUI.Platform.Abstractions
       + WowUI.Controls + WowUI.Hosting
 
-WowUI.Desktop / WowUI.Mobile ── Microsoft.Extensions.Hosting（DI / Configuration / Logging / IHostedService）
-   │                             WowUI.Platform.{Desktop|Mobile} + WowUI.Rendering.Impeller + WowUI.Compiler（include="All"）
-   │                             （可选 WowUI.{Desktop|Mobile}.DevTools：Debug 零反射 [ModuleInitializer] 挂接，Release 自动 0 DLL 剥离）
-   └─ WowUI.Hosting（平台无关，零额外依赖）── IWowUIBuilder / IWowUIDesignSystem / WowUIContext（含解耦返回通道）
+WowUI.Desktop ── Microsoft.Extensions.Hosting + WowUI.Platform.Desktop + 默认 WowUI.Rendering.Gpu（0 外部原生 DLL）
+WowUI.Mobile  ── Microsoft.Extensions.Hosting + WowUI.Platform.Mobile  + 默认 WowUI.Rendering.Gpu（0 libimpeller.so / 0 impeller.framework）
+WowUI.Browser ── Microsoft.Extensions.Hosting + WowUI.Platform.Browser + 默认 WowUI.Rendering.Gpu（WebGL2 + 系统字体图集，0 SkiaSharp）
+   │              （按需安装 WowUI.Rendering.Impeller 调用 .UseImpeller() 或安装 WowUI.Rendering.Web 调用 .UseSkiaWasm()，
+   │               AOT/ILLink 自动 0 字节裁剪未用默认引擎；或通过 .UseRenderBackend(...) 接入自定义 IWowUIRenderBackendFactory；
+   │               可选 WowUI.{Desktop|Mobile}.DevTools：Debug 零反射 [ModuleInitializer] 挂接，Release 自动 0 DLL 剥离）
+   └─ WowUI.Hosting（平台无关，零额外依赖）── IWowUIBuilder / IWowUIDesignSystem / IWowUIRenderBackendFactory / WowUIContext
           ▲                  ▲                       ▲                        ▲
    WowUI.AntDesign    WowUI.ArcDesign    WowUI.AntDesign.Mobile          WowUI.Router
    .UseAntDesign()    .UseArcDesign()    .UseAntDesignMobile()           .UseRouter()
@@ -612,7 +629,7 @@ WowUI.Desktop / WowUI.Mobile ── Microsoft.Extensions.Hosting（DI / Configur
 - **入口**：`WowUIDesktopApplication.CreateBuilder(args)` 返回实现 `IHostApplicationBuilder` 的构建器（标准 `Microsoft.Extensions.*` 扩展方法可直接使用）；`Build().Run<TRoot>()` 启动托管服务、在调用线程创建窗口并运行按需渲染循环，窗口关闭后停止主机。根组件优先从 DI 解析，未注册时用 `ActivatorUtilities` 构造函数注入（泛型参数带 `DynamicallyAccessedMembers(PublicConstructors)`，Native AOT 0 IL 警告）。
 - **会话 `WowUIDesktopSession`**：每窗口一份 `NodeArena` / `ReactiveScheduler` / `RenderFramePipeline` / `FocusManager` / `PortalOverlayManager` / `AnimationController`，安装 UI `SynchronizationContext`；`WowUIDesktopInputRouter` 负责命中测试、hover/active、焦点与 Tab、弹层轻关闭、点击合成与光标；`IHostApplicationLifetime.StopApplication()` 经 UI 调度器关闭窗口。
 - **主题契约**：`WowUI.Style.IThemeableComponent` 由所有无 `@inherits` 的 `.wowui` 生成组件与 `DeclarativeComponent` 实现，宿主据此零反射为任意根组件应用主题；无设计系统时使用 `ThemeEngine.Resolve()` 默认主题。
-- **设计系统 `IWowUIDesignSystem`**：`Attach`（根组件挂载前安装环境配置，如 AntD 的 `AntConfigContext` 栈 + 根子树作用域，并以 `ReactiveEffect` 监听主题信号调用 `WowUIContext.InvalidateTheme()`）→ `ApplyTheme`（注册全部样式表、主题化根组件、设置清屏色 / 根背景 / 继承前景色）→ 释放 `Attach` 返回的句柄。`ConfigProvider` / `ArcConfigProvider` 为 DI 单例，在 UI 线程惰性创建，使其 `Signal` 绑定 UI 调度器。
+- **设计系统 `IWowUIDesignSystem`（默认按需样式表求值，`D-13`）**：`Attach`（根组件挂载前安装环境配置，如 AntD 的 `AntConfigContext` 栈 + 根子树作用域，并以 `ReactiveEffect` 监听主题信号调用 `WowUIContext.InvalidateTheme()`）→ `ApplyTheme`（默认通过 `StyleResolver.RegisterLazyScopedSheetResolver` 在组件实际挂载时按需首次求值对应 `<style scoped>` 样式表，彻底避免启动期一次性实例化数百个未挂载组件样式表，同时保留 `EagerRegisterAllStyleSheets = true` 兼容开关；主题化根组件、设置清屏色 / 根背景 / 继承前景色）→ 释放 `Attach` 返回的句柄。`ConfigProvider` / `ArcConfigProvider` 为 DI 单例，在 UI 线程惰性创建，使其 `Signal` 绑定 UI 调度器。
 - **DI 生命周期**：DI 容器会释放其工厂返回的 `IDisposable` 实例，因此窗口持有的托盘 / 通知 / 无障碍 / 窗口对象只经非可释放外观 `IWowUIDesktopServices` 暴露；直接注册的仅有 `IClipboard`、`IUiDispatcher`、`WowUIContext`。
 - **配置**：`WowUI` 配置节覆盖代码中的 `WowUIDesktopOptions`（手写读取，无反射绑定器）；`--headless`（`HeadlessDesktopWindow` + `HeadlessRenderBackend`，供 CI 与单元测试）、`--smoke-test N`、`--screenshot path.bmp` 为内置开关。
 - **两种构建器（`M23`）**：`CreateBuilder` = `Host.CreateApplicationBuilder`（appsettings / 环境变量 / 控制台日志）；`CreateSlimBuilder` = `Host.CreateEmptyApplicationBuilder` + 命令行配置。宿主工厂由入口方法以委托传入构建器，使 Native AOT 裁剪只保留实际调用的那一套默认值（若以布尔开关在同一构造函数内二选一，两套默认值都会被保留，实测多出约 1.9 MB）。
@@ -767,8 +784,9 @@ WowUI/
 │   ├── WowUI.Mvvm/                  # ICommand、ObservableCollection 增量桥接、编译期属性通知
 │   ├── WowUI.Style/                 # Design Token 派生引擎、FastColor、ThemeHash 缓存池、CSS-in-C#、InlineStyle
 │   ├── WowUI.Layout/                # 纯 C# 15 高性能 Flexbox + CSS Grid 布局引擎 (六端通用)
-│   ├── WowUI.Rendering.Abstractions/# DisplayList IR、LayerTree、IRenderBackend、RenderFramePipeline
-│   ├── WowUI.Rendering.Impeller/    # NImpeller 五端原生后端 (Vulkan / Metal / GLES 多平台 Surface 契约)
+│   ├── WowUI.Rendering.Abstractions/# DisplayList IR、LayerTree、IRenderBackend、IWowUIRenderBackendFactory、RenderFramePipeline
+│   ├── WowUI.Rendering.Gpu/         # D-13 默认轻量 1x 解析 SDF 硬件 GPU 引擎 (Win32 D3D11+DWrite+DXBC / Metal / GLES3+TrueType)
+│   ├── WowUI.Rendering.Impeller/    # D-13 按需独立 NImpeller 五端原生后端 (.UseImpeller()，Vulkan / Metal / GLES)
 │   ├── WowUI.Rendering.Web/         # D-01 Skwasm/Skia WASM 渲染后端 + WebGPU WOW2 二进制编码兼容
 │   ├── WowUI.Platform.Abstractions/ # IPlatformHost、ISurfaceLifecycleHost、Touch、IImeBridge、IClipboard、INotificationCenter、IMobilePermissionService、IMobileDeviceFeatureService
 │   ├── WowUI.Platform.Desktop/      # D-05 纯原生桌面宿主（Win32 Vulkan + macOS Cocoa/Metal + Linux Wayland/X11/Vulkan）

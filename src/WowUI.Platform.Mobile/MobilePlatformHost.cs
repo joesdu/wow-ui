@@ -3,9 +3,81 @@ using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile.Android;
 using WowUI.Platform.Mobile.Ios;
 using WowUI.Rendering.Abstractions;
-using WowUI.Rendering.Impeller;
 
 namespace WowUI.Platform.Mobile;
+
+/// <summary>
+/// Lightweight zero-dependency headless fallback <see cref="IRenderBackend"/> used when standalone
+/// <c>WowUI.Platform.Mobile</c> hosts run without any registered <see cref="IWowUIRenderBackendFactory"/>.
+/// </summary>
+internal sealed class MobileHeadlessFallbackBackend(RenderExecutionMode executionMode) : IRenderBackend
+{
+    private RenderExecutionMode _executionMode = executionMode;
+    private int _submittedFrames;
+    private int _surfacePhysicalWidth;
+    private int _surfacePhysicalHeight;
+    private float _surfaceScaleFactor = 1f;
+    private int _disposed;
+
+    public string BackendName => "MobileHeadless";
+
+    public RenderExecutionMode ExecutionMode => _executionMode;
+
+    public int SubmittedFrames => Volatile.Read(ref _submittedFrames);
+
+    public int CompletedFrames => SubmittedFrames;
+
+    public int GpuPresentedFrames => SubmittedFrames;
+
+    public bool IsNativeGpuActive => false;
+
+    public int SurfacePhysicalWidth => Volatile.Read(ref _surfacePhysicalWidth);
+
+    public int SurfacePhysicalHeight => Volatile.Read(ref _surfacePhysicalHeight);
+
+    public float SurfaceScaleFactor => Volatile.Read(ref _surfaceScaleFactor);
+
+    public bool TrimCachesOnMinimize { get; set; } = true;
+
+    public void SetExecutionMode(RenderExecutionMode mode) => _executionMode = mode;
+
+    public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _surfacePhysicalWidth, Math.Max(0, physicalWidth));
+        Volatile.Write(ref _surfacePhysicalHeight, Math.Max(0, physicalHeight));
+        Volatile.Write(ref _surfaceScaleFactor, scaleFactor > 0f ? scaleFactor : 1f);
+    }
+
+    public void DetachSurfaceKeepContext()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _surfacePhysicalWidth, 0);
+        Volatile.Write(ref _surfacePhysicalHeight, 0);
+    }
+
+    public void SubmitFrame(DisplayList displayList, float viewportWidth, float viewportHeight, float scaleFactor)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _submittedFrames);
+    }
+
+    public GpuCacheStats GetCacheStats() => new(BackendName, 0, 0, 0, 0);
+
+    public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
+}
 
 /// <summary>
 /// Unified mobile platform host composing <see cref="AndroidSurfaceHost"/> (SurfaceView/ANativeWindow + Vulkan/GLES + Choreographer)
@@ -18,6 +90,13 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
     private readonly ISurfaceLifecycleHost _lifecycleHost;
     private readonly UiDispatcher _dispatcher = new();
     private bool _disposed;
+
+    /// <summary>
+    /// Optional process-wide default <see cref="IWowUIRenderBackendFactory"/> used when callers invoke
+    /// <see cref="CreateRenderBackend()"/> without passing an explicit factory.
+    /// Automatically populated by <c>WowUI.Mobile</c> (<c>GpuRenderBackendFactory</c>) or <c>UseImpeller()</c>.
+    /// </summary>
+    public static IWowUIRenderBackendFactory? DefaultRenderBackendFactory { get; set; }
 
     public MobilePlatformHost(
         TargetPlatformKind platform = TargetPlatformKind.Android,
@@ -222,21 +301,34 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
     }
 
     /// <inheritdoc />
-    public IRenderBackend CreateRenderBackend()
+    public IRenderBackend CreateRenderBackend() => CreateRenderBackend(factory: null);
+
+    /// <summary>Creates and attaches an <see cref="IRenderBackend"/> using <paramref name="factory"/> (or <see cref="DefaultRenderBackendFactory"/> / headless fallback).</summary>
+    public IRenderBackend CreateRenderBackend(IWowUIRenderBackendFactory? factory)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_iosHost is not null)
         {
-            return _iosHost.CreateRenderBackend();
+            return _iosHost.CreateRenderBackend(factory);
         }
 
         if (_androidHost is not null)
         {
-            return _androidHost.CreateRenderBackend();
+            return _androidHost.CreateRenderBackend(factory);
         }
 
-        var api = Platform == TargetPlatformKind.IOS ? ImpellerGraphicsApi.Metal : ImpellerGraphicsApi.Vulkan;
-        return new ImpellerRenderBackend(api, PreferredExecutionMode);
+        var effectiveFactory = factory ?? DefaultRenderBackendFactory;
+        if (effectiveFactory is null)
+        {
+            return new MobileHeadlessFallbackBackend(PreferredExecutionMode);
+        }
+
+        var metrics = CurrentMetrics;
+        var physW = Math.Max(1, (int)MathF.Round(metrics.LogicalWidth * metrics.ScaleFactor));
+        var physH = Math.Max(1, (int)MathF.Round(metrics.LogicalHeight * metrics.ScaleFactor));
+        var headless = NativeRenderSurface.CreateHeadless(physW, physH, metrics.ScaleFactor);
+        var creationOptions = new RenderBackendCreationOptions(ExecutionMode: PreferredExecutionMode);
+        return effectiveFactory.CreateBackend(in headless, in creationOptions);
     }
 
     /// <inheritdoc />

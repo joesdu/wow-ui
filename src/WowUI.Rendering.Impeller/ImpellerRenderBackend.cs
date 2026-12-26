@@ -366,6 +366,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     private const int ParagraphSweepThreshold = 64;
     private const int MaxTextMetricsCacheEntries = 2048;
     private const int MaxBlurMaskFilterCacheEntries = 64;
+    internal const int MaxBlurImageFilterCacheEntries = 32;
     private const long StaleParagraphFrameAge = 24L;
 
     private ImpellerGraphicsApi _graphicsApi;
@@ -381,8 +382,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     private readonly List<SingleLineParagraphKey> _staleSingleLineParagraphKeys = new(32);
     private readonly List<RichParagraphCacheKey> _staleRichParagraphKeys = new(16);
     private readonly Dictionary<int, ImpellerMaskFilter> _blurMaskFilterCache = new();
-    private int _lastBlurImageFilterKey;
-    private ImpellerImageFilter? _lastBlurImageFilter;
+    private readonly Dictionary<int, ImpellerImageFilter> _blurImageFilterCache = new();
     private readonly Dictionary<uint, CachedNativeLayer> _nativeLayerCache = new();
     private readonly Dictionary<uint, uint> _headlessLayerVersions = new();
     private readonly Dictionary<MeasureCacheKey, TextMetrics> _textMetricsCache = new();
@@ -459,6 +459,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     private int _lastPresentedViewportHeight;
     private int _lastPresentedSwapWidth;
     private int _lastPresentedSwapHeight;
+    private ImageSourceRegistry? _activeImageRegistry;
     private IVulkanSurfaceProvider? _contextVulkanProvider;
     private IVulkanSurfaceProvider? _activeVulkanProvider;
     private IMetalDrawableSource? _metalDrawableSource;
@@ -627,7 +628,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             }
             if ((!OperatingSystem.IsWindows() || _testRuntime is not null) && kind == ImpellerSurfaceKind.Vulkan)
             {
-                return _activeVulkanProvider is IVulkanSwapchainCaptureHost host
+                return _activeVulkanProvider is INativeVulkanSwapchainCaptureHost host
                     && Volatile.Read(ref _activeProviderVkSurface) is var providerSurface
                     && providerSurface != 0
                     && host.IsSurfaceCaptureSupported(providerSurface);
@@ -780,7 +781,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
 
         if (_testRuntime is not null)
         {
-            if (kind == ImpellerSurfaceKind.Vulkan && _activeVulkanProvider is IVulkanSwapchainCaptureHost testHost)
+            if (kind == ImpellerSurfaceKind.Vulkan && _activeVulkanProvider is INativeVulkanSwapchainCaptureHost testHost)
             {
                 var testSurface = Volatile.Read(ref _activeProviderVkSurface);
                 if (testSurface == 0 || !testHost.IsSurfaceCaptureSupported(testSurface))
@@ -803,7 +804,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             return FrameCaptureResult.Failure("Synchronous presented-frame readback is not supported for this test surface.");
         }
 
-        if (!OperatingSystem.IsWindows() && kind == ImpellerSurfaceKind.Vulkan && _activeVulkanProvider is IVulkanSwapchainCaptureHost providerHost)
+        if (!OperatingSystem.IsWindows() && kind == ImpellerSurfaceKind.Vulkan && _activeVulkanProvider is INativeVulkanSwapchainCaptureHost providerHost)
         {
             var providerSurface = Volatile.Read(ref _activeProviderVkSurface);
             if (providerSurface == 0 || !providerHost.IsSurfaceCaptureSupported(providerSurface))
@@ -980,7 +981,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     private void ForgetActiveProviderSurfaceCore()
     {
         var surf = Interlocked.Exchange(ref _activeProviderVkSurface, 0);
-        if (surf != 0 && (!OperatingSystem.IsWindows() || _testRuntime is not null) && _activeVulkanProvider is IVulkanSwapchainCaptureHost host)
+        if (surf != 0 && (!OperatingSystem.IsWindows() || _testRuntime is not null) && _activeVulkanProvider is INativeVulkanSwapchainCaptureHost host)
         {
             host.ForgetSurface(surf);
         }
@@ -991,28 +992,34 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         if (hwnd == 0) return;
         lock (s_win32SurfaceBackendsLock)
         {
+            var updated = false;
             for (var i = 0; i < s_win32SurfaceBackendCount; i++)
             {
                 if (s_win32SurfaceBackends[i].PresentationHwnd == hwnd)
                 {
                     s_win32SurfaceBackends[i].Backend = this;
-                    Volatile.Write(ref _registeredWin32CaptureHwnd, hwnd);
-                    return;
+                    updated = true;
+                    break;
                 }
             }
-            if (s_win32SurfaceBackendCount == s_win32SurfaceBackends.Length)
+            if (!updated)
             {
-                Array.Resize(ref s_win32SurfaceBackends, s_win32SurfaceBackends.Length == 0 ? 4 : s_win32SurfaceBackends.Length * 2);
+                if (s_win32SurfaceBackendCount == s_win32SurfaceBackends.Length)
+                {
+                    Array.Resize(ref s_win32SurfaceBackends, s_win32SurfaceBackends.Length == 0 ? 4 : s_win32SurfaceBackends.Length * 2);
+                }
+                s_win32SurfaceBackends[s_win32SurfaceBackendCount++] = new Win32SurfaceBackendEntry(hwnd, this);
             }
-            s_win32SurfaceBackends[s_win32SurfaceBackendCount++] = new Win32SurfaceBackendEntry(hwnd, this);
         }
         Volatile.Write(ref _registeredWin32CaptureHwnd, hwnd);
+        Win32SurfaceCaptureRegistry.Register(hwnd, this);
     }
 
     private void UnregisterWin32SurfaceBackendCore()
     {
         var registered = Interlocked.Exchange(ref _registeredWin32CaptureHwnd, 0);
         if (registered == 0) return;
+        Win32SurfaceCaptureRegistry.Unregister(registered, this);
         lock (s_win32SurfaceBackendsLock)
         {
             for (var i = s_win32SurfaceBackendCount - 1; i >= 0; i--)
@@ -1237,9 +1244,10 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
 
         foreach (var mf in _blurMaskFilterCache.Values) mf.Dispose();
         _blurMaskFilterCache.Clear();
-        _lastBlurImageFilter?.Dispose();
-        _lastBlurImageFilter = null;
-        _lastBlurImageFilterKey = 0;
+        _rasterTextShadowLayerPaint?.Dispose();
+        _rasterTextShadowLayerPaint = null;
+        foreach (var imgFilter in _blurImageFilterCache.Values) imgFilter.Dispose();
+        _blurImageFilterCache.Clear();
 
         lock (_metricsCacheLock)
         {
@@ -1491,6 +1499,21 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     }
 
     /// <summary>
+    /// Attaches a backend-agnostic <see cref="INativeVulkanSurfaceProvider"/> (Win32, Linux Wayland/X11, or Android <c>ANativeWindow</c>)
+    /// to Flutter Impeller's Vulkan Swapchain.
+    /// </summary>
+    internal void AttachVulkanSurface(
+        INativeVulkanSurfaceProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f,
+        bool enableValidation = false)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        AttachVulkanSurface(WrapVulkanProvider(provider), physicalWidth, physicalHeight, scaleFactor, enableValidation);
+    }
+
+    /// <summary>
     /// Attaches a platform-agnostic Vulkan surface provider (Win32, Linux Wayland/X11, or Android <c>ANativeWindow</c>)
     /// to Flutter Impeller's Vulkan Swapchain.
     /// </summary>
@@ -1563,7 +1586,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                 var vkInfo = ctx.GetVulkanInfo()
                     ?? throw new InvalidOperationException($"ImpellerContext.GetVulkanInfo() failed for {provider.PlatformLabel}.");
                 _vkInstance = vkInfo.Vk_instance;
-                if (!OperatingSystem.IsWindows() && provider is IVulkanSwapchainCaptureHost captureHost)
+                if (!OperatingSystem.IsWindows() && provider is INativeVulkanSwapchainCaptureHost captureHost)
                 {
                     captureHost.RegisterDeviceInfo(
                         vkInfo.Vk_instance,
@@ -1693,6 +1716,20 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
     }
 
     /// <summary>
+    /// Reattaches a backend-agnostic <see cref="INativeVulkanSurfaceProvider"/> to an already-live Vulkan <see cref="ImpellerContext"/>
+    /// (typically after <see cref="DetachSurfaceKeepContext"/>) without tearing down GPU textures, display lists, or fonts.
+    /// </summary>
+    internal void ReattachVulkanSurface(
+        INativeVulkanSurfaceProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ReattachVulkanSurface(WrapVulkanProvider(provider), physicalWidth, physicalHeight, scaleFactor);
+    }
+
+    /// <summary>
     /// Reattaches a new Vulkan surface provider to an already-live Vulkan <see cref="ImpellerContext"/>
     /// (typically after <see cref="DetachSurfaceKeepContext"/>) without tearing down GPU textures, display lists, or fonts.
     /// </summary>
@@ -1774,6 +1811,20 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         Volatile.Write(ref _hasAttachedSurface, 1);
         Interlocked.Increment(ref _surfaceReattachCount);
         PublishCacheStats();
+    }
+
+    /// <summary>
+    /// Attaches a backend-agnostic Metal <c>CAMetalLayer</c> drawable source (macOS / iOS) to Flutter Impeller via
+    /// <see cref="ImpellerContext.CreateMetalNew"/> and per-frame <see cref="ImpellerContext.SurfaceCreateWrappedMetalDrawableNew"/>.
+    /// </summary>
+    internal void AttachMetalDrawableSource(
+        INativeMetalDrawableSource source,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        AttachMetalDrawableSource(WrapMetalDrawableSource(source), physicalWidth, physicalHeight, scaleFactor);
     }
 
     /// <summary>
@@ -1879,6 +1930,17 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         }
     }
 
+    /// <summary>Reattaches a backend-agnostic Metal drawable source to a live Metal <see cref="ImpellerContext"/> after <see cref="DetachSurfaceKeepContext"/>.</summary>
+    internal void ReattachMetalDrawableSource(
+        INativeMetalDrawableSource source,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ReattachMetalDrawableSource(WrapMetalDrawableSource(source), physicalWidth, physicalHeight, scaleFactor);
+    }
+
     /// <summary>Reattaches a Metal drawable source to a live Metal <see cref="ImpellerContext"/> after <see cref="DetachSurfaceKeepContext"/>.</summary>
     public void ReattachMetalDrawableSource(
         IMetalDrawableSource source,
@@ -1932,6 +1994,21 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         Volatile.Write(ref _hasAttachedSurface, 1);
         Interlocked.Increment(ref _surfaceReattachCount);
         PublishCacheStats();
+    }
+
+    /// <summary>
+    /// Attaches a backend-agnostic OpenGL ES framebuffer provider (Android / Linux GLES fallback) to Flutter Impeller via
+    /// <see cref="ImpellerContext.CreateOpenGLESNew(Func{string, nint})"/> and per-frame
+    /// <see cref="ImpellerContext.SurfaceCreateWrappedFBONew"/>.
+    /// </summary>
+    internal void AttachOpenGlesFramebuffer(
+        INativeOpenGlesFramebufferProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        AttachOpenGlesFramebuffer(WrapOpenGlesProvider(provider), physicalWidth, physicalHeight, scaleFactor);
     }
 
     /// <summary>
@@ -2041,6 +2118,17 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         }
     }
 
+    /// <summary>Reattaches a backend-agnostic OpenGL ES framebuffer provider to a live OpenGL ES <see cref="ImpellerContext"/> after <see cref="DetachSurfaceKeepContext"/>.</summary>
+    internal void ReattachOpenGlesFramebuffer(
+        INativeOpenGlesFramebufferProvider provider,
+        int physicalWidth,
+        int physicalHeight,
+        float scaleFactor = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        ReattachOpenGlesFramebuffer(WrapOpenGlesProvider(provider), physicalWidth, physicalHeight, scaleFactor);
+    }
+
     /// <summary>Reattaches an OpenGL ES framebuffer provider to a live OpenGL ES <see cref="ImpellerContext"/> after <see cref="DetachSurfaceKeepContext"/>.</summary>
     public void ReattachOpenGlesFramebuffer(
         IOpenGlesFramebufferProvider provider,
@@ -2116,6 +2204,9 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         get => Volatile.Read(ref _isLiveResizing) != 0;
         set => Volatile.Write(ref _isLiveResizing, value ? 1 : 0);
     }
+
+    /// <summary>True when the backend prefers uncapped/high-refresh Vulkan swapchain presentation modes (<c>MAILBOX</c>/<c>IMMEDIATE</c>) over <c>FIFO</c> VSync.</summary>
+    public bool PreferUncappedPresentMode => Volatile.Read(ref _preferUncappedPresentMode);
 
     /// <summary>
     /// Configures whether the Win32 Vulkan swapchain prefers uncapped/high-refresh present modes
@@ -2341,6 +2432,10 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             Volatile.Write(ref _lastSubmitThreadId, Environment.CurrentManagedThreadId);
             Interlocked.Increment(ref _submittedFrames);
             Volatile.Write(ref _lastCommandCount, displayList.CommandCount);
+            if (displayList.ImageRegistry is not null)
+            {
+                Volatile.Write(ref _activeImageRegistry, displayList.ImageRegistry);
+            }
 
             var raster = _rasterThread;
             if (raster is not null)
@@ -2482,7 +2577,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         ImpellerDisplayList? recoveredDl = null;
         var isWin32Vk = OperatingSystem.IsWindows() && ActiveSurfaceKind == ImpellerSurfaceKind.Win32Vulkan;
         var providerCaptureHost = !OperatingSystem.IsWindows() && ActiveSurfaceKind == ImpellerSurfaceKind.Vulkan
-            ? _activeVulkanProvider as IVulkanSwapchainCaptureHost
+            ? _activeVulkanProvider as INativeVulkanSwapchainCaptureHost
             : null;
         var captureArmed = ((isWin32Vk && _vulkanLoader is not null && Volatile.Read(ref _activeWin32VkSurface) != 0)
                 || (providerCaptureHost is not null && Volatile.Read(ref _activeProviderVkSurface) != 0))
@@ -2812,7 +2907,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                 }
             }
 
-            var captureHost = _activeVulkanProvider as IVulkanSwapchainCaptureHost;
+            var captureHost = _activeVulkanProvider as INativeVulkanSwapchainCaptureHost;
             var providerSurface = captureHost is not null ? Volatile.Read(ref _activeProviderVkSurface) : 0UL;
             var captureArmed = captureHost is not null
                 && providerSurface != 0
@@ -5457,16 +5552,17 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         {
             imgWidth = image.Width;
             imgHeight = image.Height;
+            var cpuRegistry = rootFrameList.ImageRegistry ?? Volatile.Read(ref _activeImageRegistry);
             if (_borrowsSharedWin32Context)
             {
                 lock (s_sharedWin32VulkanLock)
                 {
-                    texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out isTransient);
+                    texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out isTransient, cpuRegistry);
                 }
             }
             else
             {
-                texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out isTransient);
+                texture = _textureCache.GetOrUpload(_context, cmd.ImageKey, version, image, out isTransient, cpuRegistry);
             }
         }
         else if (!cmd.ImageKey.IsNone)
@@ -6406,21 +6502,27 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         return text;
     }
 
+    internal int CachedBlurImageFilterCount => _blurImageFilterCache.Count;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private ImpellerImageFilter? GetOrCreateBlurImageFilter(float sigma)
     {
         var key = Math.Max(1, (int)MathF.Round(sigma * 100f));
-        if (_lastBlurImageFilter is not null && _lastBlurImageFilterKey == key)
+        if (_blurImageFilterCache.TryGetValue(key, out var cached))
         {
-            return _lastBlurImageFilter;
+            return cached;
+        }
+
+        if (_blurImageFilterCache.Count >= MaxBlurImageFilterCacheEntries)
+        {
+            foreach (var existing in _blurImageFilterCache.Values) existing.Dispose();
+            _blurImageFilterCache.Clear();
         }
 
         var created = ImpellerImageFilter.CreateBlurNew(sigma, sigma, ImpellerTileMode.kImpellerTileModeDecal);
         if (created is not null)
         {
-            _lastBlurImageFilter?.Dispose();
-            _lastBlurImageFilter = created;
-            _lastBlurImageFilterKey = key;
+            _blurImageFilterCache[key] = created;
         }
         return created;
     }
@@ -6488,9 +6590,8 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         _dashedBorderPathCache.Clear();
         foreach (var mf in _blurMaskFilterCache.Values) mf.Dispose();
         _blurMaskFilterCache.Clear();
-        _lastBlurImageFilter?.Dispose();
-        _lastBlurImageFilter = null;
-        _lastBlurImageFilterKey = 0;
+        foreach (var imgFilter in _blurImageFilterCache.Values) imgFilter.Dispose();
+        _blurImageFilterCache.Clear();
     }
 
     private void ReleaseGpuResourcesCore()
@@ -6579,6 +6680,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         _contextVulkanProvider = null;
         _metalDrawableSource = null;
         _glesProvider = null;
+        Volatile.Write(ref _activeImageRegistry, null);
         Volatile.Write(ref _activeSurfaceKind, (int)ImpellerSurfaceKind.None);
         Volatile.Write(ref _hasLiveContext, 0);
         Volatile.Write(ref _hasAttachedSurface, 0);
@@ -6633,5 +6735,82 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             _headlessLayerVersions.Clear();
             PublishCacheStats();
         }
+    }
+
+    private static IVulkanSurfaceProvider WrapVulkanProvider(INativeVulkanSurfaceProvider provider)
+    {
+        if (provider is IVulkanSurfaceProvider impellerProvider)
+        {
+            return impellerProvider;
+        }
+
+        if (provider is INativeVulkanSwapchainCaptureHost captureHost)
+        {
+            return new NativeVulkanCaptureSurfaceProviderAdapter(provider, captureHost);
+        }
+
+        return new NativeVulkanSurfaceProviderAdapter(provider);
+    }
+
+    private static IMetalDrawableSource WrapMetalDrawableSource(INativeMetalDrawableSource source)
+        => source as IMetalDrawableSource ?? new NativeMetalDrawableSourceAdapter(source);
+
+    private static IOpenGlesFramebufferProvider WrapOpenGlesProvider(INativeOpenGlesFramebufferProvider provider)
+        => provider as IOpenGlesFramebufferProvider ?? new NativeOpenGlesFramebufferProviderAdapter(provider);
+
+    private sealed class NativeVulkanSurfaceProviderAdapter(INativeVulkanSurfaceProvider inner) : IVulkanSurfaceProvider
+    {
+        public string PlatformLabel => inner.PlatformLabel;
+        public nint GetInstanceProcAddr(nint instance, nint namePtr) => inner.GetInstanceProcAddr(instance, namePtr);
+        public nint CreateVulkanSurface(nint vkInstance) => inner.CreateVulkanSurface(vkInstance);
+        public void Dispose() => inner.Dispose();
+    }
+
+    private sealed class NativeVulkanCaptureSurfaceProviderAdapter(
+        INativeVulkanSurfaceProvider inner,
+        INativeVulkanSwapchainCaptureHost captureHost)
+        : IVulkanSurfaceProvider, IVulkanSwapchainCaptureHost
+    {
+        public string PlatformLabel => inner.PlatformLabel;
+        public nint GetInstanceProcAddr(nint instance, nint namePtr) => inner.GetInstanceProcAddr(instance, namePtr);
+        public nint CreateVulkanSurface(nint vkInstance) => inner.CreateVulkanSurface(vkInstance);
+        public void RegisterDeviceInfo(nint vkInstance, nint physicalDevice, nint logicalDevice, uint graphicsQueueFamilyIndex)
+            => captureHost.RegisterDeviceInfo(vkInstance, physicalDevice, logicalDevice, graphicsQueueFamilyIndex);
+        public bool IsSurfaceCaptureSupported(ulong vkSurface) => captureHost.IsSurfaceCaptureSupported(vkSurface);
+        public void ArmSurfaceCapture(ulong vkSurface, int visibleWidth, int visibleHeight)
+            => captureHost.ArmSurfaceCapture(vkSurface, visibleWidth, visibleHeight);
+        public void CancelSurfaceCapture(ulong vkSurface) => captureHost.CancelSurfaceCapture(vkSurface);
+        public bool TryConsumeSurfaceCapture(ulong vkSurface, out FrameCaptureResult result)
+            => captureHost.TryConsumeSurfaceCapture(vkSurface, out result);
+        public void ForgetSurface(ulong vkSurface) => captureHost.ForgetSurface(vkSurface);
+        public void Dispose() => inner.Dispose();
+    }
+
+    private sealed class NativeMetalDrawableSourceAdapter(INativeMetalDrawableSource inner) : IMetalDrawableSource
+    {
+        public nint MetalLayerHandle => inner.MetalLayerHandle;
+        public bool TryAcquireNextDrawable(out nint metalDrawable, out int physicalWidth, out int physicalHeight)
+            => inner.TryAcquireNextDrawable(out metalDrawable, out physicalWidth, out physicalHeight);
+        public void ReleaseDrawable(nint metalDrawable) => inner.ReleaseDrawable(metalDrawable);
+        public void OnDrawableResize(int physicalWidth, int physicalHeight, float scaleFactor)
+            => inner.OnDrawableResize(physicalWidth, physicalHeight, scaleFactor);
+        public bool SupportsFrameCapture => inner.SupportsFrameCapture;
+        public void RequestNextFrameCapture() => inner.RequestNextFrameCapture();
+        public bool TryConsumeCapturedFrame(out byte[] bgraPixels, out int width, out int height)
+            => inner.TryConsumeCapturedFrame(out bgraPixels, out width, out height);
+        public string? LastCaptureFailureReason => inner.LastCaptureFailureReason;
+        public void Dispose() => inner.Dispose();
+    }
+
+    private sealed class NativeOpenGlesFramebufferProviderAdapter(INativeOpenGlesFramebufferProvider inner) : IOpenGlesFramebufferProvider
+    {
+        public nint GetProcAddress(string procName) => inner.GetProcAddress(procName);
+        public ulong FramebufferHandle => inner.FramebufferHandle;
+        public ImpellerPixelFormat PixelFormat => (ImpellerPixelFormat)(int)inner.SurfacePixelFormat;
+        public NativeSurfacePixelFormat SurfacePixelFormat => inner.SurfacePixelFormat;
+        public bool MakeCurrent() => inner.MakeCurrent();
+        public void ReleaseCurrent() => inner.ReleaseCurrent();
+        public void SwapBuffers() => inner.SwapBuffers();
+        public void Dispose() => inner.Dispose();
     }
 }

@@ -5,12 +5,12 @@
     <DefineConstants Condition="'$(EnableWasmTarget)' == 'true' or '$(RuntimeIdentifier)' == 'browser-wasm' or '$(TargetFramework)' == 'net11.0-browser'">$(DefineConstants);BROWSER</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>WowUI.Platform.Browser</RootNamespace>
-    <Description>Browser and WebAssembly platform host with Skwasm / SkiaSharp backend, JS interop, hidden-input CJK IME bridge, web font loader, ARIA accessibility projection, and wowui-skwasm.js runtime.</Description>
-    <PackageTags>wowui;platform;browser;wasm;skwasm;skia;ime;aria;aot;dotnet</PackageTags>
+    <Description>Browser and WebAssembly platform host with WebGL 2.0 SDF GPU &amp; Canvas2D system typography bridge, JS interop, hidden-input CJK IME bridge, web font loader, ARIA accessibility projection, and wowui-skwasm.js runtime.</Description>
+    <PackageTags>wowui;platform;browser;wasm;webgl2;sdf;ime;aria;aot;dotnet</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
-    <ProjectReference Include="..\WowUI.Rendering.Web\WowUI.Rendering.Web.csproj" />
+    <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="wwwroot\wowui-skwasm.js"

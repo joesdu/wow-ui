@@ -1,11 +1,11 @@
 {
   "$schema": "http://json.schemastore.org/template",
   "author": "WowUI Team",
-  "classifications": [ "WowUI", "WebAssembly", "Browser", "Skwasm", "UI" ],
+  "classifications": [ "WowUI", "WebAssembly", "Browser", "WebGL2", "UI" ],
   "identity": "WowUI.Templates.Wasm",
-  "name": "WowUI WebAssembly App (Skwasm / SkiaSharp)",
+  "name": "WowUI WebAssembly App (WebGL 2.0 GPU)",
   "shortName": "wowui-wasm",
-  "description": "WebAssembly Skwasm / SkiaSharp application built on WowUI.Platform.Browser and Ant Design (verifies Skia rendering on net11.0 and builds browser-wasm with -p:EnableWasmTarget=true).",
+  "description": "WebAssembly application built on WowUI.Browser (WebGL 2.0 analytical SDF + native OS Canvas2D typography) and Ant Design (verifies headless rendering on net11.0 and builds browser-wasm with -p:EnableWasmTarget=true).",
   "sourceName": "WowUIWasmApp",
   "preferNameDirectory": true,
   "tags": {

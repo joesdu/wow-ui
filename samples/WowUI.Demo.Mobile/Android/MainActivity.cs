@@ -97,7 +97,7 @@ public sealed class MainActivity : WowUiAndroidActivity
         var summary = _showcase.GetSummary();
         Log.Info(
             LogTag,
-            $"{reason} | GpuApi={AndroidHost.ActiveBackendKind} | NativeGpu={_showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={_showcase.Backend.GpuPresentedFrames} | Fonts={_showcase.Backend.RegisteredFontCount} | DrawCmds={frame.DrawCommands} | Clicks={summary.ClickCount} | Theme={(summary.IsDarkTheme ? "Dark" : "Light")} | SafeArea=({summary.ActiveSafeArea.Top:F0},{summary.ActiveSafeArea.Bottom:F0},{summary.ActiveSafeArea.Left:F0},{summary.ActiveSafeArea.Right:F0}) | SurfaceCreated={SurfaceCreatedCount} | SurfaceDestroyed={SurfaceDestroyedCount} | VkDiag={LiveAndroidNativeDriver.LastVulkanSwapchainDiagnostics}");
+            $"{reason} | GpuApi={AndroidHost.ActiveBackendKind} | NativeGpu={_showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={_showcase.Backend.GpuPresentedFrames} | Fonts={_showcase.RegisteredFontCount} | DrawCmds={frame.DrawCommands} | Clicks={summary.ClickCount} | Theme={(summary.IsDarkTheme ? "Dark" : "Light")} | SafeArea=({summary.ActiveSafeArea.Top:F0},{summary.ActiveSafeArea.Bottom:F0},{summary.ActiveSafeArea.Left:F0},{summary.ActiveSafeArea.Right:F0}) | SurfaceCreated={SurfaceCreatedCount} | SurfaceDestroyed={SurfaceDestroyedCount} | VkDiag={LiveAndroidNativeDriver.LastVulkanSwapchainDiagnostics}");
     }
 
     protected override void OnDestroy()

@@ -1,6 +1,6 @@
 using WowUI.Core;
 using WowUI.Platform.Abstractions;
-using WowUI.Rendering.Impeller;
+using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Platform.Mobile.Ios;
 
@@ -25,6 +25,9 @@ public sealed class IosSurfaceHostOptions
     /// <summary>Preferred rendering execution mode (defaults to dual-thread pipelined).</summary>
     public RenderExecutionMode PreferredExecutionMode { get; init; } = RenderExecutionMode.DualThreadPipelined;
 
+    /// <summary>Optional pluggable render backend factory used by <see cref="IosSurfaceHost.CreateRenderBackend()"/>.</summary>
+    public IWowUIRenderBackendFactory? RenderBackendFactory { get; init; }
+
     /// <summary>Optional <c>CAMetalLayer</c> driver override for deterministic headless unit tests.</summary>
     public IIosMetalLayerDriver? MetalLayerDriver { get; init; }
 
@@ -35,9 +38,9 @@ public sealed class IosSurfaceHostOptions
     public IIosSurfaceBackendBridge? BackendBridge { get; init; }
 
     /// <summary>
-    /// Controls whether <see cref="ImpellerIosSurfaceBridge"/> invokes <see cref="ImpellerRenderBackend"/>'s
+    /// Controls whether <see cref="ImpellerIosSurfaceBridge"/> invokes the active <see cref="IWowUIRenderBackendFactory"/>'s
     /// live multi-platform Metal attach/detach/reattach APIs directly. Defaults to <see cref="OperatingSystem.IsIOS"/>;
-    /// tests using <c>IImpellerSurfaceTestRuntime</c> can set this to <see langword="true"/> to exercise the full backend path off-device.
+    /// tests can set this to <see langword="true"/> to exercise the full backend attachment path off-device.
     /// </summary>
     public bool? AttachNativeImpeller { get; init; }
 
@@ -67,7 +70,7 @@ public sealed class IosSurfaceHostOptions
 }
 
 /// <summary>
-/// Adapter bridging <see cref="IosSurfaceHost"/> Metal layer lifecycle onto <see cref="ImpellerRenderBackend"/>'s
+/// Adapter bridging <see cref="IosSurfaceHost"/> Metal layer lifecycle onto an <see cref="IRenderBackend"/>'s
 /// multi-platform Metal attachment APIs.
 /// </summary>
 public interface IIosSurfaceBackendBridge : IDisposable
@@ -77,32 +80,34 @@ public interface IIosSurfaceBackendBridge : IDisposable
     int SurfaceDetachCount { get; }
 
     void AttachMetal(
-        ImpellerRenderBackend backend,
+        IRenderBackend backend,
         IosMetalDrawableSource drawableSource,
         int physicalWidth,
         int physicalHeight,
         float scaleFactor);
 
-    void DetachSurfaceKeepContext(ImpellerRenderBackend backend);
-    void OnSurfaceChanged(ImpellerRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor);
+    void DetachSurfaceKeepContext(IRenderBackend backend);
+    void OnSurfaceChanged(IRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor);
 }
 
 /// <summary>
-/// Default <see cref="IIosSurfaceBackendBridge"/> wired directly onto <see cref="ImpellerRenderBackend"/>'s
-/// multi-platform <see cref="ImpellerRenderBackend.AttachMetalDrawableSource"/>,
-/// <see cref="ImpellerRenderBackend.ReattachMetalDrawableSource"/>, and
-/// <see cref="ImpellerRenderBackend.DetachSurfaceKeepContext"/> APIs.
+/// Default <see cref="IIosSurfaceBackendBridge"/> dispatching Metal drawable attachment onto the active
+/// <see cref="IWowUIRenderBackendFactory.AttachSurface"/> and <see cref="IRenderBackend.DetachSurfaceKeepContext"/> APIs.
 /// On non-iOS headless hosts (when <see cref="AttachNativeImpeller"/> is false), safely preserves headless
 /// frame submission without invoking absent Metal runtime entry points.
 /// </summary>
 public sealed class ImpellerIosSurfaceBridge : IIosSurfaceBackendBridge
 {
-    public ImpellerIosSurfaceBridge(bool? attachNativeImpeller = null)
+    private IWowUIRenderBackendFactory? _factory;
+    private bool _hasAttachedContextOnce;
+
+    public ImpellerIosSurfaceBridge(bool? attachNativeImpeller = null, IWowUIRenderBackendFactory? factory = null)
     {
         AttachNativeImpeller = attachNativeImpeller ?? OperatingSystem.IsIOS();
+        _factory = factory;
     }
 
-    /// <summary>When true, invokes <see cref="ImpellerRenderBackend"/>'s native Metal attach/detach/reattach methods directly.</summary>
+    /// <summary>When true, invokes the active factory's native Metal attach/detach/reattach methods directly.</summary>
     public bool AttachNativeImpeller { get; }
 
     public bool IsMetalAttached { get; private set; }
@@ -110,8 +115,34 @@ public sealed class ImpellerIosSurfaceBridge : IIosSurfaceBackendBridge
     public int MetalReattachCount { get; private set; }
     public int SurfaceDetachCount { get; private set; }
 
+    internal void SetFactory(IWowUIRenderBackendFactory? factory) => _factory = factory;
+
+    private IWowUIRenderBackendFactory? ResolveCompatibleFactory(IRenderBackend backend)
+    {
+        var candidate = _factory ?? MobilePlatformHost.DefaultRenderBackendFactory;
+        if (candidate is null)
+        {
+            return null;
+        }
+
+        var backendName = backend.BackendName;
+        if (string.Equals(candidate.EngineName, "WowUI.Gpu", StringComparison.Ordinal)
+            && backendName.StartsWith("NImpeller", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (string.Equals(candidate.EngineName, "NImpeller", StringComparison.Ordinal)
+            && backendName.StartsWith("WowUI.Gpu", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return candidate;
+    }
+
     public void AttachMetal(
-        ImpellerRenderBackend backend,
+        IRenderBackend backend,
         IosMetalDrawableSource drawableSource,
         int physicalWidth,
         int physicalHeight,
@@ -120,16 +151,14 @@ public sealed class ImpellerIosSurfaceBridge : IIosSurfaceBackendBridge
         ArgumentNullException.ThrowIfNull(backend);
         ArgumentNullException.ThrowIfNull(drawableSource);
 
-        if (AttachNativeImpeller)
+        var isReattach = _hasAttachedContextOnce && !IsMetalAttached;
+        if (AttachNativeImpeller && ResolveCompatibleFactory(backend) is { } factory)
         {
-            if (backend.IsContextAlive && backend.ActiveSurfaceKind == ImpellerSurfaceKind.Metal)
+            var surface = NativeRenderSurface.CreateMetal(drawableSource, physicalWidth, physicalHeight, scaleFactor);
+            factory.AttachSurface(backend, in surface);
+            if (isReattach)
             {
-                backend.ReattachMetalDrawableSource(drawableSource, physicalWidth, physicalHeight, scaleFactor);
                 MetalReattachCount++;
-            }
-            else
-            {
-                backend.AttachMetalDrawableSource(drawableSource, physicalWidth, physicalHeight, scaleFactor);
             }
         }
         else
@@ -137,11 +166,12 @@ public sealed class ImpellerIosSurfaceBridge : IIosSurfaceBackendBridge
             backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
         }
 
+        _hasAttachedContextOnce = true;
         IsMetalAttached = true;
         MetalAttachCount++;
     }
 
-    public void DetachSurfaceKeepContext(ImpellerRenderBackend backend)
+    public void DetachSurfaceKeepContext(IRenderBackend backend)
     {
         ArgumentNullException.ThrowIfNull(backend);
         if (!IsMetalAttached)
@@ -162,7 +192,7 @@ public sealed class ImpellerIosSurfaceBridge : IIosSurfaceBackendBridge
         SurfaceDetachCount++;
     }
 
-    public void OnSurfaceChanged(ImpellerRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
+    public void OnSurfaceChanged(IRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
     {
         ArgumentNullException.ThrowIfNull(backend);
         backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
@@ -171,6 +201,7 @@ public sealed class ImpellerIosSurfaceBridge : IIosSurfaceBackendBridge
     public void Dispose()
     {
         IsMetalAttached = false;
+        _hasAttachedContextOnce = false;
     }
 }
 
@@ -188,9 +219,11 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     private readonly IosSurfaceHostOptions _options;
     private readonly IIosMetalLayerDriver _metalDriver;
     private readonly IIosSurfaceBackendBridge _backendBridge;
+    private readonly ImpellerIosSurfaceBridge? _defaultBackendBridge;
     private readonly bool _ownsBackendBridge;
     private readonly bool _ownsDeviceFeatures;
-    private ImpellerRenderBackend? _backend;
+    private IWowUIRenderBackendFactory? _activeFactory;
+    private IRenderBackend? _backend;
     private IosMetalDrawableSource? _drawableSource;
     private TouchInputRouter? _touchRouter;
     private nint _viewHandle;
@@ -204,8 +237,19 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     {
         _options = options ?? new IosSurfaceHostOptions();
         _metalDriver = _options.MetalLayerDriver ?? LiveIosMetalLayerDriver.Shared;
-        _ownsBackendBridge = _options.BackendBridge is null;
-        _backendBridge = _options.BackendBridge ?? new ImpellerIosSurfaceBridge(_options.AttachNativeImpeller);
+        _activeFactory = _options.RenderBackendFactory;
+
+        if (_options.BackendBridge is not null)
+        {
+            _ownsBackendBridge = false;
+            _backendBridge = _options.BackendBridge;
+        }
+        else
+        {
+            _ownsBackendBridge = true;
+            _defaultBackendBridge = new ImpellerIosSurfaceBridge(_options.AttachNativeImpeller, _activeFactory);
+            _backendBridge = _defaultBackendBridge;
+        }
 
         SafeAreaObserver = new IosSafeAreaObserver(_options.InitialSafeArea);
         DisplayLink = new IosDisplayLinkPacer(_options.EnableProMotion, _options.TimeProvider);
@@ -280,8 +324,8 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     /// <summary>Current physical drawable height in pixels.</summary>
     public int PhysicalHeight => _physicalHeight;
 
-    /// <summary>Attached <see cref="ImpellerRenderBackend"/>, if any.</summary>
-    public ImpellerRenderBackend? RenderBackend => _backend;
+    /// <summary>Attached <see cref="IRenderBackend"/>, if any.</summary>
+    public IRenderBackend? RenderBackend => _backend;
 
     /// <summary>Exposes the active surface backend bridge for lifecycle diagnostics and tests.</summary>
     public IIosSurfaceBackendBridge BackendBridge => _backendBridge;
@@ -299,13 +343,13 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     public int RedrawRequestCount { get; private set; }
 
     /// <inheritdoc />
-    public SurfaceState SurfaceState { get; private set; } = SurfaceState.None;
+    public SurfaceState SurfaceState { get; private set; }
 
     /// <inheritdoc />
-    public MobileAppLifecycleState AppLifecycleState { get; private set; } = MobileAppLifecycleState.Created;
+    public MobileAppLifecycleState AppLifecycleState { get; private set; }
 
     /// <inheritdoc />
-    public MobileOrientation Orientation { get; private set; } = MobileOrientation.Portrait;
+    public MobileOrientation Orientation { get; private set; }
 
     /// <inheritdoc />
     public WindowMetrics CurrentMetrics { get; private set; }
@@ -337,20 +381,49 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     /// <summary>Links a <see cref="TouchInputRouter"/> so active gestures cancel on backgrounding or surface loss.</summary>
     public void AttachTouchRouter(TouchInputRouter? router) => _touchRouter = router;
 
-    /// <summary>Creates and attaches an <see cref="ImpellerRenderBackend"/> configured for Metal.</summary>
-    public ImpellerRenderBackend CreateRenderBackend()
+    /// <summary>Creates and attaches an <see cref="IRenderBackend"/> configured for Metal or headless fallback.</summary>
+    public IRenderBackend CreateRenderBackend() => CreateRenderBackend(factory: null);
+
+    /// <summary>Creates and attaches an <see cref="IRenderBackend"/> using <paramref name="factory"/> (or configured/default factory or headless fallback).</summary>
+    public IRenderBackend CreateRenderBackend(IWowUIRenderBackendFactory? factory)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var backend = new ImpellerRenderBackend(ImpellerGraphicsApi.Metal, _options.PreferredExecutionMode);
-        AttachRenderBackend(backend);
+        var effectiveFactory = factory ?? _options.RenderBackendFactory ?? MobilePlatformHost.DefaultRenderBackendFactory;
+        _activeFactory = effectiveFactory;
+        _defaultBackendBridge?.SetFactory(effectiveFactory);
+
+        IRenderBackend backend;
+        if (effectiveFactory is null)
+        {
+            backend = new MobileHeadlessFallbackBackend(_options.PreferredExecutionMode);
+        }
+        else
+        {
+            var headlessSurface = NativeRenderSurface.CreateHeadless(_physicalWidth, _physicalHeight, CurrentMetrics.ScaleFactor);
+            var creationOptions = new RenderBackendCreationOptions(ExecutionMode: _options.PreferredExecutionMode);
+            backend = effectiveFactory.CreateBackend(in headlessSurface, in creationOptions);
+        }
+
+        AttachRenderBackend(backend, effectiveFactory);
         return backend;
     }
 
-    /// <summary>Attaches an externally constructed <see cref="ImpellerRenderBackend"/> to this iOS Metal host.</summary>
-    public void AttachRenderBackend(ImpellerRenderBackend backend)
+    /// <summary>Attaches an externally constructed <see cref="IRenderBackend"/> to this iOS Metal host.</summary>
+    public void AttachRenderBackend(IRenderBackend backend, IWowUIRenderBackendFactory? factory = null)
     {
         ArgumentNullException.ThrowIfNull(backend);
         ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (factory is not null)
+        {
+            _activeFactory = factory;
+            _defaultBackendBridge?.SetFactory(factory);
+        }
+        else if (_activeFactory is null && _options.RenderBackendFactory is not null)
+        {
+            _activeFactory = _options.RenderBackendFactory;
+            _defaultBackendBridge?.SetFactory(_activeFactory);
+        }
 
         _backend = backend;
         if (SurfaceState == SurfaceState.Active && _drawableSource is not null)
@@ -405,7 +478,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         if (_drawableSource is not null)
         {
             _drawableSource.SetBackgroundSuspended(true);
-            if (_backend is { IsDisposed: false } existingBackend)
+            if (_backend is { } existingBackend)
             {
                 _backendBridge.DetachSurfaceKeepContext(existingBackend);
             }
@@ -431,7 +504,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
             var isBackground = AppLifecycleState is MobileAppLifecycleState.Paused or MobileAppLifecycleState.Stopped or MobileAppLifecycleState.Destroyed;
             _drawableSource.SetBackgroundSuspended(isBackground);
 
-            if (_backend is { IsDisposed: false } backend)
+            if (_backend is { } backend)
             {
                 _backendBridge.AttachMetal(backend, _drawableSource, _physicalWidth, _physicalHeight, clampedScale);
             }
@@ -439,7 +512,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         catch
         {
             // Roll back partially attached Metal drawable source and backend attachment on failure.
-            if (_backend is { IsDisposed: false } failedBackend)
+            if (_backend is { } failedBackend)
             {
                 _backendBridge.DetachSurfaceKeepContext(failedBackend);
             }
@@ -491,7 +564,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
             || MathF.Abs(clampedScale - CurrentMetrics.ScaleFactor) > 0.0001f
             || (_drawableSource is not null && (_drawableSource.PhysicalWidth != physicalWidth || _drawableSource.PhysicalHeight != physicalHeight));
 
-        if (dimensionsOrScaleChanged && _backend is { IsDisposed: false } flushBackend)
+        if (dimensionsOrScaleChanged && _backend is { } flushBackend)
         {
             // Drain in-flight DualThread Raster frames before mutating CAMetalLayer.drawableSize on the UI thread.
             flushBackend.Flush();
@@ -505,7 +578,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
             _drawableSource?.ApplyLayerGeometryOnMainThread(_physicalWidth, _physicalHeight, clampedScale);
         }
 
-        if (_backend is { IsDisposed: false } backend)
+        if (_backend is { } backend)
         {
             _backendBridge.OnSurfaceChanged(backend, _physicalWidth, _physicalHeight, clampedScale);
         }
@@ -546,7 +619,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         DisplayLink.UpdateSurfaceState(SurfaceState.Lost);
         _drawableSource?.SetBackgroundSuspended(true);
 
-        if (_backend is { IsDisposed: false } backend)
+        if (_backend is { } backend)
         {
             _backendBridge.DetachSurfaceKeepContext(backend);
         }
@@ -572,7 +645,7 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         var isBackground = state is MobileAppLifecycleState.Paused or MobileAppLifecycleState.Stopped or MobileAppLifecycleState.Destroyed;
         DisplayLink.UpdateLifecycleState(state);
         _drawableSource?.SetBackgroundSuspended(isBackground);
-        if (isBackground && _backend is { IsDisposed: false } backend)
+        if (isBackground && _backend is { } backend)
         {
             // Drain any in-flight Raster frame AFTER blocking new drawable acquisition,
             // guaranteeing zero Metal commands execute after the app enters background.

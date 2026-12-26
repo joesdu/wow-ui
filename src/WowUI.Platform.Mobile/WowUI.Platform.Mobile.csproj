@@ -13,7 +13,7 @@
     <TargetFramework Condition="'$(TargetFrameworks)' == ''">net11.0</TargetFramework>
     <RootNamespace>WowUI.Platform.Mobile</RootNamespace>
     <Description>Cross-platform mobile host for Android (SurfaceView/ANativeWindow + Vulkan/GLES + Choreographer) and iOS (UIView/CAMetalLayer + Metal + CADisplayLink).</Description>
-    <PackageTags>wowui;platform;mobile;android;ios;vulkan;metal;aot;dotnet</PackageTags>
+    <PackageTags>wowui;platform;mobile;android;ios;opengles;vulkan;metal;aot;dotnet</PackageTags>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
@@ -26,32 +26,10 @@
 
   <!-- Conditional iOS target configuration (active only with -p:EnableMobileTargets=true and ios workload) -->
   <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
-    <!-- Matches Avalonia.NImpeller.Native.ios Info.plist MinimumOSVersion (15.0) -->
     <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
     <DefineConstants>$(DefineConstants);IOS</DefineConstants>
-    <WowUiIosImpellerRid Condition="'$(RuntimeIdentifier)' == 'iossimulator-arm64' or '$(RuntimeIdentifier)' == 'iossimulator-x64'">iossimulator</WowUiIosImpellerRid>
-    <WowUiIosImpellerRid Condition="'$(WowUiIosImpellerRid)' == ''">ios</WowUiIosImpellerRid>
     <MtouchExtraArgs>$(MtouchExtraArgs) --gcc_flags="-framework Metal -framework QuartzCore -framework UIKit -framework CoreGraphics -framework CoreText -framework UserNotifications -framework AVFoundation -framework Photos -framework CoreLocation"</MtouchExtraArgs>
   </PropertyGroup>
-
-  <!-- Avalonia.NImpeller.Native.ios automatically supplies runtimes/{ios,iossimulator}/native/impeller.framework
-       (embedded MH_DYLIB fat framework) to .NET iOS SDK; opt-in manual NativeReference override derives its
-       version centrally from Directory.Packages.props ($(AvaloniaNImpellerVersion)) at target time. -->
-  <Target Name="WowUiResolveManualIosImpellerFramework"
-          BeforeTargets="BeforeResolveReferences;ResolveNativeReferences"
-          Condition="'$(TargetFramework)' == 'net11.0-ios' and '$(WowUiManualImpellerNativeRef)' == 'true'">
-    <PropertyGroup>
-      <WowUiImpellerFrameworkPath Condition="'$(NuGetPackageRoot)' != '' and '$(AvaloniaNImpellerVersion)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))avalonia.nimpeller.native.ios/$(AvaloniaNImpellerVersion)/runtimes/$(WowUiIosImpellerRid)/native/impeller.framework</WowUiImpellerFrameworkPath>
-    </PropertyGroup>
-    <ItemGroup Condition="'$(WowUiImpellerFrameworkPath)' != '' and Exists('$(WowUiImpellerFrameworkPath)')">
-      <NativeReference Include="$(WowUiImpellerFrameworkPath)">
-        <Kind>Framework</Kind>
-        <SmartLink>true</SmartLink>
-        <ForceLoad>false</ForceLoad>
-        <Frameworks>Metal QuartzCore UIKit CoreGraphics CoreText Foundation</Frameworks>
-      </NativeReference>
-    </ItemGroup>
-  </Target>
 
   <ItemGroup>
     <InternalsVisibleTo Include="WowUI.Tests" />
@@ -59,6 +37,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
-    <ProjectReference Include="..\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj" />
+    <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
   </ItemGroup>
 </Project>

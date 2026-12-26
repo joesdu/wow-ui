@@ -12,6 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />
-    <ProjectReference Include="..\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj" />
+    <ProjectReference Include="..\WowUI.Rendering.Abstractions\WowUI.Rendering.Abstractions.csproj" />
   </ItemGroup>
 </Project>

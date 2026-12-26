@@ -1,5 +1,6 @@
+using WowUI.Core;
 using WowUI.Platform.Abstractions;
-using WowUI.Rendering.Impeller;
+using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Platform.Mobile.Android;
 
@@ -36,7 +37,10 @@ public sealed class AndroidSurfaceHostOptions
     public float RefreshRateHz { get; init; } = 60f;
 
     /// <summary>Preferred rendering execution mode (defaults to dual-thread pipelined UI + Raster).</summary>
-    public Core.RenderExecutionMode PreferredExecutionMode { get; init; } = Core.RenderExecutionMode.DualThreadPipelined;
+    public RenderExecutionMode PreferredExecutionMode { get; init; } = RenderExecutionMode.DualThreadPipelined;
+
+    /// <summary>Optional pluggable render backend factory used by <see cref="AndroidSurfaceHost.CreateRenderBackend()"/>.</summary>
+    public IWowUIRenderBackendFactory? RenderBackendFactory { get; init; }
 
     /// <summary>Optional native driver override for deterministic headless unit tests.</summary>
     public IAndroidNativeDriver? NativeDriver { get; init; }
@@ -48,9 +52,9 @@ public sealed class AndroidSurfaceHostOptions
     public IAndroidSurfaceBackendBridge? BackendBridge { get; init; }
 
     /// <summary>
-    /// Controls whether <see cref="ImpellerAndroidSurfaceBridge"/> invokes <see cref="ImpellerRenderBackend"/>'s
+    /// Controls whether <see cref="ImpellerAndroidSurfaceBridge"/> invokes the active <see cref="IWowUIRenderBackendFactory"/>'s
     /// live multi-platform GPU attach/detach/reattach APIs directly. Defaults to <see cref="OperatingSystem.IsAndroid"/>;
-    /// tests using <c>IImpellerSurfaceTestRuntime</c> can set this to <see langword="true"/> to exercise the full backend path off-device.
+    /// tests can set this to <see langword="true"/> to exercise the full backend attachment path off-device.
     /// </summary>
     public bool? AttachNativeImpeller { get; init; }
 
@@ -80,7 +84,7 @@ public sealed class AndroidSurfaceHostOptions
 }
 
 /// <summary>
-/// Adapter bridging <see cref="AndroidSurfaceHost"/> lifecycle transitions onto <see cref="ImpellerRenderBackend"/>'s
+/// Adapter bridging <see cref="AndroidSurfaceHost"/> lifecycle transitions onto an <see cref="IRenderBackend"/>'s
 /// multi-platform Vulkan / OpenGL ES attach, detach-keep-context, and reattach APIs.
 /// </summary>
 public interface IAndroidSurfaceBackendBridge : IDisposable
@@ -94,7 +98,7 @@ public interface IAndroidSurfaceBackendBridge : IDisposable
     AndroidGraphicsBackendKind AttachedBackendKind { get; }
 
     void AttachVulkan(
-        ImpellerRenderBackend backend,
+        IRenderBackend backend,
         AndroidVulkanSurfaceProvider provider,
         int physicalWidth,
         int physicalHeight,
@@ -102,41 +106,40 @@ public interface IAndroidSurfaceBackendBridge : IDisposable
         bool enableValidation);
 
     void ReattachVulkan(
-        ImpellerRenderBackend backend,
+        IRenderBackend backend,
         AndroidVulkanSurfaceProvider provider,
         int physicalWidth,
         int physicalHeight,
         float scaleFactor);
 
     void AttachOpenGles(
-        ImpellerRenderBackend backend,
+        IRenderBackend backend,
         AndroidOpenGlesSurfaceProvider provider,
         int physicalWidth,
         int physicalHeight,
         float scaleFactor);
 
-    void DetachSurfaceKeepContext(ImpellerRenderBackend backend);
-    void OnSurfaceChanged(ImpellerRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor);
+    void DetachSurfaceKeepContext(IRenderBackend backend);
+    void OnSurfaceChanged(IRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor);
 }
 
 /// <summary>
-/// Default <see cref="IAndroidSurfaceBackendBridge"/> wired directly onto <see cref="ImpellerRenderBackend"/>'s
-/// multi-platform <see cref="ImpellerRenderBackend.AttachVulkanSurface"/>,
-/// <see cref="ImpellerRenderBackend.DetachSurfaceKeepContext"/>,
-/// <see cref="ImpellerRenderBackend.ReattachVulkanSurface"/>,
-/// <see cref="ImpellerRenderBackend.AttachOpenGlesFramebuffer"/>, and
-/// <see cref="ImpellerRenderBackend.ReattachOpenGlesFramebuffer"/> APIs.
+/// Default <see cref="IAndroidSurfaceBackendBridge"/> dispatching surface attachment onto the active
+/// <see cref="IWowUIRenderBackendFactory.AttachSurface"/> and <see cref="IRenderBackend.DetachSurfaceKeepContext"/> APIs.
 /// On non-Android headless hosts (when <see cref="AttachNativeImpeller"/> is false), preserves headless frame submission
 /// safely without invoking absent Android native Vulkan/EGL loaders.
 /// </summary>
 public sealed class ImpellerAndroidSurfaceBridge : IAndroidSurfaceBackendBridge
 {
-    public ImpellerAndroidSurfaceBridge(bool? attachNativeImpeller = null)
+    private IWowUIRenderBackendFactory? _factory;
+
+    public ImpellerAndroidSurfaceBridge(bool? attachNativeImpeller = null, IWowUIRenderBackendFactory? factory = null)
     {
         AttachNativeImpeller = attachNativeImpeller ?? OperatingSystem.IsAndroid();
+        _factory = factory;
     }
 
-    /// <summary>When true, invokes <see cref="ImpellerRenderBackend"/>'s native multi-platform GPU attach/detach/reattach methods directly.</summary>
+    /// <summary>When true, invokes the active factory's native multi-platform GPU attach/detach/reattach methods directly.</summary>
     public bool AttachNativeImpeller { get; }
 
     public bool IsContextInitialized { get; private set; }
@@ -147,8 +150,34 @@ public sealed class ImpellerAndroidSurfaceBridge : IAndroidSurfaceBackendBridge
     public int SwapchainReattachCount { get; private set; }
     public AndroidGraphicsBackendKind AttachedBackendKind { get; private set; }
 
+    internal void SetFactory(IWowUIRenderBackendFactory? factory) => _factory = factory;
+
+    private IWowUIRenderBackendFactory? ResolveCompatibleFactory(IRenderBackend backend)
+    {
+        var candidate = _factory ?? MobilePlatformHost.DefaultRenderBackendFactory;
+        if (candidate is null)
+        {
+            return null;
+        }
+
+        var backendName = backend.BackendName;
+        if (string.Equals(candidate.EngineName, "WowUI.Gpu", StringComparison.Ordinal)
+            && backendName.StartsWith("NImpeller", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (string.Equals(candidate.EngineName, "NImpeller", StringComparison.Ordinal)
+            && backendName.StartsWith("WowUI.Gpu", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return candidate;
+    }
+
     public void AttachVulkan(
-        ImpellerRenderBackend backend,
+        IRenderBackend backend,
         AndroidVulkanSurfaceProvider provider,
         int physicalWidth,
         int physicalHeight,
@@ -157,10 +186,12 @@ public sealed class ImpellerAndroidSurfaceBridge : IAndroidSurfaceBackendBridge
     {
         ArgumentNullException.ThrowIfNull(backend);
         ArgumentNullException.ThrowIfNull(provider);
+        _ = enableValidation;
 
-        if (AttachNativeImpeller)
+        if (AttachNativeImpeller && ResolveCompatibleFactory(backend) is { } factory)
         {
-            backend.AttachVulkanSurface(provider, physicalWidth, physicalHeight, scaleFactor, enableValidation);
+            var surface = NativeRenderSurface.CreateVulkan(provider, physicalWidth, physicalHeight, scaleFactor);
+            factory.AttachSurface(backend, in surface);
         }
         else
         {
@@ -179,7 +210,7 @@ public sealed class ImpellerAndroidSurfaceBridge : IAndroidSurfaceBackendBridge
     }
 
     public void ReattachVulkan(
-        ImpellerRenderBackend backend,
+        IRenderBackend backend,
         AndroidVulkanSurfaceProvider provider,
         int physicalWidth,
         int physicalHeight,
@@ -188,15 +219,16 @@ public sealed class ImpellerAndroidSurfaceBridge : IAndroidSurfaceBackendBridge
         ArgumentNullException.ThrowIfNull(backend);
         ArgumentNullException.ThrowIfNull(provider);
 
-        if (!IsContextInitialized || (AttachNativeImpeller && !backend.IsContextAlive))
+        if (!IsContextInitialized)
         {
             AttachVulkan(backend, provider, physicalWidth, physicalHeight, scaleFactor, enableValidation: false);
             return;
         }
 
-        if (AttachNativeImpeller)
+        if (AttachNativeImpeller && ResolveCompatibleFactory(backend) is { } factory)
         {
-            backend.ReattachVulkanSurface(provider, physicalWidth, physicalHeight, scaleFactor);
+            var surface = NativeRenderSurface.CreateVulkan(provider, physicalWidth, physicalHeight, scaleFactor);
+            factory.AttachSurface(backend, in surface);
         }
         else
         {
@@ -209,7 +241,7 @@ public sealed class ImpellerAndroidSurfaceBridge : IAndroidSurfaceBackendBridge
     }
 
     public void AttachOpenGles(
-        ImpellerRenderBackend backend,
+        IRenderBackend backend,
         AndroidOpenGlesSurfaceProvider provider,
         int physicalWidth,
         int physicalHeight,
@@ -219,17 +251,10 @@ public sealed class ImpellerAndroidSurfaceBridge : IAndroidSurfaceBackendBridge
         ArgumentNullException.ThrowIfNull(provider);
 
         var isReattach = IsContextInitialized && !IsSurfaceAttached && AttachedBackendKind == AndroidGraphicsBackendKind.OpenGles3;
-        if (AttachNativeImpeller)
+        if (AttachNativeImpeller && ResolveCompatibleFactory(backend) is { } factory)
         {
-            if (backend.IsContextAlive && backend.ActiveSurfaceKind == ImpellerSurfaceKind.OpenGLES)
-            {
-                backend.ReattachOpenGlesFramebuffer(provider, physicalWidth, physicalHeight, scaleFactor);
-                isReattach = true;
-            }
-            else
-            {
-                backend.AttachOpenGlesFramebuffer(provider, physicalWidth, physicalHeight, scaleFactor);
-            }
+            var surface = NativeRenderSurface.CreateOpenGles(provider, physicalWidth, physicalHeight, scaleFactor);
+            factory.AttachSurface(backend, in surface);
         }
         else
         {
@@ -251,7 +276,7 @@ public sealed class ImpellerAndroidSurfaceBridge : IAndroidSurfaceBackendBridge
         SwapchainAttachCount++;
     }
 
-    public void DetachSurfaceKeepContext(ImpellerRenderBackend backend)
+    public void DetachSurfaceKeepContext(IRenderBackend backend)
     {
         ArgumentNullException.ThrowIfNull(backend);
         if (!IsSurfaceAttached)
@@ -272,7 +297,7 @@ public sealed class ImpellerAndroidSurfaceBridge : IAndroidSurfaceBackendBridge
         SurfaceDetachCount++;
     }
 
-    public void OnSurfaceChanged(ImpellerRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
+    public void OnSurfaceChanged(IRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
     {
         ArgumentNullException.ThrowIfNull(backend);
         backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
@@ -289,7 +314,7 @@ public sealed class ImpellerAndroidSurfaceBridge : IAndroidSurfaceBackendBridge
 /// <summary>
 /// Android <c>SurfaceView</c> / <c>ANativeWindow</c> platform host implementing:
 /// <list type="bullet">
-///   <item>Vulkan primary (<c>vkCreateAndroidSurfaceKHR</c> via <c>libvulkan.so</c>) with automatic OpenGL ES 3.0 (<c>EGLSurface</c>) fallback.</item>
+///   <item>OpenGL ES 3.0 (<c>EGLSurface</c>) direct attachment for <c>WowUI.Gpu</c> or Vulkan primary (<c>vkCreateAndroidSurfaceKHR</c>) with automatic OpenGL ES 3.0 fallback for <c>NImpeller</c>.</item>
 ///   <item>Full Android surface lifecycle state machine (<c>SurfaceCreated</c> -> <c>SurfaceChanged</c> -> <c>SurfaceDestroyed</c> -> <c>SurfaceRecreated</c>) preserving <c>NodeArena</c>, Signals, GPU context, and font registry across backgrounding.</item>
 ///   <item><see cref="AndroidChoreographerPacer"/> VSync pacing with zero wasted background frames.</item>
 ///   <item><see cref="AndroidImeBridge"/>, <see cref="AndroidClipboard"/>, and <see cref="AndroidAccessibilityBridge"/>.</item>
@@ -300,9 +325,11 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
     private readonly AndroidSurfaceHostOptions _options;
     private readonly IAndroidNativeDriver _driver;
     private readonly IAndroidSurfaceBackendBridge _backendBridge;
+    private readonly ImpellerAndroidSurfaceBridge? _defaultBackendBridge;
     private readonly bool _ownsBackendBridge;
     private readonly bool _ownsDeviceFeatures;
-    private ImpellerRenderBackend? _backend;
+    private IWowUIRenderBackendFactory? _activeFactory;
+    private IRenderBackend? _backend;
     private AndroidVulkanSurfaceProvider? _vulkanProvider;
     private AndroidOpenGlesSurfaceProvider? _glesProvider;
     private TouchInputRouter? _touchRouter;
@@ -317,8 +344,19 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
     {
         _options = options ?? new AndroidSurfaceHostOptions();
         _driver = _options.NativeDriver ?? LiveAndroidNativeDriver.Shared;
-        _ownsBackendBridge = _options.BackendBridge is null;
-        _backendBridge = _options.BackendBridge ?? new ImpellerAndroidSurfaceBridge(_options.AttachNativeImpeller);
+        _activeFactory = _options.RenderBackendFactory;
+
+        if (_options.BackendBridge is not null)
+        {
+            _ownsBackendBridge = false;
+            _backendBridge = _options.BackendBridge;
+        }
+        else
+        {
+            _ownsBackendBridge = true;
+            _defaultBackendBridge = new ImpellerAndroidSurfaceBridge(_options.AttachNativeImpeller, _activeFactory);
+            _backendBridge = _defaultBackendBridge;
+        }
 
         _baseSafeArea = _options.InitialSafeArea;
         var density = MathF.Max(0.5f, _options.InitialDensity);
@@ -376,7 +414,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
     /// <summary>Active GPU backend selected for this Android host.</summary>
     public AndroidGraphicsBackendKind ActiveBackendKind { get; private set; }
 
-    /// <summary>Diagnostic reason when OpenGL ES 3.0 fallback was chosen instead of Vulkan.</summary>
+    /// <summary>Diagnostic reason when OpenGL ES 3.0 was chosen instead of Vulkan.</summary>
     public string? FallbackReason { get; private set; }
 
     /// <summary>Currently active <c>ANativeWindow</c> pointer, or 0 when no surface is attached.</summary>
@@ -403,20 +441,20 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
     /// <summary>Number of redraws triggered by surface creation, resize, recreation, or foreground resume.</summary>
     public int RedrawRequestCount { get; private set; }
 
-    /// <summary>Render backend attached to this host, if created via <see cref="CreateRenderBackend"/> or <see cref="AttachRenderBackend"/>.</summary>
-    public ImpellerRenderBackend? RenderBackend => _backend;
+    /// <summary>Render backend attached to this host, if created via <see cref="CreateRenderBackend()"/> or <see cref="AttachRenderBackend"/>.</summary>
+    public IRenderBackend? RenderBackend => _backend;
 
     /// <summary>Exposes the active surface backend bridge for lifecycle diagnostics and tests.</summary>
     public IAndroidSurfaceBackendBridge BackendBridge => _backendBridge;
 
     /// <inheritdoc />
-    public SurfaceState SurfaceState { get; private set; } = SurfaceState.None;
+    public SurfaceState SurfaceState { get; private set; }
 
     /// <inheritdoc />
-    public MobileAppLifecycleState AppLifecycleState { get; private set; } = MobileAppLifecycleState.Created;
+    public MobileAppLifecycleState AppLifecycleState { get; private set; }
 
     /// <inheritdoc />
-    public MobileOrientation Orientation { get; private set; } = MobileOrientation.Portrait;
+    public MobileOrientation Orientation { get; private set; }
 
     /// <inheritdoc />
     public WindowMetrics CurrentMetrics { get; private set; }
@@ -448,21 +486,51 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
     /// <summary>Links a <see cref="TouchInputRouter"/> so active gestures are cancelled automatically on <see cref="OnSurfaceDestroyed"/>.</summary>
     public void AttachTouchRouter(TouchInputRouter? router) => _touchRouter = router;
 
-    /// <summary>Creates and attaches an <see cref="ImpellerRenderBackend"/> using Vulkan (primary) or OpenGL ES 3.0 (fallback).</summary>
-    public ImpellerRenderBackend CreateRenderBackend()
+    /// <summary>Creates and attaches an <see cref="IRenderBackend"/> using the configured factory or headless fallback.</summary>
+    public IRenderBackend CreateRenderBackend() => CreateRenderBackend(factory: null);
+
+    /// <summary>Creates and attaches an <see cref="IRenderBackend"/> using <paramref name="factory"/> (or configured/default factory or headless fallback).</summary>
+    public IRenderBackend CreateRenderBackend(IWowUIRenderBackendFactory? factory)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var selectedApi = ResolvePreferredImpellerApi();
-        var backend = new ImpellerRenderBackend(selectedApi, _options.PreferredExecutionMode);
-        AttachRenderBackend(backend);
+        var effectiveFactory = factory ?? _options.RenderBackendFactory ?? MobilePlatformHost.DefaultRenderBackendFactory;
+        _activeFactory = effectiveFactory;
+        _defaultBackendBridge?.SetFactory(effectiveFactory);
+
+        IRenderBackend backend;
+        if (effectiveFactory is null)
+        {
+            backend = new MobileHeadlessFallbackBackend(_options.PreferredExecutionMode);
+        }
+        else
+        {
+            var headlessSurface = NativeRenderSurface.CreateHeadless(_physicalWidth, _physicalHeight, CurrentMetrics.ScaleFactor);
+            var creationOptions = new RenderBackendCreationOptions(
+                ExecutionMode: _options.PreferredExecutionMode,
+                EnableValidation: _options.EnableVulkanValidation);
+            backend = effectiveFactory.CreateBackend(in headlessSurface, in creationOptions);
+        }
+
+        AttachRenderBackend(backend, effectiveFactory);
         return backend;
     }
 
-    /// <summary>Attaches an externally constructed <see cref="ImpellerRenderBackend"/> to this Android surface host.</summary>
-    public void AttachRenderBackend(ImpellerRenderBackend backend)
+    /// <summary>Attaches an externally constructed <see cref="IRenderBackend"/> to this Android surface host.</summary>
+    public void AttachRenderBackend(IRenderBackend backend, IWowUIRenderBackendFactory? factory = null)
     {
         ArgumentNullException.ThrowIfNull(backend);
         ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (factory is not null)
+        {
+            _activeFactory = factory;
+            _defaultBackendBridge?.SetFactory(factory);
+        }
+        else if (_activeFactory is null && _options.RenderBackendFactory is not null)
+        {
+            _activeFactory = _options.RenderBackendFactory;
+            _defaultBackendBridge?.SetFactory(_activeFactory);
+        }
 
         _backend = backend;
         if (SurfaceState == SurfaceState.Active && _nativeWindowHandle != 0)
@@ -484,7 +552,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         // and detach the active swapchain/EGLSurface first so UI-thread EGL operations never race Raster.
         if (_nativeWindowHandle != 0)
         {
-            if (_backend is { IsDisposed: false } existingBackend)
+            if (_backend is { } existingBackend)
             {
                 _backendBridge.DetachSurfaceKeepContext(existingBackend);
             }
@@ -510,7 +578,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         catch
         {
             // Roll back all partially attached surface resources and release the ANativeWindow lease on failure.
-            if (_backend is { IsDisposed: false } failedBackend)
+            if (_backend is { } failedBackend)
             {
                 _backendBridge.DetachSurfaceKeepContext(failedBackend);
             }
@@ -551,7 +619,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         UpdateMetricsCore(physicalWidth, physicalHeight, scaleFactor);
 
-        if (_backend is { IsDisposed: false } backend)
+        if (_backend is { } backend)
         {
             _backendBridge.OnSurfaceChanged(backend, _physicalWidth, _physicalHeight, CurrentMetrics.ScaleFactor);
         }
@@ -577,7 +645,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         Choreographer.UpdateSurfaceState(SurfaceState.Lost);
 
         // Detach only the swapchain/EGLSurface; keep GPU context, textures, fonts, NodeArena, and Signals intact.
-        if (_backend is { IsDisposed: false } backend)
+        if (_backend is { } backend)
         {
             _backendBridge.DetachSurfaceKeepContext(backend);
         }
@@ -653,7 +721,24 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         float scaleFactor,
         bool isRecreation)
     {
-        var wantsGles = _options.PreferOpenGles || ActiveBackendKind == AndroidGraphicsBackendKind.OpenGles3;
+        if (_options.PreferOpenGles)
+        {
+            FallbackReason = "PreferOpenGles option enabled.";
+            AttachOpenGlesFallback(nativeWindow, physicalWidth, physicalHeight, scaleFactor);
+            return;
+        }
+
+        var activeFactory = _activeFactory ?? _options.RenderBackendFactory ?? MobilePlatformHost.DefaultRenderBackendFactory;
+        var hasExplicitBridge = !_ownsBackendBridge;
+        var preferVulkan = hasExplicitBridge || (activeFactory?.PreferNativeVulkan ?? true);
+        if (!preferVulkan)
+        {
+            FallbackReason = null;
+            AttachOpenGlesFallback(nativeWindow, physicalWidth, physicalHeight, scaleFactor);
+            return;
+        }
+
+        var wantsGles = ActiveBackendKind == AndroidGraphicsBackendKind.OpenGles3;
         if (!wantsGles && _driver.IsVulkanAvailable)
         {
             try
@@ -661,7 +746,7 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
                 _vulkanProvider?.Dispose();
                 _vulkanProvider = new AndroidVulkanSurfaceProvider(nativeWindow, _driver);
 
-                if (_backend is { IsDisposed: false } backend)
+                if (_backend is { } backend)
                 {
                     if (isRecreation && _backendBridge.IsContextInitialized)
                     {
@@ -684,10 +769,6 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
                 FallbackReason = $"Vulkan attach failed ({ex.GetType().Name}: {ex.Message}); falling back to OpenGL ES 3.0.";
             }
         }
-        else if (_options.PreferOpenGles)
-        {
-            FallbackReason = "PreferOpenGles option enabled.";
-        }
         else if (!_driver.IsVulkanAvailable)
         {
             FallbackReason = "libvulkan.so unavailable on host; falling back to OpenGL ES 3.0.";
@@ -708,20 +789,10 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         }
 
         ActiveBackendKind = AndroidGraphicsBackendKind.OpenGles3;
-        if (_backend is { IsDisposed: false } backend)
+        if (_backend is { } backend)
         {
             _backendBridge.AttachOpenGles(backend, _glesProvider, physicalWidth, physicalHeight, scaleFactor);
         }
-    }
-
-    private ImpellerGraphicsApi ResolvePreferredImpellerApi()
-    {
-        if (_options.PreferOpenGles || !_driver.IsVulkanAvailable)
-        {
-            return ImpellerGraphicsApi.OpenGLES;
-        }
-
-        return ImpellerGraphicsApi.Vulkan;
     }
 
     private void ApplyKeyboardHeight(float keyboardHeight)

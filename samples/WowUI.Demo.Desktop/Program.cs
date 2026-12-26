@@ -103,6 +103,7 @@ if (paceIdx < 0 && fpsIdx >= 0 && fpsIdx + 1 < args.Length && WowUIDesktopOption
 
 WowUI.Platform.Desktop.Linux.LinuxSessionInfo? linuxSession = OperatingSystem.IsLinux() ? WowUI.Platform.Desktop.Linux.LinuxSessionDetector.Detect() : null;
 var builder = WowUIDesktopApplication.CreateSlimBuilder(args);
+builder.UseImpeller();
 builder.Window.Headless |= linuxSession is { Backend: WowUI.Platform.Desktop.Linux.LinuxDisplayServer.Unknown }
     || !(OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS());
 // Hover / press / picker handling is tied to the in-app DevTools panel, so the default input router stays off.

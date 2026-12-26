@@ -9,7 +9,6 @@ using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
-using WowUI.Rendering.Impeller;
 using WowUI.Style;
 
 namespace WowUI.Desktop;
@@ -85,14 +84,11 @@ public sealed partial class WowUIDesktopSession : IDisposable
         using var scope = EnterSchedulerScope();
 
         var layout = new FlexLayoutEngine();
-        if (backend is ImpellerRenderBackend impellerBackend)
+        backend.TrimCachesOnMinimize = options.TrimMemoryOnMinimize;
+        if (options.MaxTextureCacheBytes >= 0L
+            && options.MaxTextureCacheBytes != backend.MaxTextureCacheBytes)
         {
-            impellerBackend.TrimCachesOnMinimize = options.TrimMemoryOnMinimize;
-            if (options.MaxTextureCacheBytes >= 0L
-                && options.MaxTextureCacheBytes != impellerBackend.MaxTextureCacheBytes)
-            {
-                impellerBackend.SetMaxTextureCacheBytes(options.MaxTextureCacheBytes);
-            }
+            backend.SetMaxTextureCacheBytes(options.MaxTextureCacheBytes);
         }
         Pipeline = new RenderFramePipeline(
             Arena,
@@ -614,7 +610,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
             return 0;
         }
 
-        var presented = Backend is ImpellerRenderBackend impeller ? impeller.GpuPresentedFrames : RenderedFrames;
+        var presented = Backend.IsNativeGpuActive ? Backend.GpuPresentedFrames : RenderedFrames;
         var ok = RenderedFrames >= autoExit && presented >= RenderedFrames;
         Log.AutoExit(_logger, ok ? "PASS" : "FAIL", RenderedFrames, presented, Backend.BackendName);
         return ok ? 0 : 1;
@@ -622,12 +618,9 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
     private void ApplyTargetFpsToHost(int normalizedFps)
     {
-        if (Backend is ImpellerRenderBackend impeller)
-        {
-            // Manual FPS lock (> 0) or uncapped (< 0) uses IMMEDIATE/MAILBOX so hardware FIFO VSync neither
-            // caps above-refresh locks (e.g. 120/144/240 FPS on a 60 Hz panel) nor adds double-buffering stalls.
-            impeller.SetPreferUncappedPresentMode(normalizedFps != WowUIDesktopOptions.VSyncFps);
-        }
+        // Manual FPS lock (> 0) or uncapped (< 0) uses IMMEDIATE/MAILBOX/tearing so hardware VSync neither
+        // caps above-refresh locks (e.g. 120/144/240 FPS on a 60 Hz panel) nor adds double-buffering stalls.
+        Backend.SetPreferUncappedPresentMode(normalizedFps != WowUIDesktopOptions.VSyncFps);
 
         if (OperatingSystem.IsWindows() && Window is Win32NativeWindow win32)
         {
@@ -831,10 +824,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     {
         if (_disposed) return;
         Pipeline.TrimMemory();
-        if (Backend is ImpellerRenderBackend impeller)
-        {
-            impeller.TrimMemory(clearDisplayListCaches: true, clearTextures: clearGpuTextures);
-        }
+        Backend.TrimMemory(clearDisplayListCaches: true, clearTextures: clearGpuTextures);
         if (trimOsWorkingSet && OperatingSystem.IsWindows())
         {
             Win32NativeWindow.TrimProcessWorkingSet();

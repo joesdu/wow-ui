@@ -14,6 +14,7 @@
     <TargetFramework Condition="'$(TargetFrameworks)' == ''">net11.0</TargetFramework>
     <RootNamespace>WowUI.Demo.Mobile</RootNamespace>
     <IsPackable>false</IsPackable>
+    <DefineConstants Condition="'$(WowUIDemoMobileDefaultGpu)' == 'true'">$(DefineConstants);WOWUI_DEMO_MOBILE_GPU_ONLY</DefineConstants>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-android'">
@@ -56,6 +57,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.Mobile\WowUI.Mobile.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Rendering.Impeller\WowUI.Rendering.Impeller.csproj"
+                      Condition="'$(WowUIDemoMobileDefaultGpu)' != 'true'" />
     <ProjectReference Include="..\..\src\WowUI.Mobile.DevTools\WowUI.Mobile.DevTools.csproj"
                       Condition="'$(Configuration)' != 'Release' or '$(WowUIEnableDevTools)' == 'true'" />
     <ProjectReference Include="..\..\src\WowUI.Router\WowUI.Router.csproj" />
@@ -66,6 +69,8 @@
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all" />
   </ItemGroup>
+  <Import Project="..\..\src\WowUI.Rendering.Impeller\buildTransitive\WowUI.Rendering.Impeller.targets"
+          Condition="'$(WowUIDemoMobileDefaultGpu)' != 'true'" />
   <Import Project="..\..\src\WowUI.Mobile.DevTools\buildTransitive\WowUI.Mobile.DevTools.targets"
           Condition="'$(Configuration)' != 'Release' or '$(WowUIEnableDevTools)' == 'true'" />
 </Project>

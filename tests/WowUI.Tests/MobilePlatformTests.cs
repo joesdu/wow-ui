@@ -235,13 +235,13 @@ public sealed class MobilePlatformTests
         public int SwapchainReattachCount { get; private set; }
         public AndroidGraphicsBackendKind AttachedBackendKind { get; private set; }
 
-        public void AttachVulkan(ImpellerRenderBackend backend, AndroidVulkanSurfaceProvider provider, int physicalWidth, int physicalHeight, float scaleFactor, bool enableValidation)
+        public void AttachVulkan(IRenderBackend backend, AndroidVulkanSurfaceProvider provider, int physicalWidth, int physicalHeight, float scaleFactor, bool enableValidation)
             => throw new InvalidOperationException("Simulated Vulkan driver init error.");
 
-        public void ReattachVulkan(ImpellerRenderBackend backend, AndroidVulkanSurfaceProvider provider, int physicalWidth, int physicalHeight, float scaleFactor)
+        public void ReattachVulkan(IRenderBackend backend, AndroidVulkanSurfaceProvider provider, int physicalWidth, int physicalHeight, float scaleFactor)
             => throw new InvalidOperationException("Simulated Vulkan reattach error.");
 
-        public void AttachOpenGles(ImpellerRenderBackend backend, AndroidOpenGlesSurfaceProvider provider, int physicalWidth, int physicalHeight, float scaleFactor)
+        public void AttachOpenGles(IRenderBackend backend, AndroidOpenGlesSurfaceProvider provider, int physicalWidth, int physicalHeight, float scaleFactor)
         {
             IsContextInitialized = true;
             IsSurfaceAttached = true;
@@ -251,13 +251,13 @@ public sealed class MobilePlatformTests
             backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
         }
 
-        public void DetachSurfaceKeepContext(ImpellerRenderBackend backend)
+        public void DetachSurfaceKeepContext(IRenderBackend backend)
         {
             IsSurfaceAttached = false;
             SurfaceDetachCount++;
         }
 
-        public void OnSurfaceChanged(ImpellerRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
+        public void OnSurfaceChanged(IRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
             => backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
 
         public void Dispose() { }
@@ -309,7 +309,7 @@ public sealed class MobilePlatformTests
         public IosMetalDrawableSource? CapturedDrawableSource { get; private set; }
 
         public void AttachMetal(
-            ImpellerRenderBackend backend,
+            IRenderBackend backend,
             IosMetalDrawableSource drawableSource,
             int physicalWidth,
             int physicalHeight,
@@ -319,13 +319,13 @@ public sealed class MobilePlatformTests
             throw new InvalidOperationException("Simulated Metal surface attach failure.");
         }
 
-        public void DetachSurfaceKeepContext(ImpellerRenderBackend backend)
+        public void DetachSurfaceKeepContext(IRenderBackend backend)
         {
             IsMetalAttached = false;
             SurfaceDetachCount++;
         }
 
-        public void OnSurfaceChanged(ImpellerRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
+        public void OnSurfaceChanged(IRenderBackend backend, int physicalWidth, int physicalHeight, float scaleFactor)
             => backend.OnSurfaceChanged(physicalWidth, physicalHeight, scaleFactor);
 
         public void Dispose() { }
@@ -521,7 +521,8 @@ public sealed class MobilePlatformTests
         {
             NativeDriver = driver,
             TimeProvider = clock,
-            RefreshRateHz = 120f
+            RefreshRateHz = 120f,
+            RenderBackendFactory = ImpellerRenderBackendFactory.Default
         });
         using var backend = host.CreateRenderBackend();
 
@@ -911,18 +912,21 @@ public sealed class MobilePlatformTests
         Assert.Equal(ImpellerIosFrameworkContract.ExpectedBundleIdentifier, result.SimulatorSlice.BundleIdentifier);
         Assert.True(result.IsValid);
 
-        // Verify WowUI.Platform.Mobile.csproj conditional targets & impeller.framework NativeReference
+        // Verify WowUI.Platform.Mobile.csproj conditional targets & WowUI.Rendering.Impeller.targets impeller.framework NativeReference
         var repoRoot = FindRepoRoot();
         var mobileCsprojPath = Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "WowUI.Platform.Mobile.csproj");
-        var doc = XDocument.Load(mobileCsprojPath);
         var xmlText = File.ReadAllText(mobileCsprojPath);
+        var impellerTargetsPath = Path.Combine(repoRoot, "src", "WowUI.Rendering.Impeller", "buildTransitive", "WowUI.Rendering.Impeller.targets");
+        var impellerTargetsDoc = XDocument.Load(impellerTargetsPath);
+        var impellerTargetsText = File.ReadAllText(impellerTargetsPath);
 
         Assert.Contains("net11.0-android", xmlText, StringComparison.Ordinal);
         Assert.Contains("net11.0-ios", xmlText, StringComparison.Ordinal);
         Assert.Contains("EnableMobileTargets", xmlText, StringComparison.Ordinal);
-        Assert.Contains("impeller.framework", xmlText, StringComparison.Ordinal);
+        Assert.DoesNotContain("WowUI.Rendering.Impeller", xmlText, StringComparison.Ordinal);
         Assert.Contains("-framework Metal", xmlText, StringComparison.Ordinal);
-        Assert.NotNull(doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "NativeReference"));
+        Assert.Contains("impeller.framework", impellerTargetsText, StringComparison.Ordinal);
+        Assert.NotNull(impellerTargetsDoc.Descendants().FirstOrDefault(static e => e.Name.LocalName == "NativeReference"));
 
         // Verify Demo.Mobile is non-packable
         var demoCsprojPath = Path.Combine(repoRoot, "samples", "WowUI.Demo.Mobile", "WowUI.Demo.Mobile.csproj");
@@ -1358,10 +1362,11 @@ public sealed class MobilePlatformTests
         using (var host = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
         {
             NativeDriver = vkDriver,
-            AttachNativeImpeller = true
+            AttachNativeImpeller = true,
+            RenderBackendFactory = ImpellerRenderBackendFactory.Default
         }))
         {
-            host.AttachRenderBackend(backend);
+            host.AttachRenderBackend(backend, ImpellerRenderBackendFactory.Default);
             host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
             host.OnSurfaceCreated(0xAA01, physicalWidth: 1080, physicalHeight: 2400, scaleFactor: 3f);
 
@@ -1407,10 +1412,11 @@ public sealed class MobilePlatformTests
         using (var host = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
         {
             NativeDriver = glesDriver,
-            AttachNativeImpeller = true
+            AttachNativeImpeller = true,
+            RenderBackendFactory = ImpellerRenderBackendFactory.Default
         }))
         {
-            host.AttachRenderBackend(backend);
+            host.AttachRenderBackend(backend, ImpellerRenderBackendFactory.Default);
             host.OnSurfaceCreated(0xBB01, physicalWidth: 720, physicalHeight: 1280, scaleFactor: 2f);
 
             Assert.Equal(AndroidGraphicsBackendKind.OpenGles3, host.ActiveBackendKind);
@@ -1466,10 +1472,11 @@ public sealed class MobilePlatformTests
         {
             NativeDriver = strictEglDriver,
             PreferredExecutionMode = RenderExecutionMode.DualThreadPipelined,
-            AttachNativeImpeller = true
+            AttachNativeImpeller = true,
+            RenderBackendFactory = ImpellerRenderBackendFactory.Default
         }))
         {
-            dualHost.AttachRenderBackend(dualBackend);
+            dualHost.AttachRenderBackend(dualBackend, ImpellerRenderBackendFactory.Default);
             dualHost.OnSurfaceCreated(0xBB77, physicalWidth: 720, physicalHeight: 1280, scaleFactor: 2f);
             Assert.True(dualBackend.IsNativeGpuActive);
             Assert.True(strictEglDriver.EglReleaseCurrentCount >= 1);
@@ -1498,10 +1505,11 @@ public sealed class MobilePlatformTests
             InitialLogicalHeight = 844f,
             InitialScaleFactor = 2f,
             MetalLayerDriver = metalDriver,
-            AttachNativeImpeller = true
+            AttachNativeImpeller = true,
+            RenderBackendFactory = ImpellerRenderBackendFactory.Default
         }))
         {
-            host.AttachRenderBackend(backend);
+            host.AttachRenderBackend(backend, ImpellerRenderBackendFactory.Default);
             host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
             host.AttachMetalView(0xCC01, 0xCC02, logicalWidth: 390f, logicalHeight: 844f, contentScaleFactor: 2f);
 
@@ -1560,10 +1568,11 @@ public sealed class MobilePlatformTests
             InitialScaleFactor = 3f,
             MetalLayerDriver = dualMetalDriver,
             PreferredExecutionMode = RenderExecutionMode.DualThreadPipelined,
-            AttachNativeImpeller = true
+            AttachNativeImpeller = true,
+            RenderBackendFactory = ImpellerRenderBackendFactory.Default
         }))
         {
-            dualHost.AttachRenderBackend(dualBackend);
+            dualHost.AttachRenderBackend(dualBackend, ImpellerRenderBackendFactory.Default);
             dualHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
             dualHost.AttachMetalView(0xDD01, 0xDD02, logicalWidth: 393f, logicalHeight: 852f, contentScaleFactor: 3f);
 
@@ -1657,10 +1666,11 @@ public sealed class MobilePlatformTests
         {
             NativeDriver = strictDriver,
             PreferredExecutionMode = RenderExecutionMode.DualThreadPipelined,
-            AttachNativeImpeller = true
+            AttachNativeImpeller = true,
+            RenderBackendFactory = ImpellerRenderBackendFactory.Default
         }))
         {
-            host.AttachRenderBackend(backend);
+            host.AttachRenderBackend(backend, ImpellerRenderBackendFactory.Default);
             host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
             host.OnSurfaceCreated(0xE101, 720, 1280, 2f);
 
@@ -1718,10 +1728,11 @@ public sealed class MobilePlatformTests
             InitialScaleFactor = 2f,
             MetalLayerDriver = metalDriver,
             PreferredExecutionMode = RenderExecutionMode.DualThreadPipelined,
-            AttachNativeImpeller = true
+            AttachNativeImpeller = true,
+            RenderBackendFactory = ImpellerRenderBackendFactory.Default
         });
 
-        host.AttachRenderBackend(backend);
+        host.AttachRenderBackend(backend, ImpellerRenderBackendFactory.Default);
         host.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
         host.AttachMetalView(0xEE01, 0xEE02, logicalWidth: 393f, logicalHeight: 852f, contentScaleFactor: 2f);
 

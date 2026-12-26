@@ -8,7 +8,10 @@ using WowUI.Mobile;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Mobile;
 using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Gpu;
+#if !WOWUI_DEMO_MOBILE_GPU_ONLY
 using WowUI.Rendering.Impeller;
+#endif
 using WowUI.Router;
 
 namespace WowUI.Demo.Mobile;
@@ -46,8 +49,9 @@ public sealed class MobileShowcaseHost : IDisposable
         SafeAreaInsets? safeArea = null,
         TimeProvider? timeProvider = null,
         IMobilePermissionService? permissionService = null,
-        IMobileDeviceFeatureService? deviceService = null)
-        : this(new MobilePlatformHost(platform, safeArea), ownsPlatformHost: true, timeProvider, permissionService, deviceService)
+        IMobileDeviceFeatureService? deviceService = null,
+        bool useGpuRenderer = false)
+        : this(new MobilePlatformHost(platform, safeArea), ownsPlatformHost: true, timeProvider, permissionService, deviceService, useGpuRenderer)
     {
     }
 
@@ -56,7 +60,8 @@ public sealed class MobileShowcaseHost : IDisposable
         bool ownsPlatformHost = false,
         TimeProvider? timeProvider = null,
         IMobilePermissionService? permissionService = null,
-        IMobileDeviceFeatureService? deviceService = null)
+        IMobileDeviceFeatureService? deviceService = null,
+        bool useGpuRenderer = false)
     {
         ArgumentNullException.ThrowIfNull(platformHost);
 
@@ -65,6 +70,19 @@ public sealed class MobileShowcaseHost : IDisposable
         var activeDeviceService = deviceService ?? platformHost.DeviceFeatures;
 
         var builder = WowUIMobileApplication.CreateBuilder();
+#if WOWUI_DEMO_MOBILE_GPU_ONLY
+        _ = useGpuRenderer;
+        builder.UseGpuRenderer();
+#else
+        if (useGpuRenderer)
+        {
+            builder.UseGpuRenderer();
+        }
+        else
+        {
+            builder.UseImpeller();
+        }
+#endif
         builder.ConfigureMobile(m =>
         {
             m.ExistingPlatformHost = platformHost;
@@ -178,8 +196,18 @@ public sealed class MobileShowcaseHost : IDisposable
     /// <summary>Underlying mobile platform host (Android or iOS).</summary>
     public MobilePlatformHost PlatformHost => _session.Platform;
 
-    /// <summary>Impeller GPU/headless render backend preserved across surface destroy/recreate cycles.</summary>
-    public ImpellerRenderBackend Backend => _session.Backend;
+    /// <summary>Active GPU/headless render backend preserved across surface destroy/recreate cycles.</summary>
+    public IRenderBackend Backend => _session.Backend;
+
+    /// <summary>Number of font faces currently registered in the active render backend.</summary>
+    public int RegisteredFontCount => _session.Backend switch
+    {
+        GpuRenderBackend gpu => gpu.RegisteredFontCount,
+#if !WOWUI_DEMO_MOBILE_GPU_ONLY
+        ImpellerRenderBackend impeller => impeller.RegisteredFontCount,
+#endif
+        _ => 0
+    };
 
     /// <summary>Retained SoA UI node arena preserved across surface loss and recreation.</summary>
     public NodeArena Arena => _session.Arena;

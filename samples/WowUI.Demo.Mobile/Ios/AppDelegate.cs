@@ -85,7 +85,7 @@ public sealed class SceneDelegate : WowUiIosSceneDelegate
             var frame = RenderAndFlush("ViewDidAppear", forceRender: true);
             var summary = _showcase.GetSummary();
             Console.WriteLine(
-                $"[WowUI.iOS] ViewDidAppear | NativeGpu={_showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={_showcase.Backend.GpuPresentedFrames} | Fonts={_showcase.Backend.RegisteredFontCount} | DrawCmds={frame.DrawCommands} | SafeAreaTop={summary.ActiveSafeArea.Top:F0}");
+                $"[WowUI.iOS] ViewDidAppear | NativeGpu={_showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={_showcase.Backend.GpuPresentedFrames} | Fonts={_showcase.RegisteredFontCount} | DrawCmds={frame.DrawCommands} | SafeAreaTop={summary.ActiveSafeArea.Top:F0}");
 
             if (_runSmoke && !_smokeStarted)
             {
@@ -177,14 +177,14 @@ public sealed class SceneDelegate : WowUiIosSceneDelegate
             var outstanding = iosHost.DrawableSource?.OutstandingDrawableCount ?? -1;
             var passed = showcase.Backend.IsNativeGpuActive
                 && showcase.Backend.GpuPresentedFrames > lightPresented
-                && showcase.Backend.RegisteredFontCount > 0
+                && showcase.RegisteredFontCount > 0
                 && summary.ClickCount == 3
                 && summary.IsDarkTheme
                 && outstanding == 0
                 && finalFrame.DrawCommands > 10;
 
             var report =
-                $"[WowUI.iOS] SMOKE {(passed ? "PASS" : "FAIL")} | NativeGpu={showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={showcase.Backend.GpuPresentedFrames} | Fonts={showcase.Backend.RegisteredFontCount} | DrawCmds={finalFrame.DrawCommands} | Clicks={summary.ClickCount} | Theme={(summary.IsDarkTheme ? "Dark" : "Light")} | SafeAreaTop={summary.ActiveSafeArea.Top:F0} | OutstandingDrawables={outstanding}";
+                $"[WowUI.iOS] SMOKE {(passed ? "PASS" : "FAIL")} | NativeGpu={showcase.Backend.IsNativeGpuActive} | Backend={summary.BackendName} | Presented={showcase.Backend.GpuPresentedFrames} | Fonts={showcase.RegisteredFontCount} | DrawCmds={finalFrame.DrawCommands} | Clicks={summary.ClickCount} | Theme={(summary.IsDarkTheme ? "Dark" : "Light")} | SafeAreaTop={summary.ActiveSafeArea.Top:F0} | OutstandingDrawables={outstanding}";
             Console.WriteLine(report);
             WriteSmokeReport(report);
         }

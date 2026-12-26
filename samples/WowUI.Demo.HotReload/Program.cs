@@ -10,7 +10,6 @@ using WowUI.DevTools;
 using WowUI.HotReload;
 using WowUI.Platform.Desktop;
 using WowUI.Rendering.Abstractions;
-using WowUI.Rendering.Impeller;
 using WowUI.Style;
 
 
@@ -68,7 +67,7 @@ static int RunNativeHotReloadDemo(
 
     var window = session.Platform.Window!;
     var initialHwnd = window.Hwnd;
-    var backend = (ImpellerRenderBackend)session.Backend;
+    var backend = session.Backend;
     var arena = session.Arena;
     var reactive = session.Scheduler;
     var pipeline = session.Pipeline;

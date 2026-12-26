@@ -4,11 +4,11 @@ using WowUI.Rendering.Impeller;
 namespace WowUI.Platform.Desktop.Linux;
 
 /// <summary>
-/// Linux <see cref="IVulkanSurfaceProvider"/> supporting both Wayland (<c>vkCreateWaylandSurfaceKHR</c>)
+/// Linux <see cref="INativeVulkanSurfaceProvider"/> supporting both Wayland (<c>vkCreateWaylandSurfaceKHR</c>)
 /// and X11/Xlib (<c>vkCreateXlibSurfaceKHR</c>) via <see cref="UnixVulkanLoader"/>, including direct GPU
-/// swapchain framebuffer readback (<see cref="IVulkanSwapchainCaptureHost"/>).
+/// swapchain framebuffer readback (<see cref="INativeVulkanSwapchainCaptureHost"/>).
 /// </summary>
-public sealed class LinuxVulkanSurfaceProvider : IVulkanSurfaceProvider, IVulkanSwapchainCaptureHost
+public sealed class LinuxVulkanSurfaceProvider : INativeVulkanSurfaceProvider, INativeVulkanSwapchainCaptureHost
 {
     private readonly UnixVulkanLoader _loader;
     private readonly bool _ownsLoader;

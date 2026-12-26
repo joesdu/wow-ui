@@ -5,7 +5,6 @@ using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Desktop;
 using WowUI.Rendering.Abstractions;
-using WowUI.Rendering.Impeller;
 using WowUI.Style;
 
 namespace WowUI.Demo.Gallery;
@@ -22,7 +21,7 @@ internal static class GalleryOverlaySmokeRunner
 
     public static int Run(
         Win32NativeWindow window,
-        ImpellerRenderBackend backend,
+        IRenderBackend backend,
         NodeArena arena,
         NodeId root,
         RenderFramePipeline pipeline,

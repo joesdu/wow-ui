@@ -1092,7 +1092,7 @@ public sealed class CrossPlatformDesktopTests
         Assert.Same(fakeWindow, host.NativeWindow);
         Assert.Null(host.Window); // Non-Win32 host leaves legacy Win32 Window null
 
-        using var backend = Assert.IsType<ImpellerRenderBackend>(host.CreateRenderBackend());
+        using var backend = host.CreateRenderBackend();
         fakeWindow.TriggerResize(2560, 1440, 2f);
         Assert.Equal(1280f, host.CurrentMetrics.LogicalWidth, precision: 2);
         Assert.Equal(720f, host.CurrentMetrics.LogicalHeight, precision: 2);

@@ -260,11 +260,13 @@ public sealed class M12AccessibilityAndGovernanceTests
     {
         var repoRoot = FindRepoRoot();
 
-        // 1. Mobile csproj must not hardcode Avalonia.NImpeller version; version lives centrally in Directory.Packages.props
+        // 1. Mobile csproj & Impeller.targets must not hardcode Avalonia.NImpeller version; version lives centrally in Directory.Packages.props
         var mobileCsproj = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Platform.Mobile", "WowUI.Platform.Mobile.csproj"));
+        var impellerTargets = File.ReadAllText(Path.Combine(repoRoot, "src", "WowUI.Rendering.Impeller", "buildTransitive", "WowUI.Rendering.Impeller.targets"));
         var directoryPackages = File.ReadAllText(Path.Combine(repoRoot, "Directory.Packages.props"));
         Assert.DoesNotContain("3.50.0.7", mobileCsproj, StringComparison.Ordinal);
-        Assert.Contains("$(AvaloniaNImpellerVersion)", mobileCsproj, StringComparison.Ordinal);
+        Assert.DoesNotContain("3.50.0.7", impellerTargets, StringComparison.Ordinal);
+        Assert.Contains("$(AvaloniaNImpellerVersion)", impellerTargets, StringComparison.Ordinal);
         Assert.Contains("<AvaloniaNImpellerVersion>", directoryPackages, StringComparison.Ordinal);
         Assert.Contains("Include=\"Avalonia.NImpeller\" Version=\"$(AvaloniaNImpellerVersion)\"", directoryPackages, StringComparison.Ordinal);
 

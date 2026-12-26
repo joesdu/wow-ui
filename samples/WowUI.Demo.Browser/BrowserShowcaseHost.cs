@@ -9,6 +9,7 @@ using WowUI.Layout;
 using WowUI.Platform.Browser;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Gpu;
 using WowUI.Rendering.Web;
 using WowUI.Style;
 
@@ -50,7 +51,8 @@ public sealed class BrowserShowcaseHost : IDisposable
         IBrowserJsHost? jsHost = null,
         FontRegistryOptions? fontOptions = null,
         bool deterministicTelemetry = false,
-        bool enablePlayground = false)
+        bool enablePlayground = false,
+        bool useGpuRenderer = false)
     {
         _deterministicTelemetry = deterministicTelemetry;
         _playgroundMode = enablePlayground;
@@ -66,6 +68,14 @@ public sealed class BrowserShowcaseHost : IDisposable
             b.JsHost = jsHost;
             b.Fonts = fontOptions;
         });
+        if (useGpuRenderer)
+        {
+            builder.UseGpuRenderer();
+        }
+        else
+        {
+            builder.UseSkiaWasm();
+        }
         if (enablePlayground)
         {
             ConfigurePlaygroundLocalization(builder);
@@ -148,11 +158,14 @@ public sealed class BrowserShowcaseHost : IDisposable
     /// <summary>Browser platform host managing canvas metrics, rAF, IME, clipboard, fonts, and ARIA.</summary>
     public BrowserPlatformHost PlatformHost => _session.Platform;
 
-    /// <summary>Primary D-01 Skwasm / SkiaSharp render backend (implements <see cref="IRenderBackend"/> and <see cref="IRichTextMeasurer"/>).</summary>
-    public SkiaWasmRenderBackend SkiaBackend => _session.SkiaBackend;
+    /// <summary>Active browser render backend attached to this showcase session.</summary>
+    public IRenderBackend Backend => _session.Backend;
 
-    /// <summary>Rich text measurer backed directly by <see cref="SkiaWasmRenderBackend"/>.</summary>
-    public IRichTextMeasurer RichTextMeasurer => _session.SkiaBackend;
+    /// <summary>Primary opt-in Skwasm / SkiaSharp render backend (implements <see cref="IRenderBackend"/> and <see cref="IRichTextMeasurer"/>).</summary>
+    public SkiaWasmRenderBackend SkiaBackend => _session.GetSkiaBackend();
+
+    /// <summary>Rich text measurer backed directly by the active browser render backend.</summary>
+    public IRichTextMeasurer RichTextMeasurer => _session.Backend.RichTextMeasurer ?? _session.GetSkiaBackend();
 
     /// <summary>UI node arena for the mounted showcase tree.</summary>
     public NodeArena Arena => _session.Arena;

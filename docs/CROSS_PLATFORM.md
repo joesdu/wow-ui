@@ -4,7 +4,7 @@
 
 - 总体架构与设计原理：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 快速上手与 NuGet 安装：[GETTING_STARTED.md](GETTING_STARTED.md)
-- SemVer 2.0 版本策略与 38 个 NuGet 包分层：[VERSIONING.md](VERSIONING.md)
+- SemVer 2.0 版本策略与 39 个 NuGet 包分层：[VERSIONING.md](VERSIONING.md)
 - 性能基准与 Native AOT 预算：[BENCHMARKS_AND_AOT.md](BENCHMARKS_AND_AOT.md)
 - 唯一执行计划与任务状态：[ROADMAP.md](ROADMAP.md)
 
@@ -19,6 +19,7 @@
 | **`D-01`** | WebAssembly 渲染后端 | **Skwasm / Skia WASM**（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4`），落地为 `WowUI.Rendering.Web` 中的 `SkiaWasmRenderBackend`；保留既有 `WebGpuRenderBackend`（`WOW2` 二进制编解码）向后兼容 | 一次性覆盖全部 17 类 `DisplayList` 指令（高斯模糊阴影、线性/径向渐变、`ClipOperation.Difference`、`SaveLayer`、`RepaintBoundary` `SKPicture` 缓存、`SimdCodecs` 图像与富文本），实现桌面级视觉一致性；`SkiaSharp` 依赖严格隔离在 Web 后端，**零增加**桌面 Native AOT 体积 |
 | **`D-02`** | 响应式流生态主轴 | **`WowUI.Reactive.R3` 为官方首选推荐适配器**；**`WowUI.Reactive.Rx` 保留为官方兼容包**（零编译警告、100% 完整 API） | R3 以零分配、`FrameProvider` + `TimeProvider` 驱动，无 `ThreadPool` 依赖，天然适配桌面 Native AOT 与单线程 WebAssembly；`WowUI.Reactive.Rx` 保障已有 `System.Reactive` / ReactiveUI 业务代码平滑迁移 |
 | **`D-05`** | macOS / Linux 桌面窗口层 | **纯原生 `[LibraryImport]`**（macOS Cocoa/ObjC + `CAMetalLayer` + Metal；Linux Wayland + X11/Xlib + Vulkan），不引入 SDL3 等外部原生封装库 | 与 Win32 后端保持完全一致的零反射 Native AOT 互操作形态，无额外第三方动态库分发负担，精确掌控 Retina/HiDPI 缩放、IME 与原生无障碍树 |
+| **`D-13` / `D-14`** | 全六端统一可插拔 GPU 渲染引擎 | **三大统一宿主（`WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`）默认搭载零第三方原生库依赖的 `WowUI.Rendering.Gpu`（`builder.UseGpuRenderer()`）**；`WowUI.Rendering.Impeller`（`builder.UseImpeller()`）与 `WowUI.Rendering.Web`（`builder.UseSkiaWasm()`，`D-01`）均为独立按需包 | 彻底消除桌面核显 4x MSAA 显存膨胀（桌面常态 `30–65 MB`）、移动端 `libimpeller.so` 包体（Android NativeAOT APK 降至 `5.70 MB`）及浏览器 `libSkiaSharp.a` 与中文字体下载（WebGL 2.0 + `Canvas2D` 原生系统字体图集实现 `0 KB` 字体下载），同时 100% 保留 Impeller 与 SkiaWasm 按需切换能力 |
 
 ---
 

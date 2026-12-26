@@ -1,14 +1,14 @@
 using System.Runtime.InteropServices;
-using WowUI.Rendering.Impeller;
+using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Platform.Desktop.MacOs;
 
 /// <summary>
-/// Native <c>CAMetalLayer</c> drawable source implementing <see cref="IMetalDrawableSource"/> for macOS (and reusable on iOS).
+/// Native <c>CAMetalLayer</c> drawable source implementing <see cref="INativeMetalDrawableSource"/> for macOS (and reusable on iOS).
 /// Calls <c>[CAMetalLayer nextDrawable]</c>, <c>setContentsScale:</c>, and <c>setDrawableSize:</c> via <see cref="ObjCRuntime"/>
 /// with zero external native libraries, and supports Metal <c>MTLBlitCommandEncoder</c> framebuffer readback for screenshots.
 /// </summary>
-public sealed class MacOsMetalDrawableSource : IMetalDrawableSource
+public sealed class MacOsMetalDrawableSource : INativeMetalDrawableSource
 {
     private readonly nint _metalLayer;
     private readonly bool _ownsLayerReference;

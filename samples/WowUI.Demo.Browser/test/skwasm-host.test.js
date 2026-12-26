@@ -5,6 +5,8 @@ import {
   DragPhase,
   KeyModifiers,
   PointerKind,
+  buildSystemCssFont,
+  createWowUiBrowserHost,
   createWowUiSkwasmHost,
   registerWasmImports,
 } from '../../../src/WowUI.Platform.Browser/wwwroot/wowui-skwasm.js';
@@ -870,5 +872,223 @@ describe('wowui-skwasm.js browser host runtime', () => {
     host.dispose();
     expect(env.canvas.listenerCount('dragover')).toBe(0);
     expect(env.canvas.listenerCount('drop')).toBe(0);
+  });
+
+  test('executes WebGL 2.0 analytical SDF draw batches, offscreen SaveLayer FBOs, top-down readback, and Canvas2D system typography', () => {
+    // 1. CSS system font stack builder
+    expect(buildSystemCssFont('Segoe UI', 14, 600, false)).toContain('"Segoe UI"');
+    expect(buildSystemCssFont('Segoe UI', 14, 600, false)).toContain('system-ui');
+    expect(buildSystemCssFont('WowUIMono', 13, 400, true)).toContain('italic 400 13px ui-monospace');
+    expect(buildSystemCssFont('WowUIEmoji', 16, 400, false)).toContain('Apple Color Emoji');
+
+    // 2. Mock WebGL2 + Canvas2D typography environment
+    const drawInstancedCalls = [];
+    const attribOffsets = [];
+    const fboBinds = [];
+    const uboSubUpdates = [];
+    let nextId = 1;
+
+    const mockGl2 = {
+      VERTEX_SHADER: 0x8B31,
+      FRAGMENT_SHADER: 0x8B30,
+      COMPILE_STATUS: 0x8B81,
+      LINK_STATUS: 0x8B82,
+      TEXTURE_2D: 0x0DE1,
+      TEXTURE0: 0x84C0,
+      ARRAY_BUFFER: 0x8892,
+      UNIFORM_BUFFER: 0x8A11,
+      DYNAMIC_DRAW: 0x88E8,
+      FRAMEBUFFER: 0x8D40,
+      COLOR_ATTACHMENT0: 0x8CE0,
+      FRAMEBUFFER_COMPLETE: 0x8CD5,
+      COLOR_BUFFER_BIT: 0x4000,
+      TRIANGLE_STRIP: 0x0005,
+      FLOAT: 0x1406,
+      R8: 0x8229,
+      RED: 0x1903,
+      RGBA8: 0x8058,
+      RGBA: 0x1908,
+      UNSIGNED_BYTE: 0x1401,
+      createShader: () => ({ id: nextId++ }),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      deleteShader: () => {},
+      createProgram: () => ({ id: nextId++ }),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      deleteProgram: () => {},
+      useProgram: () => {},
+      getUniformBlockIndex: () => 0,
+      uniformBlockBinding: () => {},
+      getUniformLocation: (_p, name) => ({ name }),
+      uniform1i: () => {},
+      createVertexArray: () => ({ id: nextId++ }),
+      bindVertexArray: () => {},
+      deleteVertexArray: () => {},
+      enableVertexAttribArray: () => {},
+      vertexAttribDivisor: () => {},
+      vertexAttribPointer: (loc, _size, _type, _norm, _stride, offset) => {
+        if (loc === 0) attribOffsets.push(offset);
+      },
+      createBuffer: () => ({ id: nextId++ }),
+      bindBuffer: () => {},
+      bindBufferBase: () => {},
+      bufferData: () => {},
+      bufferSubData: (target, _off, data) => {
+        if (target === 0x8A11) uboSubUpdates.push(Float32Array.from(data));
+      },
+      deleteBuffer: () => {},
+      createSampler: () => ({ id: nextId++ }),
+      samplerParameteri: () => {},
+      bindSampler: () => {},
+      deleteSampler: () => {},
+      createTexture: () => ({ id: nextId++ }),
+      activeTexture: () => {},
+      bindTexture: () => {},
+      texParameteri: () => {},
+      pixelStorei: () => {},
+      texImage2D: () => {},
+      texSubImage2D: () => {},
+      deleteTexture: () => {},
+      createFramebuffer: () => ({ id: nextId++ }),
+      bindFramebuffer: (_t, fbo) => fboBinds.push(fbo),
+      framebufferTexture2D: () => {},
+      checkFramebufferStatus: () => 0x8CD5,
+      deleteFramebuffer: () => {},
+      viewport: () => {},
+      disable: () => {},
+      enable: () => {},
+      blendEquationSeparate: () => {},
+      blendFuncSeparate: () => {},
+      clearColor: () => {},
+      clear: () => {},
+      drawArraysInstanced: (mode, first, count, instCount) => {
+        drawInstancedCalls.push({ mode, first, count, instCount });
+      },
+      readPixels: (_x, _y, w, h, _fmt, _type, dst) => {
+        // Bottom row (OpenGL y=0) = red, top row (OpenGL y=h-1) = blue
+        for (let x = 0; x < w; x++) {
+          dst[x * 4] = 255;
+          dst[x * 4 + 3] = 255;
+          const topOff = ((h - 1) * w + x) * 4;
+          dst[topOff + 2] = 200;
+          dst[topOff + 3] = 255;
+        }
+      },
+      flush: () => {},
+    };
+
+    let lastDrawnText = '';
+    const mockTypoCanvas = {
+      width: 128,
+      height: 128,
+      getContext: () => ({
+        font: '',
+        textBaseline: 'alphabetic',
+        textAlign: 'left',
+        fillStyle: '#FFFFFF',
+        measureText: (txt) => ({
+          width: txt === '🚀' ? 18 : txt.length * 8.5,
+          actualBoundingBoxLeft: 0,
+          actualBoundingBoxRight: txt === '🚀' ? 18 : 9,
+          actualBoundingBoxAscent: 12,
+          actualBoundingBoxDescent: 3,
+        }),
+        clearRect: () => {},
+        fillText: (txt) => { lastDrawnText = txt; },
+        getImageData: (_x, _y, w, h) => {
+          const buf = new Uint8ClampedArray(w * h * 4);
+          const idx = (4 * w + 4) * 4;
+          if (lastDrawnText === '🚀') {
+            buf[idx] = 240;
+            buf[idx + 1] = 80;
+            buf[idx + 2] = 40;
+            buf[idx + 3] = 200;
+          } else {
+            buf[idx] = 255;
+            buf[idx + 1] = 255;
+            buf[idx + 2] = 255;
+            buf[idx + 3] = 192;
+          }
+          return { width: w, height: h, data: buf };
+        },
+      }),
+    };
+
+    const env = createMockBrowserEnv();
+    const host = createWowUiBrowserHost(env.canvas, {
+      window: env.win,
+      document: env.doc,
+      gl: mockGl2,
+      createTypographyCanvas: () => mockTypoCanvas,
+    });
+
+    expect(host.supportsWebGl2()).toBe(true);
+    expect(host.supportsWebGl2Readback()).toBe(true);
+    expect(host.supportsCanvasTypography()).toBe(true);
+    expect(host.measureSystemText('WowUI', 'Segoe UI', 14, 400, false)).toBe(42.5);
+
+    const monoGlyph = host.rasterizeSystemGlyph('A', 'Segoe UI', 16, 400, false);
+    expect(monoGlyph.isColorRgba).toBe(false);
+    expect(monoGlyph.pixelWidth).toBe(1);
+    expect(monoGlyph.pixelHeight).toBe(1);
+    expect(Array.from(monoGlyph.pixels)).toEqual([192]);
+
+    const emojiGlyph = host.rasterizeSystemGlyph('🚀', 'WowUIEmoji', 16, 400, false);
+    expect(emojiGlyph.isColorRgba).toBe(true);
+    expect(emojiGlyph.pixels.byteLength).toBe(4);
+    expect(emojiGlyph.pixels[3]).toBe(200);
+    expect(emojiGlyph.pixels[0]).toBeLessThan(200); // Premultiplied R (240 * 200 / 255 = 188)
+
+    expect(host.initGpuSdfPipeline('#version 300 es\nvoid main(){}', '#version 300 es\nvoid main(){}')).toBe(true);
+    expect(host.uploadGpuAtlas(false, 4, 4, new Uint8Array(16), 0, 0, 4, 4, 1)).toBe(true);
+    const texHandle = host.uploadGpuTexture(0, 2, 2, new Uint8Array(16));
+    expect(texHandle).toBe(1);
+
+    // 2 batches (batch 0 = offscreen pass, batch 1 = root pass sampling offscreen layer with instanceStart=1)
+    const batches = new Uint8Array(2 * 112);
+    const bv = new DataView(batches.buffer);
+    bv.setInt32(0, 0, true); // batch 0 instanceStart = 0
+    bv.setInt32(4, 2, true); // batch 0 instanceCount = 2
+    bv.setInt32(8, 0, true); // AtlasOnly
+
+    bv.setInt32(112 + 0, 1, true);  // batch 1 instanceStart = 1
+    bv.setInt32(112 + 4, 3, true);  // batch 1 instanceCount = 3
+    bv.setInt32(112 + 8, 2, true);  // OffscreenLayer (must set u_bOptions.w = 1.0!)
+    bv.setInt32(112 + 12, 0, true); // layerIndex = 0
+
+    const passes = new Uint8Array(20);
+    const pv = new DataView(passes.buffer);
+    pv.setInt32(0, 0, true);  // layerIndex = 0
+    pv.setInt32(4, 64, true); // passW
+    pv.setInt32(8, 32, true); // passH
+    pv.setInt32(12, 0, true); // batchStart = 0
+    pv.setInt32(16, 1, true); // batchCount = 1
+
+    const submitRes = host.submitGpuSdfFrame(
+      new Uint8Array(4 * 128), 4,
+      batches, 2, 1, 1,
+      new Uint8Array(2 * 128), 2,
+      passes, 1,
+      0xFFF5F5F5, 4, 2, true
+    );
+
+    expect(submitRes.ok).toBe(true);
+    expect(drawInstancedCalls.length).toBe(2);
+    expect(drawInstancedCalls[0].instCount).toBe(2);
+    expect(drawInstancedCalls[1].instCount).toBe(3);
+    expect(attribOffsets).toEqual([0, 128]); // baseInstance offset applied for batch 1 (instanceStart=1 * 128)
+    expect(uboSubUpdates[1][15]).toBe(1.0);  // u_bOptions.w = 1.0 for OffscreenLayer UV Y-flip
+    expect(fboBinds.at(-1)).toBeNull();      // Main canvas framebuffer bound after offscreen pass
+
+    // Verify top-down readback flipped bottom row (red) and top row (blue)
+    expect(submitRes.capturedRgba[2]).toBe(200); // Top-left B = 200
+    expect(submitRes.capturedRgba[4 * 4]).toBe(255); // Bottom-left R = 255
+
+    host.releaseGpuTexture(texHandle);
+    host.trimGpuSdfResources();
+    host.dispose();
   });
 });

@@ -522,9 +522,11 @@ public sealed class MobileAndBrowserHostingTests
             Assert.True(first.DrawCommands > 0);
             Assert.True(jsHost.RgbaPresentedFrameCount >= 1);
             Assert.NotEmpty(jsHost.AppliedAriaBatches);
-            var lightPixels = session.SkiaBackend.PixelBufferRgba.ToArray();
+            var lightCapture = session.CaptureRenderedFrame();
+            Assert.True(lightCapture.Succeeded);
+            var lightPixels = lightCapture.Frame.Pixels.ToArray();
 
-            // Theme toggle on ConfigProvider (bound to session's isolated scheduler) changes rendered Skia pixels.
+            // Theme toggle on ConfigProvider (bound to session's isolated scheduler) changes rendered GPU pixels.
             var antConfig = app.Services.GetRequiredService<ConfigProvider>();
             using (session.EnterSchedulerScope())
             {
@@ -532,7 +534,9 @@ public sealed class MobileAndBrowserHostingTests
             }
             var darkFrame = session.RenderFrame(forceRender: true);
             Assert.False(darkFrame.Skipped);
-            var darkPixels = session.SkiaBackend.PixelBufferRgba.ToArray();
+            var darkCapture = session.CaptureRenderedFrame();
+            Assert.True(darkCapture.Succeeded);
+            var darkPixels = darkCapture.Frame.Pixels.ToArray();
             Assert.False(lightPixels.AsSpan().SequenceEqual(darkPixels));
 
             // Coalesced single-threaded requestAnimationFrame loop renders cleanly on flush.
@@ -584,8 +588,14 @@ public sealed class MobileAndBrowserHostingTests
         var browserCsproj = File.ReadAllText(Path.Combine(root, "src", "WowUI.Browser", "WowUI.Browser.csproj"));
         Assert.Contains("WowUI.Hosting.csproj", browserCsproj, StringComparison.Ordinal);
         Assert.Contains("WowUI.Platform.Browser.csproj", browserCsproj, StringComparison.Ordinal);
+        Assert.Contains("WowUI.Rendering.Gpu.csproj", browserCsproj, StringComparison.Ordinal);
         Assert.Contains("WowUI.Compiler.csproj", browserCsproj, StringComparison.Ordinal);
         Assert.Contains("PrivateAssets=\"none\"", browserCsproj, StringComparison.Ordinal);
+        Assert.DoesNotContain("SkiaSharp", browserCsproj, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("WowUI.Rendering.Web", browserCsproj, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Contains("WowUI.Rendering.Gpu.csproj", mobileCsproj, StringComparison.Ordinal);
+        Assert.DoesNotContain("WowUI.Rendering.Impeller", mobileCsproj, StringComparison.OrdinalIgnoreCase);
 
         var desktopCsproj = File.ReadAllText(Path.Combine(root, "src", "WowUI.Desktop", "WowUI.Desktop.csproj"));
         Assert.DoesNotContain("SkiaSharp", desktopCsproj, StringComparison.OrdinalIgnoreCase);

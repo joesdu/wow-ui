@@ -156,6 +156,19 @@ public sealed class DecodedImage
         ContentId = Interlocked.Increment(ref s_nextContentId);
     }
 
+    /// <summary>
+    /// Creates an immutable <see cref="DecodedImage"/> by taking direct ownership of a caller-allocated
+    /// <paramref name="ownedRgba8888Pixels"/> buffer without performing a defensive <c>ToArray()</c> copy.
+    /// The caller must not mutate <paramref name="ownedRgba8888Pixels"/> after calling this method.
+    /// </summary>
+    public static DecodedImage CreateFromOwnedBuffer(
+        int width,
+        int height,
+        byte[] ownedRgba8888Pixels,
+        bool isPremultiplied = true,
+        ImageFormatKind sourceFormat = ImageFormatKind.RawRgba8888)
+        => new(width, height, ownedRgba8888Pixels, isPremultiplied, sourceFormat, takeOwnership: true);
+
     /// <summary>Process-unique monotonic content identity distinguishing distinct decoded bitmaps even if reused under the same <see cref="ImageKey"/> and dimensions.</summary>
     public long ContentId { get; }
 
@@ -193,6 +206,214 @@ public sealed class DecodedImage
         var dst = new byte[_rgba8888Pixels.Length];
         PremultiplyRgba8888(_rgba8888Pixels, dst);
         return new DecodedImage(Width, Height, dst, isPremultiplied: true, SourceFormat, takeOwnership: true);
+    }
+
+    /// <summary>
+    /// Resizes this bitmap to <paramref name="targetWidth"/> x <paramref name="targetHeight"/> using high-quality
+    /// fractional box/area-averaging when downscaling by more than 2x and bilinear resampling otherwise,
+    /// allocating only the single destination <c>byte[]</c> buffer.
+    /// </summary>
+    public DecodedImage Resize(int targetWidth, int targetHeight)
+    {
+        if (targetWidth <= 0) throw new ArgumentOutOfRangeException(nameof(targetWidth), "Target width must be positive.");
+        if (targetHeight <= 0) throw new ArgumentOutOfRangeException(nameof(targetHeight), "Target height must be positive.");
+        if (targetWidth == Width && targetHeight == Height) return this;
+
+        var totalBytes = (long)targetWidth * targetHeight * 4L;
+        if (totalBytes <= 0L || totalBytes > Array.MaxLength)
+        {
+            throw new ArgumentOutOfRangeException(nameof(targetWidth), "Target image dimensions exceed maximum managed array size.");
+        }
+
+        var dst = new byte[(int)totalBytes];
+        if (targetWidth <= Width && targetHeight <= Height && (Width > targetWidth * 2 || Height > targetHeight * 2))
+        {
+            ResampleAreaAverage(_rgba8888Pixels, Width, Height, dst, targetWidth, targetHeight, IsPremultiplied);
+        }
+        else
+        {
+            ResampleBilinear(_rgba8888Pixels, Width, Height, dst, targetWidth, targetHeight, IsPremultiplied);
+        }
+
+        return new DecodedImage(targetWidth, targetHeight, dst, IsPremultiplied, SourceFormat, takeOwnership: true);
+    }
+
+    private static void ResampleAreaAverage(
+        byte[] src,
+        int srcWidth,
+        int srcHeight,
+        byte[] dst,
+        int dstWidth,
+        int dstHeight,
+        bool isPremultiplied)
+    {
+        var scaleX = (float)srcWidth / dstWidth;
+        var scaleY = (float)srcHeight / dstHeight;
+        var srcStride = srcWidth * 4;
+        var dstStride = dstWidth * 4;
+
+        for (var dy = 0; dy < dstHeight; dy++)
+        {
+            var sy0 = dy * scaleY;
+            var sy1 = MathF.Min(srcHeight, (dy + 1) * scaleY);
+            var iy0 = Math.Clamp((int)sy0, 0, srcHeight - 1);
+            var iy1 = Math.Clamp((int)MathF.Ceiling(sy1) - 1, iy0, srcHeight - 1);
+            var dstRowOffset = dy * dstStride;
+
+            for (var dx = 0; dx < dstWidth; dx++)
+            {
+                var sx0 = dx * scaleX;
+                var sx1 = MathF.Min(srcWidth, (dx + 1) * scaleX);
+                var ix0 = Math.Clamp((int)sx0, 0, srcWidth - 1);
+                var ix1 = Math.Clamp((int)MathF.Ceiling(sx1) - 1, ix0, srcWidth - 1);
+
+                var sumR = 0f;
+                var sumG = 0f;
+                var sumB = 0f;
+                var sumA = 0f;
+                var totalWeight = 0f;
+
+                for (var iy = iy0; iy <= iy1; iy++)
+                {
+                    var wy = MathF.Min(sy1, iy + 1) - MathF.Max(sy0, iy);
+                    if (wy <= 0f) continue;
+                    var srcRowOffset = iy * srcStride;
+
+                    for (var ix = ix0; ix <= ix1; ix++)
+                    {
+                        var wx = MathF.Min(sx1, ix + 1) - MathF.Max(sx0, ix);
+                        if (wx <= 0f) continue;
+                        var w = wx * wy;
+                        var p = srcRowOffset + ix * 4;
+                        var a = src[p + 3];
+
+                        if (isPremultiplied)
+                        {
+                            sumR += src[p] * w;
+                            sumG += src[p + 1] * w;
+                            sumB += src[p + 2] * w;
+                            sumA += a * w;
+                        }
+                        else
+                        {
+                            var aw = a * w;
+                            sumR += src[p] * aw;
+                            sumG += src[p + 1] * aw;
+                            sumB += src[p + 2] * aw;
+                            sumA += aw;
+                        }
+                        totalWeight += w;
+                    }
+                }
+
+                var outOffset = dstRowOffset + dx * 4;
+                if (totalWeight <= 0f)
+                {
+                    continue;
+                }
+
+                var invW = 1f / totalWeight;
+                var aByte = (byte)Math.Clamp((int)(sumA * invW + 0.5f), 0, 255);
+                if (isPremultiplied)
+                {
+                    dst[outOffset] = (byte)Math.Clamp((int)(sumR * invW + 0.5f), 0, aByte);
+                    dst[outOffset + 1] = (byte)Math.Clamp((int)(sumG * invW + 0.5f), 0, aByte);
+                    dst[outOffset + 2] = (byte)Math.Clamp((int)(sumB * invW + 0.5f), 0, aByte);
+                    dst[outOffset + 3] = aByte;
+                }
+                else if (sumA > 1e-5f)
+                {
+                    var invA = 1f / sumA;
+                    dst[outOffset] = (byte)Math.Clamp((int)(sumR * invA + 0.5f), 0, 255);
+                    dst[outOffset + 1] = (byte)Math.Clamp((int)(sumG * invA + 0.5f), 0, 255);
+                    dst[outOffset + 2] = (byte)Math.Clamp((int)(sumB * invA + 0.5f), 0, 255);
+                    dst[outOffset + 3] = aByte;
+                }
+            }
+        }
+    }
+
+    private static void ResampleBilinear(
+        byte[] src,
+        int srcWidth,
+        int srcHeight,
+        byte[] dst,
+        int dstWidth,
+        int dstHeight,
+        bool isPremultiplied)
+    {
+        var scaleX = (float)srcWidth / dstWidth;
+        var scaleY = (float)srcHeight / dstHeight;
+        var maxSrcX = Math.Max(0f, srcWidth - 1f);
+        var maxSrcY = Math.Max(0f, srcHeight - 1f);
+        var srcStride = srcWidth * 4;
+        var dstStride = dstWidth * 4;
+
+        for (var dy = 0; dy < dstHeight; dy++)
+        {
+            var srcY = Math.Clamp((dy + 0.5f) * scaleY - 0.5f, 0f, maxSrcY);
+            var y0 = (int)srcY;
+            var y1 = Math.Min(y0 + 1, srcHeight - 1);
+            var fy = srcY - y0;
+            var invFy = 1f - fy;
+            var row0 = y0 * srcStride;
+            var row1 = y1 * srcStride;
+            var dstRowOffset = dy * dstStride;
+
+            for (var dx = 0; dx < dstWidth; dx++)
+            {
+                var srcX = Math.Clamp((dx + 0.5f) * scaleX - 0.5f, 0f, maxSrcX);
+                var x0 = (int)srcX;
+                var x1 = Math.Min(x0 + 1, srcWidth - 1);
+                var fx = srcX - x0;
+                var invFx = 1f - fx;
+
+                var w00 = invFx * invFy;
+                var w10 = fx * invFy;
+                var w01 = invFx * fy;
+                var w11 = fx * fy;
+
+                var p00 = row0 + x0 * 4;
+                var p10 = row0 + x1 * 4;
+                var p01 = row1 + x0 * 4;
+                var p11 = row1 + x1 * 4;
+                var outOffset = dstRowOffset + dx * 4;
+
+                if (isPremultiplied)
+                {
+                    var a = src[p00 + 3] * w00 + src[p10 + 3] * w10 + src[p01 + 3] * w01 + src[p11 + 3] * w11;
+                    var r = src[p00] * w00 + src[p10] * w10 + src[p01] * w01 + src[p11] * w11;
+                    var g = src[p00 + 1] * w00 + src[p10 + 1] * w10 + src[p01 + 1] * w01 + src[p11 + 1] * w11;
+                    var b = src[p00 + 2] * w00 + src[p10 + 2] * w10 + src[p01 + 2] * w01 + src[p11 + 2] * w11;
+
+                    var aByte = (byte)Math.Clamp((int)(a + 0.5f), 0, 255);
+                    dst[outOffset] = (byte)Math.Clamp((int)(r + 0.5f), 0, aByte);
+                    dst[outOffset + 1] = (byte)Math.Clamp((int)(g + 0.5f), 0, aByte);
+                    dst[outOffset + 2] = (byte)Math.Clamp((int)(b + 0.5f), 0, aByte);
+                    dst[outOffset + 3] = aByte;
+                }
+                else
+                {
+                    var a00 = src[p00 + 3] * w00;
+                    var a10 = src[p10 + 3] * w10;
+                    var a01 = src[p01 + 3] * w01;
+                    var a11 = src[p11 + 3] * w11;
+                    var sumA = a00 + a10 + a01 + a11;
+                    var aByte = (byte)Math.Clamp((int)(sumA + 0.5f), 0, 255);
+                    if (sumA > 1e-5f)
+                    {
+                        var invA = 1f / sumA;
+                        var r = (src[p00] * a00 + src[p10] * a10 + src[p01] * a01 + src[p11] * a11) * invA;
+                        var g = (src[p00 + 1] * a00 + src[p10 + 1] * a10 + src[p01 + 1] * a01 + src[p11 + 1] * a11) * invA;
+                        var b = (src[p00 + 2] * a00 + src[p10 + 2] * a10 + src[p01 + 2] * a01 + src[p11 + 2] * a11) * invA;
+                        dst[outOffset] = (byte)Math.Clamp((int)(r + 0.5f), 0, 255);
+                        dst[outOffset + 1] = (byte)Math.Clamp((int)(g + 0.5f), 0, 255);
+                        dst[outOffset + 2] = (byte)Math.Clamp((int)(b + 0.5f), 0, 255);
+                        dst[outOffset + 3] = aByte;
+                    }
+                }
+            }
+        }
     }
 
     private static byte[] CopyAndValidate(int width, int height, ReadOnlySpan<byte> source)
@@ -336,6 +557,89 @@ public sealed class SimdCodecsImageDecoder : IImageDecoder
         }
 
         return TryDecodeCore(encodedBytes, format, premultiplyAlpha, out image);
+    }
+
+    /// <summary>
+    /// Decodes <paramref name="encodedBytes"/> and downscales it to fit within <paramref name="maxWidth"/> x <paramref name="maxHeight"/>
+    /// (preserving aspect ratio, never upscaling) so oversized source buffers can be collected immediately instead of entering
+    /// <see cref="ImageSourceRegistry"/> or GPU VRAM.
+    /// </summary>
+    public DecodedImage DecodeDownscaled(
+        ReadOnlySpan<byte> encodedBytes,
+        int maxWidth,
+        int maxHeight,
+        bool premultiplyAlpha = true)
+    {
+        if (maxWidth <= 0) throw new ArgumentOutOfRangeException(nameof(maxWidth), "Maximum width must be positive.");
+        if (maxHeight <= 0) throw new ArgumentOutOfRangeException(nameof(maxHeight), "Maximum height must be positive.");
+
+        var format = DetectFormat(encodedBytes);
+        if (format == ImageFormatKind.Unknown)
+        {
+            throw new NotSupportedException("Unsupported or unrecognized image format.");
+        }
+
+        if (TryDecodeDownscaled(encodedBytes, maxWidth, maxHeight, out var decoded, premultiplyAlpha) && decoded is not null)
+        {
+            return decoded;
+        }
+
+        throw new InvalidDataException($"Failed to decode {format} image stream.");
+    }
+
+    /// <summary>
+    /// Attempts to decode <paramref name="encodedBytes"/> and downscale it to fit within <paramref name="maxWidth"/> x <paramref name="maxHeight"/>
+    /// (preserving aspect ratio, never upscaling) without throwing on unsupported or corrupt streams.
+    /// </summary>
+    public bool TryDecodeDownscaled(
+        ReadOnlySpan<byte> encodedBytes,
+        int maxWidth,
+        int maxHeight,
+        out DecodedImage? image,
+        bool premultiplyAlpha = true)
+    {
+        image = null;
+        if (maxWidth <= 0 || maxHeight <= 0)
+        {
+            return false;
+        }
+
+        if (!TryGetImageInfo(encodedBytes, out var srcWidth, out var srcHeight, out var format)
+            || format == ImageFormatKind.Unknown)
+        {
+            return false;
+        }
+
+        if (!TryDecodeCore(encodedBytes, format, premultiplyAlpha, out var decoded) || decoded is null)
+        {
+            return false;
+        }
+
+        if (srcWidth <= maxWidth && srcHeight <= maxHeight
+            && decoded.Width <= maxWidth && decoded.Height <= maxHeight)
+        {
+            image = decoded;
+            return true;
+        }
+
+        var (targetWidth, targetHeight) = ComputeDownscaledDimensions(decoded.Width, decoded.Height, maxWidth, maxHeight);
+        image = targetWidth == decoded.Width && targetHeight == decoded.Height
+            ? decoded
+            : decoded.Resize(targetWidth, targetHeight);
+        return true;
+    }
+
+    internal static (int Width, int Height) ComputeDownscaledDimensions(int width, int height, int maxWidth, int maxHeight)
+    {
+        if (width <= maxWidth && height <= maxHeight)
+        {
+            return (width, height);
+        }
+
+        var scale = Math.Min((double)maxWidth / width, (double)maxHeight / height);
+        var targetW = Math.Clamp((int)Math.Round(width * scale), 1, maxWidth);
+        var targetH = Math.Clamp((int)Math.Round(height * scale), 1, maxHeight);
+        return (targetW, targetH);
     }
 
     private static bool TryDecodeCore(
@@ -522,6 +826,7 @@ public sealed class ImageSourceRegistry
     private long _totalDecodedBytes;
     private long _evictionCount;
     private long _mutationVersion;
+    private bool _evictCpuPixelsAfterGpuUpload;
 
     /// <summary>Creates a registry with the default 64 MiB CPU decoded byte budget.</summary>
     public ImageSourceRegistry()
@@ -561,6 +866,16 @@ public sealed class ImageSourceRegistry
 
     /// <summary>Monotonic mutation counter incremented whenever an entry is registered, replaced, unregistered, cleared, or trimmed by budget change.</summary>
     public long MutationVersion => Volatile.Read(ref _mutationVersion);
+
+    /// <summary>
+    /// When <see langword="true"/>, GPU backends may call <see cref="EvictIfUnchanged"/> after uploading an image into
+    /// resident GPU VRAM so redundant multi-megabyte CPU pixel buffers are released immediately. Defaults to <see langword="false"/>.
+    /// </summary>
+    public bool EvictCpuPixelsAfterGpuUpload
+    {
+        get => Volatile.Read(ref _evictCpuPixelsAfterGpuUpload);
+        set => Volatile.Write(ref _evictCpuPixelsAfterGpuUpload, value);
+    }
 
     /// <summary>
     /// Updates the CPU decoded byte budget (<c>&lt;= 0</c> disables automatic LRU eviction) and immediately evicts
@@ -663,6 +978,28 @@ public sealed class ImageSourceRegistry
                 return true;
             }
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Releases the CPU <see cref="DecodedImage"/> payload for <paramref name="key"/> only when it still matches
+    /// <paramref name="contentId"/>, allowing GPU texture caches to reclaim CPU RAM after VRAM upload without
+    /// evicting a newer replacement bitmap or triggering spurious frame invalidations.
+    /// </summary>
+    public bool EvictIfUnchanged(ImageKey key, long contentId)
+    {
+        if (key.IsNone || contentId <= 0L) return false;
+        lock (_sync)
+        {
+            if (!_entries.TryGetValue(key, out var existing) || existing.Image.ContentId != contentId)
+            {
+                return false;
+            }
+
+            _entries.Remove(key);
+            UnlinkLocked(existing);
+            _totalDecodedBytes = Math.Max(0L, _totalDecodedBytes - existing.Image.ByteSize);
+            return true;
         }
     }
 

@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.Metrics;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -9,12 +10,28 @@ using WowUI.Hosting;
 using WowUI.Platform.Abstractions;
 using WowUI.Platform.Browser;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Gpu;
 
 namespace WowUI.Browser;
 
 /// <summary>
-/// Unified WebAssembly / Skwasm browser application built on <see cref="IWowUIBuilder"/> and <see cref="IHost"/>.
-/// Supports the exact same <c>.UseAntDesign()</c>, <c>.UseArcDesign()</c>, <c>.UseRouter(...)</c>, and DI extensions as <c>WowUI.Desktop</c>.
+/// Trimmer-aware feature switches mirrored inside <c>WowUI.Browser</c> so applications opting into an alternate
+/// browser rendering engine (such as <c>WowUI.Rendering.Web</c> via <c>builder.UseSkiaWasm()</c>) can trim away
+/// the default <c>WowUI.Rendering.Gpu</c> backend when publishing trimmed WebAssembly bundles.
+/// </summary>
+internal static class WowUIBrowserFeatureSwitches
+{
+    [FeatureSwitchDefinition("WowUI.Rendering.DefaultGpu.IsSupported")]
+    internal static bool IsDefaultGpuSupported
+        => AppContext.TryGetSwitch("WowUI.Rendering.DefaultGpu.IsSupported", out var enabled) ? enabled : true;
+}
+
+/// <summary>
+/// Unified WebAssembly browser application built on <see cref="IWowUIBuilder"/> and <see cref="IHost"/>.
+/// Defaults to <c>WowUI.Rendering.Gpu</c> (WebGL 2.0 analytical SDF + native OS Canvas2D typography, zero <c>SkiaSharp</c>)
+/// and supports the exact same <c>.UseAntDesign()</c>, <c>.UseArcDesign()</c>, <c>.UseRouter(...)</c>, <c>.UseSkiaWasm()</c>,
+/// and DI extensions as <c>WowUI.Desktop</c>.
 /// </summary>
 public sealed class WowUIBrowserApplication : IDisposable
 {
@@ -175,6 +192,11 @@ public sealed class WowUIBrowserApplicationBuilder : IWowUIBuilder, IHostApplica
         }
 
         Services.AddSingleton(Browser);
+        if (WowUIBrowserFeatureSwitches.IsDefaultGpuSupported)
+        {
+            Services.TryAddSingleton<IWowUIRenderBackendFactory>(GpuRenderBackendFactory.Instance);
+            BrowserPlatformHost.DefaultRenderBackendFactory ??= GpuRenderBackendFactory.Instance;
+        }
         Services.AddSingleton<WowUIBrowserServices>();
         Services.AddSingleton<IWowUIBrowserServices>(static sp => sp.GetRequiredService<WowUIBrowserServices>());
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIBrowserServices>().Context);

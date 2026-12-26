@@ -3,13 +3,14 @@
     <TargetFramework>net11.0</TargetFramework>
     <DefineConstants Condition="'$(EnableWasmTarget)' == 'true' or '$(RuntimeIdentifier)' == 'browser-wasm' or '$(TargetFramework)' == 'net11.0-browser'">$(DefineConstants);BROWSER</DefineConstants>
     <RootNamespace>WowUI.Browser</RootNamespace>
-    <Description>One-package WowUI WebAssembly / Browser application host (Skwasm / SkiaSharp): unified IWowUIBuilder generic host with DI, BrowserPlatformHost, SkiaWasmRenderBackend, rAF loop, ARIA mirror, File Picker, and the .wowui source generator.</Description>
-    <PackageTags>wowui;browser;wasm;skwasm;skia;hosting;dependency-injection;aot;dotnet</PackageTags>
+    <Description>One-package WowUI WebAssembly / Browser application host: unified IWowUIBuilder generic host with DI, BrowserPlatformHost, WebGL 2.0 analytical SDF GPU renderer + native OS Canvas2D typography, rAF loop, ARIA mirror, File Picker, and the .wowui source generator.</Description>
+    <PackageTags>wowui;browser;wasm;webgl2;sdf;gpu;hosting;dependency-injection;aot;dotnet</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Hosting\WowUI.Hosting.csproj" />
     <ProjectReference Include="..\WowUI.Platform.Browser\WowUI.Platform.Browser.csproj" />
+    <ProjectReference Include="..\WowUI.Rendering.Gpu\WowUI.Rendering.Gpu.csproj" />
     <ProjectReference Include="..\WowUI.Compiler\WowUI.Compiler.csproj"
                       Private="false"
                       PrivateAssets="none" />

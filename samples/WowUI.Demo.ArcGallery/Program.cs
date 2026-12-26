@@ -7,7 +7,7 @@ using WowUI.Desktop;
 using WowUI.DevTools;
 using WowUI.Layout;
 using WowUI.Platform.Desktop;
-using WowUI.Rendering.Impeller;
+using WowUI.Rendering.Abstractions;
 
 var themeArg = GetOption(args, "--theme") ?? "light";
 var accentArg = GetOption(args, "--accent") ?? "neutral";
@@ -74,17 +74,14 @@ int RunWindow(WowUIDesktopSession session)
     {
         var cur = config.CurrentConfig;
         var fpsLabel = WowUIDesktopOptions.FormatTargetFps(session.TargetFps);
-        var impeller = session.Backend as ImpellerRenderBackend;
-        var isSingle = impeller is { ExecutionMode: RenderExecutionMode.SingleThreaded };
-        var execLabel = impeller is not null
-            ? (isSingle ? "SingleThread" : "DualThread")
-            : session.Backend.BackendName;
+        var isSingle = session.Backend.ExecutionMode == RenderExecutionMode.SingleThreaded;
+        var execLabel = isSingle ? "SingleThread" : "DualThread";
 
         showcase.TargetFpsLabel = fpsLabel;
         showcase.IsCustomFps = session.TargetFps != WowUIDesktopOptions.VSyncFps;
         showcase.ExecutionModeLabel = execLabel;
         showcase.IsSingleThreaded = isSingle;
-        showcase.TelemetryText = $"Vulkan Impeller | {cur.Appearance} | {cur.Density} | {cur.Accent} | {ArcGalleryShowcase.FormatCornerStyle(cur.CornerStyle)} | {fpsLabel} | {execLabel}";
+        showcase.TelemetryText = $"{session.Backend.BackendName} | {cur.Appearance} | {cur.Density} | {cur.Accent} | {ArcGalleryShowcase.FormatCornerStyle(cur.CornerStyle)} | {fpsLabel} | {execLabel}";
     }
 
     showcase.ShowRuntimeControls = true;
@@ -104,13 +101,10 @@ int RunWindow(WowUIDesktopSession session)
     };
     showcase.OnToggleExecutionMode = () =>
     {
-        if (session.Backend is ImpellerRenderBackend impeller)
-        {
-            var next = impeller.ExecutionMode == RenderExecutionMode.SingleThreaded
-                ? RenderExecutionMode.DualThreadPipelined
-                : RenderExecutionMode.SingleThreaded;
-            impeller.SetExecutionMode(next);
-        }
+        var next = session.Backend.ExecutionMode == RenderExecutionMode.SingleThreaded
+            ? RenderExecutionMode.DualThreadPipelined
+            : RenderExecutionMode.SingleThreaded;
+        session.Backend.SetExecutionMode(next);
         SyncRuntimeControls();
         session.Pipeline.RequestFrame();
     };
@@ -148,14 +142,14 @@ int RunWindow(WowUIDesktopSession session)
 
     session.Mount(showcase, ownsComponent: false);
 
-    if (clickSmoke && OperatingSystem.IsWindows() && session.Window is Win32NativeWindow win32 && session.Backend is ImpellerRenderBackend impellerBackend)
+    if (clickSmoke && OperatingSystem.IsWindows() && session.Window is Win32NativeWindow win32)
     {
-        return RunClickSmoke(session, win32, impellerBackend, showcase, config, screenshotPath);
+        return RunClickSmoke(session, win32, session.Backend, showcase, config, screenshotPath);
     }
 
     var exit = session.Run();
     var finalCfg = config.CurrentConfig;
-    var presented = session.Backend is ImpellerRenderBackend imp ? imp.GpuPresentedFrames : session.RenderedFrames;
+    var presented = session.Backend.IsNativeGpuActive ? session.Backend.GpuPresentedFrames : session.RenderedFrames;
     Console.WriteLine($"[ArcGallerySmoke] {(exit == 0 ? "PASS" : "FAIL")} | Catalog={ArcComponentCatalog.AllEntries.Count} | Rendered={session.RenderedFrames} | Presented={presented} | Appearance={finalCfg.Appearance} | Density={finalCfg.Density} | Accent={finalCfg.Accent} | Corners={ArcGalleryShowcase.FormatCornerStyle(finalCfg.CornerStyle)}");
     return exit;
 }
@@ -163,7 +157,7 @@ int RunWindow(WowUIDesktopSession session)
 static int RunClickSmoke(
     WowUIDesktopSession session,
     Win32NativeWindow window,
-    ImpellerRenderBackend backend,
+    IRenderBackend backend,
     ArcGalleryShowcase showcase,
     ArcConfigProvider config,
     string? tooltipScreenshot)

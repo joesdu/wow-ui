@@ -29,6 +29,12 @@ public sealed class AntDesignXOptions
 
     /// <summary>Submit keyboard shortcut used by <see cref="XSender"/> components.</summary>
     public XShortcutKey ShortcutKey { get; set; } = XShortcutKey.Enter;
+
+    /// <summary>
+    /// When <see langword="true"/>, eagerly compiles and registers all Ant Design X component stylesheets on startup
+    /// and theme switches. Defaults to <see langword="false"/> so stylesheets are materialized on demand.
+    /// </summary>
+    public bool EagerRegisterAllStyleSheets { get; set; }
 }
 
 /// <summary>Registers Ant Design X (RICH AI) with a WowUI application builder.</summary>
@@ -78,14 +84,16 @@ public sealed class AntDesignXDesignSystem : IWowUIDesignSystem
 {
     private readonly ConfigProvider _provider;
     private readonly XConfigContext _xContext;
+    private readonly AntDesignXOptions? _options;
 
     /// <summary>Creates a new <see cref="AntDesignXDesignSystem"/> sharing <paramref name="provider"/> and <paramref name="xContext"/>.</summary>
-    public AntDesignXDesignSystem(ConfigProvider provider, XConfigContext xContext)
+    public AntDesignXDesignSystem(ConfigProvider provider, XConfigContext xContext, AntDesignXOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(xContext);
         _provider = provider;
         _xContext = xContext;
+        _options = options;
     }
 
     /// <inheritdoc />
@@ -100,6 +108,8 @@ public sealed class AntDesignXDesignSystem : IWowUIDesignSystem
         ArgumentNullException.ThrowIfNull(context);
         var mountScope = XConfigContext.PushMountScope(context.Arena, _xContext);
         var subtreeScope = XConfigContext.RegisterSubtreeScope(context.Arena, context.Root, _xContext);
+        Func<ushort, ResolvedStyleSheet?> lazyResolver = ResolveLazyScopedSheet;
+        StyleResolver.RegisterLazyScopedSheetResolver(context.Arena, lazyResolver);
 
         var patchScheduler = (_xContext.XTokenPatchSignal as Signal<XThemeTokenPatch>)?.Scheduler ?? context.Scheduler;
         var initialized = false;
@@ -115,6 +125,7 @@ public sealed class AntDesignXDesignSystem : IWowUIDesignSystem
 
         return new ActionDisposable(() =>
         {
+            StyleResolver.UnregisterLazyScopedSheetResolver(context.Arena, lazyResolver);
             patchEffect.Dispose();
             subtreeScope.Dispose();
             mountScope.Dispose();
@@ -127,6 +138,56 @@ public sealed class AntDesignXDesignSystem : IWowUIDesignSystem
         ArgumentNullException.ThrowIfNull(context);
         var theme = ReactiveScheduler.RunUntracked(() => _provider.Theme.Value);
         var patch = _xContext.XTokenPatch;
-        _ = XThemeRegistry.ApplyTheme(context.Arena, NodeId.None, in theme, _provider.StyleCache, in patch);
+        if (_options?.EagerRegisterAllStyleSheets == true)
+        {
+            _ = XThemeRegistry.ApplyTheme(context.Arena, NodeId.None, in theme, _provider.StyleCache, in patch);
+            return;
+        }
+
+        StyleResolver.RefreshLazyScopedStyleSheets(context.Arena);
+        var mounted = context.Arena.MountedComponents;
+        for (var i = 0; i < mounted.Count; i++)
+        {
+            var comp = mounted[i];
+            if ((comp is XComponentBase || comp is XDeclarativeComponentBase)
+                && comp is IAntdThemedComponent themed
+                && !comp.RootNode.IsNone
+                && context.Arena.IsAlive(comp.RootNode))
+            {
+                themed.ApplyTheme(context.Arena, _provider);
+            }
+        }
+    }
+
+    private ResolvedStyleSheet? ResolveLazyScopedSheet(ushort scopeId)
+    {
+        if (!TryGetFactory(scopeId, out var key, out var factory))
+        {
+            return null;
+        }
+
+        var theme = ReactiveScheduler.RunUntracked(() => _provider.Theme.Value);
+        var patch = _xContext.XTokenPatch;
+        var token = XThemeToken.FromAlias(theme.Alias, in patch);
+        var handle = _provider.StyleCache.GetOrCreate(in theme, key, in token, patch.GetHash(), factory);
+        return _provider.StyleCache.TryGetSheet(handle, out var sheet) ? sheet : null;
+    }
+
+    private static bool TryGetFactory(
+        ushort scopeId,
+        out ComponentStyleKey key,
+        out TokenStyleFactory<XThemeToken> factory)
+    {
+        if (scopeId == XProvider.StyleKey.ScopeId) { key = XProvider.StyleKey; factory = XProvider.GenerateStyles; return true; }
+        if (scopeId == XBubble.StyleKey.ScopeId) { key = XBubble.StyleKey; factory = XBubble.GenerateStyles; return true; }
+        if (scopeId == XSender.StyleKey.ScopeId) { key = XSender.StyleKey; factory = XSender.GenerateStyles; return true; }
+        if (scopeId == XWelcome.StyleKey.ScopeId) { key = XWelcome.StyleKey; factory = XWelcome.GenerateStyles; return true; }
+        if (scopeId == XThink.StyleKey.ScopeId) { key = XThink.StyleKey; factory = XThink.GenerateStyles; return true; }
+        if (scopeId == XFileCard.StyleKey.ScopeId) { key = XFileCard.StyleKey; factory = XFileCard.GenerateStyles; return true; }
+        if (scopeId == XActions.StyleKey.ScopeId) { key = XActions.StyleKey; factory = XActions.GenerateStyles; return true; }
+        if (scopeId == XNotification.StyleKey.ScopeId) { key = XNotification.StyleKey; factory = XNotification.GenerateStyles; return true; }
+        key = default;
+        factory = null!;
+        return false;
     }
 }

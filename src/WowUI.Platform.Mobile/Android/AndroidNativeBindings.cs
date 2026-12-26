@@ -1,8 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
-using Avalonia.NImpeller;
-using WowUI.Rendering.Impeller;
+using WowUI.Rendering.Abstractions;
+using UnixVulkanLoader = WowUI.Rendering.Impeller.UnixVulkanLoader;
+using VkAndroidSurfaceCreateInfoKHR = WowUI.Rendering.Impeller.VkAndroidSurfaceCreateInfoKHR;
 
 namespace WowUI.Platform.Mobile.Android;
 
@@ -782,11 +783,11 @@ public sealed unsafe class LiveAndroidNativeDriver : IAndroidNativeDriver
 }
 
 /// <summary>
-/// Android Vulkan surface provider implementing <see cref="IVulkanSurfaceProvider"/> by binding an
+/// Android Vulkan surface provider implementing <see cref="INativeVulkanSurfaceProvider"/> by binding an
 /// <c>ANativeWindow</c> handle to <c>vkCreateAndroidSurfaceKHR</c> (<c>libvulkan.so</c>).
-/// Ownership of the created <c>VkSurfaceKHR</c> transfers to Impeller upon successful swapchain creation.
+/// Ownership of the created <c>VkSurfaceKHR</c> transfers to the swapchain backend upon successful swapchain creation.
 /// </summary>
-public sealed class AndroidVulkanSurfaceProvider : IVulkanSurfaceProvider
+public sealed class AndroidVulkanSurfaceProvider : INativeVulkanSurfaceProvider
 {
     private readonly IAndroidNativeDriver _driver;
     private nint _nativeWindow;
@@ -810,9 +811,9 @@ public sealed class AndroidVulkanSurfaceProvider : IVulkanSurfaceProvider
     public nint NativeWindowHandle => _nativeWindow;
 
     /// <summary>
-    /// Zero-allocation Vulkan proc address resolver passed to <c>ImpellerContext.CreateVulkanNew</c>.
+    /// Zero-allocation Vulkan proc address resolver passed to the native Vulkan context.
     /// Intentionally remains valid even after this surface provider is disposed on <c>OnSurfaceDestroyed</c>,
-    /// because the live <see cref="ImpellerContext"/> retains the delegate across swapchain reattachment and teardown.
+    /// because a live Vulkan context retains the delegate across swapchain reattachment and teardown.
     /// </summary>
     public nint GetInstanceProcAddr(nint instance, nint namePtr)
         => _driver.GetVulkanInstanceProcAddr(instance, namePtr);
@@ -837,13 +838,12 @@ public sealed class AndroidVulkanSurfaceProvider : IVulkanSurfaceProvider
 }
 
 /// <summary>
-/// Android OpenGL ES 3.0 fallback surface provider implementing <see cref="IOpenGlesFramebufferProvider"/>,
-/// managing an <c>EGLDisplay</c>/<c>EGLContext</c>/<c>EGLSurface</c> lifecycle and exposing default framebuffer
-/// FBO 0 for <c>ImpellerContext.SurfaceCreateWrappedFBONew</c>.
+/// Android OpenGL ES 3.0 surface provider implementing <see cref="INativeOpenGlesFramebufferProvider"/>,
+/// managing an <c>EGLDisplay</c>/<c>EGLContext</c>/<c>EGLSurface</c> lifecycle and exposing default framebuffer FBO 0.
 /// Supports detaching and recreating only the <c>EGLSurface</c> across Android background/foreground transitions
 /// while keeping the <c>EGLContext</c> alive.
 /// </summary>
-public sealed class AndroidOpenGlesSurfaceProvider : IOpenGlesFramebufferProvider
+public sealed class AndroidOpenGlesSurfaceProvider : INativeOpenGlesFramebufferProvider
 {
     private readonly IAndroidNativeDriver _driver;
     private nint _display;
@@ -860,8 +860,8 @@ public sealed class AndroidOpenGlesSurfaceProvider : IOpenGlesFramebufferProvide
     /// <summary>Default window-system framebuffer object handle (FBO 0).</summary>
     public ulong FramebufferHandle => 0UL;
 
-    /// <summary>Pixel format expected by Impeller's wrapped FBO surface.</summary>
-    public ImpellerPixelFormat PixelFormat => ImpellerPixelFormat.kImpellerPixelFormatRGBA8888;
+    /// <summary>Pixel format of the wrapped OpenGL ES framebuffer.</summary>
+    public NativeSurfacePixelFormat SurfacePixelFormat => NativeSurfacePixelFormat.Rgba8888;
 
     /// <summary>True once an <c>EGLContext</c> has been created and not yet torn down.</summary>
     public bool HasEglContext => _display != 0 && _context != 0;
@@ -933,7 +933,7 @@ public sealed class AndroidOpenGlesSurfaceProvider : IOpenGlesFramebufferProvide
 
     /// <summary>
     /// Releases the EGL context from the calling thread (<c>eglMakeCurrent(..., EGL_NO_SURFACE, EGL_NO_CONTEXT)</c>)
-    /// so <see cref="ImpellerRenderBackend"/> can safely migrate rendering between UI and Raster threads.
+    /// so the active <see cref="IRenderBackend"/> can safely migrate rendering between UI and Raster threads.
     /// </summary>
     public void ReleaseCurrent()
     {
