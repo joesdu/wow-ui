@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-26
+
+Desktop input-to-photon responsiveness, Vulkan `MAILBOX_KHR` low-latency VSync presentation, top-down stacking-order hit-test pruning, and zero-allocation rich-text measurement caching.
+
+### Added
+
+- **Monitor refresh-rate query on Win32 (`PERF-02`)** — added `Win32NativeWindow.GetDisplayRefreshRateHz()` backed by `MonitorFromWindow` / `GetMonitorInfoW` / `EnumDisplaySettingsW` with automatic cache invalidation on `WM_MOVE`, `WM_SIZE`, `WM_DPICHANGED`, and `WM_DISPLAYCHANGE`.
+- **`TextParagraphStyle.Default` and `TextParagraphStyle.ValueEquals` (`PERF-02`)** — added structural value equality on `TextParagraphStyle` so `RenderFramePipeline.SetNodeTextStyle`, `SetNodeClip`, and `SetNodeTransform` short-circuit unchanged values without marking repaint boundaries dirty.
+
+### Changed
+
+- **Input-responsive Windows VSync pacing & Vulkan `MAILBOX_KHR` (`PERF-02`)** — `WowUIDesktopSession.RunLoop` now paces default Windows VSync via `WaitUntilTimestampOrInput` synced to the monitor's refresh rate instead of blocking the UI message pump inside `DwmFlush()`, cutting inter-frame input wakeup latency from `5.44–8.55 ms` to `0.064–0.094 ms` while coalescing high-frequency events cleanly per frame. `Win32VulkanLoader` now negotiates `VK_PRESENT_MODE_MAILBOX_KHR` (3 buffers, tear-free latest-frame VBlank replacement) in VSync mode with automatic fallback to `VK_PRESENT_MODE_FIFO_KHR`.
+- **Top-down reverse-stacking-order `LayoutStacking.HitTest` pruning (`PERF-02`)** — `HitTest` now prunes `NodeBoundaryFlags.IgnoreHitTest` and `LayoutDisplayMode.None` subtrees top-down, propagates scroll/translate offsets and rounded clip bounds incrementally without heap allocations, and short-circuits on the topmost painted hit (`103.06 µs` → `20.93 µs` on a 2,375-node window, `0 B/hit`).
+- **Zero-allocation `_richTextMetricsCache` & pre-paint `RequestFrame` guard (`PERF-02`)** — `ImpellerRenderBackend.MeasureRichText` now caches shaped metrics via `RichParagraphLookupKey` `AlternateLookup` ahead of deferred font fallback scans (`2.893 ms / 50,304 B` → `0.058 ms / 0 B` across 48 multi-span rows), and `RenderFramePipeline` suppresses re-entrant `_frameRequested` re-arming during `StyleRecalcHook` / `BeforeLayoutHook` pre-paint callbacks to eliminate redundant follow-up empty frames.
+
 ## [0.1.14] - 2026-12-26
 
 Layout & text-wrapping fixes across ArcDesign controls, dynamic `style:*` layout bindings with `WOW033` diagnostics in `WowUI.Compiler`, deferred main-window reveal in `WowUI.Desktop`, and W3C-aligned pointer-capture routing for `Click`/`DoubleClick`.
