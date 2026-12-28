@@ -1335,12 +1335,16 @@ export function createWowUiSkwasmHost(canvas, options = {}) {
         }
 
         let activeTex = rgbaTex;
-        if (textureKind === 1 && texHandle > 0) {
+        if (textureKind === 1) {
+          if (!(texHandle > 0)) continue;
           const entry = s.textures.get(texHandle);
-          if (entry?.texture) activeTex = entry.texture;
-        } else if (textureKind === 2 && offscreenLayerIndex >= 0 && offscreenLayerIndex < s.offscreenLayers.length) {
+          if (!entry?.texture) continue;
+          activeTex = entry.texture;
+        } else if (textureKind === 2) {
+          if (offscreenLayerIndex < 0 || offscreenLayerIndex >= s.offscreenLayers.length) continue;
           const layerEntry = s.offscreenLayers[offscreenLayerIndex];
-          if (layerEntry?.texture) activeTex = layerEntry.texture;
+          if (!layerEntry?.texture) continue;
+          activeTex = layerEntry.texture;
         }
 
         bindTexUnit(3, activeTex, useNearest ? s.nearestSampler : s.linearSampler);
