@@ -160,6 +160,8 @@
 
 - [x] **PERF-21** 样式根节点拓扑读取复用（2026-12-30）：`ArenaStyleState.GetInheritedFromParent` 新增 `out isRoot` 快路径，`ApplySingleSheetCore` / `ApplyMultiSheetCore` 将已读取的 `Parent.IsNone` 结果传给 `FinalizeAndCommit`，移除每个节点两处重复的 `GetTopology(node).Parent` 读取；保留旧两参数 API 委托以维持兼容性。Release BDN `StyleRecalc10kBenchmarks`（同机、5 次迭代、0B/GC）：Full ResolveTree **2.515→2.499ms（-0.64%）**，Incremental ResolveDirtyTree **5.233→4.981µs（-4.82%）**；样式专项 **48/48** 通过，未改变 RTL/继承/动画语义。
 
+- [x] **FIX-38** 修复 Desktop GPU 比较页文字与背景同色。完成于 2026-12-30。macOS arm64 完整重建零警告，1,602 项测试和两个无头示例通过。Metal 45 帧截图确认四段文字可见。 下一个任务暂无。
+
 - [x] **DEMO-01** Desktop/Gallery 渲染引擎选择（2026-12-30）：两个 Demo 新增 `--renderer gpu|impeller`（兼容 `--engine`），桌面 Demo 默认保持 NImpeller、Gallery 默认保持 WowUI.Gpu；两个项目显式保留两套 backend 依赖。Gallery 使用相同完整生态场景切换 backend；Desktop 的 WowUI.Gpu 分支使用独立 renderer-comparison 场景，避免运行仅 NImpeller 支持的诊断测试。实机验证：Desktop `gpu` 输出 `Engine=WowUI.Gpu (Direct3D 11 Live GPU)`、Desktop `impeller` 输出 `Engine=NImpeller (Vulkan Live GPU)`；Gallery 两种引擎均 `Rendered=24 | Presented=24`，同样 `TableRows=10000 | MountedRows=11 | ActiveArenaNodes=742`；默认 `verify.ps1 -Gpu` 0 警告、1,534/1,534、GPU 45/45，截图人工检查通过。
 
 - [x] **FIX-37** 修复 `AppleCoreTextEngine` 缩放字体时部分中文显示为其他字形的问题。完成于 2026-12-30。使用 `CTFontCreateCopyWithAttributes` 仅调整已选字体的字号，保持排版与光栅化的字形编号一致。macOS arm64 上 Debug / Release 重建均为 0 警告，Debug 全量测试 1,605/1,605，新增字形测试 4/4。Native AOT 验证了常规和粗体在 1×、2× 下的横竖笔画及彩色 Emoji，Metal 图鉴实测 16 页共 48/48 帧。iOS 未验证。下一个任务暂无。

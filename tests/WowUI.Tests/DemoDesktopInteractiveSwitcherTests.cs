@@ -13,6 +13,32 @@ namespace WowUI.Tests;
 public sealed class DemoDesktopInteractiveSwitcherTests
 {
     [Fact]
+    public void RendererComparison_LabelsKeepTheirColorsAndSizesAfterStyleResolution()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root);
+        using var backend = new HeadlessRenderBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, new FlexLayoutEngine(), backend);
+        RendererComparisonScene.Mount(arena, root, "WowUI.Gpu");
+        _ = pipeline.TickFrame(root, 960f, 540f, 2f, 16.0);
+
+        var header = arena.GetTopology(root).FirstChild;
+        var card = arena.GetTopology(root).LastChild;
+        Check(arena.GetTopology(header).FirstChild, "#FFFFFF", 24f);
+        Check(arena.GetTopology(header).LastChild, "#91CAFF", 14f);
+        Check(arena.GetTopology(card).FirstChild, "#95DE64", 18f);
+        Check(arena.GetTopology(card).LastChild, "#D9D9D9", 14f);
+
+        void Check(NodeId node, string color, float size)
+        {
+            Assert.Equal(ColorRgba.FromHex(color).Packed, arena.GetVisualStyle(node).TextColorRgba);
+            Assert.Equal(size, arena.GetVisualStyle(node).FontSize);
+        }
+    }
+
+    [Fact]
     public void DesktopSceneModeInfo_ParsesAllSceneAliasesAndFormatsLabels()
     {
         Assert.Equal(10, DesktopSceneModeInfo.AllModes.Length);

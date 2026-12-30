@@ -203,69 +203,8 @@ return app.Run(desktop => !OperatingSystem.IsWindows()
 
 static int RunNativeGpuDemo(WowUIDesktopSession desktop, int smokeTestFrames, string? screenshotPath)
 {
-    var arena = desktop.Arena;
-    var root = desktop.Context.Root;
     var backend = desktop.Backend;
-
-    arena.GetLayoutSpec(root) = new NodeLayoutSpec
-    {
-        Padding = EdgeInsets.All(24f),
-        Gap = 14f
-    };
-    arena.GetVisualStyle(root).BackgroundRgba = ColorRgba.FromHex("#141414").Packed;
-
-    var header = arena.CreateNode(ElementTag.Div, "RendererCompareHeader");
-    arena.GetLayoutSpec(header) = new NodeLayoutSpec
-    {
-        HasExplicitHeight = true,
-        Height = 112f,
-        Padding = EdgeInsets.All(18f),
-        Border = EdgeInsets.All(1f),
-        Gap = 8f
-    };
-    arena.GetVisualStyle(header).BackgroundRgba = ColorRgba.FromHex("#1F1F1F").Packed;
-    arena.GetVisualStyle(header).BorderColorRgba = ColorRgba.FromHex("#1677FF").Packed;
-    arena.GetVisualStyle(header).BorderRadius = 10f;
-    arena.AppendChild(root, header);
-
-    var title = arena.CreateNode(ElementTag.Text, "RendererCompareTitle");
-    arena.GetVisualStyle(title).FontSize = 24f;
-    arena.GetVisualStyle(title).TextColorRgba = ColorRgba.FromHex("#FFFFFF").Packed;
-    arena.SetText(title, "WowUI Renderer Comparison");
-    arena.AppendChild(header, title);
-
-    var subtitle = arena.CreateNode(ElementTag.Text, "RendererCompareSubtitle");
-    arena.GetVisualStyle(subtitle).FontSize = 14f;
-    arena.GetVisualStyle(subtitle).TextColorRgba = ColorRgba.FromHex("#91CAFF").Packed;
-    arena.SetText(subtitle, $"Active engine: {backend.BackendName} · use --renderer impeller or --renderer gpu to compare");
-    arena.AppendChild(header, subtitle);
-
-    var card = arena.CreateNode(ElementTag.Div, "RendererCompareCard");
-    arena.GetLayoutSpec(card) = new NodeLayoutSpec
-    {
-        HasExplicitHeight = true,
-        Height = 220f,
-        Padding = EdgeInsets.All(18f),
-        Border = EdgeInsets.All(1f),
-        Gap = 10f
-    };
-    arena.GetVisualStyle(card).BackgroundRgba = ColorRgba.FromHex("#1F1F1F").Packed;
-    arena.GetVisualStyle(card).BorderColorRgba = ColorRgba.FromHex("#303030").Packed;
-    arena.GetVisualStyle(card).BorderRadius = 10f;
-    arena.AppendChild(root, card);
-
-    var status = arena.CreateNode(ElementTag.Text, "RendererCompareStatus");
-    arena.GetVisualStyle(status).FontSize = 18f;
-    arena.GetVisualStyle(status).TextColorRgba = ColorRgba.FromHex("#95DE64").Packed;
-    arena.SetText(status, "Same WowUI layout pipeline · alternate backend selected at process start");
-    arena.AppendChild(card, status);
-
-    var detail = arena.CreateNode(ElementTag.Text, "RendererCompareDetail");
-    arena.GetVisualStyle(detail).FontSize = 14f;
-    arena.GetVisualStyle(detail).TextColorRgba = ColorRgba.FromHex("#D9D9D9").Packed;
-    arena.SetText(detail, "This path keeps the default WowUI.Gpu backend visible without relying on Impeller-only diagnostics.");
-    arena.AppendChild(card, detail);
-
+    RendererComparisonScene.Mount(desktop.Arena, desktop.Context.Root, backend.BackendName);
     desktop.Pipeline.RequestFrame();
     var result = desktop.Run();
     Console.WriteLine($"[RendererDemo] {(result == 0 ? "PASS" : "FAIL")} | Engine={backend.BackendName} | RequestedFrames={smokeTestFrames}");
