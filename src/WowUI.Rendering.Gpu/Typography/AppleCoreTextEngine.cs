@@ -1903,8 +1903,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         var curW = 0f;
         var maxH = baseFontSize * 1.4f;
         var maxAsc = baseFontSize * 0.8f;
-        var lastBreakCluster = -1;
-        var widthAtLastBreak = 0f;
+        var lastBreak = default(LaidOutLine);
 
         for (var i = 0; i < clusters.Count; i++)
         {
@@ -1921,94 +1920,51 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
                 curW = 0f;
                 maxH = cl.LineHeightLogical;
                 maxAsc = cl.AscentLogical;
-                lastBreakCluster = -1;
+                lastBreak = default;
                 continue;
             }
 
-            if (i == lineStart)
-            {
-                maxH = cl.LineHeightLogical;
-                maxAsc = cl.AscentLogical;
-            }
-            else
-            {
-                if (cl.LineHeightLogical > maxH)
-                {
-                    maxH = cl.LineHeightLogical;
-                }
-                if (cl.AscentLogical > maxAsc)
-                {
-                    maxAsc = cl.AscentLogical;
-                }
-            }
-
-            var flag = flags[i];
-            var isSpace = (flag & 1) != 0;
-            var isWide = (flag & 2) != 0;
-            if (isSpace || isWide)
-            {
-                lastBreakCluster = i;
-                widthAtLastBreak = curW;
-            }
-
             var addW = (i > lineStart ? letterSpacing : 0f) + cl.AdvanceLogical;
-            if (hasConstraint && i > lineStart && curW + addW > maxWidthLogical + 0.01f && !isSpace)
+            if (hasConstraint && i > lineStart)
             {
-                if (!breakAll && lastBreakCluster >= lineStart)
+                var isSpace = (flags[i] & 1) != 0;
+                var isWide = (flags[i] & 2) != 0;
+                var prevWasSpace = (flags[i - 1] & 1) != 0;
+                var prevWasWide = (flags[i - 1] & 2) != 0;
+                // Break before a space run or on either side of a wide cluster.
+                // Only the prefix [lineStart, i) has been accepted at this point.
+                if (!breakAll && !prevWasSpace && (isSpace || isWide || prevWasWide))
                 {
-                    var isBreakSpace = clusters[lastBreakCluster].CodePoint <= 0xFFFF
-                        && char.IsWhiteSpace((char)clusters[lastBreakCluster].CodePoint);
-                    var count = lastBreakCluster - lineStart + (isBreakSpace ? 0 : 1);
-                    if (count <= 0)
+                    lastBreak = new LaidOutLine(lineStart, i - lineStart, curW, maxH, maxAsc);
+                }
+
+                if (!isSpace && curW + addW > maxWidthLogical + 0.01f)
+                {
+                    var line = lastBreak.Count > 0
+                        ? lastBreak
+                        : new LaidOutLine(lineStart, i - lineStart, curW, maxH, maxAsc);
+                    lines.Add(line);
+                    lineStart += line.Count;
+                    while (lineStart < i && (flags[lineStart] & 1) != 0)
                     {
-                        count = i - lineStart;
-                        lines.Add(new LaidOutLine(lineStart, count, curW, maxH, maxAsc));
-                        lineStart = i;
-                    }
-                    else
-                    {
-                        var lineW = isBreakSpace
-                            ? widthAtLastBreak
-                            : widthAtLastBreak + clusters[lastBreakCluster].AdvanceLogical;
-                        lines.Add(new LaidOutLine(lineStart, count, lineW, maxH, maxAsc));
-                        lineStart += count;
-                        while (lineStart < i && clusters[lineStart].CodePoint <= 0xFFFF && char.IsWhiteSpace((char)clusters[lineStart].CodePoint))
-                        {
-                            lineStart++;
-                        }
+                        lineStart++;
                     }
 
                     curW = 0f;
-                    maxH = clusters[lineStart].LineHeightLogical;
-                    maxAsc = clusters[lineStart].AscentLogical;
-                    for (var r = lineStart; r <= i; r++)
+                    lastBreak = default;
+                    if (lineStart < i)
                     {
-                        curW += (r > lineStart ? letterSpacing : 0f) + clusters[r].AdvanceLogical;
-                        if (clusters[r].LineHeightLogical > maxH)
-                        {
-                            maxH = clusters[r].LineHeightLogical;
-                        }
-                        if (clusters[r].AscentLogical > maxAsc)
-                        {
-                            maxAsc = clusters[r].AscentLogical;
-                        }
+                        // Re-measure the unfinished word at the start of the next line.
+                        i = lineStart - 1;
+                        continue;
                     }
-                    lastBreakCluster = -1;
-                }
-                else
-                {
-                    lines.Add(new LaidOutLine(lineStart, i - lineStart, curW, maxH, maxAsc));
-                    lineStart = i;
-                    curW = cl.AdvanceLogical;
-                    maxH = cl.LineHeightLogical;
-                    maxAsc = cl.AscentLogical;
-                    lastBreakCluster = -1;
+                    addW = cl.AdvanceLogical;
                 }
             }
-            else
-            {
-                curW += addW;
-            }
+
+            curW += addW;
+            maxH = i == lineStart ? cl.LineHeightLogical : MathF.Max(maxH, cl.LineHeightLogical);
+            maxAsc = i == lineStart ? cl.AscentLogical : MathF.Max(maxAsc, cl.AscentLogical);
         }
 
         if (lineStart <= clusters.Count)

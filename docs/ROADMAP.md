@@ -166,6 +166,8 @@
 
 - [x] **REL-24** 发布 `0.2.0`（2026-12-30）：同步 `Directory.Build.props`、5 套模板、双语 README、GETTING_STARTED、VERSIONING、tutorial 与 Browser 版本标签，新增 Gallery 启动占位与 renderer selection release notes。`build/pack.ps1 -Configuration Release` 已通过（38 `.nupkg` + 35 `.snupkg`、消费者与 5 套模板烟雾全通过）；BaGetter 本机直推因无 API key 返回 401，正式 NuGet/GitHub Release 需通过 `.github/workflows/release.yml` 的 Trusted Publishing 触发。
 
+- [x] **FIX-36** 修复 `AppleCoreTextEngine` 在窄列测量和绘制时把放不下的宽字符计入上一行的问题，避免行尾越界、漏行和字距计算偏差。完成于 2026-12-30。macOS arm64 上 Debug / Release 完整重建均为 0 警告，Debug 全量测试 1,608/1,608，新增 CoreText 回归 7/7。Desktop 和 Gallery 无头验证通过，移除 `NoWrap` 的下游图鉴在 WowUI.Gpu Metal 上呈现 48/48 帧。iOS 未验证。下一个任务暂无。
+
 ## 使用规则
 
 1. 按里程碑顺序推进（M0 → M10），里程碑内按编号顺序推进；除非用户明确调整优先级。
@@ -223,6 +225,7 @@
 | TD-15 | ~~冷启动阶段拆分采集与 AOT 预算待收敛~~ 已解决：`M4-07` 按需加载 CJK 字体将字体 I/O 由 `22.1 MB / 26.8 ms` 降至 `3.3 MB / 9.7 ms`；`M10-03` 建立全 4 个 AOT 目标的显式体积与 5 轮中位冷启动预算（`build/aot-budgets.json`）及自动化门禁 `build/check-aot-budget.ps1`（含 `Speed` vs `Size` 评估，剩余主耗时为 Vulkan 上下文初始化 ~97 ms + Swapchain ~25 ms，实测全部远低于 300 ms 预算） | M4-07 ✔、M10-03 ✔ |
 | TD-16 | ~~`build/verify.ps1` 的 `AOT publish` 步骤用 `vswhere -products * -requires ...VC.Tools.x86.x64` 检测 MSVC，未加 `-prerelease`；本机 VC 工具当前仅在 VS 2026 Insiders 中被检出，导致该步误报失败（`dotnet publish` 本身可正常 AOT 链接）~~ 已解决 | M24-01 ✔ |
 | TD-17 | 并发定时抖动用例：`Issue2ImageBindingTests.AntImage_LoadsHttpUrl_ViaCustomHttpFetcher_AndFallsBackWithOnErrorOnFailure` 用真实时间 `WaitUntil`（3 s 上限）等待后台图片解码，完整重建后首次全量测试时偶发超时（2026-12-25 `FIX-18` 验证中 3 次 `verify.ps1 -Gpu` 有 2 次失败，单独运行 3/3、无重建全量 6/6 通过），违反 AGENTS §4.6；应改为可控调度/同步解码路径 | 待排期 |
+| TD-18 | macOS 下 `WowUI.Gpu` 的 Metal 截图中，Desktop 的 `--renderer gpu` 示例缺少文字，下游图鉴部分中文显示为其他字形。使用 0.2.0 与 FIX-36 分别对照，两组截图各自逐字节一致。需单独排查文字渲染和截图路径。 | 待排查 |
 
 ## 2. 待决策事项（D）
 

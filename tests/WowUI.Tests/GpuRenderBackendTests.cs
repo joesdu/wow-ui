@@ -1176,6 +1176,71 @@ public sealed class GpuRenderBackendTests
         Assert.True(hasZero && hasOpaque && hasPartialEdge, "Expected anti-aliased curved CFF/CFF2 glyph coverage.");
     }
 
+    [Theory]
+    [InlineData("开关", 2)]
+    [InlineData("中中中", 3)]
+    [InlineData("A。", 2)]
+    [InlineData("A🚀", 2)]
+    [InlineData("开关\r\n中", 3)]
+    public void AppleCoreTextEngine_NarrowWidth_PreservesEachCluster(string text, int expectedLines)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsIOS(), "Requires Apple CoreText.");
+        Assert.True(AppleCoreTextEngine.TryCreate(options: null, out var engine));
+        using (engine)
+        {
+            // Grid min-content measurement can offer less than a single glyph's advance.
+            var request = new TextMeasureRequest(text, FontSize: 14f, MaxWidth: 1f);
+            Assert.Equal(expectedLines, engine.MeasureText(in request).LineCount);
+            Assert.Equal(expectedLines, engine.MeasureRichText(text, 14f, 1f, style: null).LineCount);
+        }
+    }
+
+    [Fact]
+    public void AppleCoreTextEngine_WideClusterOverflow_MeasuresAndDrawsOnTheNextLine()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsIOS(), "Requires Apple CoreText.");
+        Assert.True(AppleCoreTextEngine.TryCreate(options: null, out var engine));
+        using (engine)
+        {
+            const float fontSize = 14f;
+            var single = engine.MeasureText(new TextMeasureRequest("中", fontSize));
+            var width = single.Width;
+            var metrics = engine.MeasureRichText("中中", fontSize, width, style: null);
+            Assert.Equal(2, metrics.LineCount);
+            Assert.Equal(single.Width, metrics.Width, precision: 2);
+
+            var glyphs = new List<PositionedGlyphQuad>();
+            engine.LayoutAndRasterizeParagraph("中中", new LayoutRect(0f, 0f, width, metrics.Height),
+                fontSize, 0xFFFF_FFFFu, 1f, null, new GpuShelfAtlas(), glyphs, []);
+            Assert.Equal(2, glyphs.Count);
+            Assert.True(glyphs[1].PhysY > glyphs[0].PhysY);
+        }
+    }
+
+    [Fact]
+    public void AppleCoreTextEngine_WrapAfterWideCluster_PreservesWordAndLetterSpacing()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsIOS(), "Requires Apple CoreText.");
+        Assert.True(AppleCoreTextEngine.TryCreate(options: null, out var engine));
+        using (engine)
+        {
+            const float fontSize = 14f;
+            var style = new TextParagraphStyle { LetterSpacing = 1f };
+            float Width(string text) => engine.MeasureRichText(text, fontSize, float.PositiveInfinity, style).Width;
+
+            // The first Latin letter fits exactly, but the whole word belongs on the next line.
+            var width = Width("中中i");
+            var wrapped = engine.MeasureRichText("中中ii", fontSize, width, style);
+            Assert.Equal(2, wrapped.LineCount);
+            Assert.Equal(Width("中中"), wrapped.Width, precision: 2);
+
+            var breakAll = new TextParagraphStyle { LetterSpacing = 1f, WordBreak = CssWordBreak.BreakAll };
+            var split = engine.MeasureRichText("中中ii", fontSize, width, breakAll);
+            Assert.Equal(2, split.LineCount);
+            Assert.Equal(width, split.Width, precision: 2);
+        }
+    }
+
     [Fact]
     public void BrowserCanvasAndManagedFallbackTextEngine_WrapMixedCjkLatinAndTrailingPunctuation_WithoutIndexOutOfRange()
     {
