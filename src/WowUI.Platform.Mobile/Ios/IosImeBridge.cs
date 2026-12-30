@@ -381,6 +381,12 @@ public sealed class IosImeBridge : IImeBridge, IVirtualKeyboardController, IDisp
             return;
         }
 
+        if (markedText.Length == 0)
+        {
+            CancelMarkedText();
+            return;
+        }
+
         if (!IsComposing)
         {
             IsComposing = true;

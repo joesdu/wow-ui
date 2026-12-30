@@ -65,6 +65,8 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     public float NativeTitleBarHeight { get; }
     public nint NativeWindowHandle { get; private set; }
     public nint ContentViewHandle { get; private set; }
+    internal MacOsImeBridge ImeBridge { get; }
+    private readonly MacOsTextInputClient _textInput;
     public nint MetalLayerHandle { get; private set; }
     public nint MetalDeviceHandle { get; private set; }
     public int UiThreadId { get; }
@@ -196,11 +198,9 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
                 ObjCRuntime.SendVoid(NativeWindowHandle, ObjCRuntime.Sel("setContentMinSize:"), new CGSize(minW, minH));
             }
 
-            ContentViewHandle = ObjCRuntime.SendIntPtr(NativeWindowHandle, ObjCRuntime.Sel("contentView"));
-            if (ContentViewHandle == 0)
-            {
-                throw new InvalidOperationException("NSWindow.contentView returned nil.");
-            }
+            ImeBridge = new MacOsImeBridge(this);
+            _textInput = new MacOsTextInputClient(this, clampedLogicalW, clampedLogicalH);
+            ContentViewHandle = _textInput.View;
 
             var backingScale = ObjCRuntime.SendDouble(NativeWindowHandle, ObjCRuntime.Sel("backingScaleFactor"));
             ScaleFactor = backingScale > 0.0 ? MathF.Max(0.5f, (float)backingScale) : 1f;
@@ -469,20 +469,20 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     public bool UpdateImeWindowPosition(LayoutRect logicalCaretRect)
     {
         if (_disposed || NativeWindowHandle == 0) return false;
-        // NSTextInputClient queries firstRectForCharacterRange:actualRange: via MacOsImeBridge.
-        _ = logicalCaretRect;
+        _textInput.UpdateCaret(logicalCaretRect);
         return true;
     }
 
     public bool CancelImeComposition()
     {
         if (_disposed || NativeWindowHandle == 0) return false;
+        _textInput.DiscardMarkedText();
         ImeCompositionCanceled?.Invoke();
-        ImeCompositionEnded?.Invoke();
         return true;
     }
 
     internal void ForwardImeStarted() => ImeCompositionStarted?.Invoke();
+    internal void DiscardMarkedText() => _textInput.DiscardMarkedText();
     internal void ForwardImeUpdated(ImeCompositionUpdate update) => ImeCompositionUpdated?.Invoke(update);
     internal void ForwardImeCommitted(string text) => ImeCompositionCommitted?.Invoke(text);
     internal void ForwardImeEnded() => ImeCompositionEnded?.Invoke();
@@ -777,6 +777,12 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
                 var modFlags = ObjCRuntime.SendNUInt(ev, ObjCRuntime.Sel("modifierFlags"));
                 var vk = MacOsKeyMap.MapKeyCode(keyCode);
                 var mods = MacOsKeyMap.MapModifiers(modFlags);
+                if (ImeBridge.IsTextInputActive && (mods & (KeyModifiers.Control | KeyModifiers.Meta)) == 0
+                    && _textInput.HandleKey(ev))
+                {
+                    // AppKit has already delivered marked or committed text.
+                    break;
+                }
                 if (vk != VirtualKey.None)
                 {
                     VirtualKeyDown?.Invoke(vk, mods);
@@ -908,6 +914,8 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
 
         _dragDropBridge?.Dispose();
         _dragDropBridge = null;
+        _textInput.Dispose();
+        ImeBridge.Dispose();
 
         if (OperatingSystem.IsMacOS())
         {

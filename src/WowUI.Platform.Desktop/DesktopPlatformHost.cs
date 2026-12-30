@@ -113,7 +113,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
             return new DesktopPlatformHost(
                 macWindow,
                 new MacOsClipboard(),
-                new MacOsImeBridge(macWindow),
+                macWindow.ImeBridge,
                 new MacOsAccessibilityBridge(),
                 new MacOsSystemTrayIcon(title),
                 new MacOsNotificationCenter(),

@@ -52,6 +52,7 @@ public sealed class MacOsImeBridge(MacOsNativeWindow? window = null) : IImeBridg
             HandleUnmarkText();
         }
         IsTextInputActive = false;
+        _window?.DiscardMarkedText();
     }
 
     public void UpdateCaretRect(LayoutRect caretRect)

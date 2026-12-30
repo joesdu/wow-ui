@@ -25,6 +25,7 @@ public delegate void IosTouchBatchHandler(ReadOnlySpan<TouchPoint> touches, doub
 public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputResponderAdapter
 {
     private readonly IosImeBridge _imeBridge;
+    private readonly CompositionView _compositionView;
     private readonly IosAccessibilityBridge? _accessibilityBridge;
     private readonly UIScreenEdgePanGestureRecognizer _backSwipeRecognizer;
     private readonly Dictionary<nint, int> _pointerIds = new(capacity: 16);
@@ -73,6 +74,8 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
         };
         AddGestureRecognizer(_backSwipeRecognizer);
 
+        _compositionView = new CompositionView(this);
+        AddSubview(_compositionView);
         _imeBridge.AttachResponderAdapter(this);
     }
 
@@ -173,6 +176,7 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
         if (NSThread.IsMain)
         {
             _caretRect = next;
+            _compositionView.Frame = next;
         }
         else
         {
@@ -181,6 +185,7 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
                 if (!_disposed)
                 {
                     _caretRect = next;
+                    _compositionView.Frame = next;
                 }
             });
         }
@@ -212,6 +217,11 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
 
     /// <inheritdoc />
     public override void PressesBegan(NSSet<UIPress> presses, UIPressesEvent evt)
+    {
+        if (!HandleEditingKeys(presses)) base.PressesBegan(presses, evt);
+    }
+
+    private bool HandleEditingKeys(NSSet<UIPress> presses)
     {
         if (!_disposed && _imeBridge.IsTextInputActive && presses is not null)
         {
@@ -287,13 +297,9 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
                 }
             }
 
-            if (handled)
-            {
-                return;
-            }
+            return handled;
         }
-
-        base.PressesBegan(presses!, evt);
+        return false;
     }
 
     /// <inheritdoc />
@@ -321,9 +327,10 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
 
         InvokeOnMainThread(() =>
         {
-            if (!_disposed && !IsFirstResponder)
+            if (!_disposed && _imeBridge.IsTextInputActive)
             {
-                _ = BecomeFirstResponder();
+                _compositionView.ApplyTraits();
+                if (!_compositionView.IsFirstResponder) _ = _compositionView.BecomeFirstResponder();
             }
         });
     }
@@ -337,9 +344,11 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
 
         InvokeOnMainThread(() =>
         {
-            if (!_disposed && IsFirstResponder)
+            if (!_disposed)
             {
-                _ = ResignFirstResponder();
+                _compositionView.ResetBuffer();
+                if (_compositionView.IsFirstResponder) _ = _compositionView.ResignFirstResponder();
+                if (IsFirstResponder) _ = ResignFirstResponder();
             }
         });
     }
@@ -356,11 +365,121 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
 
         InvokeOnMainThread(() =>
         {
-            if (!_disposed && IsFirstResponder)
+            if (!_disposed && _compositionView.IsFirstResponder)
             {
-                base.ReloadInputViews();
+                _compositionView.ApplyTraits();
+                _compositionView.ReloadInputViews();
             }
         });
+    }
+
+    // UIKeyInput alone cannot host multistage keyboards. Let UIKit own the temporary
+    // marked range and candidate placement while WowUI keeps the document and undo history.
+    private sealed class CompositionView : UITextView
+    {
+        private readonly WowUiIosMetalView _owner;
+        private bool _updating;
+
+        internal CompositionView(WowUiIosMetalView owner)
+        {
+            _owner = owner;
+            BackgroundColor = TextColor = TintColor = UIColor.Clear;
+            Opaque = false;
+            ScrollEnabled = false;
+            AccessibilityElementsHidden = true;
+            IsAccessibilityElement = false;
+            Changed += TextChanged;
+        }
+
+        internal void ApplyTraits()
+        {
+            KeyboardType = _owner.KeyboardType;
+            ReturnKeyType = _owner.ReturnKeyType;
+            SecureTextEntry = _owner.SecureTextEntry;
+            AutocapitalizationType = _owner.AutocapitalizationType;
+            AutocorrectionType = _owner.AutocorrectionType;
+        }
+
+        public override bool HasText => true;
+        public override bool PointInside(CGPoint point, UIEvent? evt) => false;
+        public override CGRect GetCaretRectForPosition(UITextPosition? position) => Bounds;
+
+        public override void SetMarkedText(string? markedText, NSRange selectedRange)
+        {
+            if (_updating || !_owner._imeBridge.IsTextInputActive) return;
+            _updating = true;
+            try { base.SetMarkedText(markedText ?? string.Empty, selectedRange); }
+            finally { _updating = false; }
+            _owner._imeBridge.SetMarkedText(markedText ?? string.Empty, (int)selectedRange.Location, (int)selectedRange.Length);
+            _owner._onInputDelivered?.Invoke();
+        }
+
+        internal void ResetBuffer()
+        {
+            _updating = true;
+            try
+            {
+                if (MarkedTextRange is not null) base.UnmarkText();
+                Text = string.Empty;
+            }
+            finally { _updating = false; }
+        }
+
+        public override void InsertText(string text)
+        {
+            if (_updating || !_owner._imeBridge.IsTextInputActive) return;
+            ResetBuffer();
+            _owner.InsertText(text);
+        }
+
+        public override void UnmarkText()
+        {
+            if (_updating) return;
+            ResetBuffer();
+            _owner._imeBridge.UnmarkText();
+            _owner._onInputDelivered?.Invoke();
+        }
+
+        public override void DeleteBackward()
+        {
+            if (_updating || !_owner._imeBridge.IsTextInputActive) return;
+            if (MarkedTextRange is null)
+            {
+                _owner.DeleteBackward();
+                return;
+            }
+            _updating = true;
+            try { base.DeleteBackward(); }
+            finally { _updating = false; }
+            TextChanged(this, EventArgs.Empty);
+        }
+
+        private void TextChanged(object? sender, EventArgs args)
+        {
+            if (_updating || !_owner._imeBridge.IsTextInputActive) return;
+            var value = Text ?? string.Empty;
+            if (MarkedTextRange is not null || value.Length == 0)
+            {
+                _owner._imeBridge.SetMarkedText(value, (int)SelectedRange.Location, (int)SelectedRange.Length);
+                _owner._onInputDelivered?.Invoke();
+            }
+            else
+            {
+                InsertText(value);
+            }
+        }
+
+        public override void PressesBegan(NSSet<UIPress> presses, UIPressesEvent evt)
+        {
+            if (MarkedTextRange is not null || !_owner.HandleEditingKeys(presses))
+                base.PressesBegan(presses, evt);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) Changed -= TextChanged;
+            base.Dispose(disposing);
+        }
     }
 
     private void ForwardTouches(NSSet touches, TouchPhase phase)
@@ -636,6 +755,8 @@ public sealed class WowUiIosMetalView : UIView, IUIKeyInput, IIosTextInputRespon
             {
                 ClearCachedVoiceOverElements();
                 _imeBridge.AttachResponderAdapter(null);
+                _compositionView.RemoveFromSuperview();
+                _compositionView.Dispose();
                 RemoveGestureRecognizer(_backSwipeRecognizer);
                 _backSwipeRecognizer.Dispose();
                 _pointerIds.Clear();
