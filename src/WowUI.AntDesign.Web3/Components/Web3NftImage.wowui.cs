@@ -1,5 +1,6 @@
 using WowUI.Core;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Web3;
@@ -11,6 +12,17 @@ namespace WowUI.AntDesign.Web3;
 public partial class Web3NftImage
 {
     private readonly ScopedState<bool> _hasError = new(false);
+    private NodeId _boundImageNode = NodeId.None;
+    private string? _failedUrl;
+
+    /// <summary>Optional explicit <see cref="RenderFramePipeline"/> override (auto-resolved from the mounted <see cref="NodeArena"/> when null).</summary>
+    public RenderFramePipeline? Pipeline { get; set; }
+
+    /// <summary>Optional explicit <see cref="AsyncImageLoader"/> override (defaults to the active pipeline's <see cref="RenderFramePipeline.ImageLoader"/>).</summary>
+    public AsyncImageLoader? ImageLoader { get; set; }
+
+    /// <summary>Currently bound decoded <see cref="ImageKey"/>, or <see cref="ImageKey.None"/> when unloaded or showing fallback.</summary>
+    public ImageKey LoadedImageKey { get; private set; } = ImageKey.None;
 
     /// <summary>Underlying <see cref="ElementTag.Image"/> node when artwork is active.</summary>
     public NodeId ImageNode { get; private set; } = NodeId.None;
@@ -21,7 +33,7 @@ public partial class Web3NftImage
     /// <summary>Fallback text node displaying <see cref="ResolvedFallbackText"/>.</summary>
     public NodeId FallbackTextNode { get; private set; } = NodeId.None;
 
-    /// <summary>True when an image load error has been signaled via <see cref="SimulateLoadError"/>.</summary>
+    /// <summary>True when loading <see cref="ImageUrl"/> failed or an error was signaled via <see cref="SimulateLoadError"/>.</summary>
     public bool HasError => _hasError.Value;
 
     /// <summary>True when rendering the safe fallback placeholder (either <see cref="HasError"/> or missing <see cref="ImageUrl"/>).</summary>
@@ -58,6 +70,7 @@ public partial class Web3NftImage
     /// <summary>Clears <see cref="HasError"/> so the image container can retry rendering <see cref="ImageUrl"/>.</summary>
     public void ResetError()
     {
+        _failedUrl = null;
         _hasError.Value = false;
     }
 
@@ -78,11 +91,80 @@ public partial class Web3NftImage
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
         var arena = ctx.Arena;
+        var scheduler = ReactiveScheduler.Current;
+
+        disposables.Add(new ActionDisposable(() =>
+        {
+            if (!_boundImageNode.IsNone)
+            {
+                NodeImageBinding.Unbind(arena, _boundImageNode);
+                _boundImageNode = NodeId.None;
+            }
+            if (!ImageNode.IsNone)
+            {
+                NodeImageBinding.Unbind(arena, ImageNode);
+            }
+            LoadedImageKey = ImageKey.None;
+        }));
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var url = ImageUrl;
+            var isLoading = Loading;
+            var isFallback = IsShowingFallback;
+
+            if (isLoading || isFallback || string.IsNullOrWhiteSpace(url) || ImageNode.IsNone || !arena.IsAlive(ImageNode))
+            {
+                if (!_boundImageNode.IsNone)
+                {
+                    NodeImageBinding.Unbind(arena, _boundImageNode);
+                    _boundImageNode = NodeId.None;
+                }
+                LoadedImageKey = ImageKey.None;
+                return;
+            }
+
+            if (!_boundImageNode.IsNone && _boundImageNode != ImageNode)
+            {
+                NodeImageBinding.Unbind(arena, _boundImageNode);
+            }
+            _boundImageNode = ImageNode;
+
+            NodeImageBinding.BindSource(
+                arena,
+                ImageNode,
+                url,
+                ImageFit.Cover,
+                fallback: null,
+                onLoaded: (key, _) =>
+                {
+                    LoadedImageKey = key;
+                    OnLoad?.Invoke();
+                },
+                onError: () =>
+                {
+                    _failedUrl = url;
+                    SimulateLoadError();
+                },
+                loaderOverride: ImageLoader,
+                pipelineOverride: Pipeline);
+        }, scheduler));
+
+        // A failed URL must not block the next one: leave the error state as soon as ImageUrl points elsewhere.
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var url = ImageUrl;
+            if (_failedUrl is not null && !string.Equals(url, _failedUrl, StringComparison.Ordinal))
+            {
+                ResetError();
+            }
+        }, scheduler));
+
         disposables.Add(new ReactiveEffect(() =>
         {
             if (!arena.IsAlive(rootNode)) return;
             SyncSemantics(arena, rootNode);
-        }, ReactiveScheduler.Current));
+        }, scheduler));
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 

@@ -21,6 +21,7 @@ public partial class ArcTooltip
     private readonly ArcScopedState<bool> _uncontrolledVisible = new(false);
     private NodeId _triggerNode = NodeId.None;
     private PortalOverlayManager? _activeOverlays;
+    private PortalOverlayManager? _ownedOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private NodeId _textNode = NodeId.None;
     private ReactiveScheduler? _mountedScheduler;
@@ -46,6 +47,8 @@ public partial class ArcTooltip
             if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
             {
                 CloseOverlayCore();
+                _ownedOverlays?.Dispose();
+                _ownedOverlays = null;
                 _activeOverlays = value;
                 if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
                 {
@@ -140,7 +143,8 @@ public partial class ArcTooltip
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-tooltip-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = _ownedOverlays;
         }
 
         void OnFocus(RoutedEvent _)
@@ -193,6 +197,8 @@ public partial class ArcTooltip
                 arena.RemoveEventListener(_triggerNode, EventKind.PointerDown, OnPointerDown, useCapture: false);
             }
             CloseOverlayCore();
+            _ownedOverlays?.Dispose();
+            _ownedOverlays = null;
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
             _mountedScheduler = null;

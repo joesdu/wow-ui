@@ -248,12 +248,26 @@ public partial class ArcMobileSheet
                 arena.ToggleClass(pill, ClsHandlePill, true);
                 arena.AppendChild(handleBar, pill);
 
+                var capturedPointerId = -1;
+
+                void ReleaseHandleCapture()
+                {
+                    var pointerId = capturedPointerId;
+                    capturedPointerId = -1;
+                    if (pointerId >= 0 && arena.IsAlive(handleBar))
+                    {
+                        arena.ReleasePointerCapture(handleBar, pointerId);
+                    }
+                }
+
                 void OnHandleDown(RoutedEvent evt)
                 {
                     if (!Dismissible) return;
                     _dragging = true;
                     _dragStartY = evt.PointerY;
                     _dragOffsetY = 0f;
+                    capturedPointerId = evt.PointerId;
+                    arena.SetPointerCapture(handleBar, evt.PointerId);
                     evt.StopPropagation();
                 }
 
@@ -267,9 +281,11 @@ public partial class ArcMobileSheet
                 void OnHandleUp(RoutedEvent _)
                 {
                     if (!_dragging) return;
+                    // Read the distance first: releasing capture synchronously raises LostPointerCapture, whose cancel path resets it.
                     var dragged = _dragOffsetY;
                     _dragging = false;
                     _dragOffsetY = 0f;
+                    ReleaseHandleCapture();
                     if (Dismissible && dragged >= DragDismissThresholdPx)
                     {
                         Close();
@@ -280,11 +296,26 @@ public partial class ArcMobileSheet
                     }
                 }
 
+                void OnHandleCancel(RoutedEvent _)
+                {
+                    if (!_dragging) return;
+                    _dragging = false;
+                    _dragOffsetY = 0f;
+                    ReleaseHandleCapture();
+                    if (arena.IsAlive(sheet))
+                    {
+                        StyleResolver.SetInlineTransform(arena, sheet, 0f, 0f, 1f);
+                    }
+                }
+
                 arena.AddEventListener(handleBar, EventKind.PointerDown, OnHandleDown);
                 arena.AddEventListener(handleBar, EventKind.PointerMove, OnHandleMove);
                 arena.AddEventListener(handleBar, EventKind.PointerUp, OnHandleUp);
+                arena.AddEventListener(handleBar, EventKind.PointerCancel, OnHandleCancel);
+                arena.AddEventListener(handleBar, EventKind.LostPointerCapture, OnHandleCancel);
                 d.Add(new ActionDisposable(() =>
                 {
+                    ReleaseHandleCapture();
                     _dragging = false;
                     _dragOffsetY = 0f;
                     if (arena.IsAlive(handleBar))
@@ -292,6 +323,8 @@ public partial class ArcMobileSheet
                         arena.RemoveEventListener(handleBar, EventKind.PointerDown, OnHandleDown);
                         arena.RemoveEventListener(handleBar, EventKind.PointerMove, OnHandleMove);
                         arena.RemoveEventListener(handleBar, EventKind.PointerUp, OnHandleUp);
+                        arena.RemoveEventListener(handleBar, EventKind.PointerCancel, OnHandleCancel);
+                        arena.RemoveEventListener(handleBar, EventKind.LostPointerCapture, OnHandleCancel);
                     }
                 }));
             }

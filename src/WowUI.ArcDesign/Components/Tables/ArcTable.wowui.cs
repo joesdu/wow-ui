@@ -74,6 +74,7 @@ public partial class ArcTable<TRow, TKey>
     private static readonly ushort ClassRowSelected = CssAtomRegistry.Intern("arc-table-row-selected");
     private static readonly ushort ClassCell = CssAtomRegistry.Intern("arc-table-cell");
     private static readonly ushort ClassCellRight = CssAtomRegistry.Intern("arc-table-cell-right");
+    private static readonly ushort ClassCellText = CssAtomRegistry.Intern("arc-table-cell-text");
     private static readonly ushort ClassColFlex = CssAtomRegistry.Intern("arc-table-col-flex");
     private static readonly ushort ClassEmpty = CssAtomRegistry.Intern("arc-table-empty");
 
@@ -236,9 +237,39 @@ public partial class ArcTable<TRow, TKey>
         _selectionRevision.Value = _selectionRevision.Peek() + 1;
 
         TRow? matched = default;
+        var found = false;
         if (_mountedRows is not null && _mountedRows.TryGetValue(key, out var binding))
         {
             matched = binding.Row;
+            found = true;
+        }
+        else if (KeySelector is { } keySel)
+        {
+            var cmp = KeyComparer ?? EqualityComparer<TKey>.Default;
+            for (var i = 0; i < _processedRows.Count; i++)
+            {
+                var candidate = _processedRows[i];
+                if (cmp.Equals(keySel(candidate), key))
+                {
+                    matched = candidate;
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                var rawRows = _rows.Peek();
+                for (var i = 0; i < rawRows.Count; i++)
+                {
+                    var candidate = rawRows[i];
+                    if (cmp.Equals(keySel(candidate), key))
+                    {
+                        matched = candidate;
+                        break;
+                    }
+                }
+            }
         }
         OnSelectionChange?.Invoke(key, matched);
     }
@@ -464,6 +495,7 @@ public partial class ArcTable<TRow, TKey>
 
                     var text = rctx.CreateElement(ElementTag.Text, $"ArcTableCellText:{col.Key}");
                     StyleResolver.SetNodeScope(arena, text, scopeId);
+                    arena.ToggleClass(text, ClassCellText, true);
                     arena.SetText(text, col.ValueSelector(row));
                     rctx.AttachChild(cell, text);
                     cellTexts[c] = text;
@@ -552,6 +584,7 @@ public partial class ArcTable<TRow, TKey>
         }, scheduler));
 
         // React to data / sort / filter / empty state / compact changes
+        IReadOnlyList<ArcTableColumn<TRow>>? lastMountedCols = null;
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = _dataRevision.Value;
@@ -584,9 +617,27 @@ public partial class ArcTable<TRow, TKey>
                 arena.MarkDirty(bodyNode, DirtyFlags.Layout);
             }
 
-            virtualList.SetItems(_processedRows);
-
             var rowH = isCompact ? 32f : ResolveRowHeight();
+            virtualList.UpdateFixedItemHeight(rowH);
+
+            var restoreOffsetY = 0f;
+            if (!ReferenceEquals(lastMountedCols, cols))
+            {
+                if (lastMountedCols is not null)
+                {
+                    // Emptying the list forces every row to rebuild its cells, but it also clamps the scroll offset to 0.
+                    restoreOffsetY = virtualList.ScrollController.ScrollOffsetY;
+                    virtualList.SetItems([]);
+                }
+                lastMountedCols = cols;
+            }
+
+            virtualList.SetItems(_processedRows);
+            if (restoreOffsetY > 0f)
+            {
+                _ = virtualList.ScrollController.ScrollTo(virtualList.ScrollController.ScrollOffsetX, restoreOffsetY, animated: false);
+            }
+
             foreach (var entry in mountedRows.Values)
             {
                 if (!arena.IsAlive(entry.RowNode)) continue;

@@ -17,7 +17,13 @@
 ) {
   return (
     <div class="ant-dropdown-button">
-      <AntButton Text={Text} Type={Type} Size={Size} Disabled={Disabled} Danger={Danger} Loading={Loading} OnClick={OnClick} />
+      @if (HasSlot()) {
+        <AntButton Type={Type} Size={Size} Disabled={Disabled} Danger={Danger} Loading={Loading} OnClick={OnClick}>
+          <slot />
+        </AntButton>
+      } @else {
+        <AntButton Text={Text} Type={Type} Size={Size} Disabled={Disabled} Danger={Danger} Loading={Loading} OnClick={OnClick} />
+      }
       <AntDropdown ref={DropdownRef} Trigger={AntDropdownTrigger.Click} Placement={Placement} Disabled={Disabled} OnMenuClick={OnMenuClick}>
         <AntButton Type={Type} Size={Size} Disabled={Disabled} Danger={Danger}>
           <AntIcon Name={AntIconName.Ellipsis} Size={14f} />

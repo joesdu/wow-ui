@@ -154,6 +154,8 @@ public sealed partial class AntModal : IAntdThemedComponent
 
     private NodeArena? _mountedArena;
     private ReactiveScheduler? _mountedScheduler;
+    private PortalOverlayManager? _ownedOverlayManager;
+    private ReactiveEffect? _ambientThemeEffect;
     private bool _closingInternally;
 
     /// <summary>Most recently applied scoped stylesheet.</summary>
@@ -349,7 +351,7 @@ public sealed partial class AntModal : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -437,9 +439,82 @@ public sealed partial class AntModal : IAntdThemedComponent
     }
 
     /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _ambientThemeEffect?.Dispose();
+            if (AntConfigContext.TryGetForNode(arena, RootNode)?.Provider is { } cfg)
+            {
+                var targetScheduler = _mountedScheduler ?? ReactiveScheduler.Current;
+                var themeScheduler = (cfg.Theme as Signal<ResolvedTheme>)?.Scheduler ?? targetScheduler;
+                if (!themeScheduler.CheckAccess())
+                {
+                    ApplyTheme(arena, cfg);
+                }
+                else
+                {
+                    if (!ReferenceEquals(themeScheduler, targetScheduler) && ActiveStyleSheet is null)
+                    {
+                        ApplyTheme(arena, cfg);
+                    }
+                    _ambientThemeEffect = new ReactiveEffect(() =>
+                    {
+                        var nextTheme = cfg.Theme.Value;
+                        if (ReferenceEquals(themeScheduler, targetScheduler))
+                        {
+                            if (arena.IsAlive(RootNode))
+                            {
+                                _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                            }
+                        }
+                        else
+                        {
+                            targetScheduler.PostToFrame(() =>
+                            {
+                                using var scope = targetScheduler.EnterScope();
+                                if (arena.IsAlive(RootNode))
+                                {
+                                    _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                                }
+                            });
+                        }
+                    }, themeScheduler);
+                }
+            }
+            else if (ActiveStyleSheet is null)
+            {
+                if (ThemeAmbient.TryGet(arena, out var ambTheme, out var ambCache) && ambCache is not null)
+                {
+                    ApplyTheme(arena, in ambTheme, ambCache, default);
+                }
+                else
+                {
+                    var fallbackTheme = ThemeEngine.Resolve();
+                    ApplyTheme(arena, in fallbackTheme, new StyleSheetCache(), default);
+                }
+            }
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _ambientThemeEffect?.Dispose();
+        _ambientThemeEffect = null;
         ClosePortalProgrammatically();
+        if (_ownedOverlayManager is not null)
+        {
+            var layerRoot = _ownedOverlayManager.OverlayLayerRoot;
+            var layerArena = _ownedOverlayManager.Arena;
+            _ownedOverlayManager.Dispose();
+            _ownedOverlayManager = null;
+            if (!layerRoot.IsNone && layerArena.IsAlive(layerRoot))
+            {
+                layerArena.DestroySubtree(layerRoot);
+            }
+        }
         _mountedArena = null;
         _mountedScheduler = null;
         _openSignal = null;
@@ -451,6 +526,41 @@ public sealed partial class AntModal : IAntdThemedComponent
         _keyboardSignal = null;
         _confirmLoadingSignal = null;
         _bodyTextSignal = null;
+        base.OnUnmounting();
+    }
+
+    private PortalOverlayManager ResolveOverlayManager()
+    {
+        if (OverlayManager is not null)
+        {
+            return OverlayManager;
+        }
+        if (_mountedArena is { } arena)
+        {
+            if (PortalOverlayManager.TryGetForArena(arena) is { } ambient)
+            {
+                return ambient;
+            }
+            if (_ownedOverlayManager is not null)
+            {
+                return _ownedOverlayManager;
+            }
+            var root = RootNode;
+            while (!root.IsNone && arena.IsAlive(root))
+            {
+                var parent = arena.GetTopology(root).Parent;
+                if (parent.IsNone) break;
+                root = parent;
+            }
+            if (!root.IsNone && arena.IsAlive(root))
+            {
+                var portalLayer = arena.CreateNode(ElementTag.Portal, "ant-modal-portal");
+                arena.AppendChild(root, portalLayer);
+                _ownedOverlayManager = new PortalOverlayManager(arena, portalLayer);
+                return _ownedOverlayManager;
+            }
+        }
+        throw new InvalidOperationException("AntModal.OverlayManager must be assigned before setting Open = true.");
     }
 
     private void EnsurePortalOpen()
@@ -460,7 +570,7 @@ public sealed partial class AntModal : IAntdThemedComponent
             return;
         }
 
-        var manager = OverlayManager ?? throw new InvalidOperationException("AntModal.OverlayManager must be assigned before setting Open = true.");
+        var manager = ResolveOverlayManager();
         var arena = _mountedArena ?? manager.Arena;
         var scheduler = _mountedScheduler ?? ReactiveScheduler.Current;
         var scopeId = StyleKey.ScopeId;

@@ -164,4 +164,76 @@ internal static class AntInputEditHelper
             isReadOnly: isReadOnly,
             forceActivityBump: forceActivityBump);
     }
+
+    /// <summary>
+    /// Keeps the highlighted option of a freshly rebuilt dropdown visible: restores the previous scroll offset, then scrolls
+    /// <paramref name="optionNode"/> into view once the first layout pass has produced its position.
+    /// </summary>
+    public static void RevealOptionAfterLayout(ScrollViewController scroller, NodeId optionNode, float previousOffsetY)
+    {
+        if (previousOffsetY > 0f)
+        {
+            _ = scroller.ScrollTo(0f, previousOffsetY, animated: false);
+        }
+        if (optionNode.IsNone) return;
+
+        void OnBoundsChanged(ScrollBounds _)
+        {
+            scroller.BoundsChanged -= OnBoundsChanged;
+            scroller.ScrollIntoView(optionNode, ScrollAlignment.Nearest, margin: 4f);
+        }
+        scroller.BoundsChanged += OnBoundsChanged;
+    }
+
+    /// <summary>Restores keyboard focus to <paramref name="inputNode"/> via the arena's ambient focus manager.</summary>
+    public static void RefocusInput(NodeArena? arena, NodeId inputNode)
+    {
+        if (arena is null || inputNode.IsNone || !arena.IsAlive(inputNode)) return;
+        PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(inputNode, FocusOrigin.Programmatic);
+    }
+
+    /// <summary>Positions <paramref name="model"/>'s caret from a pointer-down event on <paramref name="inputNode"/>.</summary>
+    public static void MoveCaretFromPointer(
+        NodeArena arena,
+        NodeId inputNode,
+        TextEditModel model,
+        ITextMeasurer measurer,
+        RoutedEvent evt,
+        bool isShowingPlaceholder,
+        bool isReadOnly,
+        bool maskAsBullets = false)
+    {
+        if (inputNode.IsNone || !arena.IsAlive(inputNode)) return;
+        var fontSize = arena.GetVisualStyle(inputNode).FontSize;
+        if (fontSize <= 0f) fontSize = 14f;
+        var cs = WowUI.Style.StyleResolver.GetComputedStyle(arena, inputNode);
+        var lineHeightPx = cs.LineHeight > 0f ? fontSize * cs.LineHeight : MathF.Round(fontSize * 1.4f, MidpointRounding.AwayFromZero);
+        var vp = OverlayPositioner.ComputeNodeViewportRect(arena, inputNode);
+        ref var box = ref arena.GetBoxModel(inputNode);
+        var localX = evt.PointerX - (vp.X + box.Border.Left + box.Padding.Left);
+        var localY = evt.PointerY - (vp.Y + box.Border.Top + box.Padding.Top);
+        var extend = (evt.Modifiers & KeyModifiers.Shift) != 0;
+
+        if (maskAsBullets && model.Text.Length > 0)
+        {
+            var bulletCount = CountGraphemes(model.Text);
+            var bulletStr = new string('•', bulletCount);
+            var bulletModel = new TextEditModel();
+            bulletModel.SetText(bulletStr);
+            var bulletIdx = bulletModel.HitTestCaretIndex(measurer, localX, fontSize);
+            var utf16Idx = TruncateByGraphemeCount(model.Text, bulletIdx).Length;
+            if (extend) model.SetSelection(model.SelectionAnchor, utf16Idx);
+            else model.SetCaret(utf16Idx);
+        }
+        else if (model.IsMultiline)
+        {
+            _ = model.MoveCaretToPoint(measurer, localX, localY, fontSize, lineHeightPx, extend, maxWidth: box.ContentBox.Width);
+        }
+        else
+        {
+            _ = model.MoveCaretToX(measurer, localX, fontSize, extend);
+        }
+
+        SyncCaretState(arena, inputNode, model, isShowingPlaceholder, isReadOnly, maskAsBullets, forceActivityBump: true);
+    }
 }

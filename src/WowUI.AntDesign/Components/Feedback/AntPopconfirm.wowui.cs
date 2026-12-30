@@ -82,11 +82,17 @@ public partial class AntPopconfirm
         {
             _activeOverlays = OverlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-popconfirm-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
 
         var scheduler = ReactiveScheduler.Current;
@@ -110,6 +116,10 @@ public partial class AntPopconfirm
     {
         var token = PopconfirmToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        if (ActiveOverlay is { IsOpen: true } overlay && arena.IsAlive(overlay.ContentNode))
+        {
+            StyleResolver.ResolveTree(arena, overlay.ContentNode);
+        }
     }
 
     private void SyncOverlay()
@@ -122,7 +132,7 @@ public partial class AntPopconfirm
     {
         if (ActiveOverlay is not null || MountedArena is not { } arena || _activeOverlays is null || _triggerNode.IsNone) return;
 
-        var locale = AntConfigContext.GetLocale(arena);
+        var locale = AntConfigContext.GetLocale(arena, RootNode);
         var clsInner = CssAtomRegistry.Intern("ant-popconfirm-inner");
         var clsMsg = CssAtomRegistry.Intern("ant-popconfirm-message");
         var clsIcon = CssAtomRegistry.Intern("ant-popconfirm-icon");

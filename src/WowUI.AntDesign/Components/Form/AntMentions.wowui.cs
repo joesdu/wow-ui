@@ -28,6 +28,7 @@ public partial class AntMentions : IAntFormStatusTarget
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
+    private ScrollViewController? _dropdownScroller;
     private int _triggerStartIndex = -1;
     private int _triggerEndIndex = -1;
     private int _highlightedIndex;
@@ -271,11 +272,17 @@ public partial class AntMentions : IAntFormStatusTarget
         {
             _activeOverlays = OverlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-mentions-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
 
         disposables.Add(new ActionDisposable(() =>
@@ -347,7 +354,15 @@ public partial class AntMentions : IAntFormStatusTarget
                     evt.PreventDefault();
                 }
             }
+            void HandleInputPointerDown(RoutedEvent evt)
+            {
+                if (Disabled) return;
+                SyncModelFromCurrent();
+                AntInputEditHelper.MoveCaretFromPointer(arena, inputNode, EditModel, TextMeasurer, evt, IsShowingPlaceholder, ReadOnly);
+            }
+
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            arena.AddEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
             disposables.Add(new ActionDisposable(() =>
             {
                 EditModel.TextChanged -= OnModelTextChanged;
@@ -358,7 +373,11 @@ public partial class AntMentions : IAntFormStatusTarget
                 if (_focused.Peek()) (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
                 _attachedImeBridge = null;
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
-                if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                if (arena.IsAlive(inputNode))
+                {
+                    arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                    arena.RemoveEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
+                }
             }));
         }
 
@@ -440,6 +459,8 @@ public partial class AntMentions : IAntFormStatusTarget
             return;
         }
 
+        // The list is rebuilt for every highlight change; keep its scroll position and only move as far as the highlight needs.
+        var previousOffsetY = _openEntry is not null ? _dropdownScroller?.ScrollOffsetY ?? 0f : 0f;
         if (_openEntry is not null && _activeOverlays is not null)
         {
             var old = _openEntry;
@@ -452,6 +473,7 @@ public partial class AntMentions : IAntFormStatusTarget
         _highlightedIndex = Math.Clamp(_highlightedIndex, 0, filtered.Count - 1);
         var clsDrop = CssAtomRegistry.Intern("ant-mentions-dropdown");
         var clsOpt = CssAtomRegistry.Intern("ant-mentions-option");
+        var clsAct = CssAtomRegistry.Intern("ant-mentions-option-active");
 
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Dropdown,
@@ -463,10 +485,27 @@ public partial class AntMentions : IAntFormStatusTarget
             offset: 4f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
             {
-                var box = c.CreateElement(ElementTag.Div, "ant-mentions-dropdown");
+                var box = c.CreateElement(ElementTag.ScrollView, "ant-mentions-dropdown");
                 StyleResolver.SetNodeScope(arena, box, StyleKey.ScopeId);
                 arena.ToggleClass(box, clsDrop, true);
+                ref var boxExt = ref LayoutStyleTable.Edit(arena, box);
+                boxExt.Width = LayoutLength.Px(200f);
+                boxExt.MaxHeight = LayoutLength.Px(220f);
+                boxExt.SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
                 c.AttachChild(host, box, before);
+
+                var scroller = new ScrollViewController(arena, box, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+                d.Add(scroller);
+                _dropdownScroller = scroller;
+                var highlightedNode = NodeId.None;
+                void OnWheel(RoutedEvent evt)
+                {
+                    if (evt.DeltaY == 0f) return;
+                    scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                    evt.StopPropagation();
+                }
+                arena.AddEventListener(box, EventKind.Scroll, OnWheel);
+                d.Add(new ActionDisposable(() => { if (arena.IsAlive(box)) arena.RemoveEventListener(box, EventKind.Scroll, OnWheel); }));
 
                 for (var i = 0; i < filtered.Count; i++)
                 {
@@ -474,10 +513,12 @@ public partial class AntMentions : IAntFormStatusTarget
                     var btn = c.CreateElement(ElementTag.Button, "ant-mentions-option");
                     StyleResolver.SetNodeScope(arena, btn, StyleKey.ScopeId);
                     arena.ToggleClass(btn, clsOpt, true);
+                    arena.ToggleClass(btn, clsAct, i == _highlightedIndex && !opt.Disabled);
                     arena.SetStateFlag(btn, ElementStateFlags.Disabled, opt.Disabled);
                     arena.SetStateFlag(btn, ElementStateFlags.Hover, i == _highlightedIndex && !opt.Disabled);
                     arena.SetTabIndex(btn, -1);
                     arena.AppendChild(box, btn);
+                    if (i == _highlightedIndex) highlightedNode = btn;
                     _ = c.CreateText(btn, opt.DisplayLabel, "ant-mentions-opt-label");
                     void HandleClick(RoutedEvent _)
                     {
@@ -487,6 +528,7 @@ public partial class AntMentions : IAntFormStatusTarget
                     d.Add(new ActionDisposable(() => { if (arena.IsAlive(btn)) arena.RemoveEventListener(btn, EventKind.Click, HandleClick); }));
                 }
                 StyleResolver.ResolveTree(arena, box);
+                AntInputEditHelper.RevealOptionAfterLayout(scroller, highlightedNode, previousOffsetY);
             },
             onClosed: (entry, _) =>
             {

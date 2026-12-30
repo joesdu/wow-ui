@@ -157,6 +157,7 @@
 }
 
 .arc-color-hex-label {
+  white-space: nowrap;
   font-size: {token.Global.TypeSM};
   font-weight: {token.Global.WeightMedium};
   color: {token.Global.Foreground};

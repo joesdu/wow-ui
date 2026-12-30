@@ -87,6 +87,7 @@ public sealed partial class AntPopover : IAntdThemedComponent
 
     private NodeArena? _mountedArena;
     private ReactiveScheduler? _mountedScheduler;
+    private ReactiveEffect? _ambientThemeEffect;
     private ITimer? _pendingTimer;
     private bool _hasPendingTransition;
     private bool _pendingTargetOpen;
@@ -220,12 +221,18 @@ public sealed partial class AntPopover : IAntdThemedComponent
         return false;
     }
 
+    private LayoutRect EffectiveViewportRect
+        => AntComponentBase.ResolveArenaViewportRect(_mountedArena, RootNode, ViewportRect, 960f, 540f);
+
+    private PortalOverlayManager? EffectiveOverlayManager
+        => OverlayManager ?? (_mountedArena is not null ? PortalOverlayManager.TryGetForArena(_mountedArena) : null);
+
     /// <summary>Recomputes anchor placement if the popover is currently open.</summary>
     public void RepositionIfOpen()
     {
-        if (OverlayManager is { } manager && ActiveOverlay is { IsOpen: true } overlay && !RootNode.IsNone)
+        if (EffectiveOverlayManager is { } manager && ActiveOverlay is { IsOpen: true } overlay && !RootNode.IsNone)
         {
-            manager.RepositionToAnchor(overlay, ViewportRect, placement: Placement, popupWidth: PopupWidth, popupHeight: PopupHeight, offset: 8f, viewportPadding: 8f, autoFlip: true, autoShift: true);
+            manager.RepositionToAnchor(overlay, EffectiveViewportRect, placement: Placement, popupWidth: PopupWidth, popupHeight: PopupHeight, offset: 8f, viewportPadding: 8f, autoFlip: true, autoShift: true);
         }
     }
 
@@ -237,7 +244,7 @@ public sealed partial class AntPopover : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -341,8 +348,72 @@ public sealed partial class AntPopover : IAntdThemedComponent
     }
 
     /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _ambientThemeEffect?.Dispose();
+            if (AntConfigContext.TryGetForNode(arena, RootNode)?.Provider is { } cfg)
+            {
+                var targetScheduler = _mountedScheduler ?? ReactiveScheduler.Current;
+                var themeScheduler = (cfg.Theme as Signal<ResolvedTheme>)?.Scheduler ?? targetScheduler;
+                if (!themeScheduler.CheckAccess())
+                {
+                    var snapshot = AntComponentBase.PeekConfigTheme(cfg);
+                    ApplyTheme(arena, in snapshot, cfg.StyleCache, default);
+                }
+                else
+                {
+                    if (!ReferenceEquals(themeScheduler, targetScheduler) && ActiveStyleSheet is null)
+                    {
+                        var snapshot = AntComponentBase.PeekConfigTheme(cfg);
+                        ApplyTheme(arena, in snapshot, cfg.StyleCache, default);
+                    }
+                    _ambientThemeEffect = new ReactiveEffect(() =>
+                    {
+                        var nextTheme = cfg.Theme.Value;
+                        if (ReferenceEquals(themeScheduler, targetScheduler))
+                        {
+                            if (arena.IsAlive(RootNode))
+                            {
+                                _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                            }
+                        }
+                        else
+                        {
+                            targetScheduler.PostToFrame(() =>
+                            {
+                                using var scope = targetScheduler.EnterScope();
+                                if (arena.IsAlive(RootNode))
+                                {
+                                    _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                                }
+                            });
+                        }
+                    }, themeScheduler);
+                }
+            }
+            else if (ActiveStyleSheet is null)
+            {
+                if (ThemeAmbient.TryGet(arena, out var ambTheme, out var ambCache) && ambCache is not null)
+                {
+                    ApplyTheme(arena, in ambTheme, ambCache, default);
+                }
+                else
+                {
+                    var fallbackTheme = ThemeEngine.Resolve();
+                    ApplyTheme(arena, in fallbackTheme, new StyleSheetCache(), default);
+                }
+            }
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _ambientThemeEffect?.Dispose();
+        _ambientThemeEffect = null;
         CancelPendingTimer();
         ClosePortalProgrammatically();
         _mountedArena = null;
@@ -350,6 +421,7 @@ public sealed partial class AntPopover : IAntdThemedComponent
         _titleSignal = null;
         _contentTextSignal = null;
         _openSignal = null;
+        base.OnUnmounting();
     }
 
     private void ScheduleHoverTransition(bool targetOpen)
@@ -424,7 +496,7 @@ public sealed partial class AntPopover : IAntdThemedComponent
             return;
         }
 
-        if (OverlayManager is not { } manager || RootNode.IsNone)
+        if (EffectiveOverlayManager is not { } manager || RootNode.IsNone)
         {
             return;
         }
@@ -436,7 +508,7 @@ public sealed partial class AntPopover : IAntdThemedComponent
         ActiveOverlay = manager.OpenAnchored(
             kind: OverlayKind.Popover,
             anchorNode: RootNode,
-            viewportRect: ViewportRect,
+            viewportRect: EffectiveViewportRect,
             popupWidth: PopupWidth,
             popupHeight: PopupHeight,
             placement: Placement,

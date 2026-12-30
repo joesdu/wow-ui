@@ -1,3 +1,4 @@
+using System.Globalization;
 using WowUI.Core;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -51,13 +52,14 @@ public partial class ArcTextShimmer
 
             var active = Active;
             var phase = _phase.Value;
-            var n = raw.Length;
+            var elements = SplitGraphemes(raw);
+            var n = elements.Count;
             var cells = new ArcShimmerCell[n];
 
             for (var i = 0; i < n; i++)
             {
-                var ch = raw.Substring(i, 1);
-                var isSpace = raw[i] == ' ';
+                var ch = elements[i];
+                var isSpace = ch.Length == 1 && ch[0] == ' ';
                 if (!active)
                 {
                     cells[i] = new ArcShimmerCell(i, ch, isSpace, Opacity: 1f, IsHighlight: false);
@@ -72,6 +74,20 @@ public partial class ArcTextShimmer
             }
             return cells;
         }
+    }
+
+    private static List<string> SplitGraphemes(string text)
+    {
+        var list = new List<string>(text.Length);
+        var idx = 0;
+        while (idx < text.Length)
+        {
+            var len = Math.Max(1, StringInfo.GetNextTextElementLength(text.AsSpan(idx)));
+            len = Math.Min(len, text.Length - idx);
+            list.Add(text.Substring(idx, len));
+            idx += len;
+        }
+        return list;
     }
 
     /// <summary>Advances the shimmer highlight wave deterministically by <paramref name="deltaMs"/> milliseconds.</summary>

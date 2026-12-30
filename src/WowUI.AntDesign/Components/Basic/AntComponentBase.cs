@@ -39,10 +39,10 @@ public sealed class ScopedState<T>(T initialValue = default!)
 /// <summary>
 /// Common contract for Ant Design components supporting zero-reflection theme application and subtree cascading.
 /// </summary>
-public interface IAntdThemedComponent
+public interface IAntdThemedComponent : IThemeableComponent
 {
     /// <summary>Applies <paramref name="theme"/> using <paramref name="cache"/> to this component and its AntD descendants.</summary>
-    void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache);
+    new void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache);
 
     /// <summary>Applies the active theme and component token patches from <paramref name="config"/>.</summary>
     void ApplyTheme(NodeArena arena, ConfigProvider config);
@@ -65,6 +65,8 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
     private bool _hasTheme;
     private bool _pendingConfigThemeBind;
     private ReactiveEffect? _configThemeEffect;
+    private Signal<int>? _themeRevisionSignal;
+    private int _themeRevisionCounter;
     private List<WowComponent>? _declarativeChildren;
 
     /// <summary>
@@ -104,6 +106,104 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
                 : DefaultThemeCache.Value)); private set;
     }
 
+    /// <summary>Monotonically increasing reactive counter bumped whenever <see cref="CurrentTheme"/> updates.</summary>
+    protected int ThemeRevision => _themeRevisionSignal is not null ? _themeRevisionSignal.Value : _themeRevisionCounter;
+
+    private void BumpThemeRevision()
+    {
+        _themeRevisionCounter++;
+        if (_themeRevisionSignal is not null)
+        {
+            var sig = _themeRevisionSignal;
+            var next = _themeRevisionCounter;
+            if (sig.Scheduler.CheckAccess())
+            {
+                sig.Value = next;
+            }
+            else
+            {
+                sig.Scheduler.PostToFrame(() => sig.Value = next);
+            }
+        }
+    }
+
+    internal static ResolvedTheme PeekConfigTheme(ConfigProvider cfg) => PeekTheme(cfg);
+
+    internal static IDisposable? BindStandaloneTheme(
+        NodeArena arena,
+        NodeId rootNode,
+        IAntdThemedComponent component,
+        bool hasActiveStyleSheet)
+    {
+        if (rootNode.IsNone || !arena.IsAlive(rootNode))
+        {
+            return null;
+        }
+
+        var cfg = AntConfigContext.TryGetForNode(arena, rootNode)?.Provider;
+        if (cfg is not null)
+        {
+            var themeScheduler = ResolveThemeScheduler(cfg);
+            var targetScheduler = ReactiveScheduler.Current;
+            if (!themeScheduler.CheckAccess())
+            {
+                component.ApplyTheme(arena, cfg);
+                return null;
+            }
+            if (!ReferenceEquals(themeScheduler, targetScheduler) && !hasActiveStyleSheet)
+            {
+                component.ApplyTheme(arena, cfg);
+            }
+            return new ReactiveEffect(() =>
+            {
+                _ = cfg.Theme.Value;
+                if (ReferenceEquals(themeScheduler, targetScheduler))
+                {
+                    if (!arena.IsAlive(rootNode))
+                    {
+                        return;
+                    }
+                    _ = ReactiveScheduler.RunUntracked(() =>
+                    {
+                        component.ApplyTheme(arena, cfg);
+                        return 0;
+                    });
+                }
+                else
+                {
+                    targetScheduler.PostToFrame(() =>
+                    {
+                        using var scope = targetScheduler.EnterScope();
+                        if (!arena.IsAlive(rootNode))
+                        {
+                            return;
+                        }
+                        _ = ReactiveScheduler.RunUntracked(() =>
+                        {
+                            component.ApplyTheme(arena, cfg);
+                            return 0;
+                        });
+                    });
+                }
+            }, themeScheduler);
+        }
+
+        if (!hasActiveStyleSheet)
+        {
+            if (ThemeAmbient.TryGet(arena, out var ambientTheme, out var ambientCache) && ambientCache is not null)
+            {
+                component.ApplyTheme(arena, in ambientTheme, ambientCache);
+            }
+            else
+            {
+                var fallback = DefaultThemeCache.Value;
+                component.ApplyTheme(arena, in fallback, new StyleSheetCache());
+            }
+        }
+
+        return null;
+    }
+
     private static ResolvedTheme PeekTheme(ConfigProvider cfg)
         => cfg.Theme switch
         {
@@ -128,30 +228,43 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
 
     /// <summary>Resolves the active viewport rectangle, preferring an explicit non-empty value, then mounted root bounds, then 1280x720.</summary>
     protected LayoutRect ResolveViewportRect(LayoutRect configured)
+        => ResolveArenaViewportRect(MountedArena, RootNode, configured, 1280f, 720f);
+
+    internal static LayoutRect ResolveArenaViewportRect(
+        NodeArena? arena,
+        NodeId node,
+        LayoutRect configured,
+        float fallbackWidth = 1280f,
+        float fallbackHeight = 720f)
     {
         if (configured.Width > 0f && configured.Height > 0f)
         {
             return configured;
         }
-        if (MountedArena is not null && !RootNode.IsNone && MountedArena.IsAlive(RootNode))
+        if (arena is not null && !node.IsNone && arena.IsAlive(node))
         {
-            var cur = RootNode;
+            var cur = node;
             while (true)
             {
-                var parent = MountedArena.GetTopology(cur).Parent;
-                if (parent.IsNone || !MountedArena.IsAlive(parent))
+                var parent = arena.GetTopology(cur).Parent;
+                if (parent.IsNone || !arena.IsAlive(parent))
                 {
                     break;
                 }
                 cur = parent;
             }
-            var box = MountedArena.GetBoxModel(cur).BorderBox;
+            var box = arena.GetBoxModel(cur).BorderBox;
             if (box.Width > 0f && box.Height > 0f)
             {
                 return new LayoutRect(0f, 0f, box.Width, box.Height);
             }
+            ref var rootSpec = ref arena.GetLayoutSpec(cur);
+            if (rootSpec.HasExplicitWidth && rootSpec.Width > 0f && rootSpec.HasExplicitHeight && rootSpec.Height > 0f)
+            {
+                return new LayoutRect(0f, 0f, rootSpec.Width, rootSpec.Height);
+            }
         }
-        return new LayoutRect(0f, 0f, 1280f, 720f);
+        return new LayoutRect(0f, 0f, fallbackWidth, fallbackHeight);
     }
 
     /// <summary>Applies <paramref name="theme"/> using default component tokens derived from <paramref name="theme"/>.</summary>
@@ -199,6 +312,7 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
     {
         CurrentTheme = theme;
         _hasTheme = true;
+        BumpThemeRevision();
         RegisterOwnStyleSheet(arena, in theme, cache, config);
 
         if (_declarativeChildren is not null)
@@ -265,13 +379,18 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
         ConfigProvider? config);
 
     /// <summary>Attaches <paramref name="arena"/> during <see cref="WowComponent.Build"/>.</summary>
-    protected void AttachArena(NodeArena arena) => MountedArena = arena;
+    protected void AttachArena(NodeArena arena)
+    {
+        MountedArena = arena;
+        _themeRevisionSignal = new Signal<int>(_themeRevisionCounter, ReactiveScheduler.Current);
+    }
 
     /// <summary>Records <paramref name="theme"/> as the active theme on this component.</summary>
     protected void RecordTheme(in ResolvedTheme theme)
     {
         CurrentTheme = theme;
         _hasTheme = true;
+        BumpThemeRevision();
     }
 
     /// <summary>Resolves the nearest enclosing <see cref="AntConfigContext"/> for this component's subtree.</summary>
@@ -320,22 +439,51 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
         }
 
         // Bind on cfg.Theme's owning scheduler and cascade untracked so child component Signal reads never trigger cross-scheduler tracking errors.
-        var scheduler = ResolveThemeScheduler(cfg);
+        var themeScheduler = ResolveThemeScheduler(cfg);
+        var targetScheduler = ReactiveScheduler.Current;
+        if (!themeScheduler.CheckAccess())
+        {
+            var snapshot = PeekTheme(cfg);
+            RegisterThemeCascade(arena, in snapshot, cfg.StyleCache, cfg);
+            StyleResolver.ResolveTree(arena, rootNode);
+            return null;
+        }
         return new ReactiveEffect(() =>
         {
             var nextTheme = cfg.Theme.Value;
-            if (!arena.IsAlive(rootNode))
+            if (ReferenceEquals(themeScheduler, targetScheduler))
             {
-                return;
-            }
+                if (!arena.IsAlive(rootNode))
+                {
+                    return;
+                }
 
-            _ = ReactiveScheduler.RunUntracked(() =>
+                _ = ReactiveScheduler.RunUntracked(() =>
+                {
+                    RegisterThemeCascade(arena, in nextTheme, cfg.StyleCache, cfg);
+                    StyleResolver.ResolveTree(arena, rootNode);
+                    return 0;
+                });
+            }
+            else
             {
-                RegisterThemeCascade(arena, in nextTheme, cfg.StyleCache, cfg);
-                StyleResolver.ResolveTree(arena, rootNode);
-                return 0;
-            });
-        }, scheduler);
+                targetScheduler.PostToFrame(() =>
+                {
+                    using var scope = targetScheduler.EnterScope();
+                    if (!arena.IsAlive(rootNode))
+                    {
+                        return;
+                    }
+
+                    _ = ReactiveScheduler.RunUntracked(() =>
+                    {
+                        RegisterThemeCascade(arena, in nextTheme, cfg.StyleCache, cfg);
+                        StyleResolver.ResolveTree(arena, rootNode);
+                        return 0;
+                    });
+                });
+            }
+        }, themeScheduler);
     }
 
     /// <summary>
@@ -409,6 +557,34 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
                 _configThemeEffect?.Dispose();
                 _configThemeEffect = CreateConfigThemeEffect(arena, RootNode);
             }
+
+            if (!_hasTheme)
+            {
+                var activeCfg = Config ?? AntConfigContext.TryGetForNode(arena, RootNode)?.Provider;
+                ResolvedTheme initialTheme;
+                StyleSheetCache cache;
+                if (activeCfg is not null)
+                {
+                    initialTheme = PeekTheme(activeCfg);
+                    cache = activeCfg.StyleCache;
+                }
+                else if (ThemeAmbient.TryGet(arena, out var ambientTheme, out var ambientCache) && ambientCache is not null)
+                {
+                    initialTheme = ambientTheme;
+                    cache = ambientCache;
+                }
+                else
+                {
+                    initialTheme = DefaultThemeCache.Value;
+                    cache = ResolveStyleCache();
+                }
+
+                CurrentTheme = initialTheme;
+                _hasTheme = true;
+                BumpThemeRevision();
+                RegisterOwnStyleSheet(arena, in initialTheme, cache, activeCfg);
+            }
+
             SyncSemantics(arena, RootNode);
         }
     }
@@ -442,6 +618,7 @@ public abstract class AntComponentBase : WowComponent, IAntdCascadeThemedCompone
     /// <summary>Clears cached arena references when unmounting.</summary>
     protected override void OnUnmounting()
     {
+        _themeRevisionSignal = null;
         _declarativeChildren?.Clear();
         MountedArena = null;
         base.OnUnmounting();

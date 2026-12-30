@@ -10,6 +10,7 @@ namespace WowUI.AntDesign;
 public partial class AntSplitter
 {
     private readonly List<AntSplitterPanel> _panels = [];
+    private readonly List<NodeId> _barNodes = [];
     private float[] _sizes = [];
     private float[] _savedBeforeCollapse = [];
     private int _capturedPointerId = -1;
@@ -126,10 +127,51 @@ public partial class AntSplitter
         var arena = ctx.Arena;
         var barClass = CssAtomRegistry.Intern("ant-splitter-bar");
         var collapseBtnClass = CssAtomRegistry.Intern("ant-splitter-collapse-btn");
+        _barNodes.Clear();
+
+        var mountedFromSlot = false;
+        if (_panels.Count == 0 && HasSlot())
+        {
+            mountedFromSlot = true;
+            void OnSlotComponentMounted(NodeArena _, WowComponent comp)
+            {
+                if (comp is AntSplitterPanel panel &&
+                    !panel.RootNode.IsNone &&
+                    arena.GetTopology(panel.RootNode).Parent == rootNode)
+                {
+                    _panels.Add(panel);
+                }
+            }
+
+            arena.ComponentMounted += OnSlotComponentMounted;
+            try
+            {
+                var slotCtx = ctx.ForChildContainer();
+                MountSlot(ref slotCtx, rootNode, ref disposables);
+            }
+            finally
+            {
+                arena.ComponentMounted -= OnSlotComponentMounted;
+            }
+            InitializePanelSizes();
+            // Slot panels belong to this mount only: drop them on unmount so a remount renders the slot again
+            // instead of re-adopting panels that were already disposed.
+            disposables.Add(new ActionDisposable(() =>
+            {
+                _panels.Clear();
+                _barNodes.Clear();
+                _sizes = [];
+                _savedBeforeCollapse = [];
+                ActiveDragBarIndex = -1;
+            }));
+        }
 
         for (var i = 0; i < _panels.Count; i++)
         {
-            ctx.MountChild(_panels[i], rootNode, ref disposables);
+            if (!mountedFromSlot)
+            {
+                ctx.MountChild(_panels[i], rootNode, ref disposables);
+            }
 
             if (i < _panels.Count - 1)
             {
@@ -137,7 +179,15 @@ public partial class AntSplitter
                 var barNode = ctx.CreateElement(ElementTag.Div, "ant-splitter-bar");
                 StyleResolver.SetNodeScope(arena, barNode, StyleKey.ScopeId);
                 arena.ToggleClass(barNode, barClass, true);
-                arena.AppendChild(rootNode, barNode);
+                if (mountedFromSlot)
+                {
+                    ctx.AttachChild(rootNode, barNode, _panels[i + 1].RootNode);
+                }
+                else
+                {
+                    arena.AppendChild(rootNode, barNode);
+                }
+                _barNodes.Add(barNode);
 
                 var isVertical = Layout == AntSplitterLayout.Vertical;
                 StyleResolver.SetInlineStyle(
@@ -229,7 +279,29 @@ public partial class AntSplitter
         var measuredTotal = isVertical
             ? arena.GetBoxModel(ContainerNode).ContentBox.Height
             : arena.GetBoxModel(ContainerNode).ContentBox.Width;
-        var barTotal = MathF.Max(0, _panels.Count - 1) * 6f;
+        if (measuredTotal <= 1f) return;
+
+        var barTotal = 0f;
+        for (var i = 0; i < _barNodes.Count; i++)
+        {
+            var bn = _barNodes[i];
+            if (!bn.IsNone && arena.IsAlive(bn))
+            {
+                ref var barBox = ref arena.GetBoxModel(bn);
+                var extent = isVertical
+                    ? barBox.BorderBox.Height + barBox.Margin.Vertical
+                    : barBox.BorderBox.Width + barBox.Margin.Horizontal;
+                barTotal += extent > 0f ? extent : 6f;
+            }
+            else
+            {
+                barTotal += 6f;
+            }
+        }
+        if (_barNodes.Count == 0)
+        {
+            barTotal = MathF.Max(0, _panels.Count - 1) * 6f;
+        }
         var available = measuredTotal - barTotal;
         if (available <= 1f) return;
 

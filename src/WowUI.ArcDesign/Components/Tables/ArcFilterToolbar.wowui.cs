@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -21,15 +22,24 @@ public partial class ArcFilterToolbar
     private readonly ArcScopedState<string> _localQuery = new(string.Empty);
     private readonly ArcScopedState<bool> _focused = new(false);
     private readonly ArcScopedState<int> _editVersion = new(0);
+    private IClipboard? _explicitClipboard;
+    private ITextMeasurer? _explicitTextMeasurer;
     private string _lastSyncedQuery = string.Empty;
     private bool _suppressModelSync;
 
-    /// <summary>Optional clipboard implementation for copy/cut/paste shortcuts.</summary>
+    /// <summary>Optional clipboard implementation for copy/cut/paste shortcuts (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcTablesContentShared.DefaultClipboard;
-    } = ArcTablesContentShared.DefaultClipboard;
+        get => _explicitClipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? ArcTablesContentShared.DefaultClipboard;
+        set => _explicitClipboard = value;
+    }
+
+    /// <summary>Text measurer for pointer caret placement (defaults to ambient GPU text measurer when hosted).</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => ArcTextEditHelper.ResolveTextMeasurer(MountedArena, _explicitTextMeasurer);
+        set => _explicitTextMeasurer = value;
+    }
 
     /// <summary>Underlying search input node.</summary>
     public NodeId InputNode { get; private set; } = NodeId.None;
@@ -165,10 +175,17 @@ public partial class ArcFilterToolbar
                 }
             }
 
+            void OnPointerDown(RoutedEvent evt)
+            {
+                SyncModelFromLocal();
+                ArcTextEditHelper.MoveCaretFromPointer(arena, inputNode, _editModel, TextMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
+            }
+
             _editModel.TextChanged += OnModelTextChanged;
             _editModel.SelectionChanged += OnModelSelectionChanged;
             _editModel.CompositionChanged += OnModelSelectionChanged;
             arena.AddEventListener(inputNode, EventKind.TextInput, OnTextInput);
+            arena.AddEventListener(inputNode, EventKind.PointerDown, OnPointerDown);
 
             disposables.Add(new ReactiveEffect(() =>
             {
@@ -193,6 +210,7 @@ public partial class ArcFilterToolbar
                 if (arena.IsAlive(inputNode))
                 {
                     arena.RemoveEventListener(inputNode, EventKind.TextInput, OnTextInput);
+                    arena.RemoveEventListener(inputNode, EventKind.PointerDown, OnPointerDown);
                 }
             }));
         }

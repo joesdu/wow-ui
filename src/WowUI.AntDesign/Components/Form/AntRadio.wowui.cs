@@ -282,9 +282,22 @@ public sealed partial class AntRadio
         arena.ToggleClass(DotNode, AntRadioStyles.ClassDot, true);
         arena.AppendChild(CircleNode, DotNode);
 
-        LabelNode = ctx.CreateText(wrapper, Label, "ant-radio-label");
-        StyleResolver.SetNodeScope(arena, LabelNode, AntRadioStyles.StyleKey.ScopeId);
-        arena.ToggleClass(LabelNode, AntRadioStyles.ClassLabel, true);
+        if (HasSlot())
+        {
+            var slotWrap = ctx.CreateElement(ElementTag.Span, "ant-radio-label");
+            StyleResolver.SetNodeScope(arena, slotWrap, AntRadioStyles.StyleKey.ScopeId);
+            arena.ToggleClass(slotWrap, AntRadioStyles.ClassLabel, true);
+            arena.AppendChild(wrapper, slotWrap);
+            LabelNode = slotWrap;
+            var childCtx = ctx.ForChildContainer();
+            MountSlot(ref childCtx, slotWrap, ref disposables);
+        }
+        else
+        {
+            LabelNode = ctx.CreateText(wrapper, Label, "ant-radio-label");
+            StyleResolver.SetNodeScope(arena, LabelNode, AntRadioStyles.StyleKey.ScopeId);
+            arena.ToggleClass(LabelNode, AntRadioStyles.ClassLabel, true);
+        }
 
         ApplyVisuals(arena, wrapper);
 
@@ -416,11 +429,20 @@ public sealed partial class AntRadioGroup<TValue>
     private readonly List<AntRadio> _radios = [];
     private TValue? _value;
 
+    private DisposableBag _itemsBag;
+
     /// <summary>Selectable options in this radio group.</summary>
     public IReadOnlyList<AntRadioOption<TValue>> Options
     {
         get;
-        set => field = value ?? [];
+        set
+        {
+            field = value ?? [];
+            if (IsMountedAlive && MountedArena is { } arena)
+            {
+                RebuildRadios(arena, RootNode);
+            }
+        }
     } = [];
 
     /// <summary>Currently selected value (mutually exclusive across all options).</summary>
@@ -490,25 +512,13 @@ public sealed partial class AntRadioGroup<TValue>
         ApplyLayout(arena, groupNode);
         ApplyRootSemantics(arena, groupNode, role: SemanticsRole.Group, name: "Radio Group", isEnabled: !Disabled);
 
-        _radios.Clear();
-        var childCtx = ctx.ForChildContainer();
-        for (var i = 0; i < Options.Count; i++)
+        RebuildRadios(arena, groupNode);
+        disposables.Add(new ActionDisposable(() =>
         {
-            var opt = Options[i];
-            var isChecked = HasValue && Comparer.Equals(_value!, opt.Value);
-            var radio = new AntRadio
-            {
-                Label = opt.Label,
-                Checked = isChecked,
-                Disabled = Disabled || opt.Disabled,
-                OptionType = OptionType,
-                ButtonStyle = ButtonStyle
-            };
-            var capturedIndex = i;
-            radio.OnSelect = () => SelectIndex(capturedIndex, moveFocus: false);
-            childCtx.MountChild(radio, groupNode, ref disposables);
-            _radios.Add(radio);
-        }
+            _itemsBag.Dispose();
+            _itemsBag = default;
+            _radios.Clear();
+        }));
 
         void HandleKeyDown(RoutedEvent evt)
         {
@@ -582,6 +592,43 @@ public sealed partial class AntRadioGroup<TValue>
         return -1;
     }
 
+    private void RebuildRadios(NodeArena arena, NodeId groupNode)
+    {
+        _itemsBag.Dispose();
+        _itemsBag = default;
+        for (var i = 0; i < _radios.Count; i++)
+        {
+            var oldRoot = _radios[i].RootNode;
+            if (!oldRoot.IsNone && arena.IsAlive(oldRoot))
+            {
+                arena.DestroySubtree(oldRoot);
+            }
+        }
+        _radios.Clear();
+
+        var childCtx = new ComponentMountContext(arena);
+        var theme = CurrentTheme;
+        var cache = ResolveStyleCache();
+        for (var i = 0; i < Options.Count; i++)
+        {
+            var opt = Options[i];
+            var isChecked = HasValue && Comparer.Equals(_value!, opt.Value);
+            var radio = new AntRadio
+            {
+                Label = opt.Label,
+                Checked = isChecked,
+                Disabled = Disabled || opt.Disabled,
+                OptionType = OptionType,
+                ButtonStyle = ButtonStyle
+            };
+            var capturedIndex = i;
+            radio.OnSelect = () => SelectIndex(capturedIndex, moveFocus: false);
+            childCtx.MountChild(radio, groupNode, ref _itemsBag);
+            radio.ApplyTheme(arena, in theme, cache);
+            _radios.Add(radio);
+        }
+    }
+
     private void SelectIndex(int index, bool moveFocus)
     {
         if (index < 0 || index >= Options.Count) return;
@@ -593,9 +640,10 @@ public sealed partial class AntRadioGroup<TValue>
         HasValue = true;
         SyncSelectionToRadios();
 
-        if (moveFocus && FocusManager is not null && index < _radios.Count && !_radios[index].RootNode.IsNone)
+        var fm = FocusManager ?? (MountedArena is { } arena ? WowUI.Controls.PortalOverlayManager.TryGetForArena(arena)?.FocusManager : null);
+        if (moveFocus && fm is not null && index < _radios.Count && !_radios[index].RootNode.IsNone)
         {
-            _ = FocusManager.Focus(_radios[index].RootNode, FocusOrigin.Keyboard);
+            _ = fm.Focus(_radios[index].RootNode, FocusOrigin.Keyboard);
         }
 
         if (changed)

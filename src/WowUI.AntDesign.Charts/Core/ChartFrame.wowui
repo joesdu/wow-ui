@@ -1,4 +1,5 @@
 @namespace WowUI.AntDesign.Charts;
+@codebehind;
 @using WowUI.Style;
 
 @component ChartContainer(

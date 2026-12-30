@@ -8,7 +8,8 @@ public sealed record AntAvatarItem(
     string Key,
     string? Text = null,
     AntIconName Icon = AntIconName.None,
-    ColorRgba? BackgroundColor = null);
+    ColorRgba? BackgroundColor = null,
+    string? Src = null);
 
 /// <summary>Ant Design v5 Avatar.Group (<c>AntAvatarGroup.wowui</c> + <c>AntAvatarGroup.wowui.cs</c>).</summary>
 public partial class AntAvatarGroup

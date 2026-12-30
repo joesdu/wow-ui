@@ -21,16 +21,27 @@ public partial class ArcResponseFeedback
     private readonly ArcScopedState<bool> _copied = new(false);
     private readonly ArcScopedState<bool> _submitted = new(false);
     private readonly ArcScopedState<int> _editVersion = new(0);
-    private readonly ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private IClipboard? _explicitClipboard;
+    private ITextMeasurer? _explicitTextMeasurer;
     private NodeId _commentInputNode = NodeId.None;
     private bool _suppressModelSync;
 
-    /// <summary>Clipboard integration used by the optional feedback input.</summary>
+    /// <summary>Optional response text written to <see cref="Clipboard"/> when <see cref="TriggerCopy"/> is invoked.</summary>
+    public string? ResponseText { get; set; }
+
+    /// <summary>Clipboard integration used by copy actions and the optional feedback input (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcTextEditHelper.DefaultSharedClipboard;
-    } = ArcTextEditHelper.DefaultSharedClipboard;
+        get => ArcTextEditHelper.ResolveClipboard(MountedArena, _explicitClipboard);
+        set => _explicitClipboard = value;
+    }
+
+    /// <summary>Text measurer used for pointer caret placement (defaults to ambient GPU text measurer when hosted).</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => ArcTextEditHelper.ResolveTextMeasurer(MountedArena, _explicitTextMeasurer);
+        set => _explicitTextMeasurer = value;
+    }
 
     /// <summary>True immediately after <see cref="TriggerCopy"/> is invoked.</summary>
     public bool IsCopied => _copied.Value;
@@ -79,9 +90,13 @@ public partial class ArcResponseFeedback
         OnRate?.Invoke(next);
     }
 
-    /// <summary>Marks copied feedback and raises <see cref="OnCopy"/>.</summary>
+    /// <summary>Copies optional <see cref="ResponseText"/> to <see cref="Clipboard"/>, marks copied feedback, and raises <see cref="OnCopy"/>.</summary>
     public void TriggerCopy()
     {
+        if (!string.IsNullOrEmpty(ResponseText))
+        {
+            _ = Clipboard.SetText(ResponseText);
+        }
         _copied.Value = true;
         OnCopy?.Invoke();
     }
@@ -249,6 +264,6 @@ public partial class ArcResponseFeedback
     private void HandleInputPointerDown(RoutedEvent evt)
     {
         if (MountedArena is not { } arena || _commentInputNode.IsNone) return;
-        ArcTextEditHelper.MoveCaretFromPointer(arena, _commentInputNode, _editModel, _textMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
+        ArcTextEditHelper.MoveCaretFromPointer(arena, _commentInputNode, _editModel, TextMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
     }
 }

@@ -36,6 +36,40 @@ internal static class ArcTextEditHelper
     /// <summary>Shared in-memory clipboard used by default across Arc Design inputs when no OS clipboard is injected.</summary>
     public static IClipboard DefaultSharedClipboard { get; set; } = new InMemoryClipboard();
 
+    /// <summary>Resolves the effective <see cref="IClipboard"/> from an explicit override, ambient host services, or <see cref="DefaultSharedClipboard"/>.</summary>
+    public static IClipboard ResolveClipboard(NodeArena? arena, IClipboard? explicitClipboard = null)
+        => explicitClipboard ?? InputServicesAmbient.TryGetClipboard(arena) ?? DefaultSharedClipboard;
+
+    /// <summary>Resolves the effective <see cref="ITextMeasurer"/> from an explicit override, ambient host services, or <see cref="EstimatedTextMeasurer.Instance"/>.</summary>
+    public static ITextMeasurer ResolveTextMeasurer(NodeArena? arena, ITextMeasurer? explicitMeasurer = null)
+        => explicitMeasurer ?? InputServicesAmbient.TryGetTextMeasurer(arena) ?? EstimatedTextMeasurer.Instance;
+
+    /// <summary>Resolves the effective <see cref="IImeBridge"/> from an explicit override or ambient host services.</summary>
+    public static IImeBridge? ResolveImeBridge(NodeArena? arena, IImeBridge? explicitBridge = null)
+        => explicitBridge ?? InputServicesAmbient.TryGetImeBridge(arena);
+
+    /// <summary>Restores keyboard focus to <paramref name="inputNode"/> via the arena's ambient focus manager.</summary>
+    public static void RefocusInput(NodeArena? arena, NodeId inputNode)
+    {
+        if (arena is null || inputNode.IsNone || !arena.IsAlive(inputNode)) return;
+        PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(inputNode, FocusOrigin.Programmatic);
+    }
+
+    /// <summary>Truncates <paramref name="text"/> to at most <paramref name="maxGraphemes"/> grapheme clusters.</summary>
+    public static string TruncateByGraphemeCount(string? text, int maxGraphemes)
+    {
+        if (string.IsNullOrEmpty(text) || maxGraphemes <= 0) return string.Empty;
+        var count = 0;
+        var index = 0;
+        while (index < text.Length && count < maxGraphemes)
+        {
+            var len = Math.Max(1, StringInfo.GetNextTextElementLength(text.AsSpan(index)));
+            index = Math.Min(text.Length, index + len);
+            count++;
+        }
+        return index >= text.Length ? text : text[..index];
+    }
+
     /// <summary>Truncates <paramref name="text"/> to at most <paramref name="maxLength"/> UTF-16 code units on a grapheme boundary.</summary>
     public static string TruncateGraphemeSafe(string? text, int maxLength)
     {
@@ -156,7 +190,7 @@ internal static class ArcTextEditHelper
             forceActivityBump: forceActivityBump);
     }
 
-    /// <summary>Moves <paramref name="model"/>'s caret to match a pointer-down X coordinate on <paramref name="inputNode"/>.</summary>
+    /// <summary>Moves <paramref name="model"/>'s caret to match a pointer-down coordinate on <paramref name="inputNode"/>.</summary>
     public static void MoveCaretFromPointer(
         NodeArena arena,
         NodeId inputNode,
@@ -171,12 +205,34 @@ internal static class ArcTextEditHelper
 
         var fontSize = arena.GetVisualStyle(inputNode).FontSize;
         if (fontSize <= 0f) fontSize = 14f;
+        var cs = WowUI.Style.StyleResolver.GetComputedStyle(arena, inputNode);
+        var lineHeightPx = cs.LineHeight > 0f ? fontSize * cs.LineHeight : MathF.Round(fontSize * 1.45f, MidpointRounding.AwayFromZero);
 
         var vp = OverlayPositioner.ComputeNodeViewportRect(arena, inputNode);
         ref var box = ref arena.GetBoxModel(inputNode);
         var localX = evt.PointerX - (vp.X + box.Border.Left + box.Padding.Left);
+        var localY = evt.PointerY - (vp.Y + box.Border.Top + box.Padding.Top);
         var extend = (evt.Modifiers & KeyModifiers.Shift) != 0;
-        _ = model.MoveCaretToX(measurer, localX, fontSize, extendSelection: extend);
+
+        if (maskAsBullets && model.Text.Length > 0)
+        {
+            var bulletCount = CountGraphemes(model.Text);
+            var bulletStr = new string('•', bulletCount);
+            var bulletModel = new TextEditModel();
+            bulletModel.SetText(bulletStr);
+            var bulletIdx = bulletModel.HitTestCaretIndex(measurer, localX, fontSize);
+            var utf16Idx = TruncateByGraphemeCount(model.Text, bulletIdx).Length;
+            if (extend) model.SetSelection(model.SelectionAnchor, utf16Idx);
+            else model.SetCaret(utf16Idx);
+        }
+        else if (model.IsMultiline)
+        {
+            _ = model.MoveCaretToPoint(measurer, localX, localY, fontSize, lineHeightPx, extendSelection: extend, maxWidth: box.ContentBox.Width);
+        }
+        else
+        {
+            _ = model.MoveCaretToX(measurer, localX, fontSize, extendSelection: extend);
+        }
         SyncCaretState(arena, inputNode, model, isShowingPlaceholder, isReadOnly, maskAsBullets, forceActivityBump: true);
     }
 

@@ -135,6 +135,69 @@ public sealed class ScrollViewController : IDisposable
     private const double MaxStepDeltaMs = 10_000.0;
     private const double VelocityWindowMs = 100.0;
     private const int SampleBufferCapacity = 8;
+    private static readonly ConditionalWeakTable<NodeArena, Dictionary<NodeId, ScrollViewController>> ControllersByNode = [];
+
+    /// <summary>Returns the active <see cref="ScrollViewController"/> attached directly to <paramref name="scrollNode"/>, if any.</summary>
+    public static ScrollViewController? TryGetForNode(NodeArena arena, NodeId scrollNode)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        if (scrollNode.IsNone || !arena.IsAlive(scrollNode))
+        {
+            return null;
+        }
+        return ControllersByNode.TryGetValue(arena, out var map) && map.TryGetValue(scrollNode, out var ctrl)
+            ? ctrl
+            : null;
+    }
+
+    /// <summary>Walks up the ancestor chain of <paramref name="node"/> and returns the nearest enclosing <see cref="ScrollViewController"/>, if any.</summary>
+    public static ScrollViewController? FindNearestForNode(NodeArena arena, NodeId node)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        if (node.IsNone || !arena.IsAlive(node) || !ControllersByNode.TryGetValue(arena, out var map) || map.Count == 0)
+        {
+            return null;
+        }
+
+        var cur = arena.GetTopology(node).Parent;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            if (map.TryGetValue(cur, out var ctrl))
+            {
+                return ctrl;
+            }
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return null;
+    }
+
+    /// <summary>Walks up the ancestor chain of <paramref name="node"/> and returns the nearest vertically scrollable ancestor node, or <see cref="NodeId.None"/>.</summary>
+    public static NodeId FindNearestScrollableNode(NodeArena arena, NodeId node)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        if (node.IsNone || !arena.IsAlive(node))
+        {
+            return NodeId.None;
+        }
+
+        ControllersByNode.TryGetValue(arena, out var map);
+        var cur = arena.GetTopology(node).Parent;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            if (map is not null && map.ContainsKey(cur))
+            {
+                return cur;
+            }
+            var ext = LayoutStyleTable.GetStyle(arena, cur);
+            if (ext.OverflowY == OverflowMode.Scroll)
+            {
+                return cur;
+            }
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return NodeId.None;
+    }
+
     private readonly NodeId _overscrollVisualNode;
     private readonly Action<RoutedEvent>? _wheelListener;
     private readonly ScrollBoundsChangedCallback _boundsListener;
@@ -209,6 +272,7 @@ public sealed class ScrollViewController : IDisposable
 
         _boundsListener = OnScrollBoundsChanged;
         LayoutStyleTable.AddScrollBoundsListener(arena, scrollNode, _boundsListener);
+        ControllersByNode.GetValue(arena, static _ => [])[scrollNode] = this;
     }
 
     /// <summary>Arena owning <see cref="ScrollNode"/>.</summary>
@@ -959,6 +1023,12 @@ public sealed class ScrollViewController : IDisposable
         StopAnimation();
 
         LayoutStyleTable.RemoveScrollBoundsListener(Arena, ScrollNode, _boundsListener);
+        if (ControllersByNode.TryGetValue(Arena, out var map) &&
+            map.TryGetValue(ScrollNode, out var registered) &&
+            ReferenceEquals(registered, this))
+        {
+            map.Remove(ScrollNode);
+        }
 
         if (_wheelListener is not null && Arena.IsAlive(ScrollNode))
         {

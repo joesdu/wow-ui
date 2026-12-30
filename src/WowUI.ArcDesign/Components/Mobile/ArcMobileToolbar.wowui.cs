@@ -170,7 +170,12 @@ public partial class ArcMobileToolbar
 
     private void FocusButtonIndex(int targetIndex)
     {
-        if (FocusManager is null || MountedArena is not { } arena || _barNode.IsNone || !arena.IsAlive(_barNode))
+        if (MountedArena is not { } arena || _barNode.IsNone || !arena.IsAlive(_barNode))
+        {
+            return;
+        }
+        var fm = FocusManager ?? WowUI.Controls.PortalOverlayManager.TryGetForArena(arena)?.FocusManager;
+        if (fm is null)
         {
             return;
         }
@@ -181,7 +186,7 @@ public partial class ArcMobileToolbar
         {
             if (idx == targetIndex && arena.IsAlive(child) && arena.IsFocusable(child))
             {
-                _ = FocusManager.Focus(child);
+                _ = fm.Focus(child);
                 return;
             }
             idx++;

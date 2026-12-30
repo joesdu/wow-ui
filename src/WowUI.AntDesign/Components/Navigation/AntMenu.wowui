@@ -35,13 +35,15 @@
                   state:disabled={row.Item.Disabled}
                   style:padding={row.Padding}
                   tabindex={row.Item.Disabled ? -1 : 0}
-                  onClick={() => ToggleSubMenu(row.Item.Key)}>
+                  onClick={evt => HandleSubMenuClick(evt, row.Item, row.KeyPath)}>
             @if (row.Item.Icon != AntIconName.None) {
               <AntIcon Name={row.Item.Icon} Size={15f} />
+            } @else if (InlineCollapsed && row.Depth == 0) {
+              <text class="ant-menu-collapsed-monogram">{GetMonogram(row.Item.Label)}</text>
             }
             @if (!InlineCollapsed || row.Depth > 0) {
               <text class="ant-menu-title-content">{row.Item.Label}</text>
-              <AntIcon Name={row.IsOpen ? AntIconName.Up : AntIconName.Down} Size={12f} />
+              <AntIcon Name={ResolveSubMenuArrow(row.IsOpen, row.Depth)} Size={12f} />
             }
           </button>
         } @else {
@@ -55,6 +57,8 @@
                   onClick={() => HandleItemClick(row.Item, row.KeyPath)}>
             @if (row.Item.Icon != AntIconName.None) {
               <AntIcon Name={row.Item.Icon} Size={15f} />
+            } @else if (InlineCollapsed && row.Depth == 0) {
+              <text class="ant-menu-collapsed-monogram">{GetMonogram(row.Item.Label)}</text>
             }
             @if (!InlineCollapsed || row.Depth > 0) {
               <text class="ant-menu-title-content">{row.Item.Label}</text>

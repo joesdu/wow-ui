@@ -40,15 +40,19 @@
           <text class="arc-lazy-field-badge-text">Draft</text>
         </div>
         <button class="arc-lazy-field-revert"
-                tabindex="-1"
+                tabindex="0"
                 onPointerDown={HandleActionPointerDown}
-                onClick={HandleRevertClick}>
+                onBlur={HandleBlur}
+                onClick={HandleRevertClick}
+                onKeyDown={HandleRevertKeyDown}>
           <ArcIcon Name={ArcIconName.X} Size={13f} />
         </button>
         <button class="arc-lazy-field-save"
                 tabindex="0"
                 onPointerDown={HandleActionPointerDown}
-                onClick={HandleSaveClick}>
+                onBlur={HandleBlur}
+                onClick={HandleSaveClick}
+                onKeyDown={HandleSaveKeyDown}>
           <text class="arc-lazy-field-save-text">{SaveLabel}</text>
         </button>
       }

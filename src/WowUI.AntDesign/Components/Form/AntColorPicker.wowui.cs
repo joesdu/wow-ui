@@ -48,6 +48,7 @@ public partial class AntColorPicker
     private float _saturation = 1f;
     private float _brightness = 1f;
     private float _alpha = 1f;
+    private ColorRgba? _lastEmittedColor;
 
     private static NodeVectorPathSpec BuildSbOverlaySpec()
     {
@@ -155,6 +156,7 @@ public partial class AntColorPicker
         SyncReadoutNode();
         SyncOpenSliders();
         SyncSbPadVisuals();
+        _lastEmittedColor = color;
         OnChange?.Invoke(color, FormatColor(color, ActiveFormat));
     }
 
@@ -170,6 +172,7 @@ public partial class AntColorPicker
         if (!Value.HasValue) _uncontrolledColor.Value = next;
         SyncReadoutNode();
         SyncSbPadVisuals();
+        _lastEmittedColor = next;
         OnChange?.Invoke(next, FormatColor(next, ActiveFormat));
     }
 
@@ -200,6 +203,7 @@ public partial class AntColorPicker
         SyncReadoutNode();
         SyncOpenSliders();
         SyncSbPadVisuals();
+        _lastEmittedColor = empty;
         OnClear?.Invoke();
         OnChange?.Invoke(empty, FormatColor(empty, ActiveFormat));
     }
@@ -619,12 +623,51 @@ public partial class AntColorPicker
         {
             _activeOverlays = OverlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-colorpicker-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
+
+        var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        var lastControlledValue = Value;
+        var lastFormat = Format;
+        disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+        {
+            var nextValue = Value;
+            var nextFormat = Format;
+            if (nextFormat != lastFormat)
+            {
+                lastFormat = nextFormat;
+                _activeFormat.Value = nextFormat;
+                SyncReadoutNode();
+            }
+            if (nextValue != lastControlledValue)
+            {
+                lastControlledValue = nextValue;
+                if (nextValue.HasValue)
+                {
+                    if (_lastEmittedColor is { } emitted && emitted.Packed == nextValue.Value.Packed)
+                    {
+                        // The parent echoed our own color: grays carry no hue, so deriving HSB from it again would reset the hue to red.
+                        SyncReadoutNode();
+                        return;
+                    }
+                    _lastEmittedColor = null;
+                    SyncHsbFromRgba(nextValue.Value);
+                    SyncReadoutNode();
+                    SyncOpenSliders();
+                    SyncSbPadVisuals();
+                }
+            }
+        }, scheduler));
 
         disposables.Add(new ActionDisposable(() =>
         {
@@ -641,5 +684,9 @@ public partial class AntColorPicker
     {
         var token = ColorPickerToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        if (_openEntry is { IsOpen: true } entry && arena.IsAlive(entry.ContentNode))
+        {
+            StyleResolver.ResolveTree(arena, entry.ContentNode);
+        }
     }
 }

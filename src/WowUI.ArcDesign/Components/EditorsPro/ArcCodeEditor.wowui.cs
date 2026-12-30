@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -29,14 +30,26 @@ public partial class ArcCodeEditor
     private readonly ArcScopedState<int> _activeMatchIndex = new(0);
     private int _matchCursor = -1;
     private string _lastSearchQuery = string.Empty;
+    private static readonly ushort LineClassAtom = CssAtomRegistry.Intern("arc-ce-line");
+
     private bool _suppressModelSync;
+    private NodeId _viewportNode = NodeId.None;
+    private ScrollViewController? _viewportScroller;
+    private int _laidOutLineCount = -1;
+    private bool _revealPending;
+    private IClipboard _clipboard = ArcEditorsProShared.DefaultClipboard;
+    private bool _hasExplicitClipboard;
 
     /// <summary>Clipboard implementation used for active-line copy/cut/paste shortcuts.</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcEditorsProShared.DefaultClipboard;
-    } = ArcEditorsProShared.DefaultClipboard;
+        get => _hasExplicitClipboard ? _clipboard : (InputServicesAmbient.TryGetClipboard(MountedArena) ?? _clipboard);
+        set
+        {
+            _clipboard = value ?? ArcEditorsProShared.DefaultClipboard;
+            _hasExplicitClipboard = value is not null;
+        }
+    }
 
     /// <summary>Underlying <see cref="ElementTag.Input"/> node for active-line editing.</summary>
     public NodeId InputNode { get; private set; } = NodeId.None;
@@ -166,6 +179,7 @@ public partial class ArcCodeEditor
         var clamped = Math.Clamp(lineNumber, 1, count);
         ActiveLine = clamped;
         SyncModelToActiveLine();
+        RevealActiveLine();
         if (!ReadOnly && MountedArena is { } arena && !InputNode.IsNone && arena.IsAlive(InputNode))
         {
             PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(InputNode);
@@ -278,6 +292,8 @@ public partial class ArcCodeEditor
             }));
         }
 
+        AttachViewportScroller(arena, scheduler, ref disposables);
+
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = Code;
@@ -332,7 +348,108 @@ public partial class ArcCodeEditor
         }
     }
 
+    private void AttachViewportScroller(NodeArena arena, ReactiveScheduler scheduler, ref DisposableBag disposables)
+    {
+        if (_viewportNode.IsNone) return;
+
+        var scroller = new ScrollViewController(
+            arena,
+            _viewportNode,
+            ScrollPhysicsProfile.DesktopSmooth,
+            OverflowMode.Scroll,
+            OverflowMode.Scroll,
+            attachWheelListener: false);
+        _viewportScroller = scroller;
+
+        void OnBoundsChanged(ScrollBounds _)
+        {
+            _laidOutLineCount = LineCount;
+            if (_revealPending) TryRevealActiveLine();
+        }
+        scroller.BoundsChanged += OnBoundsChanged;
+        disposables.Add(new ActionDisposable(() =>
+        {
+            scroller.BoundsChanged -= OnBoundsChanged;
+            scroller.Dispose();
+            _viewportScroller = null;
+            _laidOutLineCount = -1;
+            _revealPending = false;
+        }));
+
+        var lastLine = 0;
+        var lastCount = 0;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var count = LineCount;
+            var line = Math.Clamp(ActiveLine, 1, count);
+            if (line == lastLine && count == lastCount) return; // Plain edits must not fight a manual scroll.
+            lastLine = line;
+            lastCount = count;
+            RevealActiveLine();
+        }, scheduler));
+    }
+
+    private void RevealActiveLine()
+    {
+        _revealPending = true;
+        TryRevealActiveLine();
+    }
+
+    private void TryRevealActiveLine()
+    {
+        if (_viewportScroller is not { } scroller) return;
+
+        var arena = scroller.Arena;
+        // Inserted or removed lines have no position until the next layout pass; BoundsChanged retries then.
+        if (LineCount != _laidOutLineCount || !arena.IsAlive(scroller.ScrollNode)) return;
+
+        var lineNode = FindLineNode(arena, scroller.ScrollNode, CurrentActiveLine);
+        if (lineNode.IsNone) return;
+
+        _revealPending = false;
+        ref var viewportBox = ref arena.GetBoxModel(scroller.ScrollNode);
+        ref var lineBox = ref arena.GetBoxModel(lineNode);
+        // Zero width at the current X offset keeps horizontal scrolling of long lines untouched.
+        var target = new LayoutRect(
+            scroller.ScrollOffsetX,
+            lineBox.BorderBox.Y - (viewportBox.BorderBox.Y + viewportBox.Border.Top),
+            0f,
+            lineBox.BorderBox.Height);
+        _ = scroller.ScrollIntoView(target, ScrollAlignment.Nearest);
+    }
+
+    private static NodeId FindLineNode(NodeArena arena, NodeId viewport, int lineNumber)
+    {
+        var remaining = lineNumber;
+        var child = arena.GetTopology(viewport).FirstChild;
+        while (!child.IsNone)
+        {
+            if (arena.HasClassAtom(child, LineClassAtom) && --remaining == 0)
+            {
+                return child;
+            }
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
+    }
+
     private void HandleFindNextClick() => _ = FindNext();
+
+    private void HandleInputPointerDown(RoutedEvent evt)
+    {
+        if (MountedArena is { } arena && !InputNode.IsNone && arena.IsAlive(InputNode))
+        {
+            SyncModelToActiveLine();
+            ArcTextEditHelper.MoveCaretFromPointer(
+                arena,
+                InputNode,
+                _lineEditModel,
+                ArcTextEditHelper.ResolveTextMeasurer(arena),
+                evt,
+                isShowingPlaceholder: false,
+                ReadOnly);
+        }
+    }
 
     private void HandleFocus()
     {
@@ -364,35 +481,159 @@ public partial class ArcCodeEditor
         if (key == VirtualKey.Enter && !ReadOnly)
         {
             evt.PreventDefault();
-            InsertLineAfterActive();
+            SplitLineAtCaret();
             return;
         }
         if (ReadOnly) return;
 
         SyncModelToActiveLine();
+        if (key == VirtualKey.Backspace
+            && (evt.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) == 0
+            && !_lineEditModel.HasSelection
+            && _lineEditModel.CaretIndex == 0
+            && CurrentActiveLine > 1)
+        {
+            evt.PreventDefault();
+            MergeWithPreviousLine();
+            return;
+        }
+        if (key == VirtualKey.Delete
+            && (evt.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) == 0
+            && !_lineEditModel.HasSelection
+            && _lineEditModel.CaretIndex == _lineEditModel.Text.Length
+            && CurrentActiveLine < LineCount)
+        {
+            evt.PreventDefault();
+            MergeWithNextLine();
+            return;
+        }
+
         if (_lineEditModel.HandleKeyDown(key, evt.Modifiers, Clipboard))
         {
             evt.PreventDefault();
         }
     }
 
-    private void InsertLineAfterActive()
+    private void SplitLineAtCaret()
     {
+        SyncModelToActiveLine();
         var lines = SplitLines(Code);
         var active = Math.Clamp(ActiveLine, 1, lines.Length);
+        var curText = _lineEditModel.Text;
+        var selStart = Math.Clamp(_lineEditModel.SelectionStart, 0, curText.Length);
+        var selEnd = Math.Clamp(_lineEditModel.SelectionEnd, selStart, curText.Length);
+        var before = curText[..selStart];
+        var after = curText[selEnd..];
+
         var nextLines = new List<string>(lines.Length + 1);
         for (var i = 0; i < lines.Length; i++)
         {
-            nextLines.Add(lines[i]);
             if (i == active - 1)
             {
-                nextLines.Add(string.Empty);
+                nextLines.Add(before);
+                nextLines.Add(after);
+            }
+            else
+            {
+                nextLines.Add(lines[i]);
             }
         }
+
         var nextCode = string.Join('\n', nextLines);
         Code = nextCode;
         ActiveLine = active + 1;
-        SyncModelToActiveLine();
+        _suppressModelSync = true;
+        try
+        {
+            _lineEditModel.SetText(after);
+            _lineEditModel.SetCaret(0);
+        }
+        finally
+        {
+            _suppressModelSync = false;
+        }
+        _editVersion.Value = _editVersion.Peek() + 1;
+        OnCodeChange?.Invoke(nextCode);
+    }
+
+    private void MergeWithPreviousLine()
+    {
+        var lines = SplitLines(Code);
+        var active = Math.Clamp(ActiveLine, 1, lines.Length);
+        if (active <= 1) return;
+
+        var prevLine = lines[active - 2];
+        var curLine = lines[active - 1];
+        var joinCaret = prevLine.Length;
+        var merged = prevLine + curLine;
+
+        var nextLines = new List<string>(lines.Length - 1);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (i == active - 2)
+            {
+                nextLines.Add(merged);
+            }
+            else if (i != active - 1)
+            {
+                nextLines.Add(lines[i]);
+            }
+        }
+
+        var nextCode = string.Join('\n', nextLines);
+        Code = nextCode;
+        ActiveLine = active - 1;
+        _suppressModelSync = true;
+        try
+        {
+            _lineEditModel.SetText(merged);
+            _lineEditModel.SetCaret(joinCaret);
+        }
+        finally
+        {
+            _suppressModelSync = false;
+        }
+        _editVersion.Value = _editVersion.Peek() + 1;
+        OnCodeChange?.Invoke(nextCode);
+    }
+
+    private void MergeWithNextLine()
+    {
+        var lines = SplitLines(Code);
+        var active = Math.Clamp(ActiveLine, 1, lines.Length);
+        if (active >= lines.Length) return;
+
+        var curLine = lines[active - 1];
+        var nextLine = lines[active];
+        var joinCaret = curLine.Length;
+        var merged = curLine + nextLine;
+
+        var nextLines = new List<string>(lines.Length - 1);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (i == active - 1)
+            {
+                nextLines.Add(merged);
+            }
+            else if (i != active)
+            {
+                nextLines.Add(lines[i]);
+            }
+        }
+
+        var nextCode = string.Join('\n', nextLines);
+        Code = nextCode;
+        _suppressModelSync = true;
+        try
+        {
+            _lineEditModel.SetText(merged);
+            _lineEditModel.SetCaret(joinCaret);
+        }
+        finally
+        {
+            _suppressModelSync = false;
+        }
+        _editVersion.Value = _editVersion.Peek() + 1;
         OnCodeChange?.Invoke(nextCode);
     }
 

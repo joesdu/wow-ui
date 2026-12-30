@@ -20,6 +20,7 @@ public partial class ArcWorkflowMinimap
     private NodeId _hostNode = NodeId.None;
     private uint _lastThemeHash;
     private bool _isDragging;
+    private int _capturedPointerId = -1;
 
     /// <summary>Optional highlighted node ID rendered in accent color on the minimap.</summary>
     public string? SelectedNodeId
@@ -223,6 +224,11 @@ public partial class ArcWorkflowMinimap
     {
         evt.StopPropagation();
         _isDragging = true;
+        if (MountedArena is { } arena && !_hostNode.IsNone && arena.IsAlive(_hostNode))
+        {
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(_hostNode, evt.PointerId);
+        }
         NavigateFromEvent(evt);
     }
 
@@ -233,9 +239,19 @@ public partial class ArcWorkflowMinimap
         NavigateFromEvent(evt);
     }
 
-    private void HandlePointerUp(RoutedEvent _) => _isDragging = false;
+    private void HandlePointerUp(RoutedEvent _) => EndDrag();
 
-    private void HandlePointerCancel(RoutedEvent _) => _isDragging = false;
+    private void HandlePointerCancel(RoutedEvent _) => EndDrag();
+
+    private void EndDrag()
+    {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !_hostNode.IsNone && arena.IsAlive(_hostNode))
+        {
+            arena.ReleasePointerCapture(_hostNode, _capturedPointerId);
+        }
+        _capturedPointerId = -1;
+        _isDragging = false;
+    }
 
     private void NavigateFromEvent(RoutedEvent evt)
     {

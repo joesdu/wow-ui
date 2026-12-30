@@ -37,7 +37,18 @@ public partial class AntDropdown
     public int MouseLeaveDelayMs { get; set; } = 120;
 
     /// <summary>Menu items rendered inside the dropdown overlay.</summary>
-    public IReadOnlyList<AntMenuItem> MenuItems { get; set; } = [];
+    public IReadOnlyList<AntMenuItem> MenuItems
+    {
+        get;
+        set
+        {
+            field = value ?? [];
+            if (_popupMenu is not null)
+            {
+                _popupMenu.Items = field;
+            }
+        }
+    } = [];
 
     /// <summary>Optional external <see cref="PortalOverlayManager"/>; creates an isolated fallback host when omitted.</summary>
     public PortalOverlayManager? OverlayManager
@@ -102,11 +113,17 @@ public partial class AntDropdown
         {
             _activeOverlays = OverlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-dropdown-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
 
         var scheduler = ReactiveScheduler.Current;

@@ -19,6 +19,7 @@ public partial class ArcSplitButton
     private static readonly ushort ClassMenuShortcut = CssAtomRegistry.Intern("arc-split-menu-shortcut");
 
     private NodeId _anchorNode = NodeId.None;
+    private NodeId _portalMenuNode = NodeId.None;
     private PortalOverlayManager? _openOverlayHost;
     private bool _suppressCloseNotify;
 
@@ -98,6 +99,11 @@ public partial class ArcSplitButton
         var patch = config?.GlobalTokenOverride ?? default;
         var token = ArcButtonToken.FromAlias(theme.Alias, in patch);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patch.GetHash());
+        if (!_portalMenuNode.IsNone && arena.IsAlive(_portalMenuNode))
+        {
+            ApplyExtendedLayoutTree(arena, _portalMenuNode, in token);
+            StyleResolver.ResolveTree(arena, _portalMenuNode);
+        }
     }
 
     private PortalOverlayManager? EffectiveOverlayManager
@@ -157,6 +163,7 @@ public partial class ArcSplitButton
                 StyleResolver.SetNodeScope(arena, menuNode, StyleKey.ScopeId);
                 arena.ToggleClass(menuNode, ClassPortalMenu, true);
                 c.AttachChild(host, menuNode, before);
+                _portalMenuNode = menuNode;
 
                 for (var i = 0; i < items.Count; i++)
                 {
@@ -218,6 +225,7 @@ public partial class ArcSplitButton
             {
                 ActiveOverlay = null;
                 _openOverlayHost = null;
+                _portalMenuNode = NodeId.None;
                 var wasOpen = MenuOpen;
                 if (wasOpen)
                 {
@@ -237,6 +245,7 @@ public partial class ArcSplitButton
             var entry = ActiveOverlay;
             ActiveOverlay = null;
             _openOverlayHost = null;
+            _portalMenuNode = NodeId.None;
             _suppressCloseNotify = true;
             try
             {
@@ -251,6 +260,7 @@ public partial class ArcSplitButton
         {
             ActiveOverlay = null;
             _openOverlayHost = null;
+            _portalMenuNode = NodeId.None;
         }
     }
 

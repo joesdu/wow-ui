@@ -114,7 +114,8 @@ public partial class ArcEmojiPicker
     private readonly TextEditModel _editModel = new(isMultiline: false);
     private readonly ArcScopedState<bool> _searchFocused = new(false);
     private readonly ArcScopedState<int> _editVersion = new(0);
-    private readonly ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private IClipboard? _explicitClipboard;
+    private ITextMeasurer? _explicitTextMeasurer;
     private NodeId _searchNode = NodeId.None;
     private bool _suppressModelSync;
 
@@ -124,12 +125,19 @@ public partial class ArcEmojiPicker
     /// <summary>True while the emoji search input has keyboard focus.</summary>
     public bool IsSearchFocused => _searchFocused.Value;
 
-    /// <summary>Clipboard integration used by search input shortcuts.</summary>
+    /// <summary>Clipboard integration used by search input shortcuts (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcTextEditHelper.DefaultSharedClipboard;
-    } = ArcTextEditHelper.DefaultSharedClipboard;
+        get => ArcTextEditHelper.ResolveClipboard(MountedArena, _explicitClipboard);
+        set => _explicitClipboard = value;
+    }
+
+    /// <summary>Text measurer for pointer caret placement (defaults to ambient GPU text measurer when hosted).</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => ArcTextEditHelper.ResolveTextMeasurer(MountedArena, _explicitTextMeasurer);
+        set => _explicitTextMeasurer = value;
+    }
 
     /// <summary>Filtered emoji catalog entries matching <see cref="SearchQuery"/> and <see cref="SelectedCategory"/>.</summary>
     public IReadOnlyList<ArcEmojiEntry> FilteredEmojis => ComputeFilteredEntries();
@@ -465,6 +473,6 @@ public partial class ArcEmojiPicker
     private void HandleSearchPointerDown(RoutedEvent evt)
     {
         if (MountedArena is not { } arena || _searchNode.IsNone) return;
-        ArcTextEditHelper.MoveCaretFromPointer(arena, _searchNode, _editModel, _textMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
+        ArcTextEditHelper.MoveCaretFromPointer(arena, _searchNode, _editModel, TextMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
     }
 }

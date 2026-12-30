@@ -106,9 +106,9 @@ public sealed class ArcConfigProvider
 /// <summary>
 /// Common contract for Arc Design components supporting zero-reflection theme application and subtree cascading.
 /// </summary>
-public interface IArcThemedComponent
+public interface IArcThemedComponent : IThemeableComponent
 {
-    void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache);
+    new void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache);
     void ApplyTheme(NodeArena arena, ArcConfigProvider config);
 }
 
@@ -234,7 +234,7 @@ public sealed class ArcThemeContext(
 /// </summary>
 public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponent
 {
-    private static readonly ConditionalWeakTable<NodeArena, List<Action<ResolvedTheme>>> ArenaThemeListeners = [];
+    private static readonly ConditionalWeakTable<NodeArena, List<Action<ResolvedTheme, ArcConfigProvider?>>> ArenaThemeListeners = [];
     private bool _hasTheme;
     private bool _pendingConfigThemeBind;
     private ReactiveEffect? _configThemeEffect;
@@ -301,13 +301,16 @@ public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponen
     }
 
     internal static IDisposable SubscribeArenaTheme(NodeArena arena, Action<ResolvedTheme> onThemeApplied)
+        => SubscribeArenaTheme(arena, (theme, _) => onThemeApplied(theme));
+
+    internal static IDisposable SubscribeArenaTheme(NodeArena arena, Action<ResolvedTheme, ArcConfigProvider?> onThemeApplied)
     {
         var list = ArenaThemeListeners.GetValue(arena, static _ => [with(8)]);
         list.Add(onThemeApplied);
         return new ActionDisposable(() => list.Remove(onThemeApplied));
     }
 
-    internal static void NotifyArenaThemeApplied(NodeArena arena, in ResolvedTheme theme)
+    internal static void NotifyArenaThemeApplied(NodeArena arena, in ResolvedTheme theme, ArcConfigProvider? sourceProvider = null)
     {
         if (!ArenaThemeListeners.TryGetValue(arena, out var list) || list.Count == 0)
         {
@@ -316,7 +319,7 @@ public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponen
         var snapshot = list.ToArray();
         for (var i = 0; i < snapshot.Length; i++)
         {
-            snapshot[i](theme);
+            snapshot[i](theme, sourceProvider);
         }
     }
 
@@ -439,7 +442,7 @@ public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponen
         StyleSheetCache cache,
         ArcConfigProvider? config)
     {
-        if (child.RootNode.IsNone || !arena.IsAlive(child.RootNode))
+        if (child.RootNode.IsNone || !arena.IsAlive(child.RootNode) || child is ArcThemeProvider)
         {
             return;
         }
@@ -531,6 +534,18 @@ public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponen
 
         var themeScheduler = ResolveThemeScheduler(cfg);
         var targetScheduler = ReactiveScheduler.Current;
+        if (!themeScheduler.CheckAccess())
+        {
+            var snapshot = cfg.Theme switch
+            {
+                Signal<ResolvedTheme> s => s.Peek(),
+                Computed<ResolvedTheme> c => c.Peek(),
+                _ => CurrentTheme
+            };
+            RegisterThemeCascade(arena, in snapshot, cfg.StyleCache, cfg);
+            StyleResolver.ResolveTree(arena, rootNode);
+            return null;
+        }
         return new ReactiveEffect(() =>
         {
             var nextTheme = cfg.Theme.Value;
@@ -643,20 +658,101 @@ public abstract class ArcComponentBase : WowComponent, IArcCascadeThemedComponen
             }
 
             _arenaThemeSub?.Dispose();
-            _arenaThemeSub = SubscribeArenaTheme(arena, nextTheme =>
+            _arenaThemeSub = SubscribeArenaTheme(arena, (nextTheme, sourceProvider) =>
             {
                 if (MountedArena is null || RootNode.IsNone || !MountedArena.IsAlive(RootNode))
                 {
                     return;
                 }
+                var activeCfg = Config ?? ArcThemeContext.TryGetForNode(MountedArena, RootNode)?.Provider;
+                if (sourceProvider is not null && activeCfg is not null && !ReferenceEquals(sourceProvider, activeCfg))
+                {
+                    return;
+                }
                 CurrentTheme = nextTheme;
                 _hasTheme = true;
-                var activeCfg = Config ?? ArcThemeContext.TryGetForNode(MountedArena, RootNode)?.Provider;
                 RegisterOwnStyleSheet(MountedArena, in nextTheme, ResolveStyleCache(), activeCfg);
             });
 
             SyncSemantics(arena, RootNode);
         }
+    }
+
+    protected void BindOutsideClickDismiss(
+        NodeArena arena,
+        NodeId componentRootNode,
+        ref DisposableBag disposables,
+        Func<bool> isOpenGetter,
+        Action onDismiss)
+    {
+        NodeId attachedRoot = NodeId.None;
+        void OnRootPointerDown(RoutedEvent evt)
+        {
+            if (!isOpenGetter() || !arena.IsAlive(componentRootNode)) return;
+            var cur = evt.Target;
+            while (!cur.IsNone && arena.IsAlive(cur))
+            {
+                if (cur == componentRootNode) return;
+                cur = arena.GetTopology(cur).Parent;
+            }
+            onDismiss();
+        }
+
+        void Detach()
+        {
+            if (!attachedRoot.IsNone && arena.IsAlive(attachedRoot))
+            {
+                arena.RemoveEventListener(attachedRoot, EventKind.PointerDown, OnRootPointerDown, useCapture: true);
+            }
+            attachedRoot = NodeId.None;
+        }
+
+        var scheduler = ReactiveScheduler.Current;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var open = isOpenGetter();
+            if (!open || !arena.IsAlive(componentRootNode))
+            {
+                Detach();
+                return;
+            }
+            var top = componentRootNode;
+            while (true)
+            {
+                var p = arena.GetTopology(top).Parent;
+                if (p.IsNone || !arena.IsAlive(p)) break;
+                top = p;
+            }
+            if (top == componentRootNode)
+            {
+                scheduler.PostToFrame(() =>
+                {
+                    if (!isOpenGetter() || !arena.IsAlive(componentRootNode)) return;
+                    var deferredTop = componentRootNode;
+                    while (true)
+                    {
+                        var p = arena.GetTopology(deferredTop).Parent;
+                        if (p.IsNone || !arena.IsAlive(p)) break;
+                        deferredTop = p;
+                    }
+                    if (deferredTop != attachedRoot)
+                    {
+                        Detach();
+                        attachedRoot = deferredTop;
+                        arena.AddEventListener(attachedRoot, EventKind.PointerDown, OnRootPointerDown, useCapture: true);
+                    }
+                });
+                return;
+            }
+            if (top != attachedRoot)
+            {
+                Detach();
+                attachedRoot = top;
+                arena.AddEventListener(attachedRoot, EventKind.PointerDown, OnRootPointerDown, useCapture: true);
+            }
+        }, scheduler));
+
+        disposables.Add(new ActionDisposable(Detach));
     }
 
     protected void MountDeclarativeChildren(

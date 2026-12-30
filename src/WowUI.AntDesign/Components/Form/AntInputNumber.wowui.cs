@@ -503,12 +503,14 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         {
             evt.StopPropagation();
             _ = StepUp();
+            AntInputEditHelper.RefocusInput(arena, InputNode);
         }
 
         void HandleDownClick(RoutedEvent evt)
         {
             evt.StopPropagation();
             _ = StepDown();
+            AntInputEditHelper.RefocusInput(arena, InputNode);
         }
 
         var inputNode = InputNode;

@@ -57,12 +57,24 @@ public struct AntdComponentTokenPatches
 /// </summary>
 public static class AntdConfigProviderExtensions
 {
+    private static ResolvedTheme ReadThemeSafe(ConfigProvider config)
+        => config.Theme switch
+        {
+            WowUI.Reactive.Signal<ResolvedTheme> sig => ReferenceEquals(sig.Scheduler, WowUI.Reactive.ReactiveScheduler.Current)
+                ? sig.Value
+                : sig.Peek(),
+            WowUI.Reactive.Computed<ResolvedTheme> comp => ReferenceEquals(comp.Scheduler, WowUI.Reactive.ReactiveScheduler.Current)
+                ? comp.Value
+                : comp.Peek(),
+            _ => config.Theme.Value
+        };
+
     /// <summary>Resolves any <see cref="IComponentToken{TSelf}"/> from <paramref name="config"/>'s active theme without reflection.</summary>
     public static TToken ResolveToken<TToken>(this ConfigProvider config)
         where TToken : struct, IComponentToken<TToken>
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         return ThemeEngine.ResolveComponentToken<TToken>(in theme);
     }
 
@@ -71,7 +83,7 @@ public static class AntdConfigProviderExtensions
     {
         ArgumentNullException.ThrowIfNull(config);
         var patch = config.ButtonOverride;
-        return ButtonToken.FromAlias(config.Theme.Value.Alias, in patch);
+        return ButtonToken.FromAlias(ReadThemeSafe(config).Alias, in patch);
     }
 
     /// <summary>Resolves <see cref="TypographyToken"/> applying any active override patch.</summary>
@@ -79,7 +91,7 @@ public static class AntdConfigProviderExtensions
     {
         ArgumentNullException.ThrowIfNull(config);
         var patch = config.ComponentOverrides.Typography;
-        return TypographyToken.FromAlias(config.Theme.Value.Alias, in patch);
+        return TypographyToken.FromAlias(ReadThemeSafe(config).Alias, in patch);
     }
 
     /// <summary>Resolves <see cref="DividerToken"/> applying any active override patch.</summary>
@@ -87,7 +99,7 @@ public static class AntdConfigProviderExtensions
     {
         ArgumentNullException.ThrowIfNull(config);
         var patch = config.ComponentOverrides.Divider;
-        return DividerToken.FromAlias(config.Theme.Value.Alias, in patch);
+        return DividerToken.FromAlias(ReadThemeSafe(config).Alias, in patch);
     }
 
     /// <summary>Resolves <see cref="SpaceToken"/> applying any active override patch.</summary>
@@ -95,7 +107,7 @@ public static class AntdConfigProviderExtensions
     {
         ArgumentNullException.ThrowIfNull(config);
         var patch = config.ComponentOverrides.Space;
-        return SpaceToken.FromAlias(config.Theme.Value.Alias, in patch);
+        return SpaceToken.FromAlias(ReadThemeSafe(config).Alias, in patch);
     }
 
     /// <summary>Resolves <see cref="InputToken"/> applying any active override patch.</summary>
@@ -103,7 +115,7 @@ public static class AntdConfigProviderExtensions
     {
         ArgumentNullException.ThrowIfNull(config);
         var patch = config.ComponentOverrides.Input;
-        return InputToken.FromAlias(config.Theme.Value.Alias, in patch);
+        return InputToken.FromAlias(ReadThemeSafe(config).Alias, in patch);
     }
 
     /// <summary>Resolves <see cref="CheckboxToken"/> applying any active override patch.</summary>
@@ -111,7 +123,7 @@ public static class AntdConfigProviderExtensions
     {
         ArgumentNullException.ThrowIfNull(config);
         var patch = config.ComponentOverrides.Checkbox;
-        return CheckboxToken.FromAlias(config.Theme.Value.Alias, in patch);
+        return CheckboxToken.FromAlias(ReadThemeSafe(config).Alias, in patch);
     }
 
     /// <summary>Resolves <see cref="RadioToken"/> applying any active override patch.</summary>
@@ -119,7 +131,7 @@ public static class AntdConfigProviderExtensions
     {
         ArgumentNullException.ThrowIfNull(config);
         var patch = config.ComponentOverrides.Radio;
-        return RadioToken.FromAlias(config.Theme.Value.Alias, in patch);
+        return RadioToken.FromAlias(ReadThemeSafe(config).Alias, in patch);
     }
 
     /// <summary>Resolves <see cref="SwitchToken"/> applying any active override patch.</summary>
@@ -127,7 +139,7 @@ public static class AntdConfigProviderExtensions
     {
         ArgumentNullException.ThrowIfNull(config);
         var patch = config.ComponentOverrides.Switch;
-        return SwitchToken.FromAlias(config.Theme.Value.Alias, in patch);
+        return SwitchToken.FromAlias(ReadThemeSafe(config).Alias, in patch);
     }
 
     /// <summary>Resolves <see cref="SelectToken"/> applying any active override patch.</summary>
@@ -135,7 +147,7 @@ public static class AntdConfigProviderExtensions
     {
         ArgumentNullException.ThrowIfNull(config);
         var patch = config.ComponentOverrides.Select;
-        return SelectToken.FromAlias(config.Theme.Value.Alias, in patch);
+        return SelectToken.FromAlias(ReadThemeSafe(config).Alias, in patch);
     }
 
     /// <summary>Resolves <see cref="FormToken"/> applying any active override patch.</summary>
@@ -143,14 +155,14 @@ public static class AntdConfigProviderExtensions
     {
         ArgumentNullException.ThrowIfNull(config);
         var patch = config.ComponentOverrides.Form;
-        return FormToken.FromAlias(config.Theme.Value.Alias, in patch);
+        return FormToken.FromAlias(ReadThemeSafe(config).Alias, in patch);
     }
 
     /// <summary>Retrieves or builds the cached Typography stylesheet for the active theme.</summary>
     public static StyleSheetHandle UseTypographyStyle(this ConfigProvider config, out TypographyToken resolvedToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         var patch = config.ComponentOverrides.Typography;
         resolvedToken = TypographyToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntTypographyStyles.StyleKey, in resolvedToken, patch.GetHash(), AntTypographyStyles.Generate);
@@ -160,7 +172,7 @@ public static class AntdConfigProviderExtensions
     public static StyleSheetHandle UseDividerStyle(this ConfigProvider config, out DividerToken resolvedToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         var patch = config.ComponentOverrides.Divider;
         resolvedToken = DividerToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntDividerStyles.StyleKey, in resolvedToken, patch.GetHash(), AntDividerStyles.Generate);
@@ -170,7 +182,7 @@ public static class AntdConfigProviderExtensions
     public static StyleSheetHandle UseSpaceStyle(this ConfigProvider config, out SpaceToken resolvedToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         var patch = config.ComponentOverrides.Space;
         resolvedToken = SpaceToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntSpaceStyles.StyleKey, in resolvedToken, patch.GetHash(), AntSpaceStyles.Generate);
@@ -180,7 +192,7 @@ public static class AntdConfigProviderExtensions
     public static StyleSheetHandle UseInputStyle(this ConfigProvider config, out InputToken resolvedToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         var patch = config.ComponentOverrides.Input;
         resolvedToken = InputToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntInputStyles.StyleKey, in resolvedToken, patch.GetHash(), AntInputStyles.Generate);
@@ -190,7 +202,7 @@ public static class AntdConfigProviderExtensions
     public static StyleSheetHandle UseInputNumberStyle(this ConfigProvider config, out InputToken resolvedToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         var patch = config.ComponentOverrides.Input;
         resolvedToken = InputToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntInputNumberStyles.StyleKey, in resolvedToken, patch.GetHash(), AntInputNumberStyles.Generate);
@@ -200,7 +212,7 @@ public static class AntdConfigProviderExtensions
     public static StyleSheetHandle UseCheckboxStyle(this ConfigProvider config, out CheckboxToken resolvedToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         var patch = config.ComponentOverrides.Checkbox;
         resolvedToken = CheckboxToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntCheckboxStyles.StyleKey, in resolvedToken, patch.GetHash(), AntCheckboxStyles.Generate);
@@ -210,7 +222,7 @@ public static class AntdConfigProviderExtensions
     public static StyleSheetHandle UseRadioStyle(this ConfigProvider config, out RadioToken resolvedToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         var patch = config.ComponentOverrides.Radio;
         resolvedToken = RadioToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntRadioStyles.StyleKey, in resolvedToken, patch.GetHash(), AntRadioStyles.Generate);
@@ -220,7 +232,7 @@ public static class AntdConfigProviderExtensions
     public static StyleSheetHandle UseSwitchStyle(this ConfigProvider config, out SwitchToken resolvedToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         var patch = config.ComponentOverrides.Switch;
         resolvedToken = SwitchToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntSwitchStyles.StyleKey, in resolvedToken, patch.GetHash(), AntSwitchStyles.Generate);
@@ -230,7 +242,7 @@ public static class AntdConfigProviderExtensions
     public static StyleSheetHandle UseSelectStyle(this ConfigProvider config, out SelectToken resolvedToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         var patch = config.ComponentOverrides.Select;
         resolvedToken = SelectToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntSelectStyles.StyleKey, in resolvedToken, patch.GetHash(), AntSelectStyles.Generate);
@@ -240,7 +252,7 @@ public static class AntdConfigProviderExtensions
     public static StyleSheetHandle UseFormStyle(this ConfigProvider config, out FormToken resolvedToken)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = ReadThemeSafe(config);
         var patch = config.ComponentOverrides.Form;
         resolvedToken = FormToken.FromAlias(theme.Alias, in patch);
         return config.StyleCache.GetOrCreate(in theme, AntFormStyles.StyleKey, in resolvedToken, patch.GetHash(), AntFormStyles.Generate);

@@ -202,11 +202,33 @@ public sealed partial class AntTabs : IAntdThemedComponent
     private readonly Dictionary<string, NodeId> _paneNodes = [with(StringComparer.Ordinal)];
     private readonly Dictionary<string, Signal<AntTabItem>> _tabItemSignals = [with(StringComparer.Ordinal)];
 
+    private NodeArena? _mountedArena;
+    private NodeId _navListNode = NodeId.None;
+    private ReactiveEffect? _ambientThemeEffect;
+
     /// <summary>Position of the tab bar (<c>Top</c>, <c>Bottom</c>, <c>Left</c>, <c>Right</c>).</summary>
-    public AntTabPosition TabPosition { get; set; } = AntTabPosition.Top;
+    public AntTabPosition TabPosition
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            SyncTabLayout();
+        }
+    } = AntTabPosition.Top;
 
     /// <summary>Centers tab headers horizontally when <see langword="true"/>.</summary>
-    public bool Centered { get; set; }
+    public bool Centered
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            SyncTabLayout();
+        }
+    }
 
     /// <summary>Most recently applied scoped stylesheet.</summary>
     public ResolvedStyleSheet? ActiveStyleSheet { get; private set; }
@@ -316,7 +338,7 @@ public sealed partial class AntTabs : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -349,6 +371,7 @@ public sealed partial class AntTabs : IAntdThemedComponent
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
         var scopeId = StyleKey.ScopeId;
+        _mountedArena = arena;
 
         _headerNodes.Clear();
         _inkBarNodes.Clear();
@@ -387,6 +410,7 @@ public sealed partial class AntTabs : IAntdThemedComponent
         StyleResolver.SetNodeScope(arena, navList, scopeId);
         arena.ToggleClass(navList, TabsStyles.ClassNavList, true);
         ctx.AttachChild(nav, navList);
+        _navListNode = navList;
         SemanticsTree.SetSemantics(arena, navList, role: SemanticsRole.Tab, name: "Tabs");
 
         var divider = ctx.CreateElement(ElementTag.Div, "AntTabsNavDivider");
@@ -691,17 +715,120 @@ public sealed partial class AntTabs : IAntdThemedComponent
                             arena.ToggleClass(paneNode, TabsStyles.ClassTabPaneHidden, !isActive);
 
                             ref var paneExt = ref LayoutStyleTable.Edit(arena, paneNode);
+                            paneExt.Display = isActive ? LayoutDisplayMode.Flex : LayoutDisplayMode.None;
                             paneExt.SetOverflow(isActive ? OverflowMode.Visible : OverflowMode.Hidden);
                         }
                     }, scheduler));
                 },
             scheduler: scheduler);
 
+        SyncTabLayout(root);
+    }
+
+    private void SyncTabLayout(NodeId explicitRoot = default)
+    {
+        if (_mountedArena is not { } arena) return;
+        var root = !explicitRoot.IsNone ? explicitRoot : RootNode;
+        if (root.IsNone || !arena.IsAlive(root)) return;
+
+        var isSide = TabPosition is AntTabPosition.Left or AntTabPosition.Right;
+        ref var rootExt = ref LayoutStyleTable.Edit(arena, root);
+        rootExt.HasFlexDirection = true;
+        rootExt.FlexDirection = TabPosition switch
+        {
+            AntTabPosition.Bottom => FlexDirection.ColumnReverse,
+            AntTabPosition.Left => FlexDirection.Row,
+            AntTabPosition.Right => FlexDirection.RowReverse,
+            _ => FlexDirection.Column
+        };
+
+        if (!_navListNode.IsNone && arena.IsAlive(_navListNode))
+        {
+            ref var listExt = ref LayoutStyleTable.Edit(arena, _navListNode);
+            listExt.HasFlexDirection = true;
+            listExt.FlexDirection = isSide ? FlexDirection.Column : FlexDirection.Row;
+            listExt.HasJustifyContent = true;
+            listExt.JustifyContent = Centered ? JustifyContent.Center : JustifyContent.Start;
+            listExt.HasAlignItems = true;
+            listExt.AlignItems = isSide ? AlignItems.Stretch : AlignItems.Center;
+        }
+
+        if (!ContentHolderNode.IsNone && arena.IsAlive(ContentHolderNode))
+        {
+            LayoutStyleTable.Edit(arena, ContentHolderNode).MinWidth = LayoutLength.Px(0f);
+        }
+    }
+
+    /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            SyncTabLayout(RootNode);
+            _ambientThemeEffect?.Dispose();
+            if (AntConfigContext.TryGetForNode(arena, RootNode)?.Provider is { } cfg)
+            {
+                var targetScheduler = ReactiveScheduler.Current;
+                var themeScheduler = (cfg.Theme as Signal<ResolvedTheme>)?.Scheduler ?? targetScheduler;
+                if (!themeScheduler.CheckAccess())
+                {
+                    var snapshot = AntComponentBase.PeekConfigTheme(cfg);
+                    ApplyTheme(arena, in snapshot, cfg.StyleCache, default);
+                }
+                else
+                {
+                    if (!ReferenceEquals(themeScheduler, targetScheduler) && ActiveStyleSheet is null)
+                    {
+                        var snapshot = AntComponentBase.PeekConfigTheme(cfg);
+                        ApplyTheme(arena, in snapshot, cfg.StyleCache, default);
+                    }
+                    _ambientThemeEffect = new ReactiveEffect(() =>
+                    {
+                        var nextTheme = cfg.Theme.Value;
+                        if (ReferenceEquals(themeScheduler, targetScheduler))
+                        {
+                            if (arena.IsAlive(RootNode))
+                            {
+                                _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                            }
+                        }
+                        else
+                        {
+                            targetScheduler.PostToFrame(() =>
+                            {
+                                using var scope = targetScheduler.EnterScope();
+                                if (arena.IsAlive(RootNode))
+                                {
+                                    _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                                }
+                            });
+                        }
+                    }, themeScheduler);
+                }
+            }
+            else if (ActiveStyleSheet is null)
+            {
+                if (ThemeAmbient.TryGet(arena, out var ambTheme, out var ambCache) && ambCache is not null)
+                {
+                    ApplyTheme(arena, in ambTheme, ambCache, default);
+                }
+                else
+                {
+                    var fallbackTheme = ThemeEngine.Resolve();
+                    ApplyTheme(arena, in fallbackTheme, new StyleSheetCache(), default);
+                }
+            }
+        }
     }
 
     /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _ambientThemeEffect?.Dispose();
+        _ambientThemeEffect = null;
+        _mountedArena = null;
+        _navListNode = NodeId.None;
         NavNode = NodeId.None;
         ContentHolderNode = NodeId.None;
         _headerNodes.Clear();
@@ -712,6 +839,7 @@ public sealed partial class AntTabs : IAntdThemedComponent
         _activeKeySignal = null;
         _itemsSignal = null;
         _destroyInactiveSignal = null;
+        base.OnUnmounting();
     }
 
     private static NodeId MountTabPaneCore(
@@ -877,9 +1005,10 @@ public sealed partial class AntTabs : IAntdThemedComponent
             OnChange?.Invoke(nextKey);
         }
 
-        if (focusHeader && FocusManager is not null && _headerNodes.TryGetValue(nextKey, out var btnNode))
+        var fm = FocusManager ?? (_mountedArena is { } arena ? PortalOverlayManager.TryGetForArena(arena)?.FocusManager : null);
+        if (focusHeader && fm is not null && _headerNodes.TryGetValue(nextKey, out var btnNode))
         {
-            FocusManager.Focus(btnNode, FocusOrigin.Keyboard);
+            fm.Focus(btnNode, FocusOrigin.Keyboard);
         }
     }
 

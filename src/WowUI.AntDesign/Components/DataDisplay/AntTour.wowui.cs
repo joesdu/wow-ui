@@ -53,8 +53,8 @@ public partial class AntTour
         }
     }
 
-    /// <summary>Viewport bounds used for the fullscreen spotlight mask.</summary>
-    public LayoutRect ViewportRect { get; set; } = new(0f, 0f, 1280f, 720f);
+    /// <summary>Viewport bounds used for the fullscreen spotlight mask (auto-detected from live root bounds when unset).</summary>
+    public LayoutRect ViewportRect { get; set; }
 
     /// <summary>Active zero-based step index.</summary>
     public int ActiveCurrent => Steps.Count == 0 ? 0 : Math.Clamp(Current ?? _uncontrolledCurrent.Value, 0, Steps.Count - 1);
@@ -118,11 +118,17 @@ public partial class AntTour
         {
             _activeOverlays = OverlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-tour-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
 
         var scheduler = ReactiveScheduler.Current;

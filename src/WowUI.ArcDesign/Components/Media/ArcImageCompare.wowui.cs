@@ -22,6 +22,8 @@ public enum ArcImageCompareOrientation : byte
 public partial class ArcImageCompare
 {
     private NodeId _afterNode = NodeId.None;
+    private NodeId _beforeSlotNode = NodeId.None;
+    private int _capturedPointerId = -1;
 
     /// <summary>Outer frame <see cref="NodeId"/>.</summary>
     public NodeId FrameNode { get; private set; } = NodeId.None;
@@ -74,7 +76,13 @@ public partial class ArcImageCompare
 
     private void HandlePointerDown(RoutedEvent e)
     {
+        if (e.PointerButton != 0) return;
         IsDragging = true;
+        if (MountedArena is { } arena && !FrameNode.IsNone && arena.IsAlive(FrameNode))
+        {
+            _capturedPointerId = e.PointerId;
+            arena.SetPointerCapture(FrameNode, e.PointerId);
+        }
         UpdateRatioFromPointer(e.PointerX, e.PointerY);
     }
 
@@ -84,9 +92,19 @@ public partial class ArcImageCompare
         UpdateRatioFromPointer(e.PointerX, e.PointerY);
     }
 
-    private void HandlePointerUp(RoutedEvent _) => IsDragging = false;
+    private void HandlePointerUp(RoutedEvent _) => EndDrag();
 
-    private void HandlePointerCancel(RoutedEvent _) => IsDragging = false;
+    private void HandlePointerCancel(RoutedEvent _) => EndDrag();
+
+    private void EndDrag()
+    {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !FrameNode.IsNone && arena.IsAlive(FrameNode))
+        {
+            arena.ReleasePointerCapture(FrameNode, _capturedPointerId);
+        }
+        _capturedPointerId = -1;
+        IsDragging = false;
+    }
 
     private void UpdateRatioFromPointer(float pointerX, float pointerY)
     {
@@ -163,7 +181,8 @@ public partial class ArcImageCompare
 
     private void SyncCompareGeometry(NodeArena arena)
     {
-        var pct = ClampedSplitRatio * 100f;
+        var ratio = ClampedSplitRatio;
+        var pct = ratio * 100f;
         var vertical = Orientation == ArcImageCompareOrientation.Vertical;
         var table = LayoutStyleTable.For(arena);
 
@@ -189,6 +208,28 @@ public partial class ArcImageCompare
                 clip.Height = LayoutLength.Percent(100f);
             }
             arena.MarkDirty(BeforeClipNode, DirtyFlags.Layout);
+        }
+
+        if (!_beforeSlotNode.IsNone && arena.IsAlive(_beforeSlotNode))
+        {
+            ref var slot = ref table.GetMut(arena, _beforeSlotNode);
+            slot.Position = PositionType.Absolute;
+            slot.InsetTop = LayoutLength.Px(0f);
+            slot.InsetLeft = LayoutLength.Px(0f);
+            slot.InsetRight = LayoutLength.Auto;
+            slot.InsetBottom = LayoutLength.Auto;
+            var inversePct = ratio > 0.001f ? LayoutLength.Percent(100f / ratio) : LayoutLength.Px(0f);
+            if (vertical)
+            {
+                slot.Width = LayoutLength.Percent(100f);
+                slot.Height = inversePct;
+            }
+            else
+            {
+                slot.Width = inversePct;
+                slot.Height = LayoutLength.Percent(100f);
+            }
+            arena.MarkDirty(_beforeSlotNode, DirtyFlags.Layout);
         }
 
         if (!DividerNode.IsNone && arena.IsAlive(DividerNode))

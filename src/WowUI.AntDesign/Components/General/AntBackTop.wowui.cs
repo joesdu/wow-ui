@@ -1,5 +1,7 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
+using WowUI.Reactive;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -11,9 +13,14 @@ namespace WowUI.AntDesign;
 public partial class AntBackTop
 {
     private readonly ScopedState<float> _scrollOffsetY = new(0f);
+    private ScrollViewController? _effectiveScrollView;
+    private NodeId _fallbackScrollNode = NodeId.None;
+    private NodeArena? _fallbackArena;
+    private Action<float, float>? _fallbackOffsetListener;
+    private ScrollBoundsChangedCallback? _fallbackBoundsListener;
     private bool _subscribedToScrollView;
 
-    /// <summary>Optional bound <see cref="ScrollViewController"/> monitored and reset on click.</summary>
+    /// <summary>Optional bound <see cref="ScrollViewController"/> monitored and reset on click (auto-discovers nearest enclosing scroll view when unset).</summary>
     public ScrollViewController? TargetScrollView
     {
         get;
@@ -22,7 +29,7 @@ public partial class AntBackTop
             if (ReferenceEquals(field, value)) return;
             DetachScrollView();
             field = value;
-            if (IsMountedAlive && field is not null)
+            if (IsMountedAlive)
             {
                 AttachScrollView();
             }
@@ -42,16 +49,64 @@ public partial class AntBackTop
 
     private void AttachScrollView()
     {
-        if (_subscribedToScrollView || TargetScrollView is null) return;
-        TargetScrollView.Scrolled += OnTargetScrolled;
-        _subscribedToScrollView = true;
-        _scrollOffsetY.Value = MathF.Max(0f, TargetScrollView.ScrollOffsetY);
+        if (_subscribedToScrollView) return;
+        var target = TargetScrollView;
+        if (target is null && MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            target = ScrollViewController.FindNearestForNode(arena, RootNode);
+        }
+
+        if (target is not null)
+        {
+            _effectiveScrollView = target;
+            target.Scrolled += OnTargetScrolled;
+            _subscribedToScrollView = true;
+            _scrollOffsetY.Value = MathF.Max(0f, target.ScrollOffsetY);
+            return;
+        }
+
+        if (MountedArena is { } fallbackArena && !RootNode.IsNone && fallbackArena.IsAlive(RootNode))
+        {
+            var scrollNode = ScrollViewController.FindNearestScrollableNode(fallbackArena, RootNode);
+            if (!scrollNode.IsNone)
+            {
+                _fallbackArena = fallbackArena;
+                _fallbackScrollNode = scrollNode;
+                // Layout reports clamped offsets through the bounds listener; wheel/touch/programmatic scrolling only changes the offset.
+                _fallbackBoundsListener = (bounds, _) => NotifyScrollOffset(bounds.ScrollOffsetY);
+                _fallbackOffsetListener = OnTargetScrolled;
+                LayoutStyleTable.AddScrollBoundsListener(fallbackArena, scrollNode, _fallbackBoundsListener);
+                LayoutStyleTable.AddScrollOffsetListener(fallbackArena, scrollNode, _fallbackOffsetListener);
+                _subscribedToScrollView = true;
+                _scrollOffsetY.Value = MathF.Max(0f, LayoutStyleTable.GetScrollState(fallbackArena, scrollNode).ScrollOffsetY);
+            }
+        }
     }
 
     private void DetachScrollView()
     {
-        if (!_subscribedToScrollView || TargetScrollView is null) return;
-        TargetScrollView.Scrolled -= OnTargetScrolled;
+        if (!_subscribedToScrollView) return;
+        if (_effectiveScrollView is not null)
+        {
+            _effectiveScrollView.Scrolled -= OnTargetScrolled;
+            _effectiveScrollView = null;
+        }
+        // Uses the arena captured on attach: MountedArena is already cleared when unmount disposables run.
+        if (!_fallbackScrollNode.IsNone && _fallbackArena is { } arena)
+        {
+            if (_fallbackBoundsListener is not null)
+            {
+                LayoutStyleTable.RemoveScrollBoundsListener(arena, _fallbackScrollNode, _fallbackBoundsListener);
+            }
+            if (_fallbackOffsetListener is not null)
+            {
+                LayoutStyleTable.RemoveScrollOffsetListener(arena, _fallbackScrollNode, _fallbackOffsetListener);
+            }
+        }
+        _fallbackArena = null;
+        _fallbackScrollNode = NodeId.None;
+        _fallbackBoundsListener = null;
+        _fallbackOffsetListener = null;
         _subscribedToScrollView = false;
     }
 
@@ -73,6 +128,26 @@ public partial class AntBackTop
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }
 
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (!_subscribedToScrollView)
+        {
+            AttachScrollView();
+        }
+        if (!_subscribedToScrollView)
+        {
+            // Ancestors finish mounting (and resolve their overflow styles) after their children, so look again once the tree is complete.
+            ReactiveScheduler.Current.PostToFrame(() =>
+            {
+                if (IsMountedAlive)
+                {
+                    AttachScrollView();
+                }
+            });
+        }
+    }
+
     protected override void RegisterOwnStyleSheet(
         NodeArena arena,
         in ResolvedTheme theme,
@@ -85,9 +160,16 @@ public partial class AntBackTop
 
     private void HandleBackTopClick()
     {
-        if (TargetScrollView is not null)
+        var target = _effectiveScrollView ?? TargetScrollView;
+        if (target is not null)
         {
-            TargetScrollView.ScrollTo(TargetScrollView.ScrollOffsetX, 0f, animated: CurrentTheme.Alias.Map.Seed.Motion);
+            target.ScrollTo(target.ScrollOffsetX, 0f, animated: CurrentTheme.Alias.Map.Seed.Motion);
+        }
+        else if (!_fallbackScrollNode.IsNone && MountedArena is { } arena && arena.IsAlive(_fallbackScrollNode))
+        {
+            var cur = LayoutStyleTable.GetScrollState(arena, _fallbackScrollNode);
+            LayoutStyleTable.SetScrollOffset(arena, _fallbackScrollNode, cur.ScrollOffsetX, 0f);
+            arena.MarkDirty(_fallbackScrollNode, DirtyFlags.Paint);
         }
         _scrollOffsetY.Value = 0f;
         OnClick?.Invoke();

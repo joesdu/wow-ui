@@ -6,27 +6,32 @@ namespace WowUI.AntDesign;
 /// <summary>Ant Design v5 Tree.DirectoryTree (<c>AntDirectoryTree.wowui</c> + <c>AntDirectoryTree.wowui.cs</c>).</summary>
 public partial class AntDirectoryTree
 {
-    private IReadOnlyList<AntTreeNode> _treeData = [];
+    private readonly ScopedState<IReadOnlyList<AntTreeNode>> _treeData = new([]);
 
     /// <summary>Underlying directory tree nodes.</summary>
     public IReadOnlyList<AntTreeNode> TreeData
     {
-        get => InnerTree?.TreeData ?? _treeData;
+        get => _treeData.Value;
         set
         {
-            _treeData = value ?? [];
-            if (InnerTree is not null) InnerTree.TreeData = _treeData;
+            var next = value ?? [];
+            _treeData.Value = next;
+            if (InnerTree is not null) InnerTree.TreeData = next;
         }
     }
 
     /// <summary>Inner <see cref="AntTree"/> reference.</summary>
     public AntTree? InnerTree { get; private set; }
 
-    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
+    partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
+    {
+        AttachArena(ctx.Arena);
+        _treeData.Attach(ref disposables);
+    }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
-        if (InnerTree is not null) InnerTree.TreeData = _treeData;
+        if (InnerTree is not null) InnerTree.TreeData = _treeData.Peek();
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }
 

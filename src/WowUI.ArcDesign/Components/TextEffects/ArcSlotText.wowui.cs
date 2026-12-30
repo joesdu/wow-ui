@@ -51,16 +51,32 @@ public partial class ArcSlotText
             }
 
             var prev = PreviousText ?? _effectivePrevious;
-            var cols = new ArcSlotColumn[current.Length];
-            for (var i = 0; i < current.Length; i++)
+            var curElements = SplitGraphemes(current);
+            var prevElements = prev.Length > 0 ? SplitGraphemes(prev) : [];
+            var cols = new ArcSlotColumn[curElements.Count];
+            for (var i = 0; i < curElements.Count; i++)
             {
-                var curCh = current.Substring(i, 1);
-                var prevCh = i < prev.Length ? prev.Substring(i, 1) : string.Empty;
-                var changed = prev.Length > 0 && !string.Equals(curCh, prevCh, StringComparison.Ordinal);
+                var curCh = curElements[i];
+                var prevCh = i < prevElements.Count ? prevElements[i] : string.Empty;
+                var changed = prevElements.Count > 0 && !string.Equals(curCh, prevCh, StringComparison.Ordinal);
                 cols[i] = new ArcSlotColumn(i, curCh, prevCh, changed);
             }
             return cols;
         }
+    }
+
+    private static List<string> SplitGraphemes(string text)
+    {
+        var list = new List<string>(text.Length);
+        var idx = 0;
+        while (idx < text.Length)
+        {
+            var len = Math.Max(1, StringInfo.GetNextTextElementLength(text.AsSpan(idx)));
+            len = Math.Min(len, text.Length - idx);
+            list.Add(text.Substring(idx, len));
+            idx += len;
+        }
+        return list;
     }
 
     private void TriggerRollAnimation(NodeArena arena)

@@ -127,11 +127,16 @@
   flex-direction: row;
   align-items: center;
   flex-grow: 1;
+  min-width: 0px;
+  overflow: hidden;
   gap: {token.Global.Space2};
   color: {token.Global.TextMuted};
 }
 
 .arc-date-range-text {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
   font-size: {token.Global.TypeSM};
   color: {token.Global.Foreground};
 

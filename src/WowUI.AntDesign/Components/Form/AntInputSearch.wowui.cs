@@ -9,8 +9,23 @@ namespace WowUI.AntDesign;
 /// <summary>Ant Design v5 Input.Search (<c>AntInputSearch.wowui</c> + <c>AntInputSearch.wowui.cs</c>) backed by <see cref="TextEditModel"/>, <see cref="IClipboard"/>, and <see cref="IImeBridge"/>.</summary>
 public partial class AntInputSearch : IAntFormStatusTarget
 {
+    private readonly ScopedState<AntFormStatus> _status = new(AntFormStatus.Default);
+
     /// <summary>Validation status highlight (<c>Default</c>, <c>Warning</c>, or <c>Error</c>).</summary>
-    public AntFormStatus Status { get; set; } = AntFormStatus.Default;
+    public AntFormStatus Status
+    {
+        get => _status.Value;
+        set => _status.Value = value;
+    }
+
+    private AntFormStatus EffectiveStatus => _status.Value;
+
+    private AntButtonSize ButtonSize => Size switch
+    {
+        AntControlSize.Small => AntButtonSize.Small,
+        AntControlSize.Large => AntButtonSize.Large,
+        _ => AntButtonSize.Middle
+    };
 
     private readonly ScopedState<string> _uncontrolled = new(string.Empty);
     private readonly ScopedState<bool> _focused = new(false);
@@ -115,6 +130,13 @@ public partial class AntInputSearch : IAntFormStatusTarget
         OnSearch?.Invoke(string.Empty);
     }
 
+    // Only the clear button returns focus to the field; Clear() may be called while the user is typing elsewhere.
+    private void HandleClearClick()
+    {
+        Clear();
+        AntInputEditHelper.RefocusInput(MountedArena, InputNode);
+    }
+
     private void SyncModelFromCurrent()
     {
         EditModel.IsReadOnly = Disabled;
@@ -156,6 +178,7 @@ public partial class AntInputSearch : IAntFormStatusTarget
         _uncontrolled.Attach(ref disposables);
         _focused.Attach(ref disposables);
         _editVersion.Attach(ref disposables);
+        _status.Attach(ref disposables);
         SyncModelFromCurrent();
     }
 
@@ -243,7 +266,15 @@ public partial class AntInputSearch : IAntFormStatusTarget
                     evt.PreventDefault();
                 }
             }
+            void HandleInputPointerDown(RoutedEvent evt)
+            {
+                if (Disabled) return;
+                SyncModelFromCurrent();
+                AntInputEditHelper.MoveCaretFromPointer(arena, inputNode, EditModel, TextMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
+            }
+
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            arena.AddEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
             disposables.Add(new ActionDisposable(() =>
             {
                 EditModel.TextChanged -= OnModelTextChanged;
@@ -254,7 +285,11 @@ public partial class AntInputSearch : IAntFormStatusTarget
                 if (_focused.Peek()) (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
                 _attachedImeBridge = null;
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
-                if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                if (arena.IsAlive(inputNode))
+                {
+                    arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                    arena.RemoveEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
+                }
             }));
         }
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);

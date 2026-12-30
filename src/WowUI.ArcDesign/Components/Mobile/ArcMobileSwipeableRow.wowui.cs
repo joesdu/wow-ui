@@ -14,6 +14,7 @@ public partial class ArcMobileSwipeableRow
     private const float SwipeThresholdPx = 36f;
 
     private readonly ArcScopedState<bool> _showingLeading = new(false);
+    private NodeId _contentNode = NodeId.None;
     private bool _dragging;
     private int _capturedPointerId = -1;
     private float _dragStartX;
@@ -128,10 +129,11 @@ public partial class ArcMobileSwipeableRow
         _dragging = true;
         _dragStartX = evt.PointerX;
         _lastDragX = evt.PointerX;
-        if (MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        var captureTarget = !_contentNode.IsNone ? _contentNode : RootNode;
+        if (MountedArena is { } arena && !captureTarget.IsNone && arena.IsAlive(captureTarget))
         {
             _capturedPointerId = evt.PointerId;
-            arena.SetPointerCapture(RootNode, evt.PointerId);
+            arena.SetPointerCapture(captureTarget, evt.PointerId);
         }
     }
 
@@ -143,13 +145,11 @@ public partial class ArcMobileSwipeableRow
 
     private void HandlePointerUp(RoutedEvent evt)
     {
-        if (_capturedPointerId >= 0 && MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
-        {
-            arena.ReleasePointerCapture(RootNode, _capturedPointerId);
-        }
-        _capturedPointerId = -1;
-        if (!_dragging) return;
+        // Leave the drag first: releasing capture synchronously raises LostPointerCapture, which also clears _dragging.
+        var wasDragging = _dragging;
         _dragging = false;
+        ReleaseRowCapture();
+        if (!wasDragging) return;
         var endX = evt.PointerX != 0f || _lastDragX == 0f ? evt.PointerX : _lastDragX;
         var deltaX = endX - _dragStartX;
 
@@ -167,10 +167,23 @@ public partial class ArcMobileSwipeableRow
 
     private void HandlePointerCancel()
     {
-        if (_capturedPointerId >= 0 && MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        _dragging = false;
+        ReleaseRowCapture();
+    }
+
+    private void ReleaseRowCapture()
+    {
+        var pointerId = _capturedPointerId;
+        _capturedPointerId = -1;
+        var captureTarget = !_contentNode.IsNone ? _contentNode : RootNode;
+        if (pointerId >= 0 && MountedArena is { } arena && !captureTarget.IsNone && arena.IsAlive(captureTarget))
         {
-            arena.ReleasePointerCapture(RootNode, _capturedPointerId);
+            arena.ReleasePointerCapture(captureTarget, pointerId);
         }
+    }
+
+    private void HandleLostPointerCapture()
+    {
         _capturedPointerId = -1;
         _dragging = false;
     }

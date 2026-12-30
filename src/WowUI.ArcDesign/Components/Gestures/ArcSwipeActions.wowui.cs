@@ -29,7 +29,9 @@ public partial class ArcSwipeActions
     private readonly ArcScopedState<IReadOnlyList<ArcSwipeAction>> _leadingActions = new([]);
     private readonly ArcScopedState<IReadOnlyList<ArcSwipeAction>> _trailingActions = new([]);
 
+    private NodeId _contentNode = NodeId.None;
     private bool _isDragging;
+    private int _capturedPointerId = -1;
     private float _dragStartX;
     private float _lastDragX;
 
@@ -133,6 +135,11 @@ public partial class ArcSwipeActions
         _isDragging = true;
         _dragStartX = evt.PointerX;
         _lastDragX = evt.PointerX;
+        if (MountedArena is { } arena && !_contentNode.IsNone && arena.IsAlive(_contentNode))
+        {
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(_contentNode, evt.PointerId);
+        }
     }
 
     private void HandlePointerMove(RoutedEvent evt)
@@ -144,6 +151,7 @@ public partial class ArcSwipeActions
     private void HandlePointerUp(RoutedEvent evt)
     {
         if (!_isDragging) return;
+        ReleaseDragCapture();
         _isDragging = false;
         var deltaX = (evt.PointerX != 0f || _lastDragX == 0f ? evt.PointerX : _lastDragX) - _dragStartX;
         var threshold = SwipeThresholdPx > 0f ? SwipeThresholdPx : 36f;
@@ -174,7 +182,17 @@ public partial class ArcSwipeActions
 
     private void HandlePointerCancel()
     {
+        ReleaseDragCapture();
         _isDragging = false;
+    }
+
+    private void ReleaseDragCapture()
+    {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !_contentNode.IsNone && arena.IsAlive(_contentNode))
+        {
+            arena.ReleasePointerCapture(_contentNode, _capturedPointerId);
+        }
+        _capturedPointerId = -1;
     }
 
     private void HandleKeyDown(RoutedEvent evt)

@@ -12,7 +12,7 @@
   return (
     <div class="ant-avatar-group">
       @for (var item in VisibleItems; key: item.Key) {
-        <AntAvatar Text={item.Text} Icon={item.Icon} Size={Size} Shape={Shape} BackgroundColor={item.BackgroundColor} />
+        <AntAvatar Text={item.Text} Icon={item.Icon} Src={item.Src} Size={Size} Shape={Shape} BackgroundColor={item.BackgroundColor} />
       }
       @if (OverflowCount > 0) {
         <AntAvatar Text={OverflowLabel} Size={Size} Shape={Shape} />

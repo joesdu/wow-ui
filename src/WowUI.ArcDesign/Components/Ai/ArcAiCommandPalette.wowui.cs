@@ -25,15 +25,23 @@ public partial class ArcAiCommandPalette
     private readonly TextEditModel _editModel = new(isMultiline: false);
     private readonly ArcScopedState<int> _editVersion = new(0);
     private readonly ArcScopedState<bool> _inputFocused = new(false);
-    private readonly ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private IClipboard? _explicitClipboard;
+    private ITextMeasurer? _explicitTextMeasurer;
     private bool _suppressModelSync;
 
-    /// <summary>Clipboard integration used by the palette search field.</summary>
+    /// <summary>Clipboard integration used by the palette search field (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcTextEditHelper.DefaultSharedClipboard;
-    } = ArcTextEditHelper.DefaultSharedClipboard;
+        get => ArcTextEditHelper.ResolveClipboard(MountedArena, _explicitClipboard);
+        set => _explicitClipboard = value;
+    }
+
+    /// <summary>Text measurer used for pointer caret placement (defaults to ambient GPU text measurer when hosted).</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => ArcTextEditHelper.ResolveTextMeasurer(MountedArena, _explicitTextMeasurer);
+        set => _explicitTextMeasurer = value;
+    }
 
     /// <summary>Underlying search input node while open, or <see cref="NodeId.None"/>.</summary>
     public NodeId InputNode { get; private set; } = NodeId.None;
@@ -149,10 +157,11 @@ public partial class ArcAiCommandPalette
         }
 
         var step = delta >= 0 ? 1 : -1;
-        var current = Math.Clamp(SelectedIndex, 0, ordered.Length - 1);
+        var baseIdx = EffectiveSelectedIndex;
+        if (baseIdx < 0) return;
         for (var i = 1; i <= ordered.Length; i++)
         {
-            var candidate = (((current + (step * i)) % ordered.Length) + ordered.Length) % ordered.Length;
+            var candidate = (((baseIdx + (step * i)) % ordered.Length) + ordered.Length) % ordered.Length;
             if (!ordered[candidate].Disabled)
             {
                 SelectedIndex = candidate;
@@ -165,8 +174,8 @@ public partial class ArcAiCommandPalette
     public bool ExecuteSelected()
     {
         var ordered = ComputeGroupedOrderedCommands();
-        if (ordered.Length == 0) return false;
-        var idx = Math.Clamp(SelectedIndex, 0, ordered.Length - 1);
+        var idx = EffectiveSelectedIndex;
+        if (idx < 0 || idx >= ordered.Length) return false;
         var item = ordered[idx];
         if (item.Disabled) return false;
         ExecuteCommand(item);
@@ -434,7 +443,7 @@ public partial class ArcAiCommandPalette
     private void HandleInputPointerDown(RoutedEvent evt)
     {
         if (MountedArena is not { } arena || InputNode.IsNone) return;
-        ArcTextEditHelper.MoveCaretFromPointer(arena, InputNode, _editModel, _textMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
+        ArcTextEditHelper.MoveCaretFromPointer(arena, InputNode, _editModel, TextMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
     }
 
     private void HandleClearQuery(RoutedEvent evt)
