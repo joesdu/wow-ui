@@ -5,6 +5,25 @@ All notable changes to **WowUI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.2.1] - 2026-12-30
+
+Component ecosystem usability, top-layer popup overlays, native file-picker integration, Apple CoreText & IME parity, and CI/AOT stability release.
+
+### Added
+
+- **Native macOS & iOS IME composition and commit bridge (`FIX-42`)** — wired `NSTextInputClient` on macOS and `UITextInput` pre-edit / marked-text composition & commit callbacks on iOS directly into `TextEditModel` and `InputServicesAmbient`.
+- **Top-layer portal popup hosting for `WowUI.ArcDesign` (`FIX-45`)** — extended `PortalOverlayManager` with `AutoSizeWidth`, `AutoSizeHeight`, `MatchAnchorWidth`, `MinPopupWidth`, `AllowAnchorPointerEvents`, and `AlignToAnchorOrigin`, and introduced zero-reflection `ArcPopupPortalHost` across all 13 select, date/time/color picker, phone, and mention popups.
+- **Multi-line caret hit-testing, scoped scroll lookup & pointer-capture template events (`AUDIT-01`)** — added `TextEditModel.HitTestCaretIndexAtPoint` / `MoveCaretToPoint` for soft-wrapped and multi-line inputs, `ScrollViewController` zero-reflection scoped node lookup (`FindNearestForNode` / `FindNearestScrollableNode`), `LayoutStyleTable` scroll-offset listeners, `VirtualListHost.UpdateFixedItemHeight`, and `.wowui` `onGotPointerCapture` / `onLostPointerCapture` template event bindings in `WowUiCodeEmitter` and `WowUiLanguageService`.
+
+### Fixed
+
+- **Full `WowUI.AntDesign` ecosystem & `WowUI.ArcDesign` usability and multi-window safety audit (`AUDIT-01`)** — unified cross-window/cross-scheduler `CheckAccess()` guards, `PostToFrame` theme synchronization, standalone-mount style fallbacks, first-frame multi-window styling, and nested Provider isolation across `AntDesign`, `Charts`, `Mobile`, `Web3`, `X`, and `ArcDesign`; resolved `AntSelect` ambient portal fallback & value-type `default(TValue)` selection, `AntAvatar` / `Web3NftImage` / `AdmAvatar` / `AdmImage` first-mount texture binding, `AntForm` / `ArcFormItem` nested item isolation, `AntTabs` hidden-panel focus & `display: none`, `AntSplitter` slot remount & divider box deduction, `AntMessageHost` modal layering, `ArcLazyValueField` / `ArcCombobox` `RelatedTarget` portal blur handling, `ArcDataGrid` inline editing & string sorting, `ArcCodeEditor` / `ArcDiffEditor` / `ArcTerminalView` active-line reveal & single-line `nowrap`, mobile gesture pointer-capture lifecycles, and UTF-16 grapheme-cluster boundaries.
+- **`WowUI.ArcDesign` popup occlusion, container expansion & `ArcDateTimePicker` layout (`FIX-45`)** — hosted select and picker dropdowns in the topmost `PortalOverlayManager` layer so `ArcCard` (`overflow: hidden`) and sibling controls never clip or occlude popups and opening a popup causes zero parent height change; eliminated right-side whitespace and double inner borders in `ArcDateTimePicker` and `VectorPathTable` residue on `ArcColorPicker` close.
+- **`ArcAvatarUpload` & `ArcFileDropzone` native file dialog and mobile SAF integration (`FIX-46`)** — wired `ArcAvatarUpload` (`NodeImageBinding` + `ContentBytes` decoding + `Remove()` clearing) and `ArcFileDropzone` directly to `FileDialogAmbient`, normalized bare and wildcard extensions (`png`, `*.json`), added `AndroidFileDialogMimeHelper` custom-extension fallback & SAF `content://` local cache staging, and marshalled off-thread mobile file-picker completions back onto the UI `ReactiveScheduler`.
+- **`AntInputNumber` stepper button bounds (`FIX-44`)** — stretched `.ant-input-number-handler-wrap` along the cross axis with rounded `Overflow = Hidden` clipping and single-edge inner borders (`BorderLeft`/`BorderRight` in RTL and `BorderTop`), preventing stepper buttons from overflowing `Small` and `Middle` inputs.
+- **Apple `CoreText` CJK scaling, grapheme clusters, narrow-column wrapping & macOS multi-window/Metal readback (`FIX-36`–`FIX-41`, `FIX-43`)** — preserved scaled CJK glyph IDs via `CTFontCreateCopyWithAttributes`, measured and rasterized full grapheme clusters (combining accents, ZWJ, keycaps, skin tones, flags), prevented wide-cluster overflow and isolated-`\r` / zero-width (`ZWSP`/`VS15`/`VS16`/`ZWJ`) line-break drift, routed macOS `NSEvent` input to the owning `NSWindow`, retained Metal drawable textures before submission for synchronous screenshots, and fixed Desktop GPU comparison text contrast.
+- **Gallery startup splash & CI / Native AOT gate reliability (`STARTUP-01`, `FIX-47`)** — stabilized `GalleryStartupSplash` reveal timing under 100 ms, updated dual-renderer `demo-desktop` Native AOT deployable budget baseline (`18.26 / 19.00 MB`), serialized `DevToolsRemoteServer` WebSocket close handshakes under `_sendLock` without aborting closing sockets, disabled HTTP Keep-Alive on `>= 400` error responses, hardened `SteadyAllocationMeasure` against one-time CoreCLR Tiered-JIT promotion spikes, and closed `TD-17` deterministic image-decode scheduling.
+
 ## [0.2.0] - 2026-12-30
 
 Gallery startup UX and renderer comparison release.
