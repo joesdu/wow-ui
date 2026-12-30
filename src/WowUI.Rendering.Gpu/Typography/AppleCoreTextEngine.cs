@@ -1691,10 +1691,12 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         }
 
         var sizePhys = sizePhysQuarter * 0.25;
-        var physRef = CTFontCreateCopyWithSymbolicTraits(logicalFontRef, sizePhys, 0, 0u, 0u);
+        // Glyph IDs belong to the face selected during layout. A symbolic-trait lookup
+        // can select another face with different IDs even when the trait mask is zero.
+        var physRef = CTFontCreateCopyWithAttributes(logicalFontRef, sizePhys, 0, 0);
         if (physRef == 0)
         {
-            // Fallback to logical font handle if trait-preserving copy returned NULL.
+            // Fall back to the logical font if CoreText could not resize it.
             return new CtFontInstance(
                 logicalFontRef,
                 logicalFontId,
@@ -2483,6 +2485,9 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
 
     [LibraryImport(CoreTextLib)]
     internal static partial nint CTFontCreateWithName(nint name, double size, nint matrix);
+
+    [LibraryImport(CoreTextLib)]
+    internal static partial nint CTFontCreateCopyWithAttributes(nint font, double size, nint matrix, nint attributes);
 
     [LibraryImport(CoreTextLib)]
     internal static partial nint CTFontCreateCopyWithSymbolicTraits(

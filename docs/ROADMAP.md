@@ -162,6 +162,8 @@
 
 - [x] **DEMO-01** Desktop/Gallery 渲染引擎选择（2026-12-30）：两个 Demo 新增 `--renderer gpu|impeller`（兼容 `--engine`），桌面 Demo 默认保持 NImpeller、Gallery 默认保持 WowUI.Gpu；两个项目显式保留两套 backend 依赖。Gallery 使用相同完整生态场景切换 backend；Desktop 的 WowUI.Gpu 分支使用独立 renderer-comparison 场景，避免运行仅 NImpeller 支持的诊断测试。实机验证：Desktop `gpu` 输出 `Engine=WowUI.Gpu (Direct3D 11 Live GPU)`、Desktop `impeller` 输出 `Engine=NImpeller (Vulkan Live GPU)`；Gallery 两种引擎均 `Rendered=24 | Presented=24`，同样 `TableRows=10000 | MountedRows=11 | ActiveArenaNodes=742`；默认 `verify.ps1 -Gpu` 0 警告、1,534/1,534、GPU 45/45，截图人工检查通过。
 
+- [x] **FIX-37** 修复 `AppleCoreTextEngine` 缩放字体时部分中文显示为其他字形的问题。完成于 2026-12-30。使用 `CTFontCreateCopyWithAttributes` 仅调整已选字体的字号，保持排版与光栅化的字形编号一致。macOS arm64 上 Debug / Release 重建均为 0 警告，Debug 全量测试 1,605/1,605，新增字形测试 4/4。Native AOT 验证了常规和粗体在 1×、2× 下的横竖笔画及彩色 Emoji，Metal 图鉴实测 16 页共 48/48 帧。iOS 未验证。下一个任务暂无。
+
 - [x] **STARTUP-01** Gallery 原生启动占位（2026-12-30）：新增同步原生 `GalleryStartupSplash`，在后端/首页同步初始化期间先显示带标题的深色不透明窗口，首个 Gallery GPU 帧完成后立即关闭；Win32 host 与 DirectComposition child class 增加深色背景刷，避免透明窗口闪现。直接 Release 可执行文件最终 10 次测量：占位窗口在最终 10 次 Release 直接运行中位约 **97ms**，稳定样本 **93.5–99.7ms**（冷 OS/首轮可能出现约 150ms 调度尖峰），满足稳定运行的 ≤100ms 占位目标；首页完整 GPU 首帧 WowUI.Gpu 约 **0.81–0.92s**、NImpeller 约 **1.24s**；场景稳定帧仍 `Rendered=24 | Presented=24`。透明空窗已消除；完整首页首帧仍受 NImpeller/GPU 初始化（约 0.6s）约束，因此分别报告占位可见与首页首帧，不混淆两个指标。
 
 - [x] **REL-24** 发布 `0.2.0`（2026-12-30）：同步 `Directory.Build.props`、5 套模板、双语 README、GETTING_STARTED、VERSIONING、tutorial 与 Browser 版本标签，新增 Gallery 启动占位与 renderer selection release notes。`build/pack.ps1 -Configuration Release` 已通过（38 `.nupkg` + 35 `.snupkg`、消费者与 5 套模板烟雾全通过）；BaGetter 本机直推因无 API key 返回 401，正式 NuGet/GitHub Release 需通过 `.github/workflows/release.yml` 的 Trusted Publishing 触发。
