@@ -33,6 +33,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     private const nuint EventApplicationDefined = 15u;
     private const nuint EventScrollWheel = 22u;
     private static readonly nuint EventMaskAny = nuint.MaxValue;
+    private static readonly MacOsEventRouter EventRouter = new();
 
     private readonly nint _nsApp;
     private readonly nint _defaultRunLoopMode;
@@ -244,6 +245,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
             {
                 Show();
             }
+            EventRouter.Register(NativeWindowHandle, DispatchNativeEvent);
         }
         finally
         {
@@ -500,7 +502,9 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
                 var ev = ObjCRuntime.SendIntPtr(_nsApp, selNextEvent, EventMaskAny, 0, _defaultRunLoopMode, 1);
                 if (ev == 0) break;
 
-                DispatchNativeEvent(ev);
+                // All NSWindows share this queue. The polling window need not own the event.
+                var target = ObjCRuntime.SendIntPtr(ev, ObjCRuntime.Sel("window"));
+                EventRouter.Dispatch(target, NativeWindowHandle, ev);
                 ObjCRuntime.SendVoid(_nsApp, selSendEvent, ev);
             }
 
@@ -708,8 +712,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
 
     private void DispatchNativeEvent(nint ev)
     {
-        var evWindow = ObjCRuntime.SendIntPtr(ev, ObjCRuntime.Sel("window"));
-        if (evWindow != 0 && evWindow != NativeWindowHandle)
+        if (IsClosing || _disposed)
         {
             return;
         }
@@ -893,6 +896,7 @@ public sealed class MacOsNativeWindow : INativeDesktopWindow
     {
         if (_disposed) return;
         _disposed = true;
+        EventRouter.Unregister(NativeWindowHandle);
         IsClosing = true;
         _isVisible = false;
         SetActiveState(false);
