@@ -776,7 +776,7 @@ internal sealed unsafe partial class AppleMetalGpuDevice : IGpuDeviceBackend
             }
             finally
             {
-                source.ReleaseDrawable(drawable);
+                source.ReleaseDrawable(drawable, capturedFrame.Succeeded);
             }
 
             if (captureFrame && !capturedFrame.Succeeded)

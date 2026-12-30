@@ -25,6 +25,8 @@ public sealed class MacOsMetalDrawableSource : INativeMetalDrawableSource
     private int _nullDrawableCount;
     private int _resizeCount;
     private int _captureNextFrame;
+    private nint _captureDrawable;
+    private nint _captureTexture;
     private bool _framebufferReadbackPinned;
     private bool _autoRelaxedFramebufferOnly;
     private byte[]? _capturedBgra;
@@ -134,9 +136,8 @@ public sealed class MacOsMetalDrawableSource : INativeMetalDrawableSource
                 ApplyLayerFramebufferOnlyLocked(framebufferOnly: false);
                 _autoRelaxedFramebufferOnly = true;
             }
+            Volatile.Write(ref _captureNextFrame, 1);
         }
-
-        Volatile.Write(ref _captureNextFrame, 1);
     }
 
     /// <summary>Returns and clears the most recently captured BGRA8Unorm Metal framebuffer, if available.</summary>
@@ -185,6 +186,10 @@ public sealed class MacOsMetalDrawableSource : INativeMetalDrawableSource
             }
 
             metalDrawable = next;
+            lock (_captureLock)
+            {
+                BindCaptureLocked(next, 0);
+            }
             Interlocked.Increment(ref _acquiredCount);
             return true;
         }
@@ -215,6 +220,7 @@ public sealed class MacOsMetalDrawableSource : INativeMetalDrawableSource
                 actualWidth = tex != 0 ? (int)ObjCRuntime.SendNUInt(tex, ObjCRuntime.Sel("width")) : Volatile.Read(ref _physicalWidth);
                 actualHeight = tex != 0 ? (int)ObjCRuntime.SendNUInt(tex, ObjCRuntime.Sel("height")) : Volatile.Read(ref _physicalHeight);
                 metalDrawable = ObjCRuntime.Retain(drawable);
+                BindCaptureLocked(metalDrawable, tex);
             }
 
             if (actualWidth > 0 && actualHeight > 0)
@@ -231,17 +237,40 @@ public sealed class MacOsMetalDrawableSource : INativeMetalDrawableSource
         }
     }
 
+    private void BindCaptureLocked(nint drawable, nint texture)
+    {
+        if (_captureNextFrame == 0 || _captureDrawable != 0) return;
+        // CAMetalDrawable.texture must be obtained before presentation.
+        _captureDrawable = drawable;
+        _captureTexture = texture != 0 ? ObjCRuntime.Retain(texture) : 0;
+        if (_captureTexture != 0) MetalPresentation.Observe(drawable);
+    }
+
     /// <inheritdoc />
-    public void ReleaseDrawable(nint metalDrawable)
+    public void ReleaseDrawable(nint metalDrawable) => ReleaseDrawable(metalDrawable, false);
+
+    /// <inheritdoc />
+    public void ReleaseDrawable(nint metalDrawable, bool capturedByRenderer)
     {
         if (metalDrawable == 0) return;
 
         Interlocked.Increment(ref _releasedCount);
-        if (_captureDrawableOverride is not null)
+        try
         {
-            if (Interlocked.Exchange(ref _captureNextFrame, 0) != 0)
+            if (!IsFrameCapturePending) return;
+            nint texture;
+            lock (_captureLock)
             {
-                try
+                if (_captureDrawable != metalDrawable) return;
+                texture = _captureTexture;
+                _captureDrawable = _captureTexture = 0;
+                Volatile.Write(ref _captureNextFrame, 0);
+            }
+
+            try
+            {
+                if (capturedByRenderer || IsDisposed) return;
+                if (_captureDrawableOverride is not null)
                 {
                     var outcome = _captureDrawableOverride(metalDrawable);
                     lock (_captureLock)
@@ -262,36 +291,25 @@ public sealed class MacOsMetalDrawableSource : INativeMetalDrawableSource
                         }
                     }
                 }
-                finally
+                else if (_acquireDrawableOverride is null)
                 {
-                    RestoreAutoRelaxedFramebufferOnly();
+                    CaptureDrawablePixelsCore(metalDrawable, texture);
                 }
             }
-            _releaseDrawableOverride?.Invoke(metalDrawable);
-            return;
-        }
-
-        if (_releaseDrawableOverride is not null)
-        {
-            _releaseDrawableOverride(metalDrawable);
-            return;
-        }
-
-        if (_acquireDrawableOverride is null && OperatingSystem.IsMacOS())
-        {
-            if (Interlocked.Exchange(ref _captureNextFrame, 0) != 0)
+            finally
             {
-                try
+                if (texture != 0)
                 {
-                    CaptureDrawablePixelsCore(metalDrawable);
+                    MetalPresentation.Forget(metalDrawable);
+                    ObjCRuntime.Release(texture);
                 }
-                finally
-                {
-                    RestoreAutoRelaxedFramebufferOnly();
-                }
+                RestoreAutoRelaxedFramebufferOnly();
             }
-
-            ObjCRuntime.Release(metalDrawable);
+        }
+        finally
+        {
+            if (_releaseDrawableOverride is not null) _releaseDrawableOverride(metalDrawable);
+            else if (_acquireDrawableOverride is null && OperatingSystem.IsMacOS()) ObjCRuntime.Release(metalDrawable);
         }
     }
 
@@ -328,17 +346,13 @@ public sealed class MacOsMetalDrawableSource : INativeMetalDrawableSource
         }
     }
 
-    private void CaptureDrawablePixelsCore(nint metalDrawable)
+    private void CaptureDrawablePixelsCore(nint metalDrawable, nint texture)
     {
-        // Allow Impeller's Metal command buffer on its queue to finish retiring the presented drawable.
-        Thread.Sleep(50);
-
         var pool = ObjCRuntime.PushAutoreleasePool();
         nint queue = 0;
         nint stagingBuf = 0;
         try
         {
-            var texture = ObjCRuntime.SendIntPtr(metalDrawable, ObjCRuntime.Sel("texture"));
             if (texture == 0)
             {
                 SetCaptureFailure("CAMetalDrawable.texture returned nil.");
@@ -348,6 +362,13 @@ public sealed class MacOsMetalDrawableSource : INativeMetalDrawableSource
             if (ObjCRuntime.SendBool(texture, ObjCRuntime.Sel("isFramebufferOnly")) != 0)
             {
                 SetCaptureFailure("CAMetalDrawable texture is framebufferOnly; retry capture on the next frame or call SetFramebufferReadbackEnabled(true).");
+                return;
+            }
+
+            // Impeller owns a separate command queue. Wait for this frame, not an arbitrary delay.
+            if (!MetalPresentation.Wait(metalDrawable))
+            {
+                SetCaptureFailure("Metal drawable was not presented before the capture deadline.");
                 return;
             }
 
@@ -501,8 +522,18 @@ public sealed class MacOsMetalDrawableSource : INativeMetalDrawableSource
 
     public void Dispose()
     {
-        if (IsDisposed) return;
-        IsDisposed = true;
+        lock (_captureLock)
+        {
+            if (IsDisposed) return;
+            IsDisposed = true;
+            Volatile.Write(ref _captureNextFrame, 0);
+            if (_captureTexture != 0)
+            {
+                MetalPresentation.Forget(_captureDrawable);
+                ObjCRuntime.Release(_captureTexture);
+            }
+            _captureDrawable = _captureTexture = 0;
+        }
         if (_ownsLayerReference && MetalLayerHandle != 0 && OperatingSystem.IsMacOS())
         {
             ObjCRuntime.Release(MetalLayerHandle);

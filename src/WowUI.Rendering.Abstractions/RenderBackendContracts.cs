@@ -70,6 +70,9 @@ public interface INativeMetalDrawableSource : IDisposable
     /// <summary>Releases a previously acquired <c>CAMetalDrawable</c> handle after presentation finishes.</summary>
     void ReleaseDrawable(nint metalDrawable);
 
+    /// <summary>Releases a drawable, skipping redundant provider readback if the renderer already copied this frame.</summary>
+    void ReleaseDrawable(nint metalDrawable, bool capturedByRenderer) => ReleaseDrawable(metalDrawable);
+
     /// <summary>Updates the underlying <c>CAMetalLayer</c> drawable size and Retina <c>contentsScale</c>.</summary>
     void OnDrawableResize(int physicalWidth, int physicalHeight, float scaleFactor);
 

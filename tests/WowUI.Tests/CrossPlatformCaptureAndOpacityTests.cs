@@ -155,6 +155,35 @@ public sealed class CrossPlatformCaptureAndOpacityTests
         public void DisposeContext(nint contextHandle) { }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MetalCapture_BindsToNextAcquisitionAndAvoidsDuplicateReadback(bool rendererCaptured)
+    {
+        var next = 0;
+        var captures = new List<nint>();
+        var released = new List<nint>();
+        var changes = new List<bool>();
+        using var source = new MacOsMetalDrawableSource(() => ++next, released.Add,
+            setFramebufferOnly: changes.Add, captureDrawable: drawable =>
+            {
+                captures.Add(drawable);
+                return (true, new byte[4], 1, 1, null);
+            });
+        Assert.True(source.TryAcquireNextDrawable(out var old, out _, out _));
+        source.RequestNextFrameCapture();
+        Assert.True(source.TryAcquireNextDrawable(out var current, out _, out _));
+        source.ReleaseDrawable(old);
+        Assert.True(source.IsFrameCapturePending);
+        Assert.Empty(captures);
+        source.ReleaseDrawable(current, rendererCaptured);
+        Assert.False(source.IsFrameCapturePending);
+        Assert.Equal(new[] { old, current }, released);
+        Assert.Equal([false, true], changes);
+        if (rendererCaptured) Assert.Empty(captures);
+        else Assert.Equal(current, Assert.Single(captures));
+    }
+
     [Fact]
     public void MacOsMetalDrawableSource_AutoRelaxesAndRestoresFramebufferOnly_HonorsPinningAndReportsFailures()
     {

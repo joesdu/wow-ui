@@ -150,6 +150,8 @@
 
 - [x] **PERF-15** computed stylesheet/paint 查询缓存收敛（2026-12-29）：`ArenaStyleState.GetCombinedSheetsSpan` 按全局 stylesheet 版本与 scoped sheet 复用组合表，且全局表替换/移除时失效；`RenderFramePipeline`/`ArenaStyleState` 增加 compositor、visibility、corner-radii、backdrop-blur、box-shadow 的全局存在性守卫，普通节点跳过无效特性查询。曾验证 full ResolveTree skip 方案会破坏 DevTools 状态变化，已撤回；保留语义安全的组合表与 Paint guard。验证：Style/Theme 专项 17/17、Paint 专项 39/39，`verify.ps1 -Gpu` 0 警告、1,534/1,534、GPU 45/45，截图人工检查通过。
 
+- [x] **FIX-40** 在提交 Metal drawable 前保留截屏纹理并同步读回。完成于 2026-12-30。macOS arm64 独立完整重建零警告，1,603/1,603 项测试、Desktop 和 Gallery 无头验证通过。WowUI.Gpu 和 Impeller 的 Metal 截图及 Native AOT 验证均未再出现提交后读取 drawable.texture 的警告。 下一个任务暂无。
+
 - [x] **PERF-16** Paint computed-style 单次快照查询（2026-12-29）：`RenderFramePipeline.RecordNodeContent` 在存在视觉特效时一次读取 arena computed style，复用 visibility/corner-radii/backdrop-blur/box-shadow 数据，避免同一节点多次进入 `ArenaStyleState` 侧表查询；无视觉特效 arena 仍由全局守卫直接短路。验证：专项 `PerfZeroAllocTests`/`GpuRenderBackendTests` 31/31，`verify.ps1 -Gpu` 0 警告、1,534/1,534、GPU 45/45，截图人工检查通过。
 
 - [x] **PERF-18** 建立 Release 帧压力基线（2026-12-30）：新增 `FramePipelinePressureBenchmarks`，明确区分 10k 节点 Idle no-op、单节点 dirty style 与全量 style/layout/paint 三种压力场景。短跑基线：Idle **87.70 ns / 0 B**，One dirty style **1.402 ms / 0 B**，Full frame **4.245 ms / 0 B**。这为后续优化提供了可复现的 A/B 门禁，避免把空闲帧与全量脏帧混为一谈。
