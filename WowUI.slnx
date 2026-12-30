@@ -34,8 +34,26 @@
     <File Path="build/pack.ps1" />
     <File Path="build/push.ps1" />
     <File Path="build/set-version.ps1" />
+    <File Path="build/build-pages.ps1" />
     <File Path="build/check-aot-budget.ps1" />
     <File Path="build/aot-budgets.json" />
+  </Folder>
+  <Folder Name="/site/">
+    <File Path="site/docs-config.json" />
+    <File Path="site/index.html" />
+    <File Path="site/docs.html" />
+    <File Path="site/components.html" />
+    <File Path="site/samples.html" />
+    <File Path="site/ecosystem.html" />
+    <File Path="site/tour.html" />
+    <File Path="site/site.css" />
+    <File Path="site/ai-guide-intro.md" />
+    <File Path="site/ide-toolchain-intro.md" />
+    <File Path="site/assets/catalog-data.js" />
+    <File Path="site/assets/site-core.js" />
+    <File Path="site/assets/docs-app.js" />
+    <File Path="site/assets/docs.css" />
+    <File Path="site/assets/home-fx.js" />
   </Folder>
 
   <Folder Name="/src/" />

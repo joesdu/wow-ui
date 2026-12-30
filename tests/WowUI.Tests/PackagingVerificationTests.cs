@@ -1000,6 +1000,14 @@ public sealed partial class PackagingVerificationTests
         Assert.Contains("actions/checkout@v7", pagesContent, StringComparison.Ordinal);
         Assert.Contains("actions/setup-dotnet@v6", pagesContent, StringComparison.Ordinal);
         Assert.Contains("git push origin gh-pages", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("release:", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("types: [published]", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("\"site/**\"", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("\"docs/**\"", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("\"CHANGELOG.md\"", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("\"Directory.Build.props\"", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("build-pages.ps1", pagesContent, StringComparison.Ordinal);
+        Assert.Contains("set-version.ps1", pagesContent, StringComparison.Ordinal);
 
         // 2. NuGet Trusted Publishing + VS Code & Visual Studio VSIX GitHub Release workflow
         var releasePath = Path.Combine(root, ".github", "workflows", "release.yml");
@@ -1197,6 +1205,119 @@ public sealed partial class PackagingVerificationTests
         var (_, _, ciYml) = ParseAndValidateAsciiWorkflow(Path.Combine(root, ".github", "workflows", "ci.yml"));
         Assert.Contains("dotnet workload install android ios --skip-manifest-update", ciYml, StringComparison.Ordinal);
         Assert.Contains("-RequireMobileTargets", ciYml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PagesSiteGenerator_IsPureAsciiAndBuildsSynchronizedDocsCatalogAndVersionFromMain()
+    {
+        var root = FindRepoRoot();
+        var slnxText = File.ReadAllText(Path.Combine(root, "WowUI.slnx"));
+        Assert.Contains("Path=\"build/build-pages.ps1\"", slnxText, StringComparison.Ordinal);
+        Assert.Contains("Path=\"site/docs-config.json\"", slnxText, StringComparison.Ordinal);
+
+        var buildPagesPath = Path.Combine(root, "build", "build-pages.ps1");
+        Assert.True(File.Exists(buildPagesPath), "build/build-pages.ps1 must exist.");
+        var scriptBytes = File.ReadAllBytes(buildPagesPath);
+        Assert.False(
+            scriptBytes.Length >= 3 && scriptBytes[0] == 0xEF && scriptBytes[1] == 0xBB && scriptBytes[2] == 0xBF,
+            "build/build-pages.ps1 must not contain a UTF-8 BOM.");
+        Assert.True(
+            Array.FindIndex(scriptBytes, static b => b > 127) < 0,
+            "build/build-pages.ps1 must remain pure ASCII for Windows PowerShell 5.1 compatibility.");
+
+        var scriptText = Encoding.ASCII.GetString(scriptBytes);
+        Assert.Contains("#Requires -Version 5.1", scriptText, StringComparison.Ordinal);
+        Assert.DoesNotContain(" && ", scriptText, StringComparison.Ordinal);
+
+        var propsDoc = XDocument.Load(Path.Combine(root, "Directory.Build.props"));
+        var repoVersion = propsDoc.Descendants("Version").First().Value.Trim();
+
+        var packableProjectNames = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.csproj", SearchOption.AllDirectories)
+            .Select(static p => Path.GetFileNameWithoutExtension(p))
+            .Where(static name => !string.Equals(name, "WowUI.LanguageServer", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(static name => name, StringComparer.Ordinal)
+            .ToArray();
+
+        using var vscodePkgDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "tooling", "vscode-wowui", "package.json")));
+        var vscodeVersion = vscodePkgDoc.RootElement.GetProperty("version").GetString()!;
+
+        var tempSiteDir = Path.Combine(Path.GetTempPath(), $"wowui-pages-verify-{Guid.NewGuid():N}");
+        try
+        {
+            var shellExe = OperatingSystem.IsWindows() ? "powershell.exe" : "pwsh";
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = shellExe,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = root
+            };
+            psi.ArgumentList.Add("-NoLogo");
+            psi.ArgumentList.Add("-NoProfile");
+            if (OperatingSystem.IsWindows())
+            {
+                psi.ArgumentList.Add("-ExecutionPolicy");
+                psi.ArgumentList.Add("Bypass");
+            }
+            psi.ArgumentList.Add("-File");
+            psi.ArgumentList.Add(buildPagesPath);
+            psi.ArgumentList.Add("-OutputDir");
+            psi.ArgumentList.Add(tempSiteDir);
+
+            using var proc = System.Diagnostics.Process.Start(psi)!;
+            var stdout = proc.StandardOutput.ReadToEnd();
+            var stderr = proc.StandardError.ReadToEnd();
+            proc.WaitForExit();
+            Assert.True(proc.ExitCode == 0, $"build/build-pages.ps1 failed (exit={proc.ExitCode}):\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}");
+
+            Assert.True(File.Exists(Path.Combine(tempSiteDir, ".nojekyll")));
+            Assert.True(File.Exists(Path.Combine(tempSiteDir, ".gitignore")));
+
+            var indexHtml = File.ReadAllText(Path.Combine(tempSiteDir, "index.html"));
+            Assert.Contains($"v{repoVersion}", indexHtml, StringComparison.Ordinal);
+            Assert.Contains($"{packableProjectNames.Length} NuGet packages", indexHtml, StringComparison.Ordinal);
+            Assert.DoesNotContain("{{", indexHtml, StringComparison.Ordinal);
+
+            var ecosystemHtml = File.ReadAllText(Path.Combine(tempSiteDir, "ecosystem.html"));
+            Assert.Contains($"v{repoVersion}", ecosystemHtml, StringComparison.Ordinal);
+            Assert.Contains($"v{vscodeVersion}", ecosystemHtml, StringComparison.Ordinal);
+            Assert.DoesNotContain("{{", ecosystemHtml, StringComparison.Ordinal);
+
+            var catalogJs = File.ReadAllText(Path.Combine(tempSiteDir, "assets", "catalog-data.js"));
+            Assert.Contains($"version: '{repoVersion}'", catalogJs, StringComparison.Ordinal);
+            Assert.Contains($"packageCount: {packableProjectNames.Length}", catalogJs, StringComparison.Ordinal);
+            foreach (var pkgName in packableProjectNames)
+            {
+                Assert.Contains($"id: '{pkgName}'", catalogJs, StringComparison.Ordinal);
+            }
+
+            using var manifestDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(tempSiteDir, "assets", "docs-manifest.json")));
+            var manifestRoot = manifestDoc.RootElement;
+            Assert.Equal(repoVersion, manifestRoot.GetProperty("version").GetString());
+            var docsArray = manifestRoot.GetProperty("docs");
+            Assert.Equal(24, docsArray.GetArrayLength());
+            foreach (var docEl in docsArray.EnumerateArray())
+            {
+                var relFile = docEl.GetProperty("file").GetString()!;
+                var fullDocPath = Path.Combine(tempSiteDir, relFile.Replace('/', Path.DirectorySeparatorChar));
+                Assert.True(File.Exists(fullDocPath), $"Missing generated doc file: {relFile}");
+                Assert.False(string.IsNullOrWhiteSpace(File.ReadAllText(fullDocPath)), $"Empty generated doc file: {relFile}");
+            }
+
+            var generatedChangelog = File.ReadAllText(Path.Combine(tempSiteDir, "content", "docs", "changelog.md"));
+            Assert.Contains($"## [{repoVersion}]", generatedChangelog, StringComparison.Ordinal);
+
+            var llmsTxt = File.ReadAllText(Path.Combine(tempSiteDir, "llms.txt"));
+            Assert.Contains($"Version: v{repoVersion} ({packableProjectNames.Length} lockstep NuGet packages", llmsTxt, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(tempSiteDir))
+            {
+                Directory.Delete(tempSiteDir, recursive: true);
+            }
+        }
     }
 
     private static (HashSet<string> TopLevelKeys, HashSet<string> JobKeys, string Content) ParseAndValidateAsciiWorkflow(string filePath)
