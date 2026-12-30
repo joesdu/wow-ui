@@ -146,6 +146,8 @@ public partial class ArcDonutChart
             _ = InnerRatio;
             _ = CenterLabel;
             _ = CenterValue;
+            _ = GapPx;
+            _ = CornerRadiusPx;
             _ = _selectedIndex.Value;
             _ = _hoveredIndex.Value;
             _ = _themeRevision.Value;
@@ -218,12 +220,12 @@ public partial class ArcDonutChart
         var size = ResolvedSize;
         var cx = size * 0.5f;
         var cy = size * 0.5f;
-        var outerR = MathF.Max(12f, size * 0.45f);
+        var outerR = MathF.Max(12f, size * 0.44f);
         var innerR = outerR * ClampedInnerRatio;
         var dx = localX - cx;
         var dy = localY - cy;
         var dist = MathF.Sqrt((dx * dx) + (dy * dy));
-        if (dist < MathF.Max(0f, innerR - 2f) || dist > outerR + 3f) return -1;
+        if (dist < MathF.Max(0f, innerR - 2f) || dist > outerR + 4f) return -1;
 
         var deg = ArcChartHoverTooltipHost.NormalizePolarDegreesFromTop(dx, dy);
         for (var i = 0; i < _sliceArcs.Count; i++)
@@ -302,31 +304,45 @@ public partial class ArcDonutChart
         var token = ResolveCurrentChartToken();
         var cx = size * 0.5f;
         var cy = size * 0.5f;
-        var outerR = MathF.Max(12f, size * 0.45f);
+        var outerR = MathF.Max(12f, size * 0.44f);
         var innerR = outerR * ClampedInnerRatio;
-        var thickness = MathF.Max(2f, outerR - innerR);
-        var midR = innerR + (thickness * 0.5f);
 
         var list = Slices;
         var layers = new List<VectorPathLayer>((list?.Count ?? 0) + 1);
         _sliceArcs.Clear();
 
-        // Background ring track
-        var trackPath = VectorPath.CreateCircleArc(cx, cy, midR, -90f, 360f);
-        layers.Add(ArcChartVectorHelper.CreateStrokeLayer(trackPath, size, size, token.Track, thickness, opacity: 0.45f, cap: VectorStrokeCap.Butt));
-
         var total = TotalValue;
-        var activeIdx = _hoveredIndex.Value >= 0 ? _hoveredIndex.Value : _selectedIndex.Value;
-        var hasActive = list is not null && (uint)activeIdx < (uint)list.Count;
-        if (list is not null && total > 1e-9)
+        var positiveCount = 0;
+        if (list is not null)
         {
-            var positiveCount = 0;
             for (var i = 0; i < list.Count; i++)
             {
-                if (ArcChartVectorHelper.Sanitize(list[i].Value) > 0.0) positiveCount++;
+                if (ArcChartVectorHelper.Sanitize(list[i].Value) > 1e-9) positiveCount++;
             }
+        }
 
-            var gapDeg = positiveCount > 1 ? 1.6f : 0f;
+        if (list is null || total <= 1e-9 || positiveCount == 0)
+        {
+            // Seamless empty-state placeholder ring (only rendered when no positive slice data exists,
+            // preventing gray track bleed inside active slice gaps).
+            layers.Add(ArcChartVectorHelper.CreateAnnularSectorLayer(
+                cx,
+                cy,
+                innerR,
+                outerR,
+                startAngleDeg: -90f,
+                sweepAngleDeg: 360f,
+                size,
+                size,
+                token.Track,
+                opacity: 0.45f));
+        }
+        else
+        {
+            var activeIdx = _hoveredIndex.Value >= 0 ? _hoveredIndex.Value : _selectedIndex.Value;
+            var hasActive = (uint)activeIdx < (uint)list.Count;
+            var resolvedGap = positiveCount > 1 && float.IsFinite(GapPx) ? Math.Clamp(GapPx, 0f, 12f) : 0f;
+            var resolvedCorner = positiveCount > 1 && float.IsFinite(CornerRadiusPx) ? Math.Clamp(CornerRadiusPx, 0f, 12f) : 0f;
             var cursorDeg = -90f;
 
             for (var i = 0; i < list.Count; i++)
@@ -334,25 +350,27 @@ public partial class ArcDonutChart
                 var v = Math.Max(0.0, ArcChartVectorHelper.Sanitize(list[i].Value));
                 if (v <= 1e-9) continue;
 
-                var rawSweep = (float)(v / total * 360.0);
-                var effectiveGap = rawSweep > gapDeg * 2.2f ? gapDeg : 0f;
-                var drawStart = cursorDeg + (effectiveGap * 0.5f);
-                var drawSweep = MathF.Max(0.5f, rawSweep - effectiveGap);
-                _sliceArcs.Add(new SliceArc(i, cursorDeg, cursorDeg + rawSweep, v));
+                var rawSweep = positiveCount == 1 ? 360f : (float)(v / total * 360.0);
+                var sliceStart = cursorDeg;
+                _sliceArcs.Add(new SliceArc(i, sliceStart, sliceStart + rawSweep, v));
                 cursorDeg += rawSweep;
 
                 var color = ArcChartVectorHelper.ResolvePointColor(list[i], i, in token);
                 var isEmphasized = !hasActive || i == activeIdx;
-                var drawThickness = i == activeIdx ? thickness + 2.5f : thickness;
-                var slicePath = VectorPath.CreateCircleArc(cx, cy, midR, drawStart, drawSweep);
-                layers.Add(ArcChartVectorHelper.CreateStrokeLayer(
-                    slicePath,
+                var sliceOuterR = i == activeIdx ? outerR + 3f : outerR;
+                layers.Add(ArcChartVectorHelper.CreateAnnularSectorLayer(
+                    cx,
+                    cy,
+                    innerR,
+                    sliceOuterR,
+                    sliceStart,
+                    rawSweep,
                     size,
                     size,
                     color,
-                    drawThickness,
-                    opacity: isEmphasized ? 1f : 0.4f,
-                    cap: VectorStrokeCap.Butt));
+                    gapPx: resolvedGap,
+                    cornerRadiusPx: resolvedCorner,
+                    opacity: isEmphasized ? 1f : 0.38f));
             }
         }
 

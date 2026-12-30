@@ -361,8 +361,8 @@ public partial class ArcChordDiagram
         var cy = size * 0.5f;
         var outerR = MathF.Max(20f, size * 0.45f);
         var arcThickness = MathF.Max(6f, outerR * 0.13f);
-        var outerMidR = outerR - (arcThickness * 0.5f);
-        var chordR = MathF.Max(8f, outerR - arcThickness - 3f);
+        var outerInnerR = outerR - arcThickness;
+        var chordR = MathF.Max(8f, outerInnerR - 3f);
 
         var mat = Matrix;
         var n = mat?.Count ?? 0;
@@ -370,10 +370,7 @@ public partial class ArcChordDiagram
         _arcHits.Clear();
         _ribbonHits.Clear();
 
-        // Base circular track ring
-        var trackPath = VectorPath.CreateCircleArc(cx, cy, outerMidR, -90f, 360f);
-        layers.Add(ArcChartVectorHelper.CreateStrokeLayer(trackPath, size, size, token.Track, arcThickness, opacity: 0.35f, cap: VectorStrokeCap.Butt));
-
+        var hasActiveData = false;
         if (mat is not null && n > 0)
         {
             var groupTotals = ComputeGroupTotals(mat);
@@ -387,6 +384,7 @@ public partial class ArcChordDiagram
 
             if (grandTotal > 1e-9 && activeGroups > 0)
             {
+                hasActiveData = true;
                 var gapDeg = activeGroups > 1 ? MathF.Min(5f, 40f / activeGroups) : 0f;
                 var availDeg = MathF.Max(1f, 360f - (activeGroups * gapDeg));
 
@@ -501,7 +499,7 @@ public partial class ArcChordDiagram
                     }
                 }
 
-                // 2. Draw outer group arcs via VectorPath.CreateCircleArc
+                // 2. Draw outer group annular sectors with crisp rounded Arc Design caps
                 for (var i = 0; i < n; i++)
                 {
                     if (groupSweep[i] <= 0.1f) continue;
@@ -510,17 +508,37 @@ public partial class ArcChordDiagram
                     var color = token.ResolveSeriesColor(i);
                     var isEmphasized = !hasSelection || i == activeFocus;
                     var opacity = isEmphasized ? 1f : 0.35f;
-                    var arcPath = VectorPath.CreateCircleArc(cx, cy, outerMidR, groupStart[i], groupSweep[i]);
-                    layers.Add(ArcChartVectorHelper.CreateStrokeLayer(
-                        arcPath,
+                    var segOuterR = isEmphasized && hasSelection ? outerR + 2f : outerR;
+                    layers.Add(ArcChartVectorHelper.CreateAnnularSectorLayer(
+                        cx,
+                        cy,
+                        outerInnerR,
+                        segOuterR,
+                        groupStart[i],
+                        groupSweep[i],
                         size,
                         size,
                         color,
-                        isEmphasized && hasSelection ? arcThickness + 2f : arcThickness,
-                        opacity: opacity,
-                        cap: VectorStrokeCap.Butt));
+                        gapPx: 0f,
+                        cornerRadiusPx: 2.5f,
+                        opacity: opacity));
                 }
             }
+        }
+
+        if (!hasActiveData)
+        {
+            layers.Add(ArcChartVectorHelper.CreateAnnularSectorLayer(
+                cx,
+                cy,
+                outerInnerR,
+                outerR,
+                startAngleDeg: -90f,
+                sweepAngleDeg: 360f,
+                size,
+                size,
+                token.Track,
+                opacity: 0.35f));
         }
 
         VectorPathTable.For(arena).Set(arena, CanvasNode, new NodeVectorPathSpec(layers.ToArray()));

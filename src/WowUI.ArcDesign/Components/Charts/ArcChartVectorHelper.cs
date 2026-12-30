@@ -252,6 +252,323 @@ internal static class ArcChartVectorHelper
             .Close();
     }
 
+    /// <summary>
+    /// Appends a smooth circular arc specified in radians (max 90 deg per cubic Bezier segment),
+    /// supporting both clockwise (<paramref name="sweepRad"/> &gt; 0) and counter-clockwise (<paramref name="sweepRad"/> &lt; 0) winding.
+    /// </summary>
+    public static void AppendArcRadians(
+        VectorPathBuilder builder,
+        float cx,
+        float cy,
+        float radius,
+        float startRad,
+        float sweepRad,
+        bool moveToFirst)
+    {
+        if (radius <= 0.001f || !float.IsFinite(radius))
+        {
+            return;
+        }
+
+        var x0 = cx + (radius * MathF.Cos(startRad));
+        var y0 = cy + (radius * MathF.Sin(startRad));
+        if (moveToFirst)
+        {
+            builder.MoveTo(x0, y0);
+        }
+
+        if (MathF.Abs(sweepRad) < 1e-4f)
+        {
+            return;
+        }
+
+        const float halfPi = MathF.PI * 0.5f;
+        var segments = Math.Max(1, (int)MathF.Ceiling(MathF.Abs(sweepRad) / halfPi));
+        var delta = sweepRad / segments;
+        var k = (4f / 3f) * MathF.Tan(delta * 0.25f);
+
+        for (var i = 0; i < segments; i++)
+        {
+            var theta1 = startRad + (i * delta);
+            var theta2 = theta1 + delta;
+            var cos1 = MathF.Cos(theta1);
+            var sin1 = MathF.Sin(theta1);
+            var cos2 = MathF.Cos(theta2);
+            var sin2 = MathF.Sin(theta2);
+
+            var p1x = cx + (radius * cos1);
+            var p1y = cy + (radius * sin1);
+            var p2x = cx + (radius * cos2);
+            var p2y = cy + (radius * sin2);
+
+            var c1x = p1x - (k * radius * sin1);
+            var c1y = p1y + (k * radius * cos1);
+            var c2x = p2x + (k * radius * sin2);
+            var c2y = p2y - (k * radius * cos2);
+
+            builder.CubicTo(c1x, c1y, c2x, c2y, p2x, p2y);
+        }
+    }
+
+    /// <summary>
+    /// Appends a closed annular ring sector (or solid pie wedge when <paramref name="innerRadius"/> &lt;= 0.5)
+    /// featuring constant-pixel parallel divider walls (<paramref name="gapPx"/>) and G1 tangent-continuous
+    /// rounded corner fillets (<paramref name="cornerRadiusPx"/>) in Arc Design style.
+    /// </summary>
+    public static void AppendAnnularSector(
+        VectorPathBuilder builder,
+        float cx,
+        float cy,
+        float innerRadius,
+        float outerRadius,
+        float startAngleDeg,
+        float sweepAngleDeg,
+        float gapPx = 0f,
+        float cornerRadiusPx = 0f)
+    {
+        if (outerRadius <= 0.1f
+            || !float.IsFinite(cx)
+            || !float.IsFinite(cy)
+            || !float.IsFinite(outerRadius)
+            || !float.IsFinite(startAngleDeg)
+            || !float.IsFinite(sweepAngleDeg)
+            || MathF.Abs(sweepAngleDeg) < 0.05f)
+        {
+            return;
+        }
+
+        var inner = float.IsFinite(innerRadius) ? Math.Clamp(innerRadius, 0f, outerRadius - 0.5f) : 0f;
+
+        // Full 360-degree seamless disc or hollow ring (zero 12-o'clock seam).
+        if (MathF.Abs(sweepAngleDeg) >= 359.95f)
+        {
+            AppendCircle(builder, cx, cy, outerRadius);
+            if (inner > 0.5f)
+            {
+                AppendArcRadians(builder, cx, cy, inner, -MathF.PI * 0.5f, -MathF.PI * 2f, moveToFirst: true);
+                builder.Close();
+            }
+            return;
+        }
+
+        var normStartDeg = sweepAngleDeg >= 0f ? startAngleDeg : startAngleDeg + sweepAngleDeg;
+        var normSweepDeg = Math.Clamp(MathF.Abs(sweepAngleDeg), 0.05f, 359.95f);
+        const float degToRad = MathF.PI / 180f;
+        var theta0 = normStartDeg * degToRad;
+        var sweepRad = normSweepDeg * degToRad;
+        var theta1 = theta0 + sweepRad;
+
+        var cos0 = MathF.Cos(theta0);
+        var sin0 = MathF.Sin(theta0);
+        var cos1 = MathF.Cos(theta1);
+        var sin1 = MathF.Sin(theta1);
+
+        // Unit clockwise tangent vectors t(theta) = (-sin(theta), cos(theta)).
+        var t0x = -sin0;
+        var t0y = cos0;
+        var t1x = -sin1;
+        var t1y = cos1;
+
+        var h = float.IsFinite(gapPx) ? MathF.Max(0f, gapPx * 0.5f) : 0f;
+        var targetCorner = float.IsFinite(cornerRadiusPx) ? MathF.Max(0f, cornerRadiusPx) : 0f;
+
+        // Solid pie wedge when innerRadius <= 0.5 px.
+        if (inner <= 0.5f)
+        {
+            h = MathF.Min(h, outerRadius * 0.25f);
+            if (sweepRad < MathF.PI)
+            {
+                h = MathF.Min(h, outerRadius * 0.35f * MathF.Sin(sweepRad * 0.5f));
+            }
+            else if (sweepRad > (MathF.PI * 2f) - 0.25f)
+            {
+                h = MathF.Min(h, outerRadius * 0.25f * MathF.Sin(((MathF.PI * 2f) - sweepRad) * 0.5f));
+            }
+
+            var rOutPie = MathF.Min(targetCorner, outerRadius * 0.22f);
+            rOutPie = MathF.Min(rOutPie, MathF.Max(0f, (outerRadius - h) * 0.45f));
+            if (sweepRad < MathF.PI)
+            {
+                var sLim = MathF.Sin(sweepRad * 0.42f);
+                rOutPie = MathF.Min(rOutPie, MathF.Max(0f, ((sLim * outerRadius) - h) / (1f + sLim)));
+            }
+
+            var apexDist = h > 1e-4f ? (h / MathF.Max(0.05f, MathF.Sin(sweepRad * 0.5f))) : 0f;
+            var dOutPie = ComputeRadialWallDistance(outerRadius - rOutPie, h + rOutPie);
+            if (dOutPie <= apexDist + 0.5f)
+            {
+                rOutPie = 0f;
+                dOutPie = ComputeRadialWallDistance(outerRadius, h);
+            }
+
+            var midRad = theta0 + (sweepRad * 0.5f);
+            var apexX = cx + (apexDist * MathF.Cos(midRad));
+            var apexY = cy + (apexDist * MathF.Sin(midRad));
+            var w0x = cx + (dOutPie * cos0) + (h * t0x);
+            var w0y = cy + (dOutPie * sin0) + (h * t0y);
+            var w1x = cx + (dOutPie * cos1) - (h * t1x);
+            var w1y = cy + (dOutPie * sin1) - (h * t1y);
+
+            var betaOutPie = MathF.Asin(Math.Clamp((h + rOutPie) / MathF.Max(1e-4f, outerRadius - rOutPie), 0f, 0.9999f));
+            builder.MoveTo(apexX, apexY).LineTo(w0x, w0y);
+
+            if (rOutPie > 0.05f)
+            {
+                var f0x = cx + (dOutPie * cos0) + ((h + rOutPie) * t0x);
+                var f0y = cy + (dOutPie * sin0) + ((h + rOutPie) * t0y);
+                AppendArcRadians(builder, f0x, f0y, rOutPie, theta0 - (MathF.PI * 0.5f), (MathF.PI * 0.5f) + betaOutPie, moveToFirst: false);
+            }
+
+            var outerSweepPie = MathF.Max(0f, sweepRad - (2f * betaOutPie));
+            AppendArcRadians(builder, cx, cy, outerRadius, theta0 + betaOutPie, outerSweepPie, moveToFirst: false);
+
+            if (rOutPie > 0.05f)
+            {
+                var f1x = cx + (dOutPie * cos1) - ((h + rOutPie) * t1x);
+                var f1y = cy + (dOutPie * sin1) - ((h + rOutPie) * t1y);
+                AppendArcRadians(builder, f1x, f1y, rOutPie, theta1 - betaOutPie, (MathF.PI * 0.5f) + betaOutPie, moveToFirst: false);
+            }
+            else
+            {
+                builder.LineTo(w1x, w1y);
+            }
+
+            builder.Close();
+            return;
+        }
+
+        // True hollow annular sector with constant-width parallel walls and 4 G1-continuous corner fillets.
+        var thickness = outerRadius - inner;
+        h = MathF.Min(h, inner * 0.42f);
+        if (sweepRad < MathF.PI)
+        {
+            h = MathF.Min(h, inner * 0.36f * MathF.Sin(sweepRad * 0.5f));
+        }
+
+        var rOut = Math.Clamp(targetCorner, 0f, MathF.Min(thickness * 0.28f, MathF.Max(0f, (outerRadius - h) * 0.45f)));
+        var rIn = Math.Clamp(targetCorner * 0.82f, 0f, thickness * 0.22f);
+        if (sweepRad < MathF.PI)
+        {
+            var sLim = MathF.Sin(sweepRad * 0.42f);
+            rOut = MathF.Min(rOut, MathF.Max(0f, ((sLim * outerRadius) - h) / (1f + sLim)));
+            if (sLim < 0.98f)
+            {
+                rIn = MathF.Min(rIn, MathF.Max(0f, ((sLim * inner) - h) / (1f - sLim)));
+            }
+        }
+
+        var dOut = ComputeRadialWallDistance(outerRadius - rOut, h + rOut);
+        var dIn = ComputeRadialWallDistance(inner + rIn, h + rIn);
+        if (dOut < dIn + 0.1f)
+        {
+            var scale = Math.Clamp((thickness * 0.35f) / MathF.Max(0.1f, rOut + rIn), 0f, 1f);
+            rOut *= scale;
+            rIn *= scale;
+            dOut = ComputeRadialWallDistance(outerRadius - rOut, h + rOut);
+            dIn = ComputeRadialWallDistance(inner + rIn, h + rIn);
+            if (dOut < dIn)
+            {
+                rOut = 0f;
+                rIn = 0f;
+                dOut = ComputeRadialWallDistance(outerRadius, h);
+                dIn = ComputeRadialWallDistance(inner, h);
+            }
+        }
+
+        var betaOut = MathF.Asin(Math.Clamp((h + rOut) / MathF.Max(1e-4f, outerRadius - rOut), 0f, 0.9999f));
+        var betaIn = MathF.Asin(Math.Clamp((h + rIn) / MathF.Max(1e-4f, inner + rIn), 0f, 0.9999f));
+
+        var w0InX = cx + (dIn * cos0) + (h * t0x);
+        var w0InY = cy + (dIn * sin0) + (h * t0y);
+        var w0OutX = cx + (dOut * cos0) + (h * t0x);
+        var w0OutY = cy + (dOut * sin0) + (h * t0y);
+
+        var w1OutX = cx + (dOut * cos1) - (h * t1x);
+        var w1OutY = cy + (dOut * sin1) - (h * t1y);
+        var w1InX = cx + (dIn * cos1) - (h * t1x);
+        var w1InY = cy + (dIn * sin1) - (h * t1y);
+
+        // 1. Start straight parallel wall (inner -> outer)
+        builder.MoveTo(w0InX, w0InY);
+        builder.LineTo(w0OutX, w0OutY);
+
+        // 2. Outer-start corner fillet
+        if (rOut > 0.05f)
+        {
+            var f0OutX = cx + (dOut * cos0) + ((h + rOut) * t0x);
+            var f0OutY = cy + (dOut * sin0) + ((h + rOut) * t0y);
+            AppendArcRadians(builder, f0OutX, f0OutY, rOut, theta0 - (MathF.PI * 0.5f), (MathF.PI * 0.5f) + betaOut, moveToFirst: false);
+        }
+
+        // 3. Outer circular arc (clockwise)
+        var outerSweep = MathF.Max(0f, sweepRad - (2f * betaOut));
+        AppendArcRadians(builder, cx, cy, outerRadius, theta0 + betaOut, outerSweep, moveToFirst: false);
+
+        // 4. Outer-end corner fillet
+        if (rOut > 0.05f)
+        {
+            var f1OutX = cx + (dOut * cos1) - ((h + rOut) * t1x);
+            var f1OutY = cy + (dOut * sin1) - ((h + rOut) * t1y);
+            AppendArcRadians(builder, f1OutX, f1OutY, rOut, theta1 - betaOut, (MathF.PI * 0.5f) + betaOut, moveToFirst: false);
+        }
+        else
+        {
+            builder.LineTo(w1OutX, w1OutY);
+        }
+
+        // 5. End straight parallel wall (outer -> inner)
+        builder.LineTo(w1InX, w1InY);
+
+        // 6. Inner-end corner fillet
+        if (rIn > 0.05f)
+        {
+            var f1InX = cx + (dIn * cos1) - ((h + rIn) * t1x);
+            var f1InY = cy + (dIn * sin1) - ((h + rIn) * t1y);
+            AppendArcRadians(builder, f1InX, f1InY, rIn, theta1 + (MathF.PI * 0.5f), (MathF.PI * 0.5f) - betaIn, moveToFirst: false);
+        }
+
+        // 7. Inner circular arc (counter-clockwise)
+        var innerSweep = MathF.Max(0f, sweepRad - (2f * betaIn));
+        AppendArcRadians(builder, cx, cy, inner, theta1 - betaIn, -innerSweep, moveToFirst: false);
+
+        // 8. Inner-start corner fillet closing back to w0In
+        if (rIn > 0.05f)
+        {
+            var f0InX = cx + (dIn * cos0) + ((h + rIn) * t0x);
+            var f0InY = cy + (dIn * sin0) + ((h + rIn) * t0y);
+            AppendArcRadians(builder, f0InX, f0InY, rIn, theta0 + betaIn - MathF.PI, (MathF.PI * 0.5f) - betaIn, moveToFirst: false);
+        }
+
+        builder.Close();
+    }
+
+    public static VectorPathLayer CreateAnnularSectorLayer(
+        float cx,
+        float cy,
+        float innerRadius,
+        float outerRadius,
+        float startAngleDeg,
+        float sweepAngleDeg,
+        float viewBoxWidth,
+        float viewBoxHeight,
+        ColorRgba fillColor,
+        float gapPx = 0f,
+        float cornerRadiusPx = 0f,
+        float opacity = 1f,
+        ColorRgba? strokeColor = null,
+        float strokeWidth = 0f)
+    {
+        var builder = new VectorPathBuilder(20);
+        AppendAnnularSector(builder, cx, cy, innerRadius, outerRadius, startAngleDeg, sweepAngleDeg, gapPx, cornerRadiusPx);
+        return CreateFillLayer(builder.Build(), viewBoxWidth, viewBoxHeight, fillColor, strokeColor, strokeWidth, opacity);
+    }
+
+    private static float ComputeRadialWallDistance(float radius, float offset)
+    {
+        var diffSq = (radius * radius) - (offset * offset);
+        return diffSq > 0f ? MathF.Sqrt(diffSq) : 0f;
+    }
+
     public static void AppendDiamond(VectorPathBuilder builder, float cx, float cy, float radius)
     {
         if (radius <= 0.01f || !float.IsFinite(radius)) return;

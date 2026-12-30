@@ -348,57 +348,57 @@ public partial class ArcSunburst
         var layers = new List<VectorPathLayer>(24);
         _wedgeHits.Clear();
         var root = Root;
+        var total = root is not null ? ComputeNodeValue(root, 0) : 0.0;
 
-        // Subtle base guide track
-        var baseMidR = (holeR + outerR) * 0.5f;
-        var baseTrack = VectorPath.CreateCircleArc(cx, cy, baseMidR, -90f, 360f);
-        layers.Add(ArcChartVectorHelper.CreateStrokeLayer(baseTrack, size, size, token.Track, MathF.Max(2f, outerR - holeR), opacity: 0.20f, cap: VectorStrokeCap.Butt));
-
-        if (root is not null)
+        if (root is null || total <= 1e-9)
         {
-            var total = ComputeNodeValue(root, 0);
-            if (total > 1e-9)
-            {
-                if (root.Children is { Count: > 0 } topChildren)
-                {
-                    var ringCount = Math.Max(1, ComputeMaxDepth(root, 0));
-                    var ringGap = ringCount > 1 ? 2f : 0f;
-                    var ringThickness = MathF.Max(4f, (outerR - holeR - (ringGap * (ringCount - 1))) / ringCount);
-                    var focused = _focusedBranch.Value;
-                    var hasFocus = focused >= 0 && focused < topChildren.Count;
+            layers.Add(ArcChartVectorHelper.CreateAnnularSectorLayer(
+                cx,
+                cy,
+                holeR,
+                outerR,
+                startAngleDeg: -90f,
+                sweepAngleDeg: 360f,
+                size,
+                size,
+                token.Track,
+                opacity: 0.25f));
+        }
+        else if (root.Children is { Count: > 0 } topChildren)
+        {
+            var ringCount = Math.Max(1, ComputeMaxDepth(root, 0));
+            var ringGap = ringCount > 1 ? 2f : 0f;
+            var ringThickness = MathF.Max(4f, (outerR - holeR - (ringGap * (ringCount - 1))) / ringCount);
+            var focused = _focusedBranch.Value;
+            var hasFocus = focused >= 0 && focused < topChildren.Count;
 
-                    var hoveredWedge = _hoveredWedge.Value;
-                    var effectiveFocus = hasFocus ? focused : -1;
-                    EmitChildrenRings(
-                        layers,
-                        _wedgeHits,
-                        topChildren,
-                        depth: 1,
-                        parentPath: string.IsNullOrWhiteSpace(root.Label) ? string.Empty : root.Label,
-                        startDeg: -90f,
-                        sweepDeg: 360f,
-                        cx,
-                        cy,
-                        size,
-                        holeR,
-                        ringThickness,
-                        ringGap,
-                        inheritedColor: default,
-                        topBranchIndex: -1,
-                        focusedBranch: effectiveFocus,
-                        hoveredWedgeIndex: hoveredWedge,
-                        in token);
-                }
-                else
-                {
-                    var thickness = MathF.Max(4f, outerR - holeR);
-                    var midR = holeR + (thickness * 0.5f);
-                    var arcPath = VectorPath.CreateCircleArc(cx, cy, midR, -90f, 360f);
-                    var color = root.Color ?? token.ResolveSeriesColor(0);
-                    _wedgeHits.Add(new SunburstWedgeHit(root.Label, root.Label, 1, 0, holeR, outerR, -90f, 270f, total, color));
-                    layers.Add(ArcChartVectorHelper.CreateStrokeLayer(arcPath, size, size, color, thickness, cap: VectorStrokeCap.Butt));
-                }
-            }
+            var hoveredWedge = _hoveredWedge.Value;
+            var effectiveFocus = hasFocus ? focused : -1;
+            EmitChildrenRings(
+                layers,
+                _wedgeHits,
+                topChildren,
+                depth: 1,
+                parentPath: string.IsNullOrWhiteSpace(root.Label) ? string.Empty : root.Label,
+                startDeg: -90f,
+                sweepDeg: 360f,
+                cx,
+                cy,
+                size,
+                holeR,
+                ringThickness,
+                ringGap,
+                inheritedColor: default,
+                topBranchIndex: -1,
+                focusedBranch: effectiveFocus,
+                hoveredWedgeIndex: hoveredWedge,
+                in token);
+        }
+        else
+        {
+            var color = root.Color ?? token.ResolveSeriesColor(0);
+            _wedgeHits.Add(new SunburstWedgeHit(root.Label, root.Label, 1, 0, holeR, outerR, -90f, 270f, total, color));
+            layers.Add(ArcChartVectorHelper.CreateAnnularSectorLayer(cx, cy, holeR, outerR, -90f, 360f, size, size, color));
         }
 
         VectorPathTable.For(arena).Set(arena, CanvasNode, new NodeVectorPathSpec(layers.ToArray()));
@@ -435,9 +435,16 @@ public partial class ArcSunburst
         }
         if (sum <= 1e-9) return;
 
+        var positiveCount = 0;
+        for (var i = 0; i < children.Count; i++)
+        {
+            if (vals[i] > 1e-9) positiveCount++;
+        }
+
         var ringInner = holeR + ((depth - 1) * (ringThickness + ringGap));
-        var midR = ringInner + (ringThickness * 0.5f);
-        var angGap = children.Count > 1 ? 1.2f : 0f;
+        var ringOuter = ringInner + ringThickness;
+        var isFullCircleLevel = sweepDeg >= 359.9f;
+        var gapPx = (!isFullCircleLevel || positiveCount > 1) ? 1.8f : 0f;
         var cursorDeg = startDeg;
 
         for (var i = 0; i < children.Count; i++)
@@ -447,10 +454,7 @@ public partial class ArcSunburst
 
             var child = children[i];
             var branchIdx = depth == 1 ? i : topBranchIndex;
-            var rawSweep = (float)(val / sum * sweepDeg);
-            var effGap = rawSweep > angGap * 2.5f ? angGap : 0f;
-            var drawStart = cursorDeg + (effGap * 0.5f);
-            var drawSweep = MathF.Max(0.4f, rawSweep - effGap);
+            var rawSweep = isFullCircleLevel && positiveCount == 1 ? 360f : (float)(val / sum * sweepDeg);
             var wedgeStart = cursorDeg;
             var wedgeEnd = cursorDeg + rawSweep;
             cursorDeg += rawSweep;
@@ -461,22 +465,26 @@ public partial class ArcSunburst
 
             var fullPath = string.IsNullOrEmpty(parentPath) ? child.Label : $"{parentPath} / {child.Label}";
             var thisWedgeIdx = hits.Count;
-            hits.Add(new SunburstWedgeHit(child.Label, fullPath, depth, branchIdx, ringInner, ringInner + ringThickness, wedgeStart, wedgeEnd, val, baseColor));
+            hits.Add(new SunburstWedgeHit(child.Label, fullPath, depth, branchIdx, ringInner, ringOuter, wedgeStart, wedgeEnd, val, baseColor));
 
             var depthAlpha = Math.Clamp(1.0 - ((depth - 1) * 0.16), 0.42, 1.0);
             var isHovered = thisWedgeIdx == hoveredWedgeIndex;
             var isFocused = (focusedBranch < 0 || branchIdx == focusedBranch) && (hoveredWedgeIndex < 0 || isHovered);
             var finalOpacity = isHovered ? 1f : (float)(isFocused ? depthAlpha : depthAlpha * 0.34);
 
-            var arcPath = VectorPath.CreateCircleArc(cx, cy, midR, drawStart, drawSweep);
-            layers.Add(ArcChartVectorHelper.CreateStrokeLayer(
-                arcPath,
+            layers.Add(ArcChartVectorHelper.CreateAnnularSectorLayer(
+                cx,
+                cy,
+                ringInner,
+                isHovered ? ringOuter + 2f : ringOuter,
+                wedgeStart,
+                rawSweep,
                 size,
                 size,
                 baseColor,
-                isHovered ? ringThickness + 2f : ringThickness,
-                opacity: finalOpacity,
-                cap: VectorStrokeCap.Butt));
+                gapPx: gapPx,
+                cornerRadiusPx: 2.0f,
+                opacity: finalOpacity));
 
             if (child.Children is { Count: > 0 } grandchildren && depth < MaxHierarchyDepth)
             {
@@ -486,8 +494,8 @@ public partial class ArcSunburst
                     grandchildren,
                     depth + 1,
                     fullPath,
-                    drawStart,
-                    drawSweep,
+                    wedgeStart,
+                    rawSweep,
                     cx,
                     cy,
                     size,

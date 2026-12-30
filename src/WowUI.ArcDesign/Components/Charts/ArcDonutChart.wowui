@@ -12,7 +12,9 @@
   float InnerRatio = 0.62f,
   string CenterLabel = "",
   string CenterValue = "",
-  bool ShowLegend = true
+  bool ShowLegend = true,
+  float GapPx = 2.2f,
+  float CornerRadiusPx = 2.2f
 ) {
   return (
     <div class="arc-donut-chart">
@@ -128,6 +130,7 @@
   flex-direction: column;
   gap: {token.Space2};
   flex-grow: 1;
+  min-width: 140px;
 }
 
 .arc-donut-legend-row {
@@ -160,6 +163,7 @@
   font-size: {token.TypeSM};
   font-weight: {token.WeightMedium};
   color: {token.TextSecondary};
+  white-space: nowrap;
   flex-grow: 1;
 }
 
@@ -167,5 +171,7 @@
   font-size: {token.TypeSM};
   font-weight: {token.WeightSemibold};
   color: {token.Foreground};
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 </style>
