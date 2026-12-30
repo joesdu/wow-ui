@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>WowUI — .NET 11 原生 GPU 声明式 UI 框架</title>
-  <meta name="description" content="WowUI 是基于 .NET 11 / C# 15、Native AOT 优先的高性能原生 GPU 声明式 UI 框架：编译期 .wowui 单文件组件、NImpeller & Skwasm 渲染、三层 Design Token 与六端统一生态。">
+  <meta name="description" content="WowUI 是基于 .NET 11 / C# 15、Native AOT 优先的高性能原生 GPU 声明式 UI 框架：编译期 .wowui 单文件组件、全六端统一可插拔硬件 GPU 渲染（WowUI.Rendering.Gpu + NImpeller + Skwasm）、三层 Design Token 与 38 包统一生态。">
   <meta property="og:title" content="WowUI — One UI. Six Platforms. Native GPU for .NET 11.">
-  <meta property="og:description" content="编译期 .wowui 单文件组件、零 VDOM Diff、零反射 Native AOT、NImpeller + Skwasm 双后端与 Ant Design / Arc Design 全生态组件库。">
+  <meta property="og:description" content="编译期 .wowui 单文件组件、零 VDOM Diff、零反射 Native AOT、六端统一可插拔硬件 GPU 渲染与 Ant Design / Arc Design 全生态组件库。">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://joesdu.github.io/wow-ui/">
   <meta property="og:image" content="https://raw.githubusercontent.com/joesdu/wow-ui/main/social-preview/social-preview.png">
@@ -68,7 +68,7 @@
                 <span class="nav-drop-badge">Markup</span>
               </a>
               <a class="nav-drop-link" href="docs.html#/architecture">
-                <span class="nav-drop-title" data-zh="渲染管线与 NImpeller" data-en="Pipeline & NImpeller">渲染管线与 NImpeller</span>
+                <span class="nav-drop-title" data-zh="可插拔 GPU 渲染架构" data-en="Pluggable GPU Pipeline">可插拔 GPU 渲染架构</span>
                 <span class="nav-drop-badge">Engine</span>
               </a>
               <a class="nav-drop-link" href="docs.html#/benchmarks-aot">
@@ -140,7 +140,7 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.98 10.98 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
           </svg>
-          <span class="gh-tag" data-gh-stars>v0.1.1</span>
+          <span class="gh-tag" data-gh-stars>v0.2.1</span>
         </a>
 
         <button type="button" class="nav-icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-expanded="false" aria-label="Menu">
@@ -176,16 +176,16 @@
         <div class="hero-copy">
           <a class="release-pill" href="docs.html#/changelog">
             <span class="release-dot" aria-hidden="true"></span>
-            <span class="release-ver">v0.1.1</span>
+            <span class="release-ver">v0.2.1</span>
             <span class="release-sep" aria-hidden="true"></span>
-            <span data-zh="34 个 NuGet 包与 VS / VS Code 插件已发布" data-en="34 NuGet packages & VS / VS Code extensions released">34 个 NuGet 包与 VS / VS Code 插件已发布</span>
+            <span data-zh="38 个 NuGet 包与 VS / VS Code v0.4.2 插件已发布" data-en="38 NuGet packages & VS / VS Code v0.4.2 extensions released">38 个 NuGet 包与 VS / VS Code v0.4.2 插件已发布</span>
             <span aria-hidden="true">›</span>
           </a>
 
           <h1 class="hero-title">WowUI</h1>
           <p class="hero-subtitle" data-zh="面向 Native AOT 与六端的原生 GPU 声明式 UI 框架" data-en="Native GPU Declarative UI Engine for .NET 11 & Six Platforms">面向 Native AOT 与六端的原生 GPU 声明式 UI 框架</p>
-          <p class="hero-lead" data-zh="以编译期 .wowui 单文件组件、零 VDOM Diff 与三层 Design Token 为核，借 Avalonia.NImpeller 与 Skwasm 直驱六端 120fps 原生渲染。" data-en="Compile-time .wowui components, zero VDOM diffing, zero-reflection Native AOT, and three-tier Design Tokens—rendering natively via NImpeller & Skwasm across six platforms.">
-            以编译期 .wowui 单文件组件、零 VDOM Diff 与三层 Design Token 为核，借 Avalonia.NImpeller 与 Skwasm 直驱六端 120fps 原生渲染。
+          <p class="hero-lead" data-zh="以编译期 .wowui 单文件组件、零 VDOM Diff 与三层 Design Token 为核，借全六端默认轻量 WowUI.Rendering.Gpu 与可插拔 NImpeller / Skwasm 直驱 120fps 原生渲染。" data-en="Compile-time .wowui components, zero VDOM diffing, zero-reflection Native AOT, and three-tier Design Tokens—rendering natively via WowUI.Rendering.Gpu, NImpeller & Skwasm across six platforms.">
+            以编译期 .wowui 单文件组件、零 VDOM Diff 与三层 Design Token 为核，借全六端默认轻量 WowUI.Rendering.Gpu 与可插拔 NImpeller / Skwasm 直驱 120fps 原生渲染。
           </p>
 
           <div class="hero-ctas">
@@ -221,7 +221,7 @@
                  height="520"
                  decoding="async"
                  fetchpriority="high"
-                 alt="WowUI Three-Layer Native GPU Engine: Declarative Components & Signal DAG, Pure C# Flexbox/Grid Layout, and NImpeller / Skwasm GPU Substrate" />
+                 alt="WowUI Three-Layer Native GPU Engine: Declarative Components & Signal DAG, Pure C# Flexbox/Grid Layout, and Pluggable GPU Substrate" />
           </div>
         </div>
       </div>
@@ -241,7 +241,7 @@
             </span>
             <span class="hero-plat-chip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-              <span>WebAssembly (Skwasm)</span>
+              <span>WebAssembly (WebGL2 / Skwasm)</span>
             </span>
             <span class="hero-plat-chip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M10 18h4"/></svg>
@@ -321,7 +321,7 @@
               <span class="plat-node-arrow" aria-hidden="true">↗</span>
             </div>
             <h3>Windows · macOS · Linux</h3>
-            <p data-zh="纯原生 [LibraryImport] Win32 / Cocoa / Wayland·X11，直连 NImpeller（Vulkan / Metal）。" data-en="Pure native [LibraryImport] Win32, Cocoa, and Wayland/X11 driving NImpeller (Vulkan / Metal).">纯原生 [LibraryImport] Win32 / Cocoa / Wayland·X11，直连 NImpeller（Vulkan / Metal）。</p>
+            <p data-zh="纯原生 [LibraryImport] Win32 / Cocoa / Wayland·X11，默认 D3D11/Metal/GLES3 (< 100 MB) 并支持按需 NImpeller。" data-en="Pure native [LibraryImport] Win32, Cocoa & Wayland/X11 with < 100 MB default D3D11/Metal/GLES3 + opt-in NImpeller.">纯原生 [LibraryImport] Win32 / Cocoa / Wayland·X11，默认 D3D11/Metal/GLES3 (&lt; 100 MB) 并支持按需 NImpeller。</p>
           </a>
 
           <a class="plat-node-card" href="docs.html#/playground">
@@ -333,7 +333,7 @@
               <span class="plat-node-arrow" aria-hidden="true">↗</span>
             </div>
             <h3>WebAssembly</h3>
-            <p data-zh="统一 DisplayList IR 驱动 Skwasm（SkiaSharp WASM）与 WebGL2，无需 COOP/COEP 响应头。" data-en="Unified DisplayList IR powering Skwasm (SkiaSharp WASM) & WebGL2 with zero COOP/COEP headers.">统一 DisplayList IR 驱动 Skwasm（SkiaSharp WASM）与 WebGL2，无需 COOP/COEP 响应头。</p>
+            <p data-zh="统一 19 类 DisplayList IR 驱动 WebGL 2.0 (0 KB 字体下载) 与 Skwasm，无需 COOP/COEP 响应头。" data-en="Unified 19-command DisplayList IR powering WebGL 2.0 (0 KB font download) & Skwasm without COOP/COEP.">统一 19 类 DisplayList IR 驱动 WebGL 2.0 (0 KB 字体下载) 与 Skwasm，无需 COOP/COEP 响应头。</p>
           </a>
 
           <a class="plat-node-card" href="docs.html#/cross-platform">
@@ -345,7 +345,7 @@
               <span class="plat-node-arrow" aria-hidden="true">↗</span>
             </div>
             <h3>Android · iOS</h3>
-            <p data-zh="SurfaceView / CAMetalLayer 宿主、安全区与触控路由、后台无损重建 Surface。" data-en="SurfaceView & CAMetalLayer hosts, SafeArea & touch routing, lossless background surface recovery.">SurfaceView / CAMetalLayer 宿主、安全区与触控路由、后台无损重建 Surface。</p>
+            <p data-zh="Android NativeAOT APK 仅 5.70 MB，内置自适应沉浸状态栏、120fps 软键盘抬升与手势预测返回。" data-en="5.70 MB Android NativeAOT APK & iOS Metal AOT with adaptive system bars, 120fps IME lift & predictive back.">Android NativeAOT APK 仅 5.70 MB，内置自适应沉浸状态栏、120fps 软键盘抬升与手势预测返回。</p>
           </a>
 
           <a class="plat-node-card" href="docs.html#/benchmarks-aot">
@@ -449,13 +449,13 @@
       <div class="wrap tasks-grid">
         <div class="tasks-aside">
           <h2 data-zh="开发中的常见任务" data-en="Everyday Engineering Workflows">开发中的常见任务</h2>
-          <p data-zh="从第一个窗口、IDE 实时分栏预览、F12 盒模型审查到 Native AOT 体积门禁，全链路开箱即用。" data-en="From your first window, IDE live preview, and F12 box-model inspection to Native AOT budget gates—ready out of the box.">
-            从第一个窗口、IDE 实时分栏预览、F12 盒模型审查到 Native AOT 体积门禁，全链路开箱即用。
+          <p data-zh="从第一个窗口、IDE 进程内 Roslyn 实时设计器、F12 v2 变更账本到 Native AOT 体积门禁，全链路开箱即用。" data-en="From your first window, in-process Roslyn IDE designer, and F12 v2 inspector to Native AOT budget gates—ready out of the box.">
+            从第一个窗口、IDE 进程内 Roslyn 实时设计器、F12 v2 变更账本到 Native AOT 体积门禁，全链路开箱即用。
           </p>
           <div class="tasks-deep-links">
             <a href="docs.html#/architecture" data-zh="引擎架构" data-en="Architecture">引擎架构</a>
             <a href="docs.html#/benchmarks-aot" data-zh="性能基准" data-en="Benchmarks">性能基准</a>
-            <a href="docs.html#/versioning" data-zh="34 个 NuGet 包" data-en="34 NuGet Packages">34 个 NuGet 包</a>
+            <a href="docs.html#/versioning" data-zh="38 个 NuGet 包" data-en="38 NuGet Packages">38 个 NuGet 包</a>
           </div>
         </div>
 
@@ -472,8 +472,8 @@
           <a class="task-row" href="docs.html#/tutorial-10">
             <span class="task-num">02</span>
             <div>
-              <h3 data-zh="用 F12 调试器与热重载定位布局" data-en="Inspect Layout with F12 & Dual-Path Hot Reload">用 F12 调试器与热重载定位布局</h3>
-              <p data-zh="一行 builder.UseDeveloperTools() 启用原生 GPU F12 面板（65+ CSS 属性热改、64 步撤销）与亚 100ms 样式热替换，Release 自动零字节裁剪。" data-en="Enable native GPU F12 DevTools (65+ live CSS properties, 64-step undo) and sub-100ms style hot-patch with one line—trimmed to 0 bytes in Release.">一行 builder.UseDeveloperTools() 启用原生 GPU F12 面板（65+ CSS 属性热改、64 步撤销）与亚 100ms 样式热替换，Release 自动零字节裁剪。</p>
+              <h3 data-zh="用 F12 DevTools v2 与热重载定位布局" data-en="Inspect Layout with F12 v2 & Dual-Path Hot Reload">用 F12 DevTools v2 与热重载定位布局</h3>
+              <p data-zh="安装 WowUI.Desktop.DevTools 并启用 builder.UseDeveloperTools()，获得独立窗口/停靠/远程 F12 面板与亚 100ms 热替换，Release 自动剥离至 0 个开发期 DLL。" data-en="Add WowUI.Desktop.DevTools + builder.UseDeveloperTools() for docked/windowed/remote F12 & sub-100ms hot-patch—auto-stripped to 0 dev DLLs in Release.">安装 WowUI.Desktop.DevTools 并启用 builder.UseDeveloperTools()，获得独立窗口/停靠/远程 F12 面板与亚 100ms 热替换，Release 自动剥离至 0 个开发期 DLL。</p>
             </div>
             <span class="task-arrow" aria-hidden="true">↗</span>
           </a>
@@ -482,7 +482,7 @@
             <span class="task-num">03</span>
             <div>
               <h3 data-zh="Design Token 换肤与零分配动效" data-en="Three-Tier Design Tokens & Zero-Alloc Theming">Design Token 换肤与零分配动效</h3>
-              <p data-zh="Seed → Map → Alias → ComponentToken 三层派生，支持 Light / Dark / Compact 实时切换，万节点换肤仅 1.15 ms / 0 B。" data-en="Derive Seed → Map → Alias → ComponentTokens with Light, Dark, and Compact algorithms—10k-node theme switching in 1.15 ms / 0 B.">Seed → Map → Alias → ComponentToken 三层派生，支持 Light / Dark / Compact 实时切换，万节点换肤仅 1.15 ms / 0 B。</p>
+              <p data-zh="Seed → Map → Alias → ComponentToken 三层派生，支持 Light / Dark / Compact 与 CSS var() / backdrop-filter，万节点换肤仅 1.15 ms / 0 B。" data-en="Derive Seed → Map → Alias → ComponentTokens with Light, Dark, Compact, CSS var() & backdrop-filter—10k-node theme switch in 1.15 ms / 0 B.">Seed → Map → Alias → ComponentToken 三层派生，支持 Light / Dark / Compact 与 CSS var() / backdrop-filter，万节点换肤仅 1.15 ms / 0 B。</p>
             </div>
             <span class="task-arrow" aria-hidden="true">↗</span>
           </a>
@@ -491,7 +491,7 @@
             <span class="task-num">04</span>
             <div>
               <h3 data-zh="组合 8 大原生组件库与 2,199 个矢量图标" data-en="Compose 8 Native Libraries & 2,199 Vector Icons">组合 8 大原生组件库与 2,199 个矢量图标</h3>
-              <p data-zh="按需接入 Ant Design（70 组件）、Arc Design（276 组件）、Charts（42 图表）、AI X（16）、Web3（12）、Mobile（69）、LiveMarkdown 与 Lucide 图标。" data-en="Mix Ant Design (70), Arc Design (276), Charts (42), AI X (16), Web3 (12), Mobile (69), LiveMarkdown, and Lucide icons with full AOT tree-shaking.">按需接入 Ant Design（70 组件）、Arc Design（276 组件）、Charts（42 图表）、AI X（16）、Web3（12）、Mobile（69）、LiveMarkdown 与 Lucide 图标。</p>
+              <p data-zh="单包安装自动传递源生成器，按需接入 Ant Design（70 组件）、Arc Design（276 组件）、Charts（42 图表）、AI X（16）、Web3（12）、Mobile（69）、LiveMarkdown 与 Lucide 图标。" data-en="Single-package compile-time generators across Ant Design (70), Arc Design (276), Charts (42), AI X (16), Web3 (12), Mobile (69), LiveMarkdown & Lucide.">单包安装自动传递源生成器，按需接入 Ant Design（70 组件）、Arc Design（276 组件）、Charts（42 图表）、AI X（16）、Web3（12）、Mobile（69）、LiveMarkdown 与 Lucide 图标。</p>
             </div>
             <span class="task-arrow" aria-hidden="true">↗</span>
           </a>
@@ -500,7 +500,7 @@
             <span class="task-num">05</span>
             <div>
               <h3 data-zh="零警告发布 Native AOT 与无 GPU 测试" data-en="Ship Zero-Warning Native AOT & Headless Tests">零警告发布 Native AOT 与无 GPU 测试</h3>
-              <p data-zh="内置 verify.ps1 一键门禁、1,294+ 无 GPU 单元测试、视觉回归对比与 4 大 Native AOT 体积/冷启动预算校验。" data-en="Automated verify.ps1 pipeline, 1,294+ headless unit tests, pixel-exact visual regression, and Native AOT size/TTFF budget checks.">内置 verify.ps1 一键门禁、1,294+ 无 GPU 单元测试、视觉回归对比与 4 大 Native AOT 体积/冷启动预算校验。</p>
+              <p data-zh="内置 verify.ps1 一键门禁、1,590+ 无 GPU 单元测试、视觉回归对比与 4 大 Native AOT 体积/冷启动预算校验。" data-en="Automated verify.ps1 pipeline, 1,590+ headless unit tests, pixel-exact visual regression, and Native AOT size/TTFF budget checks.">内置 verify.ps1 一键门禁、1,590+ 无 GPU 单元测试、视觉回归对比与 4 大 Native AOT 体积/冷启动预算校验。</p>
             </div>
             <span class="task-arrow" aria-hidden="true">↗</span>
           </a>
@@ -552,12 +552,12 @@
           <img src="layers.svg" width="26" height="26" alt="">
           <span>Wow<span class="accent">UI</span></span>
         </a>
-        <p class="footer-tagline" data-zh="面向 .NET 11 的原生 GPU 声明式 UI 框架。编写 .wowui 与 C# 15，以零反射 Native AOT 与统一渲染后端直达六端。" data-en="Native GPU declarative UI framework for .NET 11. Write .wowui & C# 15, ship zero-reflection Native AOT across six platforms.">
+        <p class="footer-tagline" data-zh="面向 .NET 11 的原生 GPU 声明式 UI 框架。编写 .wowui 与 C# 15，以零反射 Native AOT 与统一可插拔 GPU 渲染后端直达六端。" data-en="Native GPU declarative UI framework for .NET 11. Write .wowui & C# 15, ship zero-reflection Native AOT across six platforms.">
           面向 .NET 11 的原生 GPU 声明式 UI 框架。<strong>编写 .wowui 与 C# 15，以零反射 Native AOT 直达六端。</strong>
         </p>
         <div class="footer-badges">
           <span class="footer-badge">Native AOT</span>
-          <span class="footer-badge">NImpeller + Skwasm</span>
+          <span class="footer-badge">Gpu · NImpeller · Skwasm</span>
           <span class="footer-badge" data-zh="零 VDOM Diff" data-en="Zero VDOM Diff">零 VDOM Diff</span>
           <span class="footer-badge">AntDesign + ArcDesign</span>
         </div>
@@ -600,7 +600,7 @@
             <li><a href="docs.html#/architecture" data-zh="架构设计蓝图" data-en="Architecture">架构设计蓝图</a></li>
             <li><a href="docs.html#/cross-platform" data-zh="六端跨平台矩阵" data-en="Six-Platform Guide">六端跨平台矩阵</a></li>
             <li><a href="docs.html#/benchmarks-aot" data-zh="性能基准与 AOT 预算" data-en="Benchmarks & AOT">性能基准与 AOT 预算</a></li>
-            <li><a href="docs.html#/versioning" data-zh="34 个 NuGet 包拓扑" data-en="34 NuGet Packages">34 个 NuGet 包拓扑</a></li>
+            <li><a href="docs.html#/versioning" data-zh="38 个 NuGet 包拓扑" data-en="38 NuGet Packages">38 个 NuGet 包拓扑</a></li>
           </ul>
         </div>
 
@@ -608,7 +608,7 @@
           <h4 data-zh="开发者与 AI 资源" data-en="Developers & AI">开发者与 AI 资源</h4>
           <ul>
             <li><a href="https://github.com/joesdu/wow-ui" target="_blank" rel="noopener" data-zh="GitHub 仓库 ↗" data-en="GitHub Repository ↗">GitHub 仓库 ↗</a></li>
-            <li><a href="docs.html#/changelog" data-zh="更新日志 (v0.1.1)" data-en="Changelog (v0.1.1)">更新日志 (v0.1.1)</a></li>
+            <li><a href="docs.html#/changelog" data-zh="更新日志 (v0.2.1)" data-en="Changelog (v0.2.1)">更新日志 (v0.2.1)</a></li>
             <li><a href="docs.html#/ai-guide" data-zh="AI-First 开发指南" data-en="AI-First Guide">AI-First 开发指南</a></li>
             <li><a href="llms.txt" target="_blank" rel="noopener">llms.txt (AI Index)</a></li>
             <li><a href="llms-full.txt" target="_blank" rel="noopener">llms-full.txt (Full Docs)</a></li>
@@ -619,7 +619,7 @@
       <div class="footer-bottom">
         <div class="footer-bottom-left">
           <span>© 2026 WowUI · MIT License</span>
-          <span class="footer-meta-pill">.NET 11 · C# 15 · Native AOT · v0.1.1</span>
+          <span class="footer-meta-pill">.NET 11 · C# 15 · Native AOT · v0.2.1</span>
         </div>
 
         <button type="button" class="nav-icon-btn" data-theme-toggle>

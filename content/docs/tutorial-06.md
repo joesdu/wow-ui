@@ -52,54 +52,50 @@ scheduler.FlushFrame();
 
 ## 6.2 流式编程首选：`WowUI.Reactive.R3`（`D-02`）
 
-处理搜索框防抖、节流点击、定时器采样等流式场景时，给 **`G:\work\NoteDesk\NoteDesk.csproj`** 追加 `WowUI.Reactive.R3`：
+处理搜索框防抖、节流点击、实时遥测采样、双向 `ReactiveProperty` 表单与并发可控异步命令时，给项目追加 `WowUI.Reactive.R3` 并在宿主入口调用 **`builder.UseR3()`**（支持 Desktop / Mobile / Browser 三端及多窗口隔离，零 `ThreadPool` 依赖、有帧任务时自动按 VSync/rAF 推进、空闲时自动 0% CPU 休眠）：
 
-```xml
-<PackageReference Include="WowUI.Reactive.R3" Version="0.2.0-beta.1" />
+```csharp
+var builder = WowUIDesktopApplication.CreateBuilder(args);
+builder.UseR3();          // 自动按窗口挂接 WowUiR3FrameProvider、TimeProvider 与异常桥接
+builder.UseArcDesign();   // 或 builder.UseAntDesign()
 ```
 
-为每个窗口创建一个独立的 `WowUiR3FrameProvider(scheduler)`——它**零 `ThreadPool` 依赖**，在桌面 Native AOT 与单线程 WebAssembly 上行为完全一致：
+在 `.wowui` 组件（支持直接写 `@using R3;`，无需担心 `DisposableBag` 冲突）或代码后置中使用组件级辅助方法，组件卸载时所有 R3 订阅与帧任务自动 LIFO 释放：
 
 ```csharp
 using R3;
 using WowUI.Reactive;
 using WowUI.Reactive.R3;
-using DisposableBag = WowUI.Core.DisposableBag;
 
-var frameProvider = new WowUiR3FrameProvider(scheduler);
-var disposables = new DisposableBag();
-var searchKeyword = new Signal<string>("", scheduler);
+// 1. Signal -> R3 -> Signal 双向搜索防抖 + AwaitOperation.Switch 自动取消过期请求
+var searchQuery = new Signal<string>("");
+IReadOnlySignal<SearchResult> results = searchQuery
+    .ToObservable(emitInitialValue: false)
+    .Debounce(TimeSpan.FromMilliseconds(220), timeProvider) // 或 .DebounceFrame(10, this.UseFrameProvider())
+    .DistinctUntilChanged()
+    .SelectAwait((q, ct) => searchService.SearchAsync(q, ct), AwaitOperation.Switch)
+    .ToSignal(SearchResult.Empty, this);
 
-using var inputSubject = new R3.Subject<string>();
-using var counterStream = new R3.Subject<int>(); // 示例流占位；实际可换成点击/定时等外部 Observable<int>
+// 2. 纯 R3 ViewModel 的 ReactiveProperty<T> 与 WowUI Signal<T> 双向同步（跨线程安全、无回环）
+Signal<double> seats = this.UseTwoWayReactiveProperty(vm.SeatCount);
+IReadOnlySignal<bool> canDeploy = this.UseReactiveProperty(vm.CanDeploy);
 
-// 1. 连续输入等待 2 个安静帧后才写入 Signal；随 disposables.Dispose() 自动退订并丢弃在途写入
-inputSubject
-    .DebounceFrame(2, frameProvider)
-    .BindToSignal(searchKeyword, ref disposables);
+// 3. 并发策略可控的 R3 异步命令（支持 Drop / Switch / Sequential / Parallel，直接绑定 ArcButton Command/Loading）
+var deployCmd = new WowR3AsyncCommand(
+    DeployAsync,
+    canExecute: canDeploy,
+    awaitOperation: AwaitOperation.Switch).AddTo(this);
 
-// 2. 也可直接生成只读 Signal
-IReadOnlySignal<int> throttledCount = counterStream
-    .ThrottleFirstFrame(2, frameProvider)
-    .ToSignal(0, ref disposables, scheduler);
-
-// 3. 挂载生命周期感知回调（跨线程消息自动封送到 scheduler 作用域）
-inputSubject.SubscribeWith(
-    keyword => Console.WriteLine($"触发搜索：{keyword}"),
-    ref disposables,
-    scheduler);
-
-// 模拟 2 帧后触发（单元测试中无需 Task.Delay）
-inputSubject.OnNext("w");
-inputSubject.OnNext("wowui");
-frameProvider.AdvanceFrames(2);
-scheduler.FlushFrame();
-Console.WriteLine($"[R3] Keyword={searchKeyword.Peek()}");
-
-disposables.Dispose();
+// 4. 后台线程事件流通过 ObserveOnFrame + ChunkFrame 安全合帧上屏
+bgSubject
+    .ObserveOnFrame()
+    .ChunkFrame(4, this.UseFrameProvider())
+    .SubscribeWith(batch => ProcessBatch(batch), this);
 ```
 
-> **提示**：如果你已有基于 `System.Reactive`（Rx.NET / ReactiveUI）的代码库，可安装 **`WowUI.Reactive.Rx`** 兼容包，通过 `new WowUiRxFrameScheduler(scheduler, timeProvider)` 与 `observable.ToSignal(...)` 无缝接入同一帧循环。
+> **完整实战示例**：查看仓库内基于 `WowUI.ArcDesign` 的四页签演示工程 [`samples/WowUI.Demo.R3Arc`](../../samples/WowUI.Demo.R3Arc)（涵盖实时 GPU 图表遥测、搜索防抖与 `Switch` 取消、`ReactiveProperty` + `CombineLatest` + `WowR3AsyncCommand` 表单、动态子组件卸载零泄漏验证）。
+>
+> **Rx.NET 兼容提示**：如果你已有基于 `System.Reactive`（Rx.NET / ReactiveUI）的代码库，可安装 **`WowUI.Reactive.Rx`** 兼容包，通过 `new WowUiRxFrameScheduler(scheduler, timeProvider)` 与 `observable.ToSignal(...)` 无缝接入同一帧循环。
 
 ---
 

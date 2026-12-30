@@ -4,7 +4,7 @@
 
 - 总体架构与设计原理：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 快速上手与 NuGet 安装：[GETTING_STARTED.md](GETTING_STARTED.md)
-- SemVer 2.0 版本策略与 27 个 NuGet 包分层：[VERSIONING.md](VERSIONING.md)
+- SemVer 2.0 版本策略与 39 个 NuGet 包分层：[VERSIONING.md](VERSIONING.md)
 - 性能基准与 Native AOT 预算：[BENCHMARKS_AND_AOT.md](BENCHMARKS_AND_AOT.md)
 - 唯一执行计划与任务状态：[ROADMAP.md](ROADMAP.md)
 
@@ -19,6 +19,7 @@
 | **`D-01`** | WebAssembly 渲染后端 | **Skwasm / Skia WASM**（`SkiaSharp 3.119.4` + `SkiaSharp.NativeAssets.WebAssembly 3.119.4`），落地为 `WowUI.Rendering.Web` 中的 `SkiaWasmRenderBackend`；保留既有 `WebGpuRenderBackend`（`WOW2` 二进制编解码）向后兼容 | 一次性覆盖全部 17 类 `DisplayList` 指令（高斯模糊阴影、线性/径向渐变、`ClipOperation.Difference`、`SaveLayer`、`RepaintBoundary` `SKPicture` 缓存、`SimdCodecs` 图像与富文本），实现桌面级视觉一致性；`SkiaSharp` 依赖严格隔离在 Web 后端，**零增加**桌面 Native AOT 体积 |
 | **`D-02`** | 响应式流生态主轴 | **`WowUI.Reactive.R3` 为官方首选推荐适配器**；**`WowUI.Reactive.Rx` 保留为官方兼容包**（零编译警告、100% 完整 API） | R3 以零分配、`FrameProvider` + `TimeProvider` 驱动，无 `ThreadPool` 依赖，天然适配桌面 Native AOT 与单线程 WebAssembly；`WowUI.Reactive.Rx` 保障已有 `System.Reactive` / ReactiveUI 业务代码平滑迁移 |
 | **`D-05`** | macOS / Linux 桌面窗口层 | **纯原生 `[LibraryImport]`**（macOS Cocoa/ObjC + `CAMetalLayer` + Metal；Linux Wayland + X11/Xlib + Vulkan），不引入 SDL3 等外部原生封装库 | 与 Win32 后端保持完全一致的零反射 Native AOT 互操作形态，无额外第三方动态库分发负担，精确掌控 Retina/HiDPI 缩放、IME 与原生无障碍树 |
+| **`D-13` / `D-14`** | 全六端统一可插拔 GPU 渲染引擎 | **三大统一宿主（`WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`）默认搭载零第三方原生库依赖的 `WowUI.Rendering.Gpu`（`builder.UseGpuRenderer()`）**；`WowUI.Rendering.Impeller`（`builder.UseImpeller()`）与 `WowUI.Rendering.Web`（`builder.UseSkiaWasm()`，`D-01`）均为独立按需包 | 彻底消除桌面核显 4x MSAA 显存膨胀（桌面常态 `30–65 MB`）、移动端 `libimpeller.so` 包体（Android NativeAOT APK 降至 `5.70 MB`）及浏览器 `libSkiaSharp.a` 与中文字体下载（WebGL 2.0 + `Canvas2D` 原生系统字体图集实现 `0 KB` 字体下载），同时 100% 保留 Impeller 与 SkiaWasm 按需切换能力 |
 
 ---
 
@@ -217,7 +218,7 @@ flowchart TD
   - Android（`M9-03` `[x]`）：`net11.0-android` 签名 Release APK（16 MB 含 `libimpeller.so` 6.23 MB，0 警告），Android 16（API 36 WHPX Intel Iris Xe）实机触控 `0→3`、亮/暗主题切换、后台 `SurfaceDestroyed→SurfaceRecreated`（67–69 ms 状态零丢失）、Vulkan 与 OpenGL ES 3.0 双路径验证及亮/暗截屏目检；
   - iOS（`M9-04` `[x]`）：GitHub Actions `xcode-27` 云端（`Xcode 27.2 Build 27B52` + `.NET 11.0.101` + `ios 27.2.11039`，Run `49965800931`）完成 `ios-arm64` 真机 AOT 与 `iossimulator-arm64` 0 警告构建及 `Frameworks/impeller.framework/impeller` Mach-O `arm64` 校验，并在真实 `iPhone Air (iOS 27.2)` 模拟器完成 `NImpeller (Metal Live GPU, DualThread)` 渲染（`Presented=7`、`Fonts=4`、`SafeAreaTop=68`）、触控计数 `0→3`、暗色切换、后台暂停恢复 `OutstandingDrawables=0` 与截屏目检；
   - WebAssembly 后端（`M9-05` `[x]`）：本机 `SkiaSharp` 真实光栅化渲染 Showcase PNG 截屏、Bun `skwasm-host.test.js` 宿主单测、`wasm-tools` `browser-wasm` `.wasm` 发布（`dotnet.native.wasm` 7.63 MB / Brotli 2.21 MB，0 警告）以及真实浏览器实机点击、换肤、字体加载、0 控制台错误与截屏验收；
-  - 全部 27 个 NuGet 包打包与仓库外独立消费者烟雾测试（`build/pack.ps1`）；
+  - 全部 38 个 NuGet 包打包与仓库外独立消费者、5 套模板及 SDK 烟雾测试（`build/pack.ps1`）；
   - `.github/workflows/ci.yml` 云端 GitHub Actions 全 6 作业持续实跑（`Commit Attribution Guard`、`Windows x64`、`linux-x64`、`macos-arm64` 含 Metal 截屏、`VS Code Extension` 与 `xcode-27` `iOS` 含模拟器 Metal 截屏）。
 - **实体物理设备可选复核边界（诚实标注）**：
   - `M9-01` 物理 Mac 硬件 Retina 2x 显示与交互式鼠键/中文 IME/VoiceOver 手工体验（云端 Apple Silicon 已完成 `osx-arm64` AOT + Cocoa/Metal 30/30 与 Light/Dark 双截屏验收）；
