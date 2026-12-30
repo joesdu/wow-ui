@@ -117,7 +117,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         CssWordBreak WordBreak,
         CssOverflowWrap OverflowWrap);
 
-    private readonly record struct StyledGlyphCluster(
+    internal readonly record struct StyledGlyphCluster(
         int CodePoint,
         int Utf16Start,
         int Utf16Length,
@@ -138,7 +138,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         bool IsColorGlyph,
         nint ShapedLine = 0);
 
-    private readonly record struct LaidOutLine(
+    internal readonly record struct LaidOutLine(
         int StartCluster,
         int Count,
         float WidthLogical,
@@ -592,12 +592,13 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
                 for (var k = 0; k < line.Count; k++)
                 {
                     var cl = clusters[line.StartCluster + k];
-                    if (cl.CodePoint is '\r' or '\n')
+                    if (cl.CodePoint is '\r' or '\n' || IsZeroWidthFormatCodePoint(cl.CodePoint))
                     {
                         continue;
                     }
 
-                    var advPhys = (cl.AdvanceLogical * scale) + (k + 1 < line.Count ? letterSpacingPhys : 0f);
+                    var hasNextVisible = HasFollowingMeasuredCluster(clusters, line.StartCluster, line.Count, k + 1);
+                    var advPhys = (cl.AdvanceLogical * scale) + (hasNextVisible ? letterSpacingPhys : 0f);
                     if ((cl.BackgroundRgba >> 24) != 0u && advPhys > 0f)
                     {
                         outputDecorations.Add(new PositionedDecorationRect(
@@ -1157,6 +1158,10 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
             0u,
             request.LineHeight,
             clusters);
+        if (clusters.Count == 0)
+        {
+            return new TextMetrics(0f, lineHeight, baseline, 1, 0f, 0f);
+        }
 
         var style = new TextParagraphStyle
         {
@@ -1432,7 +1437,13 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
                 charBuf[1] = 0;
             }
 
-            if (cp is '\r' or '\n')
+            if (cp == '\r')
+            {
+                idx += step;
+                continue;
+            }
+
+            if (cp == '\n')
             {
                 destination.Add(new StyledGlyphCluster(
                     cp,
@@ -1480,7 +1491,13 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
                 }
             }
 
-            if (cp is 0xFE0E or 0xFE0F or 0x200D or 0x200B)
+            if (IsVariationSelectorOrEnclosingMark(cp))
+            {
+                idx += step;
+                continue;
+            }
+
+            if (cp is 0x200D or 0x200B)
             {
                 destination.Add(new StyledGlyphCluster(
                     cp,
@@ -1914,18 +1931,59 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         TextParagraphStyle? style,
         List<LaidOutLine> lines)
     {
-        lines.Clear();
         if (_wrapFlagsScratch.Length < clusters.Count)
         {
             Array.Resize(ref _wrapFlagsScratch, Math.Max(clusters.Count, _wrapFlagsScratch.Length * 2));
         }
 
-        var flags = _wrapFlagsScratch.AsSpan(0, clusters.Count);
+        BuildWrappedClusterLinesCore(
+            clusters,
+            _wrapFlagsScratch.AsSpan(0, clusters.Count),
+            baseFontSize,
+            maxWidthLogical,
+            style,
+            lines);
+    }
+
+    internal static void BuildWrappedClusterLinesCore(
+        List<StyledGlyphCluster> clusters,
+        Span<byte> flags,
+        float baseFontSize,
+        float maxWidthLogical,
+        TextParagraphStyle? style,
+        List<LaidOutLine> lines)
+    {
+        const byte FlagSpace = 1 << 0;
+        const byte FlagWide = 1 << 1;
+        const byte FlagZeroWidth = 1 << 2;
+        const byte FlagJoiner = 1 << 3;
+
+        lines.Clear();
         for (var i = 0; i < clusters.Count; i++)
         {
-            var codePoint = clusters[i].CodePoint;
-            flags[i] = (byte)((codePoint <= 0xFFFF && char.IsWhiteSpace((char)codePoint) ? 1 : 0)
-                | (FontFallbackResolver.IsEmojiCodePoint(codePoint) || FontFallbackResolver.IsCjkOrWideCodePoint(codePoint) ? 2 : 0));
+            var cl = clusters[i];
+            var codePoint = cl.CodePoint;
+            if (codePoint is '\r' or '\n')
+            {
+                flags[i] = 0;
+            }
+            else if (codePoint == 0x200B && cl.ShapedLine == 0)
+            {
+                flags[i] = FlagSpace | FlagZeroWidth;
+            }
+            else if (codePoint == 0x200D && cl.ShapedLine == 0)
+            {
+                flags[i] = FlagZeroWidth | FlagJoiner;
+            }
+            else if (cl.ShapedLine == 0 && IsZeroWidthFormatCodePoint(codePoint))
+            {
+                flags[i] = FlagZeroWidth;
+            }
+            else
+            {
+                flags[i] = (byte)((codePoint <= 0xFFFF && char.IsWhiteSpace((char)codePoint) ? FlagSpace : 0)
+                    | (cl.IsColorGlyph || FontFallbackResolver.IsEmojiCodePoint(codePoint) || FontFallbackResolver.IsCjkOrWideCodePoint(codePoint) ? FlagWide : 0));
+            }
         }
 
         var hasConstraint = float.IsFinite(maxWidthLogical) && maxWidthLogical > 0f;
@@ -1937,12 +1995,18 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         var maxH = baseFontSize * 1.4f;
         var maxAsc = baseFontSize * 0.8f;
         var lastBreak = default(LaidOutLine);
+        var hasMeasuredCluster = false;
+        byte prevFlag = 0;
 
         for (var i = 0; i < clusters.Count; i++)
         {
             var cl = clusters[i];
             if (cl.CodePoint == '\r')
             {
+                if (i == lineStart)
+                {
+                    lineStart = i + 1;
+                }
                 continue;
             }
 
@@ -1954,40 +2018,55 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
                 maxH = cl.LineHeightLogical;
                 maxAsc = cl.AscentLogical;
                 lastBreak = default;
+                hasMeasuredCluster = false;
+                prevFlag = 0;
                 continue;
             }
 
-            var addW = (i > lineStart ? letterSpacing : 0f) + cl.AdvanceLogical;
-            if (hasConstraint && i > lineStart)
+            var flag = flags[i];
+            var isSpace = (flag & FlagSpace) != 0;
+            var isWide = (flag & FlagWide) != 0;
+            var isZeroWidth = (flag & FlagZeroWidth) != 0;
+            var isJoiner = (flag & FlagJoiner) != 0;
+
+            var addW = (hasMeasuredCluster && !isZeroWidth ? letterSpacing : 0f) + cl.AdvanceLogical;
+            if (hasConstraint && hasMeasuredCluster)
             {
-                var isSpace = (flags[i] & 1) != 0;
-                var isWide = (flags[i] & 2) != 0;
-                var prevWasSpace = (flags[i - 1] & 1) != 0;
-                var prevWasWide = (flags[i - 1] & 2) != 0;
-                // Break before a space run or on either side of a wide cluster.
+                var prevWasSpace = (prevFlag & FlagSpace) != 0;
+                var prevWasWide = (prevFlag & FlagWide) != 0;
+                var prevWasJoiner = (prevFlag & FlagJoiner) != 0;
+                // Break before a space/ZWSP run or on either side of a wide cluster,
+                // unless attached by a zero-width modifier or glued by a ZWJ joiner.
                 // Only the prefix [lineStart, i) has been accepted at this point.
-                if (!breakAll && !prevWasSpace && (isSpace || isWide || prevWasWide))
+                if (!breakAll
+                    && !prevWasSpace
+                    && !prevWasJoiner
+                    && !isJoiner
+                    && (!isZeroWidth || isSpace)
+                    && (isSpace || isWide || prevWasWide))
                 {
                     lastBreak = new LaidOutLine(lineStart, i - lineStart, curW, maxH, maxAsc);
                 }
 
-                if (!isSpace && curW + addW > maxWidthLogical + 0.01f)
+                if (!isSpace && !isZeroWidth && curW + addW > maxWidthLogical + 0.01f)
                 {
                     var line = lastBreak.Count > 0
                         ? lastBreak
                         : new LaidOutLine(lineStart, i - lineStart, curW, maxH, maxAsc);
                     lines.Add(line);
                     lineStart += line.Count;
-                    while (lineStart < i && (flags[lineStart] & 1) != 0)
+                    while (lineStart < i && ((flags[lineStart] & FlagSpace) != 0 || clusters[lineStart].CodePoint == '\r'))
                     {
                         lineStart++;
                     }
 
                     curW = 0f;
                     lastBreak = default;
+                    hasMeasuredCluster = false;
+                    prevFlag = 0;
                     if (lineStart < i)
                     {
-                        // Re-measure the unfinished word at the start of the next line.
+                        // Re-measure the unfinished word or joined sequence at the start of the next line.
                         i = lineStart - 1;
                         continue;
                     }
@@ -1998,13 +2077,20 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
             curW += addW;
             maxH = i == lineStart ? cl.LineHeightLogical : MathF.Max(maxH, cl.LineHeightLogical);
             maxAsc = i == lineStart ? cl.AscentLogical : MathF.Max(maxAsc, cl.AscentLogical);
+            if (!isZeroWidth)
+            {
+                hasMeasuredCluster = true;
+            }
+            if (!isZeroWidth || isSpace || isJoiner)
+            {
+                prevFlag = flag;
+            }
         }
 
         if (lineStart <= clusters.Count)
         {
             lines.Add(new LaidOutLine(lineStart, clusters.Count - lineStart, curW, maxH, maxAsc));
         }
-
     }
 
     private static float ComputeMinIntrinsicWidth(
@@ -2037,7 +2123,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         for (var i = 0; i < clusters.Count; i++)
         {
             var cp = clusters[i].CodePoint;
-            if (cp is '\r' or '\n' || (cp <= 0xFFFF && char.IsWhiteSpace((char)cp)))
+            if (cp is '\r' or '\n' || (cp == 0x200B && clusters[i].ShapedLine == 0) || (cp <= 0xFFFF && char.IsWhiteSpace((char)cp)))
             {
                 if (curWord > maxWord)
                 {
@@ -2045,6 +2131,11 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
                 }
                 curWord = 0f;
                 wordCount = 0;
+                continue;
+            }
+
+            if (clusters[i].ShapedLine == 0 && IsZeroWidthFormatCodePoint(cp))
+            {
                 continue;
             }
 
@@ -2076,7 +2167,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
 
     private static float EstimateFallbackAdvance(int cp, float fontSize)
     {
-        if (cp is 0xFE0E or 0xFE0F or 0x200D or 0x200B)
+        if (IsZeroWidthFormatCodePoint(cp))
         {
             return 0f;
         }
@@ -2094,6 +2185,29 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         }
         return fontSize * 0.6f;
     }
+
+    private static bool HasFollowingMeasuredCluster(
+        List<StyledGlyphCluster> clusters,
+        int lineStart,
+        int lineCount,
+        int nextOffset)
+    {
+        for (var i = nextOffset; i < lineCount; i++)
+        {
+            var cl = clusters[lineStart + i];
+            if (cl.CodePoint is not '\r' and not '\n' && (cl.ShapedLine != 0 || !IsZeroWidthFormatCodePoint(cl.CodePoint)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsVariationSelectorOrEnclosingMark(int cp)
+        => cp is (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF) or 0x20E3;
+
+    private static bool IsZeroWidthFormatCodePoint(int cp)
+        => cp is 0x200B or 0x200D || IsVariationSelectorOrEnclosingMark(cp);
 
     private static bool IsIgnorableWhitespace(int cp)
         => cp is ' ' or '\t' or '\r' or '\n' or 0xFE0E or 0xFE0F or 0x200D or 0x200B;

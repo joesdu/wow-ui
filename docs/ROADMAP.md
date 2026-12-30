@@ -180,6 +180,8 @@
 
 - [x] **FIX-36** 修复 `AppleCoreTextEngine` 在窄列测量和绘制时把放不下的宽字符计入上一行的问题，避免行尾越界、漏行和字距计算偏差。完成于 2026-12-30。macOS arm64 上 Debug / Release 完整重建均为 0 警告，Debug 全量测试 1,608/1,608，新增 CoreText 回归 7/7。Desktop 和 Gallery 无头验证通过，移除 `NoWrap` 的下游图鉴在 WowUI.Gpu Metal 上呈现 48/48 帧。iOS 未验证。下一个任务暂无。
 
+- [x] **FIX-43** 统一加固 `AppleCoreTextEngine` 合流后的孤立 `\r`、零宽格式码点（`U+200B` `ZWSP` / 孤立或跨段 `VS15`·`VS16`·`ZWJ`）与键帽/符号型彩色 Emoji（`IsColorGlyph`）断行及字距边界，消除窄列幽灵空行、宽字符后断点被 `\r` 吞没及行尾多余字距，并提取跨平台可测核心 `BuildWrappedClusterLinesCore` 补齐白盒与 CoreText 回归单测。完成于 2026-12-30；验证：`.\build\verify.ps1 -Gpu -Screenshot artifacts\verify\gpu-fix43.bmp` 全 4 步通过（Debug 全仓完整重建 0 警告 0 错误、`WowUI.Tests` 1,543 通过 / 23 Apple 专属跳过 / 0 失败 + `ArcDesign.Tests` + `PreviewHost.Tests` 全过、无头演示通过、GPU 冒烟 45/45 帧且截图目检正常），Release `PerfZeroAllocTests` + `WrapCore` 8/8（0 警告）通过；macOS / iOS 真机 CoreText 运行时未在本机执行（未验证）。下一个任务：暂无。
+
 ## 使用规则
 
 1. 按里程碑顺序推进（M0 → M10），里程碑内按编号顺序推进；除非用户明确调整优先级。
@@ -237,7 +239,7 @@
 | TD-15 | ~~冷启动阶段拆分采集与 AOT 预算待收敛~~ 已解决：`M4-07` 按需加载 CJK 字体将字体 I/O 由 `22.1 MB / 26.8 ms` 降至 `3.3 MB / 9.7 ms`；`M10-03` 建立全 4 个 AOT 目标的显式体积与 5 轮中位冷启动预算（`build/aot-budgets.json`）及自动化门禁 `build/check-aot-budget.ps1`（含 `Speed` vs `Size` 评估，剩余主耗时为 Vulkan 上下文初始化 ~97 ms + Swapchain ~25 ms，实测全部远低于 300 ms 预算） | M4-07 ✔、M10-03 ✔ |
 | TD-16 | ~~`build/verify.ps1` 的 `AOT publish` 步骤用 `vswhere -products * -requires ...VC.Tools.x86.x64` 检测 MSVC，未加 `-prerelease`；本机 VC 工具当前仅在 VS 2026 Insiders 中被检出，导致该步误报失败（`dotnet publish` 本身可正常 AOT 链接）~~ 已解决 | M24-01 ✔ |
 | TD-17 | 并发定时抖动用例：`Issue2ImageBindingTests.AntImage_LoadsHttpUrl_ViaCustomHttpFetcher_AndFallsBackWithOnErrorOnFailure` 用真实时间 `WaitUntil`（3 s 上限）等待后台图片解码，完整重建后首次全量测试时偶发超时（2026-12-25 `FIX-18` 验证中 3 次 `verify.ps1 -Gpu` 有 2 次失败，单独运行 3/3、无重建全量 6/6 通过），违反 AGENTS §4.6；应改为可控调度/同步解码路径 | 待排期 |
-| TD-18 | macOS 下 `WowUI.Gpu` 的 Metal 截图中，Desktop 的 `--renderer gpu` 示例缺少文字，下游图鉴部分中文显示为其他字形。使用 0.2.0 与 FIX-36 分别对照，两组截图各自逐字节一致。需单独排查文字渲染和截图路径。 | 待排查 |
+| TD-18 | ~~macOS 下 `WowUI.Gpu` 的 Metal 截图中，Desktop 的 `--renderer gpu` 示例缺少文字，下游图鉴部分中文显示为其他字形。使用 0.2.0 与 FIX-36 分别对照，两组截图各自逐字节一致。需单独排查文字渲染和截图路径。~~ 已解决：`FIX-37` 修复 CoreText 缩放物理字体改变字形编号、`FIX-38` 修复 Desktop GPU 比较页文字与背景同色、`FIX-40` 修复 Metal 截屏纹理提交前保留与同步读回 | FIX-37 ✔、FIX-38 ✔、FIX-40 ✔ |
 
 ## 2. 待决策事项（D）
 

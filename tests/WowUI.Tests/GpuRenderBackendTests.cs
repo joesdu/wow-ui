@@ -1182,6 +1182,12 @@ public sealed class GpuRenderBackendTests
     [InlineData("A。", 2)]
     [InlineData("A🚀", 2)]
     [InlineData("开关\r\n中", 3)]
+    [InlineData("⚠️", 1)]
+    [InlineData("A❤️", 2)]
+    [InlineData("1️⃣中", 2)]
+    [InlineData("\r开关", 2)]
+    [InlineData("开\n\r关", 2)]
+    [InlineData("A\u200BB", 2)]
     public void AppleCoreTextEngine_NarrowWidth_PreservesEachCluster(string text, int expectedLines)
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsIOS(), "Requires Apple CoreText.");
@@ -1234,11 +1240,171 @@ public sealed class GpuRenderBackendTests
             Assert.Equal(2, wrapped.LineCount);
             Assert.Equal(Width("中中"), wrapped.Width, precision: 2);
 
+            // A stray carriage return after a wide cluster must not suppress that break opportunity.
+            var strayCrWrapped = engine.MeasureRichText("中中\rii", fontSize, width, style);
+            Assert.Equal(2, strayCrWrapped.LineCount);
+            Assert.Equal(Width("中中"), strayCrWrapped.Width, precision: 2);
+
+            // Shaped color keycap emoji (first code point '1', IsColorGlyph = true) must also wrap like a wide cluster.
+            var keycapWrapped = engine.MeasureRichText("1️⃣ii", fontSize, Width("1️⃣i"), style);
+            Assert.Equal(2, keycapWrapped.LineCount);
+            Assert.Equal(Width("1️⃣"), keycapWrapped.Width, precision: 2);
+
+            // Zero-width space (U+200B) offers a soft break without adding extra letter-spacing.
+            Assert.Equal(Width("abcd"), Width("ab\u200Bcd"), precision: 2);
+            var zwspWrapped = engine.MeasureRichText("ab\u200Bcd", fontSize, Width("abc"), style);
+            Assert.Equal(2, zwspWrapped.LineCount);
+            Assert.Equal(Width("ab"), zwspWrapped.Width, precision: 2);
+
             var breakAll = new TextParagraphStyle { LetterSpacing = 1f, WordBreak = CssWordBreak.BreakAll };
             var split = engine.MeasureRichText("中中ii", fontSize, width, breakAll);
             Assert.Equal(2, split.LineCount);
             Assert.Equal(width, split.Width, precision: 2);
         }
+    }
+
+    [Fact]
+    public void AppleCoreTextEngine_WrapCore_HandlesZeroWidthFormattersColorKeycapsAndStrayCarriageReturns()
+    {
+        static AppleCoreTextEngine.StyledGlyphCluster Cluster(
+            int cp,
+            float advance,
+            float lineHeight = 20f,
+            float ascent = 16f,
+            bool isColor = false,
+            nint shapedLine = 0) => new(
+                CodePoint: cp,
+                Utf16Start: 0,
+                Utf16Length: cp > 0xFFFF ? 2 : 1,
+                FontSizeLogical: 14f,
+                FontWeight: 400,
+                FontStyle: TextFontStyle.Normal,
+                Family: FontRegistryOptions.DefaultSansFamily,
+                ColorRgba: 0xFFFF_FFFFu,
+                BackgroundRgba: 0u,
+                Decorations: TextDecorations.None,
+                DecorationColorRgba: 0u,
+                AdvanceLogical: advance,
+                LineHeightLogical: lineHeight,
+                AscentLogical: ascent,
+                LogicalFontId: 1u,
+                LogicalFontRef: 0,
+                GlyphId: 1,
+                IsColorGlyph: isColor,
+                ShapedLine: shapedLine);
+
+        var lines = new List<AppleCoreTextEngine.LaidOutLine>();
+        Span<byte> flags = stackalloc byte[16];
+        var spacedStyle = new TextParagraphStyle { LetterSpacing = 2f };
+
+        // 1. Standalone/cross-span VS16 (U+FE0F) must not split onto its own phantom line or add letter-spacing.
+        var heartThenCjk = new List<AppleCoreTextEngine.StyledGlyphCluster>
+        {
+            Cluster(0x2764, 14f, isColor: true),
+            Cluster(0xFE0F, 0f),
+            Cluster('中', 14f)
+        };
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(heartThenCjk, flags[..heartThenCjk.Count], 14f, 1f, spacedStyle, lines);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(2, lines[0].Count);
+        Assert.Equal(14f, lines[0].WidthLogical, precision: 3);
+        Assert.Equal(1, lines[1].Count);
+        Assert.Equal(14f, lines[1].WidthLogical, precision: 3);
+
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(heartThenCjk, flags[..heartThenCjk.Count], 14f, float.PositiveInfinity, spacedStyle, lines);
+        Assert.Single(lines);
+        Assert.Equal(30f, lines[0].WidthLogical, precision: 3); // 14 + 2 + 14
+
+        // 2. Shaped color keycap/symbol emoji (ASCII base code point '1', IsColorGlyph = true) wraps cleanly before a word.
+        var keycapAndWord = new List<AppleCoreTextEngine.StyledGlyphCluster>
+        {
+            Cluster('1', 18f, isColor: true, shapedLine: 1),
+            Cluster('i', 4f),
+            Cluster('i', 4f)
+        };
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(keycapAndWord, flags[..keycapAndWord.Count], 14f, 25f, spacedStyle, lines);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(18f, lines[0].WidthLogical, precision: 3);
+        Assert.Equal(10f, lines[1].WidthLogical, precision: 3); // 'i' (4) + spacing (2) + 'i' (4)
+
+        // 3. Cross-span ZWJ (U+200D) glues joined emoji across an earlier break and still terminates at 1px without blank lines.
+        var cjkAndZwjEmoji = new List<AppleCoreTextEngine.StyledGlyphCluster>
+        {
+            Cluster('中', 14f),
+            Cluster(0x1F469, 14f, isColor: true),
+            Cluster(0x200D, 0f),
+            Cluster(0x1F4BB, 14f, isColor: true)
+        };
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(cjkAndZwjEmoji, flags[..cjkAndZwjEmoji.Count], 14f, 28f, style: null, lines);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(1, lines[0].Count);
+        Assert.Equal(14f, lines[0].WidthLogical, precision: 3);
+        Assert.Equal(3, lines[1].Count);
+        Assert.Equal(28f, lines[1].WidthLogical, precision: 3);
+
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(cjkAndZwjEmoji[1..], flags[..3], 14f, 1f, style: null, lines);
+        Assert.Equal(2, lines.Count);
+
+        // 4. ZWSP (U+200B) acts as a zero-width break opportunity without contributing letter-spacing or phantom lines.
+        var zwspWords = new List<AppleCoreTextEngine.StyledGlyphCluster>
+        {
+            Cluster('a', 7f),
+            Cluster('b', 7f),
+            Cluster(0x200B, 0f),
+            Cluster('c', 7f),
+            Cluster('d', 7f)
+        };
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(zwspWords, flags[..zwspWords.Count], 14f, 24f, spacedStyle, lines);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(16f, lines[0].WidthLogical, precision: 3); // 'a' (7) + spacing (2) + 'b' (7)
+        Assert.Equal(3, lines[1].StartCluster);
+        Assert.Equal(16f, lines[1].WidthLogical, precision: 3);
+
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(
+            [Cluster('A', 8f), Cluster(0x200B, 0f), Cluster('B', 8f)],
+            flags[..3],
+            14f,
+            1f,
+            spacedStyle,
+            lines);
+        Assert.Equal(2, lines.Count);
+
+        // 5. Leading or mid-line stray '\r' must neither emit a phantom empty line nor erase a preceding wide-cluster break.
+        var leadingCr = new List<AppleCoreTextEngine.StyledGlyphCluster>
+        {
+            Cluster('\r', 0f),
+            Cluster('开', 14f),
+            Cluster('关', 14f)
+        };
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(leadingCr, flags[..leadingCr.Count], 14f, 1f, spacedStyle, lines);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(1, lines[0].StartCluster);
+        Assert.Equal(14f, lines[0].WidthLogical, precision: 3);
+
+        var midCr = new List<AppleCoreTextEngine.StyledGlyphCluster>
+        {
+            Cluster('中', 14f),
+            Cluster('\r', 0f),
+            Cluster('i', 4f),
+            Cluster('i', 4f)
+        };
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(midCr, flags[..midCr.Count], 14f, 20f, spacedStyle, lines);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(14f, lines[0].WidthLogical, precision: 3);
+        Assert.Equal(10f, lines[1].WidthLogical, precision: 3);
+
+        // 6. An overflowing taller span cluster must not inflate the preceding line's height or baseline.
+        var mixedSizes = new List<AppleCoreTextEngine.StyledGlyphCluster>
+        {
+            Cluster('中', 14f, lineHeight: 20f, ascent: 16f),
+            Cluster('大', 28f, lineHeight: 40f, ascent: 32f)
+        };
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(mixedSizes, flags[..mixedSizes.Count], 14f, 14f, style: null, lines);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(20f, lines[0].HeightLogical, precision: 3);
+        Assert.Equal(16f, lines[0].BaselineLogical, precision: 3);
+        Assert.Equal(40f, lines[1].HeightLogical, precision: 3);
+        Assert.Equal(32f, lines[1].BaselineLogical, precision: 3);
     }
 
     [Fact]
