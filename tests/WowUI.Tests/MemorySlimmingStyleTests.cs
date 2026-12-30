@@ -56,12 +56,14 @@ public sealed class MemorySlimmingStyleTests
 
         // Warm up JIT for cold getters and None setters before checking zero-allocation invariant.
         _ = TouchColdReadsAndNoneWrites(hot);
-        var beforeBytes = GC.GetAllocatedBytesForCurrentThread();
-        var coldHasAny = TouchColdReadsAndNoneWrites(hot);
-        var deltaBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes;
+        var coldHasAny = false;
+        var sample = SteadyAllocationMeasure.Sample(() =>
+        {
+            coldHasAny = TouchColdReadsAndNoneWrites(hot);
+        });
 
         Assert.False(coldHasAny);
-        Assert.Equal(0L, deltaBytes);
+        Assert.Equal(0L, sample.Bytes);
 
         Assert.True(hot.IsFlexRow.Value);
         Assert.Equal(120f, hot.Width.Value);

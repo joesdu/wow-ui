@@ -925,42 +925,39 @@ public sealed class LayoutGridZeroAllocTests
             engine.ComputeLayout(arena, root, 800f, 600f);
         }
 
-        var gen0Before = GC.CollectionCount(0);
-        var gen1Before = GC.CollectionCount(1);
-        var gen2Before = GC.CollectionCount(2);
-        var bytesBefore = GC.GetAllocatedBytesForCurrentThread();
-
-        // 1. Clean Grid ComputeLayout (100 passes) -> 0 B
         var cleanLaidOut = 0;
-        for (var i = 0; i < 100; i++)
-        {
-            cleanLaidOut += engine.ComputeLayout(arena, root, 800f, 600f).NodesLaidOut;
-        }
-
-        // 2. Dirty Grid container relayout + RenderFramePipeline TickFrame (100 frames, alternating column width) -> 0 B!
         long peakFrameBytes = 0;
         var dirtyLaidOutTotal = 0;
-        for (var i = 0; i < 100; i++)
+        var sample = SteadyAllocationMeasure.Sample(() =>
         {
-            arena.GetLayoutSpec(cells[4]).Width = (i & 1) == 0 ? 80f : 96f;
-            arena.MarkDirty(cells[4], DirtyFlags.Layout | DirtyFlags.Paint);
-            var metrics = pipeline.TickFrame(root, 800f, 600f);
-            peakFrameBytes = Math.Max(peakFrameBytes, metrics.ManagedAllocatedBytesDelta);
-            dirtyLaidOutTotal += metrics.NodesLaidOut;
-        }
+            cleanLaidOut = 0;
+            peakFrameBytes = 0;
+            dirtyLaidOutTotal = 0;
 
-        var bytesDelta = GC.GetAllocatedBytesForCurrentThread() - bytesBefore;
-        var gen0After = GC.CollectionCount(0);
-        var gen1After = GC.CollectionCount(1);
-        var gen2After = GC.CollectionCount(2);
+            // 1. Clean Grid ComputeLayout (100 passes) -> 0 B
+            for (var i = 0; i < 100; i++)
+            {
+                cleanLaidOut += engine.ComputeLayout(arena, root, 800f, 600f).NodesLaidOut;
+            }
+
+            // 2. Dirty Grid container relayout + RenderFramePipeline TickFrame (100 frames, alternating column width) -> 0 B!
+            for (var i = 0; i < 100; i++)
+            {
+                arena.GetLayoutSpec(cells[4]).Width = (i & 1) == 0 ? 80f : 96f;
+                arena.MarkDirty(cells[4], DirtyFlags.Layout | DirtyFlags.Paint);
+                var metrics = pipeline.TickFrame(root, 800f, 600f);
+                peakFrameBytes = Math.Max(peakFrameBytes, metrics.ManagedAllocatedBytesDelta);
+                dirtyLaidOutTotal += metrics.NodesLaidOut;
+            }
+        }, () => peakFrameBytes == 0L);
 
         Assert.Equal(0, cleanLaidOut);
         Assert.True(dirtyLaidOutTotal >= 100 * 2); // GridRoot + mutated/shifted cells re-laid out every frame
-        Assert.Equal(0L, bytesDelta);
+        Assert.Equal(0L, sample.Bytes);
         Assert.Equal(0L, peakFrameBytes);
-        Assert.Equal(gen0Before, gen0After);
-        Assert.Equal(gen1Before, gen1After);
-        Assert.Equal(gen2Before, gen2After);
+        Assert.Equal(0, sample.Gen0);
+        Assert.Equal(0, sample.Gen1);
+        Assert.Equal(0, sample.Gen2);
     }
 
     private sealed class NullBackend : IRenderBackend

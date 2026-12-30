@@ -1431,37 +1431,32 @@ public sealed class ControlsPrimitivesZeroAllocTests(ITestOutputHelper output)
             _ = OverlayPositioner.Compute(request);
         }
 
-        var beforeBytes = GC.GetAllocatedBytesForCurrentThread();
-        var beforeGen0 = GC.CollectionCount(0);
-        var beforeGen1 = GC.CollectionCount(1);
-        var beforeGen2 = GC.CollectionCount(2);
-
         var activeFrames = 0;
         var checksum = 0f;
-        for (var i = 0; i < Iterations; i++)
+        var sample = SteadyAllocationMeasure.Sample(() =>
         {
-            controller.HandleWheel(0f, 15f);
-            if (controller.Advance(16.0))
+            activeFrames = 0;
+            checksum = 0f;
+            for (var i = 0; i < Iterations; i++)
             {
-                activeFrames++;
+                controller.HandleWheel(0f, 15f);
+                if (controller.Advance(16.0))
+                {
+                    activeFrames++;
+                }
+                var placement = OverlayPositioner.Compute(request);
+                checksum += placement.PopupRect.X + placement.ArrowOffset;
             }
-            var placement = OverlayPositioner.Compute(request);
-            checksum += placement.PopupRect.X + placement.ArrowOffset;
-        }
-
-        var deltaBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes;
-        var deltaGen0 = GC.CollectionCount(0) - beforeGen0;
-        var deltaGen1 = GC.CollectionCount(1) - beforeGen1;
-        var deltaGen2 = GC.CollectionCount(2) - beforeGen2;
+        });
 
         output.WriteLine(FormattableString.Invariant(
-            $"ControlsPrimitives steady hot-path: iterations={Iterations}, activeFrames={activeFrames}, bytes={deltaBytes}, GC=({deltaGen0}/{deltaGen1}/{deltaGen2}), checksum={checksum:F1}"));
+            $"ControlsPrimitives steady hot-path: iterations={Iterations}, activeFrames={activeFrames}, bytes={sample.Bytes}, GC=({sample.Gen0}/{sample.Gen1}/{sample.Gen2}), checksum={checksum:F1}"));
 
         Assert.Equal(Iterations, activeFrames);
-        Assert.Equal(0L, deltaBytes);
-        Assert.Equal(0, deltaGen0);
-        Assert.Equal(0, deltaGen1);
-        Assert.Equal(0, deltaGen2);
+        Assert.Equal(0L, sample.Bytes);
+        Assert.Equal(0, sample.Gen0);
+        Assert.Equal(0, sample.Gen1);
+        Assert.Equal(0, sample.Gen2);
     }
 
     [Fact]

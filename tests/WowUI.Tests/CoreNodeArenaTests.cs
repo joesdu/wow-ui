@@ -609,25 +609,29 @@ public sealed class NodeArenaInlineZeroAllocTests
             arena.DestroySubtree(n);
         }
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 200; i++)
+        var windowClicks = 0;
+        var sample = SteadyAllocationMeasure.Sample(() =>
         {
-            var n = arena.CreateNode(ElementTag.Button);
-            arena.AppendChild(root, n);
-            arena.ToggleClass(n, cls1, true);
-            arena.ToggleClass(n, cls2, true);
-            arena.ToggleClass(n, cls3, true);
-            arena.BindEvent(n, EventKind.Click, onLegacyClick);
-            arena.AddEventListener(n, EventKind.Click, onRoutedClick);
-            WowUI.Style.StyleResolver.SetDataAttribute(arena, n, attrState, "ready");
-            WowUI.Style.StyleResolver.ResolveDirtyTree(arena, root);
-            reusableEvent.Reset(EventKind.Click, n);
-            arena.DispatchEvent(reusableEvent);
-            arena.DestroySubtree(n);
-        }
-        var delta = GC.GetAllocatedBytesForCurrentThread() - before;
+            var startClicks = clickCount;
+            for (var i = 0; i < 200; i++)
+            {
+                var n = arena.CreateNode(ElementTag.Button);
+                arena.AppendChild(root, n);
+                arena.ToggleClass(n, cls1, true);
+                arena.ToggleClass(n, cls2, true);
+                arena.ToggleClass(n, cls3, true);
+                arena.BindEvent(n, EventKind.Click, onLegacyClick);
+                arena.AddEventListener(n, EventKind.Click, onRoutedClick);
+                WowUI.Style.StyleResolver.SetDataAttribute(arena, n, attrState, "ready");
+                WowUI.Style.StyleResolver.ResolveDirtyTree(arena, root);
+                reusableEvent.Reset(EventKind.Click, n);
+                arena.DispatchEvent(reusableEvent);
+                arena.DestroySubtree(n);
+            }
+            windowClicks = clickCount - startClicks;
+        });
 
-        Assert.Equal(416, clickCount);
-        Assert.Equal(0L, delta);
+        Assert.Equal(400, windowClicks);
+        Assert.Equal(0L, sample.Bytes);
     }
 }

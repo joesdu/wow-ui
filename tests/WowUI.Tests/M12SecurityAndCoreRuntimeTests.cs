@@ -180,6 +180,7 @@ public sealed class M12SecurityAndCoreRuntimeTests
             using (var evilHostReq = new HttpRequestMessage(HttpMethod.Get, "/api/snapshot"))
             {
                 evilHostReq.Headers.Host = $"attacker.example:{server.Port}";
+                evilHostReq.Headers.ConnectionClose = true;
                 using var resp = await http.SendAsync(evilHostReq, cts.Token);
                 var body = await resp.Content.ReadAsStringAsync(cts.Token);
                 if (OperatingSystem.IsWindows())

@@ -287,31 +287,26 @@ public sealed class StyleThemeSwitchBenchmarkTests(ITestOutputHelper output)
         // --- Benchmark 1: Warm cached Light <-> Dark theme switch across 10,000 nodes (10 iterations) ---
         const int warmIterations = 10;
         var warmTimesMs = new double[warmIterations];
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
         var warmStats = new ThemeSwitchStats[warmIterations];
-        var gen0Before = GC.CollectionCount(0);
-        var gen1Before = GC.CollectionCount(1);
-        var gen2Before = GC.CollectionCount(2);
-        var warmAllocBefore = GC.GetAllocatedBytesForCurrentThread();
-
-        for (var i = 0; i < warmIterations; i++)
+        var warmSample = SteadyAllocationMeasure.Sample(() =>
         {
-            var target = (i & 1) == 0 ? dark : light;
-            var t0 = Stopwatch.GetTimestamp();
-            var stats = fx.Coordinator.SwitchTheme(fx.Arena, fx.Root, in target, fx.Cache);
-            var t1 = Stopwatch.GetTimestamp();
+            fx.Coordinator.SwitchTheme(fx.Arena, fx.Root, in light, fx.Cache);
+            for (var i = 0; i < warmIterations; i++)
+            {
+                var target = (i & 1) == 0 ? dark : light;
+                var t0 = Stopwatch.GetTimestamp();
+                var stats = fx.Coordinator.SwitchTheme(fx.Arena, fx.Root, in target, fx.Cache);
+                var t1 = Stopwatch.GetTimestamp();
 
-            warmTimesMs[i] = (t1 - t0) * 1000.0 / Stopwatch.Frequency;
-            warmStats[i] = stats;
-        }
+                warmTimesMs[i] = (t1 - t0) * 1000.0 / Stopwatch.Frequency;
+                warmStats[i] = stats;
+            }
+        });
 
-        var warmAllocBytes = GC.GetAllocatedBytesForCurrentThread() - warmAllocBefore;
-        var warmGen0 = GC.CollectionCount(0) - gen0Before;
-        var warmGen1 = GC.CollectionCount(1) - gen1Before;
-        var warmGen2 = GC.CollectionCount(2) - gen2Before;
+        var warmAllocBytes = warmSample.Bytes;
+        var warmGen0 = warmSample.Gen0;
+        var warmGen1 = warmSample.Gen1;
+        var warmGen2 = warmSample.Gen2;
 
         for (var i = 0; i < warmIterations; i++)
         {
@@ -367,13 +362,17 @@ public sealed class StyleThemeSwitchBenchmarkTests(ITestOutputHelper output)
         var coldMedianMs = coldTimesMs[coldIterations / 2];
 
         // --- Benchmark 3: Warm Light -> Dark+Compact switch (layout-affecting) ---
-        fx.Coordinator.SwitchTheme(fx.Arena, fx.Root, in light, fx.Cache);
-        var compactAllocBefore = GC.GetAllocatedBytesForCurrentThread();
-        var tc0 = Stopwatch.GetTimestamp();
-        var compactStats = fx.Coordinator.SwitchTheme(fx.Arena, fx.Root, in darkCompact, fx.Cache);
-        var tc1 = Stopwatch.GetTimestamp();
-        var compactAllocBytes = GC.GetAllocatedBytesForCurrentThread() - compactAllocBefore;
-        var compactMs = (tc1 - tc0) * 1000.0 / Stopwatch.Frequency;
+        ThemeSwitchStats compactStats = default;
+        var compactMs = 0.0;
+        var compactSample = SteadyAllocationMeasure.Sample(() =>
+        {
+            fx.Coordinator.SwitchTheme(fx.Arena, fx.Root, in light, fx.Cache);
+            var tc0 = Stopwatch.GetTimestamp();
+            compactStats = fx.Coordinator.SwitchTheme(fx.Arena, fx.Root, in darkCompact, fx.Cache);
+            var tc1 = Stopwatch.GetTimestamp();
+            compactMs = (tc1 - tc0) * 1000.0 / Stopwatch.Frequency;
+        });
+        var compactAllocBytes = compactSample.Bytes;
         Assert.True(compactStats.LayoutRequired);
 
         output.WriteLine(

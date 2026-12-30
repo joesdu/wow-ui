@@ -614,15 +614,21 @@ public sealed class DevToolsV2Tests
         Assert.Equal(0, host.Agent.MemoryTrend.Count);
 
         // Once a WebSocket client connects, PushLoopAsync wakes immediately and schedules its push timer.
-        using var ws = new ClientWebSocket();
-        await ws.ConnectAsync(new Uri(server.WebSocketUrl), cts.Token);
-        var initial = await ReceiveWsMessageAsync(ws, cts.Token);
-        Assert.Equal("snapshot", initial.Type);
-        Assert.True(await timerClock.WaitForTimerCreationAsync(TimeSpan.FromSeconds(5), cts.Token));
-        Assert.True(timerClock.TimerCreateCount >= 1);
-        Assert.True(host.Agent.MemoryTrend.Count >= 1);
-
-        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Done", cts.Token);
+        // Repeat connect/push/close cycles under 20ms push cadence to verify CloseQuietlyAsync never races PushLoopAsync.
+        for (var cycle = 0; cycle < 8; cycle++)
+        {
+            using var ws = new ClientWebSocket();
+            await ws.ConnectAsync(new Uri(server.WebSocketUrl), cts.Token);
+            var initial = await ReceiveWsMessageAsync(ws, cts.Token);
+            Assert.Equal("snapshot", initial.Type);
+            if (cycle == 0)
+            {
+                Assert.True(await timerClock.WaitForTimerCreationAsync(TimeSpan.FromSeconds(5), cts.Token));
+                Assert.True(timerClock.TimerCreateCount >= 1);
+                Assert.True(host.Agent.MemoryTrend.Count >= 1);
+            }
+            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Done", cts.Token);
+        }
     }
 
     [Fact]
@@ -1003,24 +1009,23 @@ public sealed class DevToolsZeroAllocTests
     {
         var ring = new MemoryTrendRingBuffer(capacity: 64);
         var ts = new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
-        var sample = new MemorySample(ts, 128_000, 1, 0, 0, 42, 4096, 8192);
+        var sampleItem = new MemorySample(ts, 128_000, 1, 0, 0, 42, 4096, 8192);
 
         for (var i = 0; i < 128; i++)
         {
-            ring.Push(in sample);
+            ring.Push(in sampleItem);
         }
 
-        var beforeBytes = GC.GetAllocatedBytesForCurrentThread();
-        var gen0Before = GC.CollectionCount(0);
-        for (var i = 0; i < 2000; i++)
+        var sample = SteadyAllocationMeasure.Sample(() =>
         {
-            ring.Push(in sample);
-        }
-        var afterBytes = GC.GetAllocatedBytesForCurrentThread();
-        var gen0After = GC.CollectionCount(0);
+            for (var i = 0; i < 2000; i++)
+            {
+                ring.Push(in sampleItem);
+            }
+        });
 
-        Assert.Equal(0L, afterBytes - beforeBytes);
-        Assert.Equal(0, gen0After - gen0Before);
+        Assert.Equal(0L, sample.Bytes);
+        Assert.Equal(0, sample.Gen0);
         Assert.Equal(64, ring.Count);
     }
 
@@ -1058,21 +1063,22 @@ public sealed class DevToolsZeroAllocTests
 
         var skipped = 0;
         var peakDelta = 0L;
-        var beforeBytes = GC.GetAllocatedBytesForCurrentThread();
-        var gen0Before = GC.CollectionCount(0);
-        for (var i = 0; i < 200; i++)
+        var steadySample = SteadyAllocationMeasure.Sample(() =>
         {
-            var m = pipeline.TickFrame(root, 800f, 600f);
-            if (m.Skipped) skipped++;
-            if (m.ManagedAllocatedBytesDelta > peakDelta) peakDelta = m.ManagedAllocatedBytesDelta;
-        }
-        var afterBytes = GC.GetAllocatedBytesForCurrentThread();
-        var gen0After = GC.CollectionCount(0);
+            skipped = 0;
+            peakDelta = 0L;
+            for (var i = 0; i < 200; i++)
+            {
+                var m = pipeline.TickFrame(root, 800f, 600f);
+                if (m.Skipped) skipped++;
+                if (m.ManagedAllocatedBytesDelta > peakDelta) peakDelta = m.ManagedAllocatedBytesDelta;
+            }
+        }, () => peakDelta == 0L);
 
         Assert.Equal(200, skipped);
         Assert.Equal(0L, peakDelta);
-        Assert.Equal(0L, afterBytes - beforeBytes);
-        Assert.Equal(0, gen0After - gen0Before);
+        Assert.Equal(0L, steadySample.Bytes);
+        Assert.Equal(0, steadySample.Gen0);
     }
 
     private sealed class ZeroAllocCountingBackend : IRenderBackend

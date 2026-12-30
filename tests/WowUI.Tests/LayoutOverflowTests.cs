@@ -1011,29 +1011,28 @@ public sealed class LayoutOverflowZeroAllocTests
             _ = layout.HitTest(arena, root, 50f, 20f);
         }
 
-        var gen0Before = GC.CollectionCount(0);
-        var gen1Before = GC.CollectionCount(1);
-        var gen2Before = GC.CollectionCount(2);
-        var bytesBefore = GC.GetAllocatedBytesForCurrentThread();
-
         long peakFrameBytes = 0;
         var laidOutTotal = 0;
-        for (var i = 0; i < 100; i++)
+        var sample = SteadyAllocationMeasure.Sample(() =>
         {
-            layout.SetScrollOffset(arena, scroller, 0f, (i % 50) * 5f);
-            var metrics = pipeline.TickFrame(root, 400f, 300f);
-            laidOutTotal += metrics.NodesLaidOut;
-            peakFrameBytes = Math.Max(peakFrameBytes, metrics.ManagedAllocatedBytesDelta);
-            _ = layout.HitTest(arena, root, 50f, 20f);
-        }
+            peakFrameBytes = 0;
+            laidOutTotal = 0;
+            for (var i = 0; i < 100; i++)
+            {
+                layout.SetScrollOffset(arena, scroller, 0f, (i % 50) * 5f);
+                var metrics = pipeline.TickFrame(root, 400f, 300f);
+                laidOutTotal += metrics.NodesLaidOut;
+                peakFrameBytes = Math.Max(peakFrameBytes, metrics.ManagedAllocatedBytesDelta);
+                _ = layout.HitTest(arena, root, 50f, 20f);
+            }
+        }, () => peakFrameBytes == 0L);
 
-        var bytesDelta = GC.GetAllocatedBytesForCurrentThread() - bytesBefore;
-        Assert.Equal(0L, bytesDelta);
+        Assert.Equal(0L, sample.Bytes);
         Assert.Equal(0L, peakFrameBytes);
         Assert.Equal(0, laidOutTotal);
-        Assert.Equal(gen0Before, GC.CollectionCount(0));
-        Assert.Equal(gen1Before, GC.CollectionCount(1));
-        Assert.Equal(gen2Before, GC.CollectionCount(2));
+        Assert.Equal(0, sample.Gen0);
+        Assert.Equal(0, sample.Gen1);
+        Assert.Equal(0, sample.Gen2);
         Assert.Equal(1, pipeline.GetBoundaryRecordCount(content));
     }
 

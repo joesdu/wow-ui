@@ -105,13 +105,13 @@ function Assert-Windows {
 $steps = New-Object System.Collections.Generic.List[object]
 
 $steps.Add(@{ Name = 'Build'; Action = {
-    $run = Invoke-Native 'dotnet' @('build', 'WowUI.slnx', '-c', $Configuration, '--no-incremental', '-warnaserror', '-nologo', '-v', 'q')
+    $run = Invoke-Native 'dotnet' @('build', 'WowUI.slnx', '-c', $Configuration, '--no-incremental', '-warnaserror', '-nologo', '-v', 'q', '-p:EnableAndroidTarget=false')
     if ($run.ExitCode -ne 0) { return New-StepResult $false "dotnet build failed (exit $($run.ExitCode))" $run.Output }
     return New-StepResult $true "full rebuild, 0 warnings, 0 errors ($Configuration)" $null
 } })
 
 $steps.Add(@{ Name = 'Test'; Action = {
-    $run = Invoke-Native 'dotnet' @('test', 'WowUI.slnx', '-c', $Configuration, '--no-build', '-nologo', '-v', 'q', '-p:EnableAndroidTarget=false')
+    $run = Invoke-Native 'dotnet' @('test', 'WowUI.slnx', '-c', $Configuration, '--no-build', '--no-restore', '-nologo', '-v', 'q', '-p:EnableAndroidTarget=false')
     $summary = ($run.Output | Where-Object { $_ -match 'WowUI\.Tests\.dll' } | Select-Object -Last 1)
     if ($run.ExitCode -ne 0) { return New-StepResult $false "dotnet test failed (exit $($run.ExitCode))" $run.Output }
     if (-not $summary) { $summary = 'tests passed' }

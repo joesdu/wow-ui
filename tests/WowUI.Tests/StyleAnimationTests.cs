@@ -1046,42 +1046,41 @@ public sealed class StyleAnimationZeroAllocTests(ITestOutputHelper output)
         }
 
         const int frames = 200;
-        var rbMissesBefore = pipeline.RepaintBoundaryCacheMisses;
-        var rbHitsBefore = pipeline.RepaintBoundaryCacheHits;
-        var gen0Before = GC.CollectionCount(0);
-        var gen1Before = GC.CollectionCount(1);
-        var gen2Before = GC.CollectionCount(2);
-        var allocBefore = GC.GetAllocatedBytesForCurrentThread();
-
+        long rbMissesBefore = 0;
+        long rbHitsBefore = 0;
         long totalFrameBytes = 0;
         long peakFrameBytes = 0;
         var totalLaidOut = 0;
-
-        for (var i = 0; i < frames; i++)
+        var sample = SteadyAllocationMeasure.Sample(() =>
         {
-            var m = pipeline.TickFrame(root, 800f, 600f, 1f, deltaMs: 16.0);
-            Assert.False(m.Skipped);
-            totalLaidOut += m.NodesLaidOut;
-            totalFrameBytes += m.ManagedAllocatedBytesDelta;
-            peakFrameBytes = Math.Max(peakFrameBytes, m.ManagedAllocatedBytesDelta);
-        }
+            rbMissesBefore = pipeline.RepaintBoundaryCacheMisses;
+            rbHitsBefore = pipeline.RepaintBoundaryCacheHits;
+            totalFrameBytes = 0;
+            peakFrameBytes = 0;
+            totalLaidOut = 0;
 
-        var totalCallerBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
-        var gen0 = GC.CollectionCount(0) - gen0Before;
-        var gen1 = GC.CollectionCount(1) - gen1Before;
-        var gen2 = GC.CollectionCount(2) - gen2Before;
+            for (var i = 0; i < frames; i++)
+            {
+                var m = pipeline.TickFrame(root, 800f, 600f, 1f, deltaMs: 16.0);
+                Assert.False(m.Skipped);
+                totalLaidOut += m.NodesLaidOut;
+                totalFrameBytes += m.ManagedAllocatedBytesDelta;
+                peakFrameBytes = Math.Max(peakFrameBytes, m.ManagedAllocatedBytesDelta);
+            }
+        }, () => totalFrameBytes == 0L && peakFrameBytes == 0L);
+
         var rbMissesDelta = pipeline.RepaintBoundaryCacheMisses - rbMissesBefore;
         var rbHitsDelta = pipeline.RepaintBoundaryCacheHits - rbHitsBefore;
 
         output.WriteLine(FormattableString.Invariant(
-            $"[M2-10 ZeroAlloc] frames={frames}, callerAlloc={totalCallerBytes} B, frameMetricsTotal={totalFrameBytes} B, peak={peakFrameBytes} B, GC=({gen0}/{gen1}/{gen2}), NodesLaidOut={totalLaidOut}, RBHits={rbHitsDelta}/{frames}, RBMisses={rbMissesDelta}"));
+            $"[M2-10 ZeroAlloc] frames={frames}, callerAlloc={sample.Bytes} B, frameMetricsTotal={totalFrameBytes} B, peak={peakFrameBytes} B, GC=({sample.Gen0}/{sample.Gen1}/{sample.Gen2}), NodesLaidOut={totalLaidOut}, RBHits={rbHitsDelta}/{frames}, RBMisses={rbMissesDelta}"));
 
-        Assert.Equal(0L, totalCallerBytes);
+        Assert.Equal(0L, sample.Bytes);
         Assert.Equal(0L, totalFrameBytes);
         Assert.Equal(0L, peakFrameBytes);
-        Assert.Equal(0, gen0);
-        Assert.Equal(0, gen1);
-        Assert.Equal(0, gen2);
+        Assert.Equal(0, sample.Gen0);
+        Assert.Equal(0, sample.Gen1);
+        Assert.Equal(0, sample.Gen2);
         Assert.Equal(0, totalLaidOut);
         Assert.Equal(0, rbMissesDelta);
         Assert.Equal(frames, rbHitsDelta);

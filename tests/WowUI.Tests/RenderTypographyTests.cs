@@ -470,14 +470,15 @@ public sealed class RenderTypographyZeroAllocTests
             FontFallbackResolver.BuildFallbackChain("Consolas", null, FontRegistryOptions.Default.DefaultFallbackChain, scratch);
         }
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 200; i++)
+        var sample = SteadyAllocationMeasure.Sample(() =>
         {
-            _ = backend.MeasureTextCached(in req);
-            _ = backend.MeasureTextCached(in reqCustom);
-            FontFallbackResolver.BuildFallbackChain("Consolas", null, FontRegistryOptions.Default.DefaultFallbackChain, scratch);
-        }
-        var delta = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.Equal(0L, delta);
+            for (var i = 0; i < 200; i++)
+            {
+                _ = backend.MeasureTextCached(in req);
+                _ = backend.MeasureTextCached(in reqCustom);
+                FontFallbackResolver.BuildFallbackChain("Consolas", null, FontRegistryOptions.Default.DefaultFallbackChain, scratch);
+            }
+        });
+        Assert.Equal(0L, sample.Bytes);
     }
 }

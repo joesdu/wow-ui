@@ -94,6 +94,11 @@ public sealed class AsyncImageLoader
         }
     }
 
+    /// <summary>
+    /// Internal deterministic test hook executing image decode inline instead of queueing onto <see cref="ThreadPool"/>.
+    /// </summary>
+    internal bool DecodeSynchronously { get; init; }
+
     /// <summary>Number of currently active background image fetch/decode operations.</summary>
     public int InFlightCount => _inFlight.Count;
 
@@ -303,17 +308,21 @@ public sealed class AsyncImageLoader
 
             if (diskCache is not null && diskCacheUri is not null)
             {
-                var cachedBytes = await Task.Run(
-                    () => diskCache.TryRead(diskCacheUri, out var bytes) ? bytes : null,
-                    ct).ConfigureAwait(false);
+                var cachedBytes = DecodeSynchronously
+                    ? (diskCache.TryRead(diskCacheUri, out var inlineBytes) ? inlineBytes : null)
+                    : await Task.Run(
+                        () => diskCache.TryRead(diskCacheUri, out var bytes) ? bytes : null,
+                        ct).ConfigureAwait(false);
 
                 if (cachedBytes is not null)
                 {
                     try
                     {
-                        decoded = await Task.Run(
-                            () => _decoder.Decode(cachedBytes, premultiplyAlpha: true),
-                            ct).ConfigureAwait(false);
+                        decoded = DecodeSynchronously
+                            ? _decoder.Decode(cachedBytes, premultiplyAlpha: true)
+                            : await Task.Run(
+                                () => _decoder.Decode(cachedBytes, premultiplyAlpha: true),
+                                ct).ConfigureAwait(false);
                         Interlocked.Increment(ref _diskCacheHits);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
@@ -329,15 +338,24 @@ public sealed class AsyncImageLoader
                 var rawBytes = await byteFetcher(ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
 
-                decoded = await Task.Run(
-                    () => _decoder.Decode(rawBytes, premultiplyAlpha: true),
-                    ct).ConfigureAwait(false);
+                decoded = DecodeSynchronously
+                    ? _decoder.Decode(rawBytes, premultiplyAlpha: true)
+                    : await Task.Run(
+                        () => _decoder.Decode(rawBytes, premultiplyAlpha: true),
+                        ct).ConfigureAwait(false);
 
                 if (diskCache is not null && diskCacheUri is not null)
                 {
-                    await Task.Run(
-                        () => diskCache.Write(diskCacheUri, rawBytes),
-                        CancellationToken.None).ConfigureAwait(false);
+                    if (DecodeSynchronously)
+                    {
+                        diskCache.Write(diskCacheUri, rawBytes);
+                    }
+                    else
+                    {
+                        await Task.Run(
+                            () => diskCache.Write(diskCacheUri, rawBytes),
+                            CancellationToken.None).ConfigureAwait(false);
+                    }
                 }
             }
 

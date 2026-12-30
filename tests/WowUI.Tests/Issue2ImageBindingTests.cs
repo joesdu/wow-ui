@@ -185,6 +185,8 @@ public sealed class Issue2ImageBindingTests
         var requestedUris = new List<string>();
         var customLoader = new AsyncImageLoader(
             pipeline.Images,
+            decoder: null,
+            dispatcher: null,
             onImageReady: pipeline.RequestFrame,
             httpFetcher: (uri, _) =>
             {
@@ -194,7 +196,11 @@ public sealed class Issue2ImageBindingTests
                     return ValueTask.FromResult(TinyRedPngBytes);
                 }
                 return ValueTask.FromException<byte[]>(new HttpRequestException("404 Not Found"));
-            });
+            },
+            diskCache: null)
+        {
+            DecodeSynchronously = true
+        };
         pipeline.SetImageLoader(customLoader);
 
         var theme = ThemeEngine.Resolve();
@@ -332,6 +338,18 @@ public sealed class Issue2ImageBindingTests
         builder.Logging.ClearProviders();
         using var app = builder.Build();
         using var session = app.CreateSession();
+
+        // Deterministic inline image decode avoids ThreadPool starvation and static disk-cache interference under full-suite concurrency.
+        session.Pipeline.SetImageLoader(new AsyncImageLoader(
+            session.Pipeline.Images,
+            decoder: null,
+            dispatcher: null,
+            onImageReady: session.Pipeline.RequestFrame,
+            httpFetcher: null,
+            diskCache: null)
+        {
+            DecodeSynchronously = true
+        });
 
         var imgNode = session.Arena.CreateNode(ElementTag.Image, "img");
         session.Arena.AppendChild(session.Context.Root, imgNode);

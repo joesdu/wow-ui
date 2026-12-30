@@ -87,8 +87,13 @@ function Resolve-RepoPath {
 
 function Invoke-Native {
     param([string]$File, [string[]]$Arguments)
-    $output = & $File @Arguments 2>&1 | ForEach-Object { "$_" }
-    return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = @($output) }
+    try {
+        $output = & $File @Arguments 2>&1 | ForEach-Object { "$_" }
+        return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = @($output) }
+    }
+    catch {
+        return [pscustomobject]@{ ExitCode = -1; Output = @($_.Exception.Message) }
+    }
 }
 
 function Write-Tail {

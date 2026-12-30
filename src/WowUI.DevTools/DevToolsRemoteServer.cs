@@ -31,8 +31,12 @@ public sealed class DevToolsRemoteServer : IDisposable
         private readonly SemaphoreSlim _sendLock = new(1, 1);
         private int _refCount = 1;
         private int _ownerDisposed;
+        private int _closing;
 
         public WebSocket Socket { get; } = socket;
+
+        public bool IsClosingOrClosed
+            => Volatile.Read(ref _closing) != 0 || Socket.State != WebSocketState.Open;
 
         public void Dispose()
         {
@@ -103,7 +107,7 @@ public sealed class DevToolsRemoteServer : IDisposable
 
             try
             {
-                if (Socket.State != WebSocketState.Open)
+                if (Volatile.Read(ref _closing) != 0 || Socket.State != WebSocketState.Open)
                 {
                     return false;
                 }
@@ -114,7 +118,7 @@ public sealed class DevToolsRemoteServer : IDisposable
                 await _sendLock.WaitAsync(sendCts.Token);
                 try
                 {
-                    if (Socket.State != WebSocketState.Open)
+                    if (Volatile.Read(ref _closing) != 0 || Socket.State != WebSocketState.Open)
                     {
                         return false;
                     }
@@ -138,16 +142,25 @@ public sealed class DevToolsRemoteServer : IDisposable
 
         public async Task CloseQuietlyAsync(WebSocketCloseStatus status = WebSocketCloseStatus.NormalClosure, string description = "Server closing")
         {
+            Interlocked.Exchange(ref _closing, 1);
             if (!TryAddRef())
             {
                 return;
             }
             try
             {
-                if (Socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+                await _sendLock.WaitAsync(closeCts.Token);
+                try
                 {
-                    using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
-                    await Socket.CloseOutputAsync(status, description, closeCts.Token);
+                    if (Socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                    {
+                        await Socket.CloseOutputAsync(status, description, closeCts.Token);
+                    }
+                }
+                finally
+                {
+                    _sendLock.Release();
                 }
             }
             catch
@@ -603,6 +616,7 @@ public sealed class DevToolsRemoteServer : IDisposable
                     receive = await session.Socket.ReceiveAsync(buffer, ct);
                     if (receive.MessageType == WebSocketMessageType.Close)
                     {
+                        _clients.TryRemove(clientId, out _);
                         await session.CloseQuietlyAsync();
                         return;
                     }
@@ -621,6 +635,7 @@ public sealed class DevToolsRemoteServer : IDisposable
 
                 if (oversized)
                 {
+                    _clients.TryRemove(clientId, out _);
                     var err = new DevToolsCommandResultDto(false, string.Empty, "Incoming WebSocket command exceeds 256 KB limit.");
                     var errBytes = SerializeWsMessage(new DevToolsWsMessageDto("commandResult", Result: err));
                     _ = await session.TrySendUtf8Async(errBytes, ct);
@@ -805,7 +820,7 @@ public sealed class DevToolsRemoteServer : IDisposable
             var sent = await pair.Value.TrySendUtf8Async(payload, ct);
             if (!sent)
             {
-                if (_clients.TryRemove(pair.Key, out var failedSession))
+                if (_clients.TryRemove(pair.Key, out var failedSession) && !failedSession.IsClosingOrClosed)
                 {
                     failedSession.AbortQuietly();
                 }
@@ -820,6 +835,10 @@ public sealed class DevToolsRemoteServer : IDisposable
     {
         var bytes = Encoding.UTF8.GetBytes(json);
         response.StatusCode = (int)status;
+        if ((int)status >= 400)
+        {
+            response.KeepAlive = false;
+        }
         response.ContentType = "application/json; charset=utf-8";
         response.ContentLength64 = bytes.Length;
         await response.OutputStream.WriteAsync(bytes, ct);

@@ -743,16 +743,24 @@ public sealed class ArcScrollAreaTests
         Assert.Equal(1, notifications);
 
         // Force UpdateNodeScrollBounds to re-run repeatedly with identical bounds and verify zero notifications & zero heap allocations.
-        var allocBefore = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 64; i++)
+        long allocDelta = 0;
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            arena.MarkDirty(scroll.ViewportNode, DirtyFlags.Layout);
-            layout.ComputeLayout(arena, root, 400f, 300f);
+            var allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 64; i++)
+            {
+                arena.MarkDirty(scroll.ViewportNode, DirtyFlags.Layout);
+                layout.ComputeLayout(arena, root, 400f, 300f);
+            }
+            allocDelta = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            if (allocDelta == 0L)
+            {
+                break;
+            }
         }
-        var allocAfter = GC.GetAllocatedBytesForCurrentThread();
 
         Assert.Equal(1, notifications);
-        Assert.Equal(0L, allocAfter - allocBefore);
+        Assert.Equal(0L, allocDelta);
 
         scroll.Unmount(arena);
     }

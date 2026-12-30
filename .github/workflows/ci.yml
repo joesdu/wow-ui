@@ -108,9 +108,9 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet test WowUI.slnx -c Debug --no-build -nologo -p:EnableAndroidTarget=false --logger trx --results-directory artifacts/test-results/debug
+          dotnet test WowUI.slnx -c Debug --no-build --no-restore -nologo -p:EnableAndroidTarget=false --logger trx --results-directory artifacts/test-results/debug
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet test tests/WowUI.Tests/WowUI.Tests.csproj -c Release --no-build -nologo -p:EnableAndroidTarget=false --filter "FullyQualifiedName~ZeroAlloc"
+          dotnet test tests/WowUI.Tests/WowUI.Tests.csproj -c Release --no-build --no-restore -nologo -p:EnableAndroidTarget=false --filter "FullyQualifiedName~ZeroAlloc"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run headless demos
@@ -222,8 +222,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dotnet test WowUI.slnx -c Debug --no-build -nologo -p:EnableAndroidTarget=false
-          dotnet test tests/WowUI.Tests/WowUI.Tests.csproj -c Debug --no-build -nologo -p:EnableAndroidTarget=false --filter "FullyQualifiedName~CrossPlatformDesktopTests|FullyQualifiedName~MobilePlatformTests|FullyQualifiedName~SkiaWasmBackendTests"
+          dotnet test WowUI.slnx -c Debug --no-build --no-restore -nologo -p:EnableAndroidTarget=false
+          dotnet test tests/WowUI.Tests/WowUI.Tests.csproj -c Debug --no-build --no-restore -nologo -p:EnableAndroidTarget=false --filter "FullyQualifiedName~CrossPlatformDesktopTests|FullyQualifiedName~MobilePlatformTests|FullyQualifiedName~SkiaWasmBackendTests"
 
       - name: Verify headless demos on Linux
         shell: bash
@@ -288,8 +288,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dotnet test WowUI.slnx -c Debug --no-build -nologo -p:EnableAndroidTarget=false
-          dotnet test tests/WowUI.Tests/WowUI.Tests.csproj -c Debug --no-build -nologo -p:EnableAndroidTarget=false --filter "FullyQualifiedName~CrossPlatformDesktopTests|FullyQualifiedName~MobilePlatformTests|FullyQualifiedName~SkiaWasmBackendTests"
+          dotnet test WowUI.slnx -c Debug --no-build --no-restore -nologo -p:EnableAndroidTarget=false
+          dotnet test tests/WowUI.Tests/WowUI.Tests.csproj -c Debug --no-build --no-restore -nologo -p:EnableAndroidTarget=false --filter "FullyQualifiedName~CrossPlatformDesktopTests|FullyQualifiedName~MobilePlatformTests|FullyQualifiedName~SkiaWasmBackendTests"
 
       - name: Verify headless demos on macOS
         shell: bash

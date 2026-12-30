@@ -571,28 +571,24 @@ public sealed class RenderShadowGradientZeroAllocTests(ITestOutputHelper output)
             _ = pipeline.TickFrame(root, 800f, 600f);
         }
 
-        var g0Before = GC.CollectionCount(0);
-        var g1Before = GC.CollectionCount(1);
-        var g2Before = GC.CollectionCount(2);
-        var bytesBefore = GC.GetAllocatedBytesForCurrentThread();
         long peakFrameBytes = 0;
         const int frames = 200;
-        for (var i = 0; i < frames; i++)
+        var sample = SteadyAllocationMeasure.Sample(() =>
         {
-            pipeline.RequestFrame();
-            var m = pipeline.TickFrame(root, 800f, 600f);
-            peakFrameBytes = Math.Max(peakFrameBytes, m.ManagedAllocatedBytesDelta);
-        }
-        var totalBytes = GC.GetAllocatedBytesForCurrentThread() - bytesBefore;
-        var g0 = GC.CollectionCount(0) - g0Before;
-        var g1 = GC.CollectionCount(1) - g1Before;
-        var g2 = GC.CollectionCount(2) - g2Before;
+            peakFrameBytes = 0;
+            for (var i = 0; i < frames; i++)
+            {
+                pipeline.RequestFrame();
+                var m = pipeline.TickFrame(root, 800f, 600f);
+                peakFrameBytes = Math.Max(peakFrameBytes, m.ManagedAllocatedBytesDelta);
+            }
+        }, () => peakFrameBytes == 0L);
 
-        output.WriteLine($"Effects steady repaint ({frames} frames): total={totalBytes} B, peak={peakFrameBytes} B/frame, GC=({g0}/{g1}/{g2})");
-        Assert.Equal(0L, totalBytes);
+        output.WriteLine($"Effects steady repaint ({frames} frames): total={sample.Bytes} B, peak={peakFrameBytes} B/frame, GC=({sample.Gen0}/{sample.Gen1}/{sample.Gen2})");
+        Assert.Equal(0L, sample.Bytes);
         Assert.Equal(0L, peakFrameBytes);
-        Assert.Equal(0, g0);
-        Assert.Equal(0, g1);
-        Assert.Equal(0, g2);
+        Assert.Equal(0, sample.Gen0);
+        Assert.Equal(0, sample.Gen1);
+        Assert.Equal(0, sample.Gen2);
     }
 }
