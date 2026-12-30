@@ -61,11 +61,15 @@ public partial class AntImagePreviewGroup
     public void Next() => GoTo(_current.Peek() + 1);
     public void Prev() => GoTo(_current.Peek() - 1);
 
-    /// <summary>Opens the gallery preview lightbox at <paramref name="index"/> when <see cref="OverlayManager"/> is configured.</summary>
+    private PortalOverlayManager? EffectiveOverlayManager
+        => OverlayManager ?? (MountedArena is { } arena ? PortalOverlayManager.TryGetForArena(arena) : null);
+
+    /// <summary>Opens the gallery preview lightbox at <paramref name="index"/> when an overlay manager is available.</summary>
     public void OpenPreviewAt(int index)
     {
         var list = _items.Peek();
-        if (list.Count == 0 || OverlayManager is null || MountedArena is not { } arena) return;
+        var manager = EffectiveOverlayManager;
+        if (list.Count == 0 || manager is null || MountedArena is not { } arena) return;
         var clamped = Math.Clamp(index, 0, list.Count - 1);
         if (clamped != _current.Peek())
         {
@@ -87,12 +91,13 @@ public partial class AntImagePreviewGroup
         var clsToolbar = CssAtomRegistry.Intern("ant-image-group-preview-toolbar");
         var clsBtn = CssAtomRegistry.Intern("ant-image-group-preview-btn");
 
-        _previewEntry = OverlayManager.Open(new OverlayOptions
+        _previewEntry = manager.Open(new OverlayOptions
         {
             Kind = OverlayKind.Modal,
             ShowBackdrop = true,
             DismissOnClickOutside = true,
             DismissOnEscape = true,
+            AutoFocusFirstTabbable = true,
             CenterInViewport = true,
             Width = modalW,
             Height = modalH,
@@ -163,6 +168,16 @@ public partial class AntImagePreviewGroup
             AddNavBtn(ref c, ref d, "ant-image-group-next", AntIconName.Right, Next);
             AddNavBtn(ref c, ref d, "ant-image-group-close", AntIconName.Close, ClosePreview);
 
+            arena.SetTabIndex(wrap, 0);
+            void OnPreviewKeyDown(RoutedEvent evt)
+            {
+                var key = (VirtualKey)evt.KeyCode;
+                if (key == VirtualKey.Left) { Prev(); evt.PreventDefault(); }
+                else if (key == VirtualKey.Right) { Next(); evt.PreventDefault(); }
+            }
+            arena.AddEventListener(wrap, EventKind.KeyDown, OnPreviewKeyDown);
+            d.Add(new ActionDisposable(() => { if (arena.IsAlive(wrap)) arena.RemoveEventListener(wrap, EventKind.KeyDown, OnPreviewKeyDown); }));
+
             StyleResolver.ResolveTree(arena, wrap);
         });
     }
@@ -170,19 +185,19 @@ public partial class AntImagePreviewGroup
     /// <summary>Closes the active gallery preview lightbox if open.</summary>
     public void ClosePreview()
     {
-        if (_previewEntry is not null && OverlayManager is not null)
+        if (_previewEntry is not null)
         {
             var e = _previewEntry;
             _previewEntry = null;
             _previewTitleNode = NodeId.None;
             _previewCounterNode = NodeId.None;
-            OverlayManager.Close(e, OverlayDismissReason.Programmatic);
+            e.Close(OverlayDismissReason.Programmatic);
         }
     }
 
     private void HandleItemClick(int index)
     {
-        if (OverlayManager is not null)
+        if (EffectiveOverlayManager is not null)
         {
             OpenPreviewAt(index);
         }

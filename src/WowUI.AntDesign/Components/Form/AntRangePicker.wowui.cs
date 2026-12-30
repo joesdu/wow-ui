@@ -112,13 +112,19 @@ public partial class AntRangePicker : IAntFormStatusTarget
     {
         if (_startPicker is not null)
         {
-            _startPicker.OverlayManager = OverlayManager;
+            if (OverlayManager is not null) _startPicker.OverlayManager = OverlayManager;
             _startPicker.ViewportRect = ViewportRect;
+            _startPicker.Status = Status;
         }
         if (_endPicker is not null)
         {
-            _endPicker.OverlayManager = OverlayManager;
+            if (OverlayManager is not null) _endPicker.OverlayManager = OverlayManager;
             _endPicker.ViewportRect = ViewportRect;
+            _endPicker.Status = Status;
+        }
+        if (_start.HasValue || _end.HasValue)
+        {
+            SyncChildPickers();
         }
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);
     }

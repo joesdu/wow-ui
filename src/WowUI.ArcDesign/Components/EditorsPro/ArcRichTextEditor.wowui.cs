@@ -34,13 +34,19 @@ public partial class ArcRichTextEditor
     private readonly ArcScopedState<int> _editVersion = new(0);
     private string _lastSyncedMarkdown = string.Empty;
     private bool _suppressModelSync;
+    private IClipboard _clipboard = ArcEditorsProShared.DefaultClipboard;
+    private bool _hasExplicitClipboard;
 
     /// <summary>Clipboard implementation for copy/cut/paste keyboard shortcuts.</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcEditorsProShared.DefaultClipboard;
-    } = ArcEditorsProShared.DefaultClipboard;
+        get => _hasExplicitClipboard ? _clipboard : (InputServicesAmbient.TryGetClipboard(MountedArena) ?? _clipboard);
+        set
+        {
+            _clipboard = value ?? ArcEditorsProShared.DefaultClipboard;
+            _hasExplicitClipboard = value is not null;
+        }
+    }
 
     /// <summary>Underlying multiline <see cref="ElementTag.Input"/> node.</summary>
     public NodeId InputNode { get; private set; } = NodeId.None;
@@ -381,20 +387,25 @@ public partial class ArcRichTextEditor
 
                 var lineText = current[lineStart..lineEnd];
                 string next;
+                int nextCaret;
                 if (lineText.Length == 0)
                 {
                     next = string.Concat(current.AsSpan(0, lineStart), prefix, fallbackText, current.AsSpan(lineEnd));
+                    nextCaret = lineStart + prefix.Length + fallbackText.Length;
                 }
                 else if (lineText.StartsWith(prefix, StringComparison.Ordinal))
                 {
                     next = string.Concat(current.AsSpan(0, lineStart), lineText.AsSpan(prefix.Length), current.AsSpan(lineEnd));
+                    nextCaret = Math.Max(lineStart, caret - prefix.Length);
                 }
                 else
                 {
                     next = string.Concat(current.AsSpan(0, lineStart), prefix, current.AsSpan(lineStart));
+                    nextCaret = caret + prefix.Length;
                 }
 
                 _editModel.SetText(next, recordUndo: true);
+                _editModel.SetCaret(Math.Clamp(nextCaret, 0, next.Length));
             }
         }
         finally
@@ -403,6 +414,22 @@ public partial class ArcRichTextEditor
         }
 
         CommitFromModel();
+    }
+
+    private void HandleInputPointerDown(RoutedEvent evt)
+    {
+        if (MountedArena is { } arena && !InputNode.IsNone && arena.IsAlive(InputNode))
+        {
+            EnsureModelSynced();
+            ArcTextEditHelper.MoveCaretFromPointer(
+                arena,
+                InputNode,
+                _editModel,
+                ArcTextEditHelper.ResolveTextMeasurer(arena),
+                evt,
+                IsShowingPlaceholder,
+                ReadOnly);
+        }
     }
 
     private void HandleFocus()

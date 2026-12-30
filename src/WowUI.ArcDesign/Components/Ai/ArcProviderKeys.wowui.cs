@@ -21,14 +21,15 @@ public partial class ArcProviderKeys
 
     private readonly ArcScopedState<int> _stateVersion = new(0);
     private readonly Dictionary<string, bool> _revealedIds = [with(StringComparer.Ordinal)];
+    private IClipboard? _explicitClipboard;
     private string? _lastCopiedId;
 
-    /// <summary>Clipboard integration used by <see cref="CopyKey"/>.</summary>
+    /// <summary>Clipboard integration used by <see cref="CopyKey"/> (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcTextEditHelper.DefaultSharedClipboard;
-    } = ArcTextEditHelper.DefaultSharedClipboard;
+        get => ArcTextEditHelper.ResolveClipboard(MountedArena, _explicitClipboard);
+        set => _explicitClipboard = value;
+    }
 
     private string ActiveCountLabel
     {

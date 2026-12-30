@@ -25,6 +25,7 @@ public partial class ArcDialog
     private static readonly ushort ClsBtnPrimary = CssAtomRegistry.Intern("arc-dialog-btn-primary");
     private static readonly ushort ClsBtnDanger = CssAtomRegistry.Intern("arc-dialog-btn-danger");
     private PortalOverlayManager? _activeOverlays;
+    private PortalOverlayManager? _ownedOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private ColorRgba _scrimBg = ArcNeutralColors.Light.Scrim;
     private bool _closingInternally;
@@ -40,6 +41,8 @@ public partial class ArcDialog
             if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
             {
                 CloseOverlayCore();
+                _ownedOverlays?.Dispose();
+                _ownedOverlays = null;
                 _activeOverlays = value;
                 if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
                 {
@@ -143,7 +146,8 @@ public partial class ArcDialog
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-dialog-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = _ownedOverlays;
         }
 
         var scheduler = ReactiveScheduler.Current;
@@ -168,6 +172,8 @@ public partial class ArcDialog
         disposables.Add(new ActionDisposable(() =>
         {
             CloseOverlayCore();
+            _ownedOverlays?.Dispose();
+            _ownedOverlays = null;
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));

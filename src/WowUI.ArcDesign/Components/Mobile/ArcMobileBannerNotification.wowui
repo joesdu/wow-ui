@@ -17,7 +17,8 @@
   return (
     <div class="arc-mobile-banner-host">
       @if (Visible) {
-        <div class="arc-mobile-banner"
+        <div ref={_bannerNode}
+             class="arc-mobile-banner"
              class:arc-mobile-banner-info={Status == ArcStatus.Info}
              class:arc-mobile-banner-success={Status == ArcStatus.Success}
              class:arc-mobile-banner-warning={Status == ArcStatus.Warning}
@@ -28,7 +29,8 @@
              onPointerDown={HandlePointerDown}
              onPointerMove={HandlePointerMove}
              onPointerUp={HandlePointerUp}
-             onPointerCancel={HandlePointerCancel}>
+             onPointerCancel={HandlePointerCancel}
+             onLostPointerCapture={HandlePointerCancel}>
           <div class="arc-mobile-banner-icon-badge">
             <ArcIcon Name={EffectiveIcon} Size={18f} />
           </div>

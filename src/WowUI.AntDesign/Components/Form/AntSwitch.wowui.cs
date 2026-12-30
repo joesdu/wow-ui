@@ -1,5 +1,7 @@
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Platform.Abstractions;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign;
@@ -137,14 +139,14 @@ public sealed partial class AntSwitch
     public string? CheckedText
     {
         get;
-        set { field = value; SyncInnerText(); }
+        set { field = value; HandleInnerTextChanged(); }
     }
 
     /// <summary>Optional text label displayed inside the track when <see cref="Checked"/> is <see langword="false"/>.</summary>
     public string? UncheckedText
     {
         get;
-        set { field = value; SyncInnerText(); }
+        set { field = value; HandleInnerTextChanged(); }
     }
 
     /// <summary>Sliding circular thumb handle node (animated via <see cref="AnimatableProperty.TranslateX"/>).</summary>
@@ -160,7 +162,7 @@ public sealed partial class AntSwitch
         {
             if (!_checked) return 0f;
             var token = GetEffectiveToken();
-            var trackW = Size == AntSwitchSize.Small ? token.TrackMinWidthSM : token.TrackMinWidth;
+            var trackW = ResolveTrackWidth(in token);
             var handleW = Size == AntSwitchSize.Small ? token.HandleSizeSM : token.HandleSize;
             return MathF.Max(0f, trackW - handleW - (token.TrackPadding * 2f));
         }
@@ -209,6 +211,7 @@ public sealed partial class AntSwitch
             StyleResolver.RegisterScopedStyleSheet(arena, sheet);
         }
 
+        SyncInnerTextLayout(arena, in token);
         ApplyThumbPosition(arena, animate: false, in token);
         StyleResolver.ResolveTree(arena, RootNode);
     }
@@ -234,6 +237,7 @@ public sealed partial class AntSwitch
 
         var token = GetEffectiveToken();
         ApplyVisualClasses(arena, trackNode);
+        SyncInnerTextLayout(arena, in token);
         ApplyThumbPosition(arena, animate: false, in token);
 
         void HandleClick(RoutedEvent evt)
@@ -288,6 +292,7 @@ public sealed partial class AntSwitch
 
         if (!RootNode.IsNone && arena.IsAlive(RootNode))
         {
+            SyncInnerTextLayout(arena, in token);
             ApplyThumbPosition(arena, animate: false, in token);
         }
     }
@@ -315,12 +320,95 @@ public sealed partial class AntSwitch
     private string GetCurrentInnerText()
         => _checked ? (CheckedText ?? string.Empty) : (UncheckedText ?? string.Empty);
 
+    private void HandleInnerTextChanged()
+    {
+        SyncInnerText();
+        if (IsMountedAlive && MountedArena is { } arena)
+        {
+            // The track may have changed width, which moves the checked thumb position.
+            var token = GetEffectiveToken();
+            ApplyThumbPosition(arena, animate: false, in token);
+        }
+    }
+
     private void SyncInnerText()
     {
         if (MountedArena is { } arena && !InnerTextNode.IsNone && arena.IsAlive(InnerTextNode))
         {
             arena.SetText(InnerTextNode, GetCurrentInnerText());
+            var token = GetEffectiveToken();
+            SyncInnerTextLayout(arena, in token);
         }
+    }
+
+    private void SyncInnerTextLayout(NodeArena arena, in SwitchToken token)
+    {
+        if (RootNode.IsNone || !arena.IsAlive(RootNode) || InnerTextNode.IsNone || !arena.IsAlive(InnerTextNode))
+        {
+            return;
+        }
+        var text = GetCurrentInnerText();
+        // Auto would fall back to the fixed stylesheet width (and could stretch in a column), so labelled tracks get an explicit width.
+        var trackWidth = LayoutLength.Px(ResolveTrackWidth(in token));
+        ref var trackExt = ref LayoutStyleTable.Edit(arena, RootNode);
+        trackExt.MinWidth = trackWidth;
+        trackExt.Width = HasInnerText ? trackWidth : LayoutLength.Auto;
+        if (text.Length > 0)
+        {
+            var nearThumb = ResolveNearThumbMargin(in token);
+            var farEdge = token.InnerMinMargin;
+            StyleResolver.SetInlineStyle(arena, InnerTextNode, new StyleDeclaration
+            {
+                Padding = _checked
+                    ? new EdgeInsets(0f, nearThumb, 0f, farEdge)
+                    : new EdgeInsets(0f, farEdge, 0f, nearThumb),
+                WhiteSpace = CssWhiteSpace.NoWrap
+            });
+        }
+        else
+        {
+            StyleResolver.ClearInlineStyle(arena, InnerTextNode);
+        }
+    }
+
+    private bool HasInnerText => !string.IsNullOrEmpty(CheckedText) || !string.IsNullOrEmpty(UncheckedText);
+
+    private float ResolveNearThumbMargin(in SwitchToken token)
+        => Size == AntSwitchSize.Small ? MathF.Max(18f, token.InnerMaxMargin - 6f) : token.InnerMaxMargin;
+
+    /// <summary>
+    /// Track width that fits the wider of both labels, so toggling never resizes the switch. Measured up front instead of read back
+    /// from layout because the thumb target must be known before the first frame and while a slide starts.
+    /// </summary>
+    private float ResolveTrackWidth(in SwitchToken token)
+    {
+        var minWidth = Size == AntSwitchSize.Small ? token.TrackMinWidthSM : token.TrackMinWidth;
+        if (!HasInnerText)
+        {
+            return minWidth;
+        }
+
+        var fontSize = token.Alias.FontSizeSM;
+        var labelWidth = MathF.Max(MeasureLabel(CheckedText, fontSize), MeasureLabel(UncheckedText, fontSize));
+        return MathF.Max(minWidth, MathF.Ceiling(labelWidth + ResolveNearThumbMargin(in token) + token.InnerMinMargin));
+    }
+
+    private float MeasureLabel(string? label, float fontSize)
+    {
+        if (string.IsNullOrEmpty(label))
+        {
+            return 0f;
+        }
+
+        ITextMeasurer measurer = EstimatedTextMeasurer.Instance;
+        if (MountedArena is { } arena)
+        {
+            measurer = NodeImageBinding.TryGetPipeline(arena)?.TextMeasurer
+                ?? InputServicesAmbient.TryGetTextMeasurer(arena)
+                ?? EstimatedTextMeasurer.Instance;
+        }
+        var request = new TextMeasureRequest(label, fontSize);
+        return measurer.Measure(in request).Width;
     }
 
     private void SyncState(bool animateThumb)

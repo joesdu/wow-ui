@@ -38,6 +38,7 @@ public partial class AntRate
     {
         get
         {
+            _ = ThemeRevision;
             var n = Math.Max(1, Count);
             var shown = DisplayValue;
             var rateToken = RateToken.FromAlias(CurrentTheme.Alias);

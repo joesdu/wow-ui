@@ -1143,16 +1143,55 @@ public abstract class ChartCanvasBase : DeclarativeComponent, IThemeableComponen
             // so initial and updated host themes automatically repaint chart chrome and GPU vector paths.
             if (ChartConfigContext.TryGetForNode(arena, node) is { } ambientChart)
             {
-                disposables.Add(new ReactiveEffect(() =>
+                var chartScheduler = ambientChart.ThemeSignal switch
                 {
-                    var nextTheme = ambientChart.ThemeSignal.Value;
-                    var nextPatch = ambientChart.TokenPatchSignal.Value;
-                    _ = ReactiveScheduler.RunUntracked(() =>
+                    Signal<ResolvedTheme> sig => sig.Scheduler,
+                    Computed<ResolvedTheme> comp => comp.Scheduler,
+                    _ => scheduler
+                };
+                var patchScheduler = ambientChart.TokenPatchSignal switch
+                {
+                    Signal<ChartThemeTokenPatch> pSig => pSig.Scheduler,
+                    Computed<ChartThemeTokenPatch> pComp => pComp.Scheduler,
+                    _ => null
+                };
+                if (!ReferenceEquals(chartScheduler, scheduler))
+                {
+                    var initTheme = ambientChart.CurrentTheme;
+                    var initPatch = ambientChart.TokenPatch;
+                    owner.SyncAmbientTheme(in initTheme, in initPatch);
+                }
+                if (chartScheduler.CheckAccess())
+                {
+                    disposables.Add(new ReactiveEffect(() =>
                     {
-                        owner.SyncAmbientTheme(in nextTheme, in nextPatch);
-                        return (byte)0;
-                    });
-                }, scheduler));
+                        var nextTheme = ambientChart.ThemeSignal.Value;
+                        var nextPatch = ReferenceEquals(patchScheduler, chartScheduler)
+                            ? ambientChart.TokenPatchSignal.Value
+                            : ambientChart.TokenPatch;
+                        if (ReferenceEquals(chartScheduler, scheduler))
+                        {
+                            _ = ReactiveScheduler.RunUntracked(() =>
+                            {
+                                owner.SyncAmbientTheme(in nextTheme, in nextPatch);
+                                return (byte)0;
+                            });
+                        }
+                        else
+                        {
+                            scheduler.PostToFrame(() =>
+                            {
+                                using var scope = scheduler.EnterScope();
+                                if (!arena.IsAlive(node)) return;
+                                _ = ReactiveScheduler.RunUntracked(() =>
+                                {
+                                    owner.SyncAmbientTheme(in nextTheme, in nextPatch);
+                                    return (byte)0;
+                                });
+                            });
+                        }
+                    }, chartScheduler));
+                }
             }
 
             disposables.Add(new ReactiveEffect(() =>

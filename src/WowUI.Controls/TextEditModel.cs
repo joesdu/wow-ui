@@ -3,6 +3,7 @@ using System.Text;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
+using WowUI.Rendering.Abstractions;
 
 namespace WowUI.Controls;
 
@@ -1134,6 +1135,37 @@ public sealed class TextEditModel
     public int MoveCaretToX(ITextMeasurer measurer, float x, float fontSize = 14f, bool extendSelection = false)
     {
         var index = HitTestCaretIndex(measurer, x, fontSize);
+        UpdateSelection(extendSelection ? SelectionAnchor : index, index);
+        return index;
+    }
+
+    /// <summary>
+    /// Maps a logical <c>(x, y)</c> coordinate to the closest grapheme-cluster boundary UTF-16 index across
+    /// single-line or multiline text using <paramref name="measurer"/>. A positive <paramref name="maxWidth"/> also splits
+    /// lines where the text soft-wraps at that width, matching how a multiline field paints it.
+    /// </summary>
+    public int HitTestCaretIndexAtPoint(ITextMeasurer measurer, float x, float y, float fontSize = 14f, float lineHeightPx = 0f, float maxWidth = 0f)
+    {
+        ArgumentNullException.ThrowIfNull(measurer);
+        if (Text.Length == 0)
+        {
+            return 0;
+        }
+        if (!IsMultiline)
+        {
+            return HitTestCaretIndex(measurer, x, fontSize);
+        }
+
+        var effFontSize = fontSize > 0f ? fontSize : 14f;
+        var effLineHeight = lineHeightPx > 1f ? lineHeightPx : MathF.Max(14f, MathF.Round(effFontSize * 1.45f));
+        var style = new TextParagraphStyle { LineHeight = effLineHeight / effFontSize };
+        return EstimatedTextCaretMeasurer.HitTestCaretIndex(Text, x, y, effFontSize, maxWidth, style, measurer);
+    }
+
+    /// <summary>Positions the caret (or extends selection) at logical <c>(x, y)</c> across single-line or multiline text.</summary>
+    public int MoveCaretToPoint(ITextMeasurer measurer, float x, float y, float fontSize = 14f, float lineHeightPx = 0f, bool extendSelection = false, float maxWidth = 0f)
+    {
+        var index = HitTestCaretIndexAtPoint(measurer, x, y, fontSize, lineHeightPx, maxWidth);
         UpdateSelection(extendSelection ? SelectionAnchor : index, index);
         return index;
     }

@@ -31,11 +31,13 @@
           <text class="arc-mobile-ptr-label">{StatusText}</text>
         </div>
       }
-      <div class="arc-mobile-ptr-body"
+      <div ref={_bodyNode}
+           class="arc-mobile-ptr-body"
            onPointerDown={HandlePointerDown}
            onPointerMove={HandlePointerMove}
            onPointerUp={HandlePointerUp}
-           onPointerCancel={HandlePointerCancel}>
+           onPointerCancel={HandlePointerCancel}
+           onLostPointerCapture={HandlePointerCancel}>
         <slot />
       </div>
     </div>

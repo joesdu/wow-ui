@@ -295,21 +295,51 @@ public partial class XProvider
         if (ActiveContext is not null)
         {
             var xCtx = ActiveContext;
-            disposables.Add(new ReactiveEffect(() =>
+            var patchScheduler = xCtx.XTokenPatchSignal switch
             {
-                _ = xCtx.XTokenPatchSignal.Value;
-                if (!arena.IsAlive(rootNode))
+                Signal<XThemeTokenPatch> sig => sig.Scheduler,
+                Computed<XThemeTokenPatch> comp => comp.Scheduler,
+                _ => scheduler
+            };
+            if (patchScheduler.CheckAccess())
+            {
+                disposables.Add(new ReactiveEffect(() =>
                 {
-                    return;
-                }
-                _ = ReactiveScheduler.RunUntracked(() =>
-                {
-                    var theme = XConfigContext.PeekTheme(xCtx.Provider);
-                    RegisterThemeCascade(arena, in theme, xCtx.Provider.StyleCache, xCtx.Provider);
-                    StyleResolver.ResolveTree(arena, rootNode);
-                    return 0;
-                });
-            }, scheduler));
+                    _ = xCtx.XTokenPatchSignal.Value;
+                    if (ReferenceEquals(patchScheduler, scheduler))
+                    {
+                        if (!arena.IsAlive(rootNode))
+                        {
+                            return;
+                        }
+                        _ = ReactiveScheduler.RunUntracked(() =>
+                        {
+                            var theme = XConfigContext.PeekTheme(xCtx.Provider);
+                            RegisterThemeCascade(arena, in theme, xCtx.Provider.StyleCache, xCtx.Provider);
+                            StyleResolver.ResolveTree(arena, rootNode);
+                            return 0;
+                        });
+                    }
+                    else
+                    {
+                        scheduler.PostToFrame(() =>
+                        {
+                            using var scope = scheduler.EnterScope();
+                            if (!arena.IsAlive(rootNode))
+                            {
+                                return;
+                            }
+                            _ = ReactiveScheduler.RunUntracked(() =>
+                            {
+                                var theme = XConfigContext.PeekTheme(xCtx.Provider);
+                                RegisterThemeCascade(arena, in theme, xCtx.Provider.StyleCache, xCtx.Provider);
+                                StyleResolver.ResolveTree(arena, rootNode);
+                                return 0;
+                            });
+                        });
+                    }
+                }, patchScheduler));
+            }
         }
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);

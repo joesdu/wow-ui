@@ -154,6 +154,8 @@ public sealed partial class AntTag : IAntdThemedComponent
     private Signal<bool>? _borderedSignal;
     private Signal<bool>? _closableSignal;
     private Signal<bool>? _closedSignal;
+    private NodeArena? _mountedArena;
+    private IDisposable? _themeSubscription;
 
     /// <summary>Most recently applied scoped stylesheet.</summary>
     public ResolvedStyleSheet? ActiveStyleSheet { get; private set; }
@@ -265,7 +267,7 @@ public sealed partial class AntTag : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -301,6 +303,7 @@ public sealed partial class AntTag : IAntdThemedComponent
 
         _textSignal = new Signal<string?>(_text, scheduler);
         _colorSignal = new Signal<AntTagColor>(_color, scheduler);
+        _mountedArena = arena;
         _customColorSignal = new Signal<ColorRgba?>(_customColor, scheduler);
         _borderedSignal = new Signal<bool>(_bordered, scheduler);
         _closableSignal = new Signal<bool>(_closable, scheduler);
@@ -443,8 +446,22 @@ public sealed partial class AntTag : IAntdThemedComponent
     }
 
     /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _themeSubscription?.Dispose();
+            _themeSubscription = AntComponentBase.BindStandaloneTheme(arena, RootNode, this, ActiveStyleSheet is not null);
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _themeSubscription?.Dispose();
+        _themeSubscription = null;
+        _mountedArena = null;
         LabelNode = NodeId.None;
         CloseButtonNode = NodeId.None;
         _textSignal = null;
@@ -453,6 +470,7 @@ public sealed partial class AntTag : IAntdThemedComponent
         _borderedSignal = null;
         _closableSignal = null;
         _closedSignal = null;
+        base.OnUnmounting();
     }
 }
 
@@ -466,6 +484,8 @@ public sealed partial class AntCheckableTag : IAntdThemedComponent
 
     private Signal<string?>? _textSignal;
     private Signal<bool>? _checkedSignal;
+    private NodeArena? _mountedArena;
+    private IDisposable? _themeSubscription;
 
     /// <summary>Most recently applied scoped stylesheet.</summary>
     public ResolvedStyleSheet? ActiveStyleSheet { get; private set; }
@@ -509,7 +529,7 @@ public sealed partial class AntCheckableTag : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -545,6 +565,7 @@ public sealed partial class AntCheckableTag : IAntdThemedComponent
 
         _textSignal = new Signal<string?>(_text, scheduler);
         _checkedSignal = new Signal<bool>(_checked, scheduler);
+        _mountedArena = arena;
 
         disposables.Add(new ReactiveEffect(() =>
         {
@@ -604,9 +625,24 @@ public sealed partial class AntCheckableTag : IAntdThemedComponent
     }
 
     /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _themeSubscription?.Dispose();
+            _themeSubscription = AntComponentBase.BindStandaloneTheme(arena, RootNode, this, ActiveStyleSheet is not null);
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _themeSubscription?.Dispose();
+        _themeSubscription = null;
+        _mountedArena = null;
         _textSignal = null;
         _checkedSignal = null;
+        base.OnUnmounting();
     }
 }

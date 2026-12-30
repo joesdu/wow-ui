@@ -409,31 +409,93 @@ public abstract class Web3DeclarativeComponentBase : DeclarativeComponent, IAntd
         var cfg = Config ?? AntConfigContext.TryGetForNode(arena, rootNode)?.Provider;
         if (cfg is null)
         {
+            if (!_hasTheme)
+            {
+                if (ThemeAmbient.TryGet(arena, out var ambientTheme, out var ambientCache) && ambientCache is not null)
+                {
+                    ApplyTheme(arena, in ambientTheme, ambientCache);
+                }
+                else
+                {
+                    var fallback = DefaultThemeCache.Value;
+                    ApplyTheme(arena, in fallback, new StyleSheetCache());
+                }
+            }
             return;
         }
 
-        var scheduler = ResolveThemeScheduler(cfg);
+        var themeScheduler = ResolveThemeScheduler(cfg);
+        var targetScheduler = ReactiveScheduler.Current;
         _configThemeEffect?.Dispose();
+        if (!themeScheduler.CheckAccess())
+        {
+            var snapshot = PeekTheme(cfg);
+            _lastTheme = snapshot;
+            _lastCache = cfg.StyleCache;
+            _lastConfig = cfg;
+            _hasTheme = true;
+            var token = Web3ThemeToken.FromAlias(snapshot.Alias);
+            base.ApplyTheme(arena, in snapshot, in token, cfg.StyleCache, GenerateWeb3Styles, componentTokenHash: 0u);
+            CascadeThemeToChildren(arena, in snapshot, cfg.StyleCache, cfg);
+            return;
+        }
+        if (!ReferenceEquals(themeScheduler, targetScheduler) && !_hasTheme)
+        {
+            var snapshot = PeekTheme(cfg);
+            _lastTheme = snapshot;
+            _lastCache = cfg.StyleCache;
+            _lastConfig = cfg;
+            _hasTheme = true;
+            var token = Web3ThemeToken.FromAlias(snapshot.Alias);
+            base.ApplyTheme(arena, in snapshot, in token, cfg.StyleCache, GenerateWeb3Styles, componentTokenHash: 0u);
+            CascadeThemeToChildren(arena, in snapshot, cfg.StyleCache, cfg);
+        }
         _configThemeEffect = new ReactiveEffect(() =>
         {
             var nextTheme = cfg.Theme.Value;
-            if (!arena.IsAlive(rootNode))
+            if (ReferenceEquals(themeScheduler, targetScheduler))
             {
-                return;
-            }
+                if (!arena.IsAlive(rootNode))
+                {
+                    return;
+                }
 
-            _ = ReactiveScheduler.RunUntracked(() =>
+                _ = ReactiveScheduler.RunUntracked(() =>
+                {
+                    _lastTheme = nextTheme;
+                    _lastCache = cfg.StyleCache;
+                    _lastConfig = cfg;
+                    _hasTheme = true;
+                    var token = Web3ThemeToken.FromAlias(nextTheme.Alias);
+                    base.ApplyTheme(arena, in nextTheme, in token, cfg.StyleCache, GenerateWeb3Styles, componentTokenHash: 0u);
+                    CascadeThemeToChildren(arena, in nextTheme, cfg.StyleCache, cfg);
+                    return 0;
+                });
+            }
+            else
             {
-                _lastTheme = nextTheme;
-                _lastCache = cfg.StyleCache;
-                _lastConfig = cfg;
-                _hasTheme = true;
-                var token = Web3ThemeToken.FromAlias(nextTheme.Alias);
-                base.ApplyTheme(arena, in nextTheme, in token, cfg.StyleCache, GenerateWeb3Styles, componentTokenHash: 0u);
-                CascadeThemeToChildren(arena, in nextTheme, cfg.StyleCache, cfg);
-                return 0;
-            });
-        }, scheduler);
+                targetScheduler.PostToFrame(() =>
+                {
+                    using var scope = targetScheduler.EnterScope();
+                    if (!arena.IsAlive(rootNode))
+                    {
+                        return;
+                    }
+
+                    _ = ReactiveScheduler.RunUntracked(() =>
+                    {
+                        _lastTheme = nextTheme;
+                        _lastCache = cfg.StyleCache;
+                        _lastConfig = cfg;
+                        _hasTheme = true;
+                        var token = Web3ThemeToken.FromAlias(nextTheme.Alias);
+                        base.ApplyTheme(arena, in nextTheme, in token, cfg.StyleCache, GenerateWeb3Styles, componentTokenHash: 0u);
+                        CascadeThemeToChildren(arena, in nextTheme, cfg.StyleCache, cfg);
+                        return 0;
+                    });
+                });
+            }
+        }, themeScheduler);
     }
 
     private static ResolvedTheme PeekTheme(ConfigProvider cfg)

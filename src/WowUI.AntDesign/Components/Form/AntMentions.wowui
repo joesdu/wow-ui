@@ -63,6 +63,7 @@
 
 .ant-mentions-input {
   flex-grow: 1;
+  min-width: 0px;
   color: {token.Alias.ColorText};
   font-size: {token.Alias.FontSize};
 
@@ -89,7 +90,8 @@
   background: transparent;
   color: {token.Alias.ColorText};
 
-  &:hover {
+  &:hover,
+  &.ant-mentions-option-active {
     background: {token.Alias.ControlItemBgHover};
   }
 }

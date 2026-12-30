@@ -29,7 +29,18 @@ public partial class AntSlider
     public (float Start, float End)? RangeValue
     {
         get => _controlledRange;
-        set { _controlledRange = value; if (value.HasValue) _rangeValue.Value = NormalizeRange(value.Value); }
+        set
+        {
+            _controlledRange = value;
+            if (value.HasValue)
+            {
+                _rangeValue.Value = NormalizeRange(value.Value);
+            }
+            if (MountedArena is { } arena)
+            {
+                SyncSliderGeometry(arena, StartRatio, EndRatio);
+            }
+        }
     }
     private (float Start, float End)? _controlledRange;
 
@@ -77,7 +88,14 @@ public partial class AntSlider
     public float CurrentValue => SnapAndClamp(Value ?? _uncontrolledValue.Value);
 
     /// <summary>Effective ordered range tuple <c>(Start, End)</c>.</summary>
-    public (float Start, float End) CurrentRange => NormalizeRange(_controlledRange ?? _rangeValue.Value);
+    public (float Start, float End) CurrentRange
+    {
+        get
+        {
+            var unctrl = _rangeValue.Value;
+            return NormalizeRange(_controlledRange ?? unctrl);
+        }
+    }
 
     private float EffectiveMin => MathF.Min(Min, Max);
     private float EffectiveMax => MathF.Max(Min, Max);

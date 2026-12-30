@@ -403,10 +403,25 @@ public sealed partial class AntForm(AntFormController? controller = null)
     public Action<IReadOnlyDictionary<string, string>>? OnFinishFailed { get; set; }
 
     internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NodeArena, Stack<AntForm>> AmbientFormStacks = [];
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NodeArena, Dictionary<NodeId, AntForm>> SubtreeForms = [];
     private readonly List<IAntFormItemHostTarget> _attachedSlotItems = [];
 
-    internal static AntForm? TryGetAmbientForm(NodeArena arena)
-        => AmbientFormStacks.TryGetValue(arena, out var stack) && stack.Count > 0 ? stack.Peek() : null;
+    internal static AntForm? TryGetAmbientForm(NodeArena arena, NodeId node = default)
+    {
+        if (!node.IsNone && arena.IsAlive(node) && SubtreeForms.TryGetValue(arena, out var map) && map.Count > 0)
+        {
+            var cur = node;
+            while (!cur.IsNone && arena.IsAlive(cur))
+            {
+                if (map.TryGetValue(cur, out var form))
+                {
+                    return form;
+                }
+                cur = arena.GetTopology(cur).Parent;
+            }
+        }
+        return AmbientFormStacks.TryGetValue(arena, out var stack) && stack.Count > 0 ? stack.Peek() : null;
+    }
 
     internal void RegisterAmbientItem(IAntFormItemHostTarget item)
     {
@@ -461,6 +476,16 @@ public sealed partial class AntForm(AntFormController? controller = null)
         {
             _attachedSlotItems[i].AttachFormContext(Controller, Layout, Colon, LabelWidth);
         }
+
+        var formMap = SubtreeForms.GetValue(arena, static _ => []);
+        formMap[formNode] = this;
+        disposables.Add(new ActionDisposable(() =>
+        {
+            if (formMap.TryGetValue(formNode, out var cur) && ReferenceEquals(cur, this))
+            {
+                formMap.Remove(formNode);
+            }
+        }));
 
         var childCtx = ctx.ForChildContainer();
         var ambientStack = AmbientFormStacks.GetValue(arena, static _ => new Stack<AntForm>());
@@ -663,13 +688,34 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
     /// <summary>Clears validation status and error text on both this item and its child control.</summary>
     public void ClearValidation() => ApplyValidationState(AntFormStatus.Default, null);
 
+    private AntForm? _boundAmbientForm;
+
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
         if (Controller is null && AntForm.TryGetAmbientForm(ctx.Arena) is { } ambientForm)
         {
+            _boundAmbientForm = ambientForm;
             ambientForm.RegisterAmbientItem(this);
-            disposables.Add(new ActionDisposable(() => ambientForm.UnregisterAmbientItem(this)));
+            disposables.Add(new ActionDisposable(() =>
+            {
+                ambientForm.UnregisterAmbientItem(this);
+                _boundAmbientForm = null;
+            }));
+        }
+    }
+
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (Controller is null && _boundAmbientForm is null && MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            if (AntForm.TryGetAmbientForm(arena, RootNode) is { } ancestorForm)
+            {
+                _boundAmbientForm = ancestorForm;
+                ancestorForm.RegisterAmbientItem(this);
+                Controller?.RegisterField(this);
+            }
         }
     }
 
@@ -711,6 +757,7 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
         _controlWrapNode = ctx.CreateElement(ElementTag.Div, "ant-form-item-control");
         StyleResolver.SetNodeScope(arena, _controlWrapNode, AntFormStyles.StyleKey.ScopeId);
         arena.ToggleClass(_controlWrapNode, AntFormStyles.ClassControlWrap, true);
+        LayoutStyleTable.Edit(arena, _controlWrapNode).MinWidth = LayoutLength.Px(0f);
         arena.AppendChild(itemNode, _controlWrapNode);
 
         var childCtx = ctx.ForChildContainer();
@@ -754,12 +801,52 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
 
     protected override void OnUnmounting()
     {
+        if (_boundAmbientForm is { } form)
+        {
+            form.Controller.UnregisterField(this);
+            form.UnregisterAmbientItem(this);
+            _boundAmbientForm = null;
+        }
         _labelWrapNode = NodeId.None;
         RequiredMarkNode = NodeId.None;
         LabelTextNode = NodeId.None;
         _controlWrapNode = NodeId.None;
         ExplainNode = NodeId.None;
         base.OnUnmounting();
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="candidate"/> sits under <paramref name="ancestor"/> without crossing
+    /// one of <paramref name="nestedItemRoots"/>, whose controls belong to that nearer form item.
+    /// </summary>
+    private static bool IsDescendantOf(NodeArena arena, NodeId candidate, NodeId ancestor, List<NodeId>? nestedItemRoots)
+    {
+        var cur = candidate;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            if (cur == ancestor) return true;
+            if (nestedItemRoots is not null && nestedItemRoots.Contains(cur)) return false;
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return false;
+    }
+
+    private List<NodeId>? CollectNestedItemRoots(NodeArena arena)
+    {
+        List<NodeId>? roots = null;
+        var mounted = arena.MountedComponents;
+        for (var i = 0; i < mounted.Count; i++)
+        {
+            var comp = mounted[i];
+            if (comp is IAntFormItemHostTarget
+                && !ReferenceEquals(comp, this)
+                && !comp.RootNode.IsNone
+                && IsDescendantOf(arena, comp.RootNode, _controlWrapNode, nestedItemRoots: null))
+            {
+                (roots ??= []).Add(comp.RootNode);
+            }
+        }
+        return roots;
     }
 
     private void ApplyValidationState(AntFormStatus status, string? message)
@@ -770,6 +857,25 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
         if (Control is IAntFormStatusTarget statusTarget)
         {
             statusTarget.Status = status;
+        }
+
+        if (MountedArena is { } arena && !_controlWrapNode.IsNone && arena.IsAlive(_controlWrapNode))
+        {
+            var nestedItemRoots = CollectNestedItemRoots(arena);
+            var mounted = arena.MountedComponents;
+            for (var i = 0; i < mounted.Count; i++)
+            {
+                var comp = mounted[i];
+                if (!ReferenceEquals(comp, this)
+                    && !ReferenceEquals(comp, Control)
+                    && comp is IAntFormStatusTarget slotTarget
+                    && !comp.RootNode.IsNone
+                    && arena.IsAlive(comp.RootNode)
+                    && IsDescendantOf(arena, comp.RootNode, _controlWrapNode, nestedItemRoots))
+                {
+                    slotTarget.Status = status;
+                }
+            }
         }
 
         SyncExplainText();

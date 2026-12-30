@@ -213,6 +213,7 @@ public sealed partial class AntNotificationHost : IAntdThemedComponent
     private int _zIndexPopup = 1050;
     private NodeArena? _mountedArena;
     private ReactiveScheduler? _mountedScheduler;
+    private ReactiveEffect? _ambientThemeEffect;
 
     /// <summary>Most recently applied scoped stylesheet.</summary>
     public ResolvedStyleSheet? ActiveStyleSheet { get; private set; }
@@ -226,7 +227,7 @@ public sealed partial class AntNotificationHost : IAntdThemedComponent
     /// <summary>Default auto-dismiss duration (Ant Design v5 default is 4.5 seconds).</summary>
     public TimeSpan DefaultDuration { get; set; } = TimeSpan.FromMilliseconds(4500);
 
-    /// <summary>Viewport rectangle in logical pixels used to anchor the 4 corner notification stacks.</summary>
+    /// <summary>Viewport rectangle in logical pixels used to anchor the 4 corner notification stacks (auto-detected from live root bounds when unset).</summary>
     public LayoutRect ViewportRect
     {
         get;
@@ -235,7 +236,10 @@ public sealed partial class AntNotificationHost : IAntdThemedComponent
             field = value;
             RepositionAllCorners();
         }
-    } = new(0f, 0f, 960f, 540f);
+    }
+
+    private PortalOverlayManager? EffectiveOverlayManager
+        => OverlayManager ?? (_mountedArena is not null ? PortalOverlayManager.TryGetForArena(_mountedArena) : null);
 
     /// <summary>Total number of currently open notifications across all 4 corners.</summary>
     public int ActiveCount => _entries.Count;
@@ -404,7 +408,7 @@ public sealed partial class AntNotificationHost : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -456,22 +460,88 @@ public sealed partial class AntNotificationHost : IAntdThemedComponent
     }
 
     /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _ambientThemeEffect?.Dispose();
+            if (AntConfigContext.TryGetForNode(arena, RootNode)?.Provider is { } cfg)
+            {
+                var targetScheduler = _mountedScheduler ?? ReactiveScheduler.Current;
+                var themeScheduler = (cfg.Theme as Signal<ResolvedTheme>)?.Scheduler ?? targetScheduler;
+                if (!themeScheduler.CheckAccess())
+                {
+                    var snapshot = AntComponentBase.PeekConfigTheme(cfg);
+                    ApplyTheme(arena, in snapshot, cfg.StyleCache, default);
+                }
+                else
+                {
+                    if (!ReferenceEquals(themeScheduler, targetScheduler) && ActiveStyleSheet is null)
+                    {
+                        var snapshot = AntComponentBase.PeekConfigTheme(cfg);
+                        ApplyTheme(arena, in snapshot, cfg.StyleCache, default);
+                    }
+                    _ambientThemeEffect = new ReactiveEffect(() =>
+                    {
+                        var nextTheme = cfg.Theme.Value;
+                        if (ReferenceEquals(themeScheduler, targetScheduler))
+                        {
+                            if (arena.IsAlive(RootNode))
+                            {
+                                _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                            }
+                        }
+                        else
+                        {
+                            targetScheduler.PostToFrame(() =>
+                            {
+                                using var scope = targetScheduler.EnterScope();
+                                if (arena.IsAlive(RootNode))
+                                {
+                                    _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                                }
+                            });
+                        }
+                    }, themeScheduler);
+                }
+            }
+            else if (ActiveStyleSheet is null)
+            {
+                if (ThemeAmbient.TryGet(arena, out var ambTheme, out var ambCache) && ambCache is not null)
+                {
+                    ApplyTheme(arena, in ambTheme, ambCache, default);
+                }
+                else
+                {
+                    var fallbackTheme = ThemeEngine.Resolve();
+                    ApplyTheme(arena, in fallbackTheme, new StyleSheetCache(), default);
+                }
+            }
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _ambientThemeEffect?.Dispose();
+        _ambientThemeEffect = null;
         Clear();
         _mountedArena = null;
         _mountedScheduler = null;
+        base.OnUnmounting();
     }
 
     private void EnsureCornerMounted(AntNotificationPlacement placement, CornerState corner)
     {
-        var arena = _mountedArena ?? OverlayManager?.Arena;
+        var manager = EffectiveOverlayManager;
+        var arena = _mountedArena ?? manager?.Arena;
         if (arena is null)
         {
             return;
         }
 
-        if (OverlayManager is { } manager)
+        if (manager is not null)
         {
             if (corner.Portal is { IsOpen: true } && arena.IsAlive(corner.StackNode))
             {
@@ -544,7 +614,7 @@ public sealed partial class AntNotificationHost : IAntdThemedComponent
 
     private void RepositionAllCorners()
     {
-        var arena = _mountedArena ?? OverlayManager?.Arena;
+        var arena = _mountedArena ?? EffectiveOverlayManager?.Arena;
         if (arena is null)
         {
             return;
@@ -561,7 +631,7 @@ public sealed partial class AntNotificationHost : IAntdThemedComponent
 
     private void MountCardNode(NotificationEntry entry, CornerState corner)
     {
-        var arena = _mountedArena ?? OverlayManager?.Arena;
+        var arena = _mountedArena ?? EffectiveOverlayManager?.Arena;
         if (arena is null || corner.StackNode.IsNone || !arena.IsAlive(corner.StackNode))
         {
             return;
@@ -640,7 +710,7 @@ public sealed partial class AntNotificationHost : IAntdThemedComponent
             entry.Timer?.Dispose();
             entry.Timer = null;
 
-            var arena = _mountedArena ?? OverlayManager?.Arena;
+            var arena = _mountedArena ?? EffectiveOverlayManager?.Arena;
             if (arena is not null && !entry.CardNode.IsNone && arena.IsAlive(entry.CardNode))
             {
                 arena.DestroySubtree(entry.CardNode);

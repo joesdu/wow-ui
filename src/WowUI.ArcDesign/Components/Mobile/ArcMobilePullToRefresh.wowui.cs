@@ -23,7 +23,9 @@ public partial class ArcMobilePullToRefresh
     private const float PullDamping = 0.5f;
     private const float MaxPullMultiplier = 2.0f;
 
+    private NodeId _bodyNode = NodeId.None;
     private bool _pulling;
+    private int _capturedPointerId = -1;
     private float _pullStartY;
 
     /// <summary>Status label displayed once the pull distance exceeds <see cref="ThresholdPx"/>.</summary>
@@ -143,6 +145,12 @@ public partial class ArcMobilePullToRefresh
             return;
         }
 
+        if (_capturedPointerId < 0 && deltaY >= 4f && MountedArena is { } arena && !_bodyNode.IsNone && arena.IsAlive(_bodyNode))
+        {
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(_bodyNode, evt.PointerId);
+        }
+
         var damped = MathF.Min(deltaY * PullDamping, EffectiveThreshold * MaxPullMultiplier);
         PullDistancePx = damped;
         State = ArcMobilePullState.Pulling;
@@ -151,7 +159,9 @@ public partial class ArcMobilePullToRefresh
     private void HandlePointerUp(RoutedEvent _)
     {
         if (!_pulling) return;
+        // Leave the pulling state first: releasing capture synchronously raises LostPointerCapture, which would reset PullDistancePx.
         _pulling = false;
+        ReleasePullCapture();
 
         if (PullDistancePx >= EffectiveThreshold)
         {
@@ -165,7 +175,20 @@ public partial class ArcMobilePullToRefresh
 
     private void HandlePointerCancel()
     {
-        if (!_pulling) return;
+        var wasPulling = _pulling;
+        _pulling = false;
+        ReleasePullCapture();
+        if (!wasPulling) return;
         Reset();
+    }
+
+    private void ReleasePullCapture()
+    {
+        var pointerId = _capturedPointerId;
+        _capturedPointerId = -1;
+        if (pointerId >= 0 && MountedArena is { } arena && !_bodyNode.IsNone && arena.IsAlive(_bodyNode))
+        {
+            arena.ReleasePointerCapture(_bodyNode, pointerId);
+        }
     }
 }

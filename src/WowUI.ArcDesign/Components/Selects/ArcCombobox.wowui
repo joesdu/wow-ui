@@ -35,15 +35,22 @@
           }
         </div>
         @if (!Disabled && !string.IsNullOrEmpty(InputText)) {
-          <button class="arc-combobox-clear" tabindex="-1" onPointerDown={HandleControlPointerDown} onClick={HandleClearClick}>
+          <button class="arc-combobox-clear"
+                  tabindex="0"
+                  onPointerDown={HandleControlPointerDown}
+                  onBlur={HandleBlur}
+                  onClick={HandleClearClick}
+                  onKeyDown={HandleClearKeyDown}>
             <ArcIcon Name={ArcIconName.X} Size={13f} />
           </button>
         }
         <button class="arc-combobox-toggle"
                 state:disabled={Disabled}
-                tabindex="-1"
+                tabindex={Disabled ? -1 : 0}
                 onPointerDown={HandleControlPointerDown}
-                onClick={HandleToggleClick}>
+                onBlur={HandleBlur}
+                onClick={HandleToggleClick}
+                onKeyDown={HandleToggleKeyDown}>
           <ArcIcon Name={Open ? ArcIconName.ChevronUp : ArcIconName.ChevronDown} Size={14f} />
         </button>
       </div>
@@ -53,8 +60,11 @@
           <scroll-view class="arc-combobox-list">
             @if (ShowCustomOption) {
               <button class="arc-combobox-option arc-combobox-custom"
-                      tabindex="-1"
-                      onClick={CommitCustomQuery}>
+                      tabindex="0"
+                      onPointerDown={HandleControlPointerDown}
+                      onBlur={HandleBlur}
+                      onClick={CommitCustomQuery}
+                      onKeyDown={HandleCustomOptionKeyDown}>
                 <ArcIcon Name={ArcIconName.Plus} Size={14f} />
                 <text class="arc-combobox-option-label">{CustomOptionLabel}</text>
               </button>
@@ -69,8 +79,11 @@
                         class:arc-combobox-option-selected={row.IsSelected}
                         class:arc-combobox-option-active={row.IsHighlighted}
                         state:disabled={row.Option.Disabled}
-                        tabindex="-1"
-                        onClick={() => PickOption(row.Option)}>
+                        tabindex={row.Option.Disabled ? -1 : 0}
+                        onPointerDown={HandleControlPointerDown}
+                        onBlur={HandleBlur}
+                        onClick={() => PickOption(row.Option)}
+                        onKeyDown={(RoutedEvent evt) => HandleOptionKeyDown(evt, row.Option)}>
                   @if (row.Option.Icon != ArcIconName.None) {
                     <ArcIcon Name={row.Option.Icon} Size={15f} />
                   }

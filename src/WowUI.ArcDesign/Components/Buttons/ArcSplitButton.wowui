@@ -199,6 +199,8 @@
   top: 100%;
   right: 0px;
   min-width: 176px;
+  max-height: 280px;
+  overflow-y: auto;
   margin: 4px 0px 0px 0px;
   padding: 4px;
   gap: 2px;
@@ -214,6 +216,8 @@
   display: flex;
   flex-direction: column;
   min-width: 176px;
+  max-height: 280px;
+  overflow-y: auto;
   padding: 4px;
   gap: 2px;
   border-radius: {token.RadiusPanel};

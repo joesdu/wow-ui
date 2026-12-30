@@ -1,6 +1,7 @@
 using System.Text;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -17,7 +18,15 @@ public partial class ArcMobilePinInput : IArcFormStatusTarget, IArcFormDisabledT
 
     private readonly ArcScopedState<int> _activeIndex = new(0);
     private readonly ArcScopedState<bool> _focused = new(false);
+    private IClipboard? _explicitClipboard;
     private NodeId _rootNode = NodeId.None;
+
+    /// <summary>Clipboard integration used by Ctrl+V / Cmd+V paste shortcuts (defaults to ambient OS clipboard when hosted).</summary>
+    public IClipboard Clipboard
+    {
+        get => ArcTextEditHelper.ResolveClipboard(MountedArena, _explicitClipboard);
+        set => _explicitClipboard = value;
+    }
 
     /// <summary>Clamped slot count in the supported 4–8 digit range.</summary>
     public int EffectiveLength => Math.Clamp(Length, 4, 8);
@@ -223,13 +232,38 @@ public partial class ArcMobilePinInput : IArcFormStatusTarget, IArcFormDisabledT
         if (Disabled) return;
 
         var key = (VirtualKey)evt.KeyCode;
+        var hasCtrlOrMeta = (evt.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        if (hasCtrlOrMeta && key == VirtualKey.V)
+        {
+            if (Clipboard.TryGetText(out var pasted) && !string.IsNullOrEmpty(pasted))
+            {
+                if (PasteDigits(pasted))
+                {
+                    evt.PreventDefault();
+                    evt.StopPropagation();
+                }
+            }
+            return;
+        }
+
         switch (key)
         {
             case VirtualKey.Backspace:
             case VirtualKey.Delete:
                 evt.PreventDefault();
                 evt.StopPropagation();
-                Backspace();
+                var count = EffectiveLength;
+                var current = NormalizeDigits(Value, count);
+                var activeIdx = ActiveIndex;
+                if (current.Length > 0 && activeIdx < current.Length)
+                {
+                    var next = current.Remove(activeIdx, 1);
+                    CommitDigits(next, Math.Max(0, Math.Min(activeIdx, next.Length)), count);
+                }
+                else
+                {
+                    Backspace();
+                }
                 break;
             case VirtualKey.Left:
                 evt.PreventDefault();
@@ -264,6 +298,30 @@ public partial class ArcMobilePinInput : IArcFormStatusTarget, IArcFormDisabledT
             evt.PreventDefault();
             evt.StopPropagation();
         }
+    }
+
+    /// <summary>
+    /// Writes all digits of <paramref name="pasted"/> in one step, so <see cref="OnChange"/> / <see cref="OnComplete"/> fire once with
+    /// the whole code instead of once per digit. A full PIN is replaced from the start; otherwise entry continues at the active slot.
+    /// </summary>
+    private bool PasteDigits(string pasted)
+    {
+        var count = EffectiveLength;
+        var digits = NormalizeDigits(pasted, count);
+        if (digits.Length == 0) return false;
+
+        var current = NormalizeDigits(Value, count);
+        var start = current.Length >= count || digits.Length >= count ? 0 : Math.Min(ActiveIndex, current.Length);
+        var inserted = Math.Min(digits.Length, count - start);
+        var tailStart = start + inserted;
+        var next = current.Length >= count
+            ? digits
+            : string.Concat(
+                current.AsSpan(0, start),
+                digits.AsSpan(0, inserted),
+                tailStart < current.Length ? current.AsSpan(tailStart) : default);
+        CommitDigits(next, Math.Min(tailStart, count - 1), count);
+        return true;
     }
 
     private void EnterDigitAtActive(char ch)

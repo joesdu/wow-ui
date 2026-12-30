@@ -61,6 +61,8 @@ public partial class ArcVideoPlayer
 
     internal float ResolvedWidth => ArcEditorsProShared.SanitizeDimension(WidthPx, 480f, 120f);
     internal float ResolvedHeight => ArcEditorsProShared.SanitizeDimension(HeightPx, 270f, 80f);
+    internal CssLength StageWidthLength => IsFullScreen ? CssLength.Percent(100f) : CssLength.Px(ResolvedWidth);
+    internal CssLength StageHeightLength => IsFullScreen ? CssLength.Auto : CssLength.Px(ResolvedHeight);
 
     internal CssLength ProgressWidthLength => CssLength.Percent((float)(ProgressRatio * 100d));
 
@@ -306,6 +308,11 @@ public partial class ArcVideoPlayer
             ToggleCaptions();
         }
         else if (key == VirtualKey.F)
+        {
+            evt.PreventDefault();
+            ToggleFullScreen();
+        }
+        else if (key == VirtualKey.Escape && IsFullScreen)
         {
             evt.PreventDefault();
             ToggleFullScreen();

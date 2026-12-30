@@ -45,6 +45,10 @@
   align-items: flex-start;
   gap: 12px;
   min-height: 36px;
+
+  &.ant-timeline-item-right {
+    flex-direction: row-reverse;
+  }
 }
 
 .ant-timeline-label {

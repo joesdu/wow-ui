@@ -45,6 +45,7 @@ public partial class AntResult
     {
         get
         {
+            _ = ThemeRevision;
             var alias = CurrentTheme.Alias;
             return Status switch
             {

@@ -73,6 +73,10 @@
   color: {token.TextSecondary};
   font-size: {token.TypeSM};
   font-weight: {token.WeightSemibold};
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0px;
 
   &.arc-table-th-right {
     justify-content: flex-end;
@@ -144,10 +148,19 @@
   padding: 0px {token.Space3};
   font-size: {token.TypeBase};
   color: {token.Foreground};
+  overflow: hidden;
+  min-width: 0px;
 
   &.arc-table-cell-right {
     justify-content: flex-end;
   }
+}
+
+.arc-table-cell-text {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0px;
 }
 
 .arc-table-compact .arc-table-cell {

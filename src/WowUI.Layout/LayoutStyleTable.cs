@@ -1071,6 +1071,7 @@ public sealed class LayoutStyleTable
     private ExtendedLayoutStyle[] _styles;
     private NodeScrollState[] _scrollStates;
     private object? _scrollObserver;
+    private Dictionary<uint, Action<float, float>>? _scrollOffsetListeners;
 
     private LayoutStyleTable(int initialCapacity)
     {
@@ -1182,6 +1183,47 @@ public sealed class LayoutStyleTable
         if (Tables.TryGetValue(arena, out var table))
         {
             table.RemoveScrollBoundsListenerCore(node, listener);
+        }
+    }
+
+    /// <summary>
+    /// Registers a per-node callback invoked with the new <c>(ScrollOffsetX, ScrollOffsetY)</c> whenever <see cref="SetScrollOffset"/> or
+    /// <see cref="ScrollBy"/> changes <paramref name="node"/>'s offset. Offsets clamped by a layout pass are reported through
+    /// <see cref="AddScrollBoundsListener"/> instead.
+    /// </summary>
+    public static void AddScrollOffsetListener(NodeArena arena, NodeId node, Action<float, float> listener)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(listener);
+        _ = arena.GetDirty(node);
+        var listeners = For(arena)._scrollOffsetListeners ??= [];
+        listeners.TryGetValue(node.RawValue, out var existing);
+        listeners[node.RawValue] = existing + listener;
+    }
+
+    /// <summary>
+    /// Unregisters a callback previously passed to <see cref="AddScrollOffsetListener"/>.
+    /// Safe to call after <paramref name="node"/> has been destroyed.
+    /// </summary>
+    public static void RemoveScrollOffsetListener(NodeArena arena, NodeId node, Action<float, float> listener)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        ArgumentNullException.ThrowIfNull(listener);
+        if (!Tables.TryGetValue(arena, out var table)
+            || table._scrollOffsetListeners is not { } listeners
+            || !listeners.TryGetValue(node.RawValue, out var existing))
+        {
+            return;
+        }
+
+        var remaining = existing - listener;
+        if (remaining is null)
+        {
+            listeners.Remove(node.RawValue);
+        }
+        else
+        {
+            listeners[node.RawValue] = remaining;
         }
     }
 
@@ -1527,6 +1569,10 @@ public sealed class LayoutStyleTable
         if (changed)
         {
             arena.MarkDirty(node, DirtyFlags.Paint);
+            if (_scrollOffsetListeners is { } listeners && listeners.TryGetValue(node.RawValue, out var listener))
+            {
+                listener(nextX, nextY);
+            }
         }
 
         return changed;

@@ -27,6 +27,7 @@ public partial class AntAutoComplete : IAntFormStatusTarget
     private PortalOverlayManager? _activeOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private OverlayEntry? _openEntry;
+    private ScrollViewController? _dropdownScroller;
     private int _highlightedIndex;
     private bool _suppressFocusOpen;
     private bool _suppressModelSync;
@@ -240,11 +241,17 @@ public partial class AntAutoComplete : IAntFormStatusTarget
         {
             _activeOverlays = OverlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-autocomplete-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
 
         disposables.Add(new ActionDisposable(() =>
@@ -317,7 +324,15 @@ public partial class AntAutoComplete : IAntFormStatusTarget
                     evt.PreventDefault();
                 }
             }
+            void HandleInputPointerDown(RoutedEvent evt)
+            {
+                if (Disabled) return;
+                SyncModelFromCurrent();
+                AntInputEditHelper.MoveCaretFromPointer(arena, inputNode, EditModel, TextMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
+            }
+
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            arena.AddEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
             disposables.Add(new ActionDisposable(() =>
             {
                 EditModel.TextChanged -= OnModelTextChanged;
@@ -328,7 +343,11 @@ public partial class AntAutoComplete : IAntFormStatusTarget
                 if (_focused.Peek()) (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
                 _attachedImeBridge = null;
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
-                if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                if (arena.IsAlive(inputNode))
+                {
+                    arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                    arena.RemoveEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
+                }
             }));
         }
 
@@ -340,6 +359,21 @@ public partial class AntAutoComplete : IAntFormStatusTarget
         var patch = config?.ComponentOverrides.Input ?? default;
         var token = InputToken.FromAlias(theme.Alias, in patch);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patch.GetHash());
+        if (_openEntry is { IsOpen: true } entry && arena.IsAlive(entry.ContentNode))
+        {
+            StyleResolver.ResolveTree(arena, entry.ContentNode);
+        }
+    }
+
+    private static int FindNextEnabledIndex(IReadOnlyList<AntAutoCompleteOption> list, int current, int step)
+    {
+        if (list.Count == 0) return -1;
+        for (var k = 1; k <= list.Count; k++)
+        {
+            var idx = ((current + (k * step)) % list.Count + list.Count) % list.Count;
+            if (!list[idx].Disabled) return idx;
+        }
+        return Math.Clamp(current, 0, list.Count - 1);
     }
 
     private void RefreshDropdown(bool forceOpen = false)
@@ -353,28 +387,54 @@ public partial class AntAutoComplete : IAntFormStatusTarget
 
         if (!forceOpen && _openEntry is null && string.IsNullOrEmpty(TextValue)) return;
 
+        // Arrow keys rebuild the open list; keep its scroll position. Typing filters a different list, so that starts at the top.
+        var previousOffsetY = forceOpen && _openEntry is not null ? _dropdownScroller?.ScrollOffsetY ?? 0f : 0f;
         CloseDropdown();
         if (MountedArena is not { } arena || _activeOverlays is null || _anchorNode.IsNone) return;
 
         _highlightedIndex = Math.Clamp(_highlightedIndex, 0, filtered.Count - 1);
+        if (filtered[_highlightedIndex].Disabled)
+        {
+            _highlightedIndex = FindNextEnabledIndex(filtered, _highlightedIndex, +1);
+        }
         var clsDrop = CssAtomRegistry.Intern("ant-autocomplete-dropdown");
         var clsOpt = CssAtomRegistry.Intern("ant-autocomplete-option");
         var clsAct = CssAtomRegistry.Intern("ant-autocomplete-option-active");
+        var anchorRect = OverlayPositioner.ComputeNodeViewportRect(arena, _anchorNode);
+        var popupW = MathF.Max(220f, anchorRect.Width);
+        var popupH = MathF.Min(256f, (filtered.Count * 34f) + 8f);
 
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Dropdown,
             anchorNode: _anchorNode,
             viewportRect: ResolveViewportRect(ViewportRect),
-            popupWidth: 220f,
-            popupHeight: MathF.Min(256f, (filtered.Count * 34f) + 8f),
+            popupWidth: popupW,
+            popupHeight: popupH,
             placement: OverlayPlacement.BottomLeft,
             offset: 4f,
             renderContent: (ref ComponentMountContext c, NodeId host, NodeId before, ref DisposableBag d) =>
             {
-                var box = c.CreateElement(ElementTag.Div, "ant-autocomplete-dropdown");
+                var box = c.CreateElement(ElementTag.ScrollView, "ant-autocomplete-dropdown");
                 StyleResolver.SetNodeScope(arena, box, StyleKey.ScopeId);
                 arena.ToggleClass(box, clsDrop, true);
+                ref var boxExt = ref LayoutStyleTable.Edit(arena, box);
+                boxExt.Width = LayoutLength.Px(popupW);
+                boxExt.MaxHeight = LayoutLength.Px(256f);
+                boxExt.SetOverflow(OverflowMode.Hidden, OverflowMode.Scroll);
                 c.AttachChild(host, box, before);
+
+                var scroller = new ScrollViewController(arena, box, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
+                d.Add(scroller);
+                _dropdownScroller = scroller;
+                var highlightedNode = NodeId.None;
+                void OnWheel(RoutedEvent evt)
+                {
+                    if (evt.DeltaY == 0f) return;
+                    scroller.ScrollTo(0f, scroller.ScrollOffsetY + evt.DeltaY, animated: false);
+                    evt.StopPropagation();
+                }
+                arena.AddEventListener(box, EventKind.Scroll, OnWheel);
+                d.Add(new ActionDisposable(() => { if (arena.IsAlive(box)) arena.RemoveEventListener(box, EventKind.Scroll, OnWheel); }));
 
                 for (var i = 0; i < filtered.Count; i++)
                 {
@@ -386,12 +446,14 @@ public partial class AntAutoComplete : IAntFormStatusTarget
                     arena.SetTabIndex(btn, -1);
                     arena.SetStateFlag(btn, ElementStateFlags.Disabled, opt.Disabled);
                     arena.AppendChild(box, btn);
+                    if (i == _highlightedIndex) highlightedNode = btn;
                     _ = c.CreateText(btn, opt.DisplayLabel, "ant-autocomplete-option-text");
                     void OnOptClick(RoutedEvent _) => SelectOption(opt);
                     arena.AddEventListener(btn, EventKind.Click, OnOptClick);
                     d.Add(new ActionDisposable(() => { if (arena.IsAlive(btn)) arena.RemoveEventListener(btn, EventKind.Click, OnOptClick); }));
                 }
                 StyleResolver.ResolveTree(arena, box);
+                AntInputEditHelper.RevealOptionAfterLayout(scroller, highlightedNode, previousOffsetY);
             },
             onClosed: (_, _) => _openEntry = null);
     }
@@ -427,6 +489,10 @@ public partial class AntAutoComplete : IAntFormStatusTarget
     {
         evt.StopPropagation();
         Clear();
+        if (MountedArena is { } arena && !InputNode.IsNone && arena.IsAlive(InputNode))
+        {
+            PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(InputNode, FocusOrigin.Programmatic);
+        }
     }
 
     private void HandleKeyDown(RoutedEvent evt)
@@ -437,14 +503,14 @@ public partial class AntAutoComplete : IAntFormStatusTarget
         var key = (VirtualKey)evt.KeyCode;
         if (key == VirtualKey.Down && filtered.Count > 0)
         {
-            _highlightedIndex = (_highlightedIndex + 1) % filtered.Count;
+            _highlightedIndex = FindNextEnabledIndex(filtered, _highlightedIndex, +1);
             RefreshDropdown(forceOpen: true);
             evt.PreventDefault();
             return;
         }
         if (key == VirtualKey.Up && filtered.Count > 0)
         {
-            _highlightedIndex = (_highlightedIndex - 1 + filtered.Count) % filtered.Count;
+            _highlightedIndex = FindNextEnabledIndex(filtered, _highlightedIndex, -1);
             RefreshDropdown(forceOpen: true);
             evt.PreventDefault();
             return;

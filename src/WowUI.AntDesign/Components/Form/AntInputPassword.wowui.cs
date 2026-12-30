@@ -121,6 +121,14 @@ public partial class AntInputPassword : IAntFormStatusTarget
         OnVisibleChange?.Invoke(next);
     }
 
+    // Only the eye button returns focus to the field; ToggleVisibility() may be called while the user is typing elsewhere.
+    private void HandleVisibilityClick()
+    {
+        if (!VisibilityToggle || Disabled) return;
+        ToggleVisibility();
+        AntInputEditHelper.RefocusInput(MountedArena, InputNode);
+    }
+
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
@@ -245,7 +253,15 @@ public partial class AntInputPassword : IAntFormStatusTarget
                     evt.PreventDefault();
                 }
             }
+            void HandleInputPointerDown(RoutedEvent evt)
+            {
+                if (Disabled) return;
+                SyncModelFromCurrent();
+                AntInputEditHelper.MoveCaretFromPointer(arena, inputNode, EditModel, TextMeasurer, evt, IsShowingPlaceholder, isReadOnly: false, maskAsBullets: !_visible.Peek());
+            }
+
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            arena.AddEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
             disposables.Add(new ActionDisposable(() =>
             {
                 EditModel.TextChanged -= OnModelTextChanged;
@@ -256,7 +272,11 @@ public partial class AntInputPassword : IAntFormStatusTarget
                 if (_focused.Peek()) (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
                 _attachedImeBridge = null;
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
-                if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                if (arena.IsAlive(inputNode))
+                {
+                    arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                    arena.RemoveEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
+                }
             }));
         }
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);

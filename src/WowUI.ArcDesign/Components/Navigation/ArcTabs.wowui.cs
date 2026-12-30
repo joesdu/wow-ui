@@ -313,7 +313,12 @@ public partial class ArcTabs
 
     private void FocusTabIndex(int targetIndex)
     {
-        if (FocusManager is null || MountedArena is not { } arena || _tabListNode.IsNone || !arena.IsAlive(_tabListNode))
+        if (MountedArena is not { } arena || _tabListNode.IsNone || !arena.IsAlive(_tabListNode))
+        {
+            return;
+        }
+        var fm = FocusManager ?? WowUI.Controls.PortalOverlayManager.TryGetForArena(arena)?.FocusManager;
+        if (fm is null)
         {
             return;
         }
@@ -324,7 +329,7 @@ public partial class ArcTabs
         {
             if (idx == targetIndex && arena.IsAlive(child) && arena.IsFocusable(child))
             {
-                _ = FocusManager.Focus(child);
+                _ = fm.Focus(child);
                 return;
             }
             idx++;

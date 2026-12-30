@@ -116,13 +116,59 @@ public partial class ArcThemeSwitcher
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
 
+        var initialCfg = EffectiveConfig;
+        var initialCfgScheduler = initialCfg?.Theme switch
+        {
+            Signal<ResolvedTheme> s => s.Scheduler,
+            Computed<ResolvedTheme> c => c.Scheduler,
+            _ => null
+        };
+        if (initialCfg is not null && initialCfgScheduler is not null && !ReferenceEquals(initialCfgScheduler, scheduler) && initialCfgScheduler.CheckAccess())
+        {
+            var bridgeInitialized = false;
+            disposables.Add(new ReactiveEffect(() =>
+            {
+                var bridgedTheme = initialCfg.Theme.Value;
+                var bridgedCfg = initialCfg.CurrentConfig;
+                if (!bridgeInitialized)
+                {
+                    bridgeInitialized = true;
+                    return;
+                }
+                scheduler.PostToFrame(() =>
+                {
+                    using var scope = scheduler.EnterScope();
+                    if (!arena.IsAlive(rootNode)) return;
+                    if (_localConfig.Peek() != bridgedCfg)
+                    {
+                        _localConfig.Value = bridgedCfg;
+                    }
+                    if (TargetConfig is not null && Config is null && ArcThemeContext.TryGetForNode(arena, rootNode) is null)
+                    {
+                        _ = ReactiveScheduler.RunUntracked(() =>
+                        {
+                            RegisterThemeCascade(arena, in bridgedTheme, initialCfg.StyleCache, initialCfg);
+                            StyleResolver.ResolveTree(arena, rootNode);
+                            return 0;
+                        });
+                    }
+                });
+            }, initialCfgScheduler));
+        }
+
         disposables.Add(new ReactiveEffect(() =>
         {
             if (!arena.IsAlive(rootNode)) return;
             var cfg = EffectiveConfig;
             if (cfg is not null)
             {
-                var nextTheme = cfg.Theme.Value;
+                var cfgScheduler = cfg.Theme switch
+                {
+                    Signal<ResolvedTheme> s => s.Scheduler,
+                    Computed<ResolvedTheme> c => c.Scheduler,
+                    _ => null
+                };
+                var nextTheme = ReferenceEquals(cfgScheduler, scheduler) ? cfg.Theme.Value : PeekTheme(cfg);
                 var latest = cfg.CurrentConfig;
                 if (_localConfig.Peek() != latest)
                 {

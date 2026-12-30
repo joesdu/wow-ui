@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -20,15 +21,24 @@ public partial class ArcChatComposer
     private readonly ArcScopedState<string> _localText = new(string.Empty);
     private readonly ArcScopedState<bool> _focused = new(false);
     private readonly ArcScopedState<int> _editVersion = new(0);
+    private IClipboard? _explicitClipboard;
+    private ITextMeasurer? _explicitTextMeasurer;
     private string _lastSyncedValue = string.Empty;
     private bool _suppressSync;
 
-    /// <summary>Clipboard implementation for copy/cut/paste keyboard shortcuts.</summary>
+    /// <summary>Clipboard implementation for copy/cut/paste keyboard shortcuts (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcTablesContentShared.DefaultClipboard;
-    } = ArcTablesContentShared.DefaultClipboard;
+        get => _explicitClipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? ArcTablesContentShared.DefaultClipboard;
+        set => _explicitClipboard = value;
+    }
+
+    /// <summary>Text measurer used for pointer caret placement (defaults to ambient GPU text measurer when hosted).</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => ArcTextEditHelper.ResolveTextMeasurer(MountedArena, _explicitTextMeasurer);
+        set => _explicitTextMeasurer = value;
+    }
 
     /// <summary>Underlying <see cref="ElementTag.Input"/> node.</summary>
     public NodeId InputNode { get; private set; } = NodeId.None;
@@ -155,10 +165,18 @@ public partial class ArcChatComposer
                 }
             }
 
+            void OnPointerDown(RoutedEvent evt)
+            {
+                if (Disabled) return;
+                SyncModelFromLocal();
+                ArcTextEditHelper.MoveCaretFromPointer(arena, inputNode, _editModel, TextMeasurer, evt, IsShowingPlaceholder, Disabled);
+            }
+
             _editModel.TextChanged += OnModelTextChanged;
             _editModel.SelectionChanged += OnModelSelectionChanged;
             _editModel.CompositionChanged += OnModelSelectionChanged;
             arena.AddEventListener(inputNode, EventKind.TextInput, OnTextInput);
+            arena.AddEventListener(inputNode, EventKind.PointerDown, OnPointerDown);
 
             disposables.Add(new ReactiveEffect(() =>
             {
@@ -184,6 +202,7 @@ public partial class ArcChatComposer
                 if (arena.IsAlive(inputNode))
                 {
                     arena.RemoveEventListener(inputNode, EventKind.TextInput, OnTextInput);
+                    arena.RemoveEventListener(inputNode, EventKind.PointerDown, OnPointerDown);
                 }
             }));
         }
@@ -245,11 +264,7 @@ public partial class ArcChatComposer
         if (key == VirtualKey.Enter && (evt.Modifiers & KeyModifiers.Shift) == 0)
         {
             evt.PreventDefault();
-            if (Generating)
-            {
-                Stop();
-            }
-            else
+            if (!Generating)
             {
                 Send();
             }

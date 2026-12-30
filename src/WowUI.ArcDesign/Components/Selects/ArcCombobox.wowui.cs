@@ -163,6 +163,8 @@ public partial class ArcCombobox
         if (Disabled || option.Disabled) return;
         _suppressBlurClose = false;
         _isEditingQuery.Value = false;
+        _lastObservedValue = option.Value;
+        _hasObservedValue = true;
         Value = option.Value;
         Query = option.Label;
         Open = false;
@@ -179,6 +181,8 @@ public partial class ArcCombobox
         if (trimmed.Length == 0) return;
         _suppressBlurClose = false;
         _isEditingQuery.Value = false;
+        _lastObservedValue = trimmed;
+        _hasObservedValue = true;
         Value = trimmed;
         Query = trimmed;
         Open = false;
@@ -193,6 +197,8 @@ public partial class ArcCombobox
         if (Disabled) return;
         _suppressBlurClose = false;
         _isEditingQuery.Value = false;
+        _lastObservedValue = null;
+        _hasObservedValue = true;
         Value = null;
         Query = string.Empty;
         _highlightedIndex.Value = -1;
@@ -208,8 +214,12 @@ public partial class ArcCombobox
         OnOpenChange?.Invoke(true);
     }
 
-    private void HandleBlur()
+    private void HandleBlur(RoutedEvent evt)
     {
+        if (IsInsideComponent(evt.RelatedTarget))
+        {
+            return;
+        }
         if (_suppressBlurClose)
         {
             _suppressBlurClose = false;
@@ -228,6 +238,17 @@ public partial class ArcCombobox
             _isEditingQuery.Value = false;
             OnOpenChange?.Invoke(false);
         }
+    }
+
+    private bool IsInsideComponent(NodeId node)
+    {
+        if (node.IsNone || MountedArena is not { } arena)
+        {
+            return false;
+        }
+        return IsDescendantOrSelf(arena, node, RootNode)
+            || IsDescendantOrSelf(arena, node, _popupNode)
+            || IsDescendantOrSelf(arena, node, _popupHost.HostedPopupNode);
     }
 
     private static bool IsDescendantOrSelf(NodeArena arena, NodeId candidate, NodeId ancestor)
@@ -260,11 +281,81 @@ public partial class ArcCombobox
         OnOpenChange?.Invoke(next);
     }
 
+    private void HandleToggleKeyDown(RoutedEvent evt)
+    {
+        if (Disabled) return;
+        if ((VirtualKey)evt.KeyCode is VirtualKey.Enter or VirtualKey.Space)
+        {
+            _suppressBlurClose = false;
+            evt.PreventDefault();
+            evt.StopPropagation();
+            var next = !Open;
+            Open = next;
+            OnOpenChange?.Invoke(next);
+        }
+    }
+
     private void HandleClearClick(RoutedEvent evt)
     {
         _suppressBlurClose = false;
         evt.StopPropagation();
         Clear();
+        ArcTextEditHelper.RefocusInput(MountedArena, InputNode);
+    }
+
+    private void HandleClearKeyDown(RoutedEvent evt)
+    {
+        if (Disabled) return;
+        if ((VirtualKey)evt.KeyCode is VirtualKey.Enter or VirtualKey.Space)
+        {
+            _suppressBlurClose = false;
+            evt.PreventDefault();
+            evt.StopPropagation();
+            Clear();
+            ArcTextEditHelper.RefocusInput(MountedArena, InputNode);
+        }
+    }
+
+    private void HandleCustomOptionKeyDown(RoutedEvent evt)
+    {
+        if (Disabled) return;
+        if ((VirtualKey)evt.KeyCode is VirtualKey.Enter or VirtualKey.Space)
+        {
+            _suppressBlurClose = false;
+            evt.PreventDefault();
+            evt.StopPropagation();
+            CommitCustomQuery();
+            ArcTextEditHelper.RefocusInput(MountedArena, InputNode);
+        }
+        else if ((VirtualKey)evt.KeyCode == VirtualKey.Escape && Open)
+        {
+            Open = false;
+            OnOpenChange?.Invoke(false);
+            evt.PreventDefault();
+            evt.StopPropagation();
+            ArcTextEditHelper.RefocusInput(MountedArena, InputNode);
+        }
+    }
+
+    private void HandleOptionKeyDown(RoutedEvent evt, ArcComboboxOption option)
+    {
+        if (Disabled || option.Disabled) return;
+        if ((VirtualKey)evt.KeyCode is VirtualKey.Enter or VirtualKey.Space)
+        {
+            _suppressBlurClose = false;
+            evt.PreventDefault();
+            evt.StopPropagation();
+            PickOption(option);
+            ArcTextEditHelper.RefocusInput(MountedArena, InputNode);
+        }
+        else if ((VirtualKey)evt.KeyCode == VirtualKey.Escape && Open)
+        {
+            Open = false;
+            OnOpenChange?.Invoke(false);
+            evt.PreventDefault();
+            evt.StopPropagation();
+            ArcTextEditHelper.RefocusInput(MountedArena, InputNode);
+        }
     }
 
     private void HandleKeyDown(RoutedEvent evt)
@@ -404,6 +495,7 @@ public partial class ArcCombobox
             if (_hasObservedValue && !string.Equals(curVal, _lastObservedValue, StringComparison.Ordinal))
             {
                 _isEditingQuery.Value = false;
+                Query = ResolveLabelForValue(curVal) ?? string.Empty;
             }
             _lastObservedValue = curVal;
             _hasObservedValue = true;

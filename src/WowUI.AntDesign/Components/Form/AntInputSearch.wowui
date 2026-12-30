@@ -19,6 +19,10 @@
     <div class="ant-input-search">
       <div class="ant-input-search-affix"
            class:ant-input-search-focused={IsFocused}
+           class:ant-input-search-sm={Size == AntControlSize.Small}
+           class:ant-input-search-lg={Size == AntControlSize.Large}
+           class:ant-input-search-error={EffectiveStatus == AntFormStatus.Error}
+           class:ant-input-search-warning={EffectiveStatus == AntFormStatus.Warning}
            state:disabled={Disabled}>
         <input ref={InputNode}
                class="ant-input-search-input"
@@ -27,13 +31,14 @@
                onFocus={HandleFocus}
                onBlur={HandleBlur}
                onKeyDown={HandleKeyDown} />
-        @if (AllowClear && !Disabled && !string.IsNullOrEmpty(Query)) {
-          <button class="ant-input-search-clear" tabindex="-1" onClick={Clear}>
+        @if (AllowClear && !Disabled && !Loading && !string.IsNullOrEmpty(Query)) {
+          <button class="ant-input-search-clear" tabindex="-1" onClick={HandleClearClick}>
             <AntIcon Name={AntIconName.CloseCircleFilled} Size={12f} />
           </button>
         }
       </div>
       <AntButton Type={!string.IsNullOrEmpty(EnterButtonText) ? AntButtonType.Primary : AntButtonType.Default}
+                 Size={ButtonSize}
                  Text={EnterButtonText ?? "Search"}
                  Loading={Loading}
                  Disabled={Disabled}
@@ -65,6 +70,10 @@
 
   &:hover { border-color: {token.HoverBorderColor}; }
   &.ant-input-search-focused { border-color: {token.ActiveBorderColor}; }
+  &.ant-input-search-sm { height: {token.ControlHeightSM}; font-size: {token.InputFontSizeSM}; }
+  &.ant-input-search-lg { height: {token.ControlHeightLG}; font-size: {token.InputFontSizeLG}; }
+  &.ant-input-search-error { border-color: {token.Alias.ColorError}; }
+  &.ant-input-search-warning { border-color: {token.Alias.ColorWarning}; }
   &:disabled { opacity: 0.45; }
 }
 

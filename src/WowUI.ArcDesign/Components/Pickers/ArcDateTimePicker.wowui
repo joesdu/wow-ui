@@ -153,6 +153,10 @@
 
 .arc-datetime-text {
   flex-grow: 1;
+  min-width: 0px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
   font-size: {token.Global.TypeSM};
   color: {token.Global.Foreground};
 

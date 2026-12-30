@@ -1,4 +1,5 @@
 using System.Globalization;
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Rendering.Abstractions;
@@ -308,6 +309,9 @@ public sealed partial class AntTitle
         pipeline.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
+    private RenderFramePipeline? EffectivePipeline
+        => Pipeline ?? (MountedArena is not null ? NodeImageBinding.TryGetPipeline(MountedArena) : null);
+
     /// <summary>Applies an explicit <see cref="TypographyToken"/> (e.g. from <see cref="TypographyTokenPatch"/>).</summary>
     public void ApplyTheme(
         NodeArena arena,
@@ -330,7 +334,7 @@ public sealed partial class AntTitle
             StyleResolver.RegisterScopedStyleSheet(arena, sheet);
             StyleResolver.ResolveTree(arena, RootNode);
         }
-        Pipeline?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
+        (Pipeline ?? NodeImageBinding.TryGetPipeline(arena))?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
@@ -341,6 +345,8 @@ public sealed partial class AntTitle
         var arena = ctx.Arena;
         arena.SetText(node, Text);
         ApplyProps(arena, node);
+        var tok = GetEffectiveToken();
+        (Pipeline ?? NodeImageBinding.TryGetPipeline(arena))?.SetNodeTextStyle(node, BuildParagraphStyle(in tok));
         BindConfigThemeIfPresent(arena, node, ref disposables);
     }
 
@@ -360,7 +366,7 @@ public sealed partial class AntTitle
             ActiveStyleSheet = sheet;
             StyleResolver.RegisterScopedStyleSheet(arena, sheet);
         }
-        Pipeline?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
+        (Pipeline ?? NodeImageBinding.TryGetPipeline(arena))?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
     private TypographyToken GetEffectiveToken()
@@ -373,9 +379,9 @@ public sealed partial class AntTitle
         if (!IsMountedAlive || MountedArena is null) return;
         ApplyProps(MountedArena, RootNode);
         StyleResolver.ResolveNode(MountedArena, RootNode);
-        if (Pipeline is not null)
+        if (EffectivePipeline is { } activePipeline)
         {
-            ApplyParagraphStyle(Pipeline);
+            ApplyParagraphStyle(activePipeline);
         }
     }
 
@@ -486,6 +492,9 @@ public sealed partial class AntText
         pipeline.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
+    private RenderFramePipeline? EffectivePipeline
+        => Pipeline ?? (MountedArena is not null ? NodeImageBinding.TryGetPipeline(MountedArena) : null);
+
     /// <summary>Applies an explicit <see cref="TypographyToken"/> (e.g. from <see cref="TypographyTokenPatch"/>).</summary>
     public void ApplyTheme(
         NodeArena arena,
@@ -508,7 +517,7 @@ public sealed partial class AntText
             StyleResolver.RegisterScopedStyleSheet(arena, sheet);
             StyleResolver.ResolveTree(arena, RootNode);
         }
-        Pipeline?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
+        (Pipeline ?? NodeImageBinding.TryGetPipeline(arena))?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
@@ -519,6 +528,8 @@ public sealed partial class AntText
         var arena = ctx.Arena;
         arena.SetText(node, Text);
         ApplyProps(arena, node);
+        var tok = GetEffectiveToken();
+        (Pipeline ?? NodeImageBinding.TryGetPipeline(arena))?.SetNodeTextStyle(node, BuildParagraphStyle(in tok));
         BindConfigThemeIfPresent(arena, node, ref disposables);
     }
 
@@ -538,7 +549,7 @@ public sealed partial class AntText
             ActiveStyleSheet = sheet;
             StyleResolver.RegisterScopedStyleSheet(arena, sheet);
         }
-        Pipeline?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
+        (Pipeline ?? NodeImageBinding.TryGetPipeline(arena))?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
     private TypographyToken GetEffectiveToken()
@@ -551,9 +562,9 @@ public sealed partial class AntText
         if (!IsMountedAlive || MountedArena is null) return;
         ApplyProps(MountedArena, RootNode);
         StyleResolver.ResolveNode(MountedArena, RootNode);
-        if (Pipeline is not null)
+        if (EffectivePipeline is { } activePipeline)
         {
-            ApplyParagraphStyle(Pipeline);
+            ApplyParagraphStyle(activePipeline);
         }
     }
 
@@ -670,6 +681,9 @@ public sealed partial class AntParagraph
         pipeline.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
+    private RenderFramePipeline? EffectivePipeline
+        => Pipeline ?? (MountedArena is not null ? NodeImageBinding.TryGetPipeline(MountedArena) : null);
+
     /// <summary>Applies an explicit <see cref="TypographyToken"/> (e.g. from <see cref="TypographyTokenPatch"/>).</summary>
     public void ApplyTheme(
         NodeArena arena,
@@ -692,7 +706,7 @@ public sealed partial class AntParagraph
             StyleResolver.RegisterScopedStyleSheet(arena, sheet);
             StyleResolver.ResolveTree(arena, RootNode);
         }
-        Pipeline?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
+        (Pipeline ?? NodeImageBinding.TryGetPipeline(arena))?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables) => AttachArena(ctx.Arena);
@@ -703,6 +717,8 @@ public sealed partial class AntParagraph
         var arena = ctx.Arena;
         arena.SetText(node, Text);
         ApplyProps(arena, node);
+        var tok = GetEffectiveToken();
+        (Pipeline ?? NodeImageBinding.TryGetPipeline(arena))?.SetNodeTextStyle(node, BuildParagraphStyle(in tok));
         BindConfigThemeIfPresent(arena, node, ref disposables);
     }
 
@@ -722,7 +738,7 @@ public sealed partial class AntParagraph
             ActiveStyleSheet = sheet;
             StyleResolver.RegisterScopedStyleSheet(arena, sheet);
         }
-        Pipeline?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
+        (Pipeline ?? NodeImageBinding.TryGetPipeline(arena))?.SetNodeTextStyle(RootNode, BuildParagraphStyle(in token));
     }
 
     private TypographyToken GetEffectiveToken()
@@ -735,9 +751,9 @@ public sealed partial class AntParagraph
         if (!IsMountedAlive || MountedArena is null) return;
         ApplyProps(MountedArena, RootNode);
         StyleResolver.ResolveNode(MountedArena, RootNode);
-        if (Pipeline is not null)
+        if (EffectivePipeline is { } activePipeline)
         {
-            ApplyParagraphStyle(Pipeline);
+            ApplyParagraphStyle(activePipeline);
         }
     }
 

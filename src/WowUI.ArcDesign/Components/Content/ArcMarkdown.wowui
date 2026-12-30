@@ -49,6 +49,8 @@
                       <text class="arc-md-inline-code">{run.Text}</text>
                     } @else if (run.Kind == ArcMarkdownInlineKind.Bold) {
                       <text class="arc-md-inline-bold">{run.Text}</text>
+                    } @else if (run.Kind == ArcMarkdownInlineKind.Italic) {
+                      <text class="arc-md-inline-italic">{run.Text}</text>
                     } @else if (run.Kind == ArcMarkdownInlineKind.Link) {
                       <text class="arc-md-inline-link">{run.Text}</text>
                     } @else {
@@ -68,6 +70,8 @@
                 <text class="arc-md-inline-code">{run.Text}</text>
               } @else if (run.Kind == ArcMarkdownInlineKind.Bold) {
                 <text class="arc-md-inline-bold">{run.Text}</text>
+              } @else if (run.Kind == ArcMarkdownInlineKind.Italic) {
+                <text class="arc-md-inline-italic">{run.Text}</text>
               } @else if (run.Kind == ArcMarkdownInlineKind.Link) {
                 <text class="arc-md-inline-link">{run.Text}</text>
               } @else {
@@ -170,6 +174,12 @@
   color: {token.Foreground};
 }
 
+.arc-md-inline-italic {
+  font-size: {token.TypeBase};
+  font-style: italic;
+  color: {token.Foreground};
+}
+
 .arc-md-inline-link {
   font-size: {token.TypeBase};
   font-weight: {token.WeightMedium};
@@ -267,6 +277,8 @@
 }
 
 .arc-md-codeblock-line {
+  white-space: nowrap;
+  align-self: flex-start;
   font-family: "Cascadia Mono", Consolas, monospace;
   font-size: {token.TypeSM};
   line-height: {token.LeadingBody};

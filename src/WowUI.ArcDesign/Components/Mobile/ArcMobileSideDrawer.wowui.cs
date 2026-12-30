@@ -240,9 +240,30 @@ public partial class ArcMobileSideDrawer
                 name: AriaLabel ?? (!string.IsNullOrEmpty(Title) ? Title : "Navigation drawer"),
                 helpText: AriaHelpText);
 
+            var capturedPointerId = -1;
+
+            void ReleasePanelCapture()
+            {
+                var pointerId = capturedPointerId;
+                capturedPointerId = -1;
+                if (pointerId >= 0 && arena.IsAlive(panel))
+                {
+                    arena.ReleasePointerCapture(panel, pointerId);
+                }
+            }
+
             void OnPanelDown(RoutedEvent evt)
             {
                 if (!Dismissible) return;
+                var cur = evt.Target;
+                while (!cur.IsNone && cur != panel && arena.IsAlive(cur))
+                {
+                    if (arena.GetTag(cur) is ElementTag.Button or ElementTag.Input)
+                    {
+                        return;
+                    }
+                    cur = arena.GetTopology(cur).Parent;
+                }
                 _dragging = true;
                 _dragStartX = evt.PointerX;
                 _dragOffsetX = 0f;
@@ -252,6 +273,11 @@ public partial class ArcMobileSideDrawer
             {
                 if (!_dragging || !Dismissible) return;
                 var delta = evt.PointerX - _dragStartX;
+                if (capturedPointerId < 0 && MathF.Abs(delta) >= 4f && arena.IsAlive(panel))
+                {
+                    capturedPointerId = evt.PointerId;
+                    arena.SetPointerCapture(panel, evt.PointerId);
+                }
                 _dragOffsetX = isRight ? MathF.Max(0f, delta) : MathF.Min(0f, delta);
                 StyleResolver.SetInlineTransform(arena, panel, _dragOffsetX, 0f, 1f);
             }
@@ -259,9 +285,11 @@ public partial class ArcMobileSideDrawer
             void OnPanelUp(RoutedEvent _)
             {
                 if (!_dragging) return;
+                // Read the distance first: releasing capture synchronously raises LostPointerCapture, whose cancel path resets it.
                 var dragged = MathF.Abs(_dragOffsetX);
                 _dragging = false;
                 _dragOffsetX = 0f;
+                ReleasePanelCapture();
                 if (Dismissible && dragged >= SwipeDismissThresholdPx)
                 {
                     Close();
@@ -272,11 +300,26 @@ public partial class ArcMobileSideDrawer
                 }
             }
 
+            void OnPanelCancel(RoutedEvent _)
+            {
+                if (!_dragging) return;
+                _dragging = false;
+                _dragOffsetX = 0f;
+                ReleasePanelCapture();
+                if (arena.IsAlive(panel))
+                {
+                    StyleResolver.SetInlineTransform(arena, panel, 0f, 0f, 1f);
+                }
+            }
+
             arena.AddEventListener(panel, EventKind.PointerDown, OnPanelDown);
             arena.AddEventListener(panel, EventKind.PointerMove, OnPanelMove);
             arena.AddEventListener(panel, EventKind.PointerUp, OnPanelUp);
+            arena.AddEventListener(panel, EventKind.PointerCancel, OnPanelCancel);
+            arena.AddEventListener(panel, EventKind.LostPointerCapture, OnPanelCancel);
             d.Add(new ActionDisposable(() =>
             {
+                ReleasePanelCapture();
                 _dragging = false;
                 _dragOffsetX = 0f;
                 if (arena.IsAlive(panel))
@@ -284,6 +327,8 @@ public partial class ArcMobileSideDrawer
                     arena.RemoveEventListener(panel, EventKind.PointerDown, OnPanelDown);
                     arena.RemoveEventListener(panel, EventKind.PointerMove, OnPanelMove);
                     arena.RemoveEventListener(panel, EventKind.PointerUp, OnPanelUp);
+                    arena.RemoveEventListener(panel, EventKind.PointerCancel, OnPanelCancel);
+                    arena.RemoveEventListener(panel, EventKind.LostPointerCapture, OnPanelCancel);
                 }
             }));
 

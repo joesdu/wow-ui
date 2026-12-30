@@ -76,6 +76,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
     private NodeArena? _mountedArena;
     private NodeId _triggerNode = NodeId.None;
     private ReactiveScheduler? _mountedScheduler;
+    private ReactiveEffect? _ambientThemeEffect;
     private ITimer? _pendingTimer;
     private bool _hasPendingTransition;
     private bool _pendingTargetOpen;
@@ -128,12 +129,18 @@ public sealed partial class AntTooltip : IAntdThemedComponent
     /// <summary>Delay before hiding the tooltip on pointer leave or blur (default 100 ms).</summary>
     public TimeSpan MouseLeaveDelay { get; set => field = value < TimeSpan.Zero ? TimeSpan.Zero : value; } = TimeSpan.FromMilliseconds(100);
 
-    /// <summary>Viewport rectangle used by <see cref="OverlayPositioner"/> for auto-flip and auto-shift.</summary>
+    /// <summary>Viewport rectangle used by <see cref="OverlayPositioner"/> for auto-flip and auto-shift (auto-detected from live root bounds when unset).</summary>
     public LayoutRect ViewportRect { get; set
         {
             field = value;
             RepositionIfOpen();
-        } } = new(0f, 0f, 960f, 540f);
+        } }
+
+    private LayoutRect EffectiveViewportRect
+        => AntComponentBase.ResolveArenaViewportRect(_mountedArena, !_triggerNode.IsNone ? _triggerNode : RootNode, ViewportRect, 960f, 540f);
+
+    private PortalOverlayManager? EffectiveOverlayManager
+        => OverlayManager ?? (_mountedArena is not null ? PortalOverlayManager.TryGetForArena(_mountedArena) : null);
 
     /// <summary>Optional explicit tooltip width in logical pixels (0 = measured from text).</summary>
     public float PopupWidth { get; set
@@ -208,7 +215,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
     public void RepositionIfOpen()
     {
         var anchor = !_triggerNode.IsNone ? _triggerNode : RootNode;
-        if (OverlayManager is { } manager && ActiveOverlay is { IsOpen: true } overlay && !anchor.IsNone)
+        if (EffectiveOverlayManager is { } manager && ActiveOverlay is { IsOpen: true } overlay && !anchor.IsNone)
         {
             ComputeEffectiveSize(out var w, out var h, out var maxBubbleW, out _);
             if (_mountedArena is { } arena && !TooltipNode.IsNone && arena.IsAlive(TooltipNode))
@@ -218,7 +225,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
                 innerExt.FlexShrink = 0f;
                 innerExt.MaxWidth = LayoutLength.Px(PopupWidth > 0f ? PopupWidth : maxBubbleW);
             }
-            manager.RepositionToAnchor(overlay, ViewportRect, placement: Placement, popupWidth: w, popupHeight: h, offset: _offset, viewportPadding: 8f, autoFlip: true, autoShift: true);
+            manager.RepositionToAnchor(overlay, EffectiveViewportRect, placement: Placement, popupWidth: w, popupHeight: h, offset: _offset, viewportPadding: 8f, autoFlip: true, autoShift: true);
         }
     }
 
@@ -230,7 +237,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -305,7 +312,8 @@ public sealed partial class AntTooltip : IAntdThemedComponent
         disposables.Add(new ReactiveEffect(() =>
         {
             var shouldOpen = _openSignal.Value;
-            if (shouldOpen)
+            var currentTitle = _titleSignal.Value;
+            if (shouldOpen && !string.IsNullOrEmpty(currentTitle))
             {
                 EnsurePortalOpen();
             }
@@ -323,8 +331,72 @@ public sealed partial class AntTooltip : IAntdThemedComponent
     }
 
     /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _ambientThemeEffect?.Dispose();
+            if (AntConfigContext.TryGetForNode(arena, RootNode)?.Provider is { } cfg)
+            {
+                var targetScheduler = _mountedScheduler ?? ReactiveScheduler.Current;
+                var themeScheduler = (cfg.Theme as Signal<ResolvedTheme>)?.Scheduler ?? targetScheduler;
+                if (!themeScheduler.CheckAccess())
+                {
+                    var snapshot = AntComponentBase.PeekConfigTheme(cfg);
+                    ApplyTheme(arena, in snapshot, cfg.StyleCache, default);
+                }
+                else
+                {
+                    if (!ReferenceEquals(themeScheduler, targetScheduler) && ActiveStyleSheet is null)
+                    {
+                        var snapshot = AntComponentBase.PeekConfigTheme(cfg);
+                        ApplyTheme(arena, in snapshot, cfg.StyleCache, default);
+                    }
+                    _ambientThemeEffect = new ReactiveEffect(() =>
+                    {
+                        var nextTheme = cfg.Theme.Value;
+                        if (ReferenceEquals(themeScheduler, targetScheduler))
+                        {
+                            if (arena.IsAlive(RootNode))
+                            {
+                                _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                            }
+                        }
+                        else
+                        {
+                            targetScheduler.PostToFrame(() =>
+                            {
+                                using var scope = targetScheduler.EnterScope();
+                                if (arena.IsAlive(RootNode))
+                                {
+                                    _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                                }
+                            });
+                        }
+                    }, themeScheduler);
+                }
+            }
+            else if (ActiveStyleSheet is null)
+            {
+                if (ThemeAmbient.TryGet(arena, out var ambTheme, out var ambCache) && ambCache is not null)
+                {
+                    ApplyTheme(arena, in ambTheme, ambCache, default);
+                }
+                else
+                {
+                    var fallbackTheme = ThemeEngine.Resolve();
+                    ApplyTheme(arena, in fallbackTheme, new StyleSheetCache(), default);
+                }
+            }
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _ambientThemeEffect?.Dispose();
+        _ambientThemeEffect = null;
         CancelPendingTimer();
         ClosePortalProgrammatically();
         _mountedArena = null;
@@ -333,6 +405,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
         _titleSignal = null;
         _openSignal = null;
         _colorSignal = null;
+        base.OnUnmounting();
     }
 
     private void ScheduleOpenTransition(bool targetOpen)
@@ -407,8 +480,13 @@ public sealed partial class AntTooltip : IAntdThemedComponent
             return;
         }
 
+        if (string.IsNullOrEmpty(_titleSignal?.Peek() ?? _title))
+        {
+            return;
+        }
+
         var anchor = !_triggerNode.IsNone ? _triggerNode : RootNode;
-        if (OverlayManager is not { } manager || anchor.IsNone)
+        if (EffectiveOverlayManager is not { } manager || anchor.IsNone)
         {
             return;
         }
@@ -421,7 +499,7 @@ public sealed partial class AntTooltip : IAntdThemedComponent
         ActiveOverlay = manager.OpenAnchored(
             kind: OverlayKind.Tooltip,
             anchorNode: anchor,
-            viewportRect: ViewportRect,
+            viewportRect: EffectiveViewportRect,
             popupWidth: w,
             popupHeight: h,
             placement: Placement,
@@ -542,7 +620,8 @@ public sealed partial class AntTooltip : IAntdThemedComponent
         var chromeW = _paddingHorizontal * 2f;
         var chromeH = _paddingVertical * 2f;
         var configuredMax = MaxWidth ?? (_maxWidth > 0f ? _maxWidth : 250f);
-        var viewportCap = ViewportRect.Width > 32f ? ViewportRect.Width - 16f : configuredMax;
+        var vp = EffectiveViewportRect;
+        var viewportCap = vp.Width > 32f ? vp.Width - 16f : configuredMax;
         maxBubbleWidth = MathF.Max(chromeW + 16f, MathF.Min(configuredMax, viewportCap));
 
         ITextMeasurer measurer = EstimatedTextMeasurer.Instance;

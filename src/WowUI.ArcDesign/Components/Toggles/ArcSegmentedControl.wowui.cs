@@ -26,6 +26,10 @@ public partial class ArcSegmentedControl
         bool Selected,
         bool Disabled);
 
+    private int _lastObservedIndex;
+    private string? _lastObservedValue;
+    private bool _trackingInitialized;
+
     /// <summary>True when either <see cref="Disabled"/> or the ambient <see cref="ArcThemeProvider"/> is disabled.</summary>
     public bool EffectiveDisabled => Disabled || AmbientDisabled;
 
@@ -37,20 +41,42 @@ public partial class ArcSegmentedControl
             var opts = Options;
             if (opts is null || opts.Count == 0) return -1;
 
-            var explicitVal = SelectedValue;
-            if (explicitVal is not null)
+            var curIdx = SelectedIndex;
+            var curVal = SelectedValue;
+            if (!_trackingInitialized)
+            {
+                _lastObservedIndex = curIdx;
+                _lastObservedValue = curVal;
+                _trackingInitialized = true;
+            }
+            else if (!string.Equals(curVal, _lastObservedValue, StringComparison.Ordinal))
+            {
+                _lastObservedValue = curVal;
+                _lastObservedIndex = curIdx;
+            }
+            else if (curIdx != _lastObservedIndex)
+            {
+                _lastObservedIndex = curIdx;
+                if ((uint)curIdx < (uint)opts.Count)
+                {
+                    _lastObservedValue = opts[curIdx].Value;
+                    SelectedValue = _lastObservedValue;
+                }
+                return (uint)curIdx < (uint)opts.Count ? curIdx : 0;
+            }
+
+            if (curVal is not null)
             {
                 for (var i = 0; i < opts.Count; i++)
                 {
-                    if (string.Equals(opts[i].Value, explicitVal, StringComparison.Ordinal))
+                    if (string.Equals(opts[i].Value, curVal, StringComparison.Ordinal))
                     {
                         return i;
                     }
                 }
             }
 
-            var idx = SelectedIndex;
-            return (uint)idx < (uint)opts.Count ? idx : 0;
+            return (uint)curIdx < (uint)opts.Count ? curIdx : 0;
         }
     }
 
@@ -111,6 +137,9 @@ public partial class ArcSegmentedControl
 
         SelectedIndex = index;
         SelectedValue = opt.Value;
+        _lastObservedIndex = index;
+        _lastObservedValue = opt.Value;
+        _trackingInitialized = true;
         OnIndexChange?.Invoke(index);
         OnChange?.Invoke(opt.Value);
         return true;

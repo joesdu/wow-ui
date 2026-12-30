@@ -23,12 +23,14 @@
           <text class="arc-mobile-swipe-action-label">{LeadingActionLabel}</text>
         </button>
       }
-      <div class="arc-mobile-swipe-content"
+      <div ref={_contentNode}
+           class="arc-mobile-swipe-content"
            tabindex="0"
            onPointerDown={HandlePointerDown}
            onPointerMove={HandlePointerMove}
            onPointerUp={HandlePointerUp}
            onPointerCancel={HandlePointerCancel}
+           onLostPointerCapture={HandleLostPointerCapture}
            onKeyDown={HandleKeyDown}>
         <slot />
       </div>

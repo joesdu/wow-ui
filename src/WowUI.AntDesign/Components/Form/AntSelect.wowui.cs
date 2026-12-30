@@ -113,7 +113,8 @@ public static partial class AntSelectStyles
         css.Rule(ClassSelectionText)
             .FlexGrow(1f)
             .Color(a.ColorText)
-            .FontSize(a.FontSize);
+            .WhiteSpaceNoWrap()
+            .TextOverflowEllipsis();
 
         css.Rule(ClassSelectionText, ClassPlaceholder)
             .Color(a.ColorTextPlaceholder);
@@ -148,7 +149,8 @@ public static partial class AntSelectStyles
             .FlexRow()
             .AlignCenter()
             .Height(t.ControlHeightSM)
-            .Padding(2f, a.PaddingXS)
+            .Padding(0f, a.PaddingXS)
+            .LineHeight(1f)
             .Margin(new CssEdgeInsets(CssLength.Px(0f), CssLength.Px(0f), CssLength.Px(a.PaddingXXS), CssLength.Px(0f)))
             .Background(t.SelectorBg)
             .Border(a.LineWidth, a.ColorBorder)
@@ -214,6 +216,7 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
     private readonly List<NodeId> _optionNodes = [];
     private readonly TextEditModel _searchModel = new();
     private TValue? _value;
+    private bool _hasValueAssigned;
     private string _searchText = string.Empty;
     private bool _focused;
     private SelectToken _activeToken;
@@ -230,6 +233,10 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
         set
         {
             field = value ?? [];
+            if (_hasValueAssigned && !HasValue && HasMatchingOption(_value))
+            {
+                HasValue = true;
+            }
             RebuildFilteredOptions();
             SyncTriggerDisplay();
             if (IsOpen)
@@ -246,7 +253,10 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
         set
         {
             _value = value;
-            HasValue = value is not null || HasMatchingOption(value);
+            _hasValueAssigned = true;
+            HasValue = default(TValue) is null
+                ? (value is not null || HasMatchingOption(value))
+                : (!Comparer.Equals(value!, default!) || HasMatchingOption(value));
             SyncTriggerDisplay();
             SyncClearButton();
             if (IsOpen)
@@ -329,8 +339,8 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
     /// <summary>Preferred popup placement evaluated by <see cref="OverlayPositioner"/> (default <see cref="OverlayPlacement.BottomLeft"/>).</summary>
     public OverlayPlacement Placement { get; set; } = OverlayPlacement.BottomLeft;
 
-    /// <summary>Viewport bounds passed to <see cref="OverlayPositioner"/> (overridden by <see cref="ViewportRectProvider"/> when set).</summary>
-    public LayoutRect ViewportRect { get; set; } = new(0f, 0f, 1280f, 720f);
+    /// <summary>Viewport bounds passed to <see cref="OverlayPositioner"/> (auto-detected from live root bounds when unset; overridden by <see cref="ViewportRectProvider"/> when set).</summary>
+    public LayoutRect ViewportRect { get; set; }
 
     /// <summary>Optional dynamic viewport provider queried whenever the dropdown opens or repositions.</summary>
     public Func<LayoutRect>? ViewportRectProvider { get; set; }
@@ -394,6 +404,7 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
     {
         if (Disabled || !HasValue) return false;
         _value = default;
+        _hasValueAssigned = false;
         HasValue = false;
         SyncTriggerDisplay();
         SyncClearButton();
@@ -536,7 +547,7 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
             return;
         }
 
-        var manager = OverlayManager ?? _ownedOverlayManager;
+        var manager = OverlayManager ?? PortalOverlayManager.TryGetForArena(MountedArena) ?? _ownedOverlayManager;
         if (manager is null) return;
 
         var token = GetEffectiveToken();
@@ -598,6 +609,9 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
         SelectionTextNode = ctx.CreateText(trigger, string.Empty, "ant-select-selection");
         StyleResolver.SetNodeScope(arena, SelectionTextNode, AntSelectStyles.StyleKey.ScopeId);
         arena.ToggleClass(SelectionTextNode, AntSelectStyles.ClassSelectionText, true);
+        ref var selExt = ref LayoutStyleTable.Edit(arena, SelectionTextNode);
+        selExt.MinWidth = LayoutLength.Px(0f);
+        selExt.OverflowX = OverflowMode.Hidden;
 
         ClearButtonNode = ctx.CreateElement(ElementTag.Button, "ant-select-clear");
         StyleResolver.SetNodeScope(arena, ClearButtonNode, AntSelectStyles.StyleKey.ScopeId);
@@ -1135,7 +1149,7 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
     }
 
     private LayoutRect GetEffectiveViewportRect()
-        => ViewportRectProvider is not null ? ViewportRectProvider() : ViewportRect;
+        => ViewportRectProvider is not null ? ViewportRectProvider() : ResolveViewportRect(ViewportRect);
 
     private SelectToken GetEffectiveToken()
         => _hasToken
@@ -1165,9 +1179,10 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
     private PortalOverlayManager ResolveOverlayManager(NodeArena arena)
     {
         if (OverlayManager is not null) return OverlayManager;
+        if (PortalOverlayManager.TryGetForArena(arena) is { } ambient) return ambient;
         if (_ownedOverlayManager is not null) return _ownedOverlayManager;
 
-        // Walk to tree root so fallback standalone usage still renders overlays in a fixed top layer.
+        // Walk to tree root so fallback standalone usage still renders overlays in a fixed top layer without overwriting AmbientManagers.
         var root = RootNode;
         while (!root.IsNone && arena.IsAlive(root))
         {
@@ -1176,7 +1191,9 @@ public sealed partial class AntSelect<TValue> : IAntFormStatusTarget
             root = parent;
         }
 
-        _ownedOverlayManager = PortalOverlayManager.Create(arena, root);
+        var fallbackLayerRoot = arena.CreateNode(ElementTag.Portal, "ant-select-portal");
+        arena.AppendChild(root, fallbackLayerRoot);
+        _ownedOverlayManager = new PortalOverlayManager(arena, fallbackLayerRoot);
         return _ownedOverlayManager;
     }
 

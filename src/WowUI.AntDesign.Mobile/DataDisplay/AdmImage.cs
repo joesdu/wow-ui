@@ -2,6 +2,7 @@ using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Mobile;
@@ -56,6 +57,7 @@ public sealed class AdmImage : AdmComponentBase
 
     private bool _isLoading;
     private Signal<bool>? _isLoadingSig;
+    private NodeId _boundImageNode = NodeId.None;
 
     /// <inheritdoc />
     public override ComponentStyleKey StyleKey => ComponentKey;
@@ -227,6 +229,11 @@ public sealed class AdmImage : AdmComponentBase
 
                 if (HasError || string.IsNullOrWhiteSpace(Src))
                 {
+                    if (!_boundImageNode.IsNone && MountedArena is { } clearArena)
+                    {
+                        NodeImageBinding.Unbind(clearArena, _boundImageNode);
+                        _boundImageNode = NodeId.None;
+                    }
                     return Ui.Div("adm-image-tip", tip =>
                     {
                         tip.Component(() => new AdmIcon { Name = AdmIconName.PictureOutline, Size = 24f });
@@ -237,9 +244,36 @@ public sealed class AdmImage : AdmComponentBase
                     });
                 }
 
+                var currentSrc = Src;
+                var mappedFit = Fit switch
+                {
+                    AdmImageFit.Fill => ImageFit.Fill,
+                    AdmImageFit.Cover => ImageFit.Cover,
+                    AdmImageFit.None => ImageFit.None,
+                    _ => ImageFit.Contain
+                };
+
                 return Ui.Image("adm-image-img")
                     .Data("src", () => Src)
                     .Data("fit", () => Fit.ToString().ToLowerInvariant())
+                    .Ref(imgNode =>
+                    {
+                        if (!_boundImageNode.IsNone && _boundImageNode != imgNode && MountedArena is { } prevArena)
+                        {
+                            NodeImageBinding.Unbind(prevArena, _boundImageNode);
+                        }
+                        _boundImageNode = imgNode;
+                        if (!imgNode.IsNone && MountedArena is { } arena && arena.IsAlive(imgNode))
+                        {
+                            NodeImageBinding.BindSource(
+                                arena,
+                                imgNode,
+                                currentSrc,
+                                mappedFit,
+                                onLoaded: (_, _) => NotifyLoaded(),
+                                onError: NotifyError);
+                        }
+                    })
                     .StyleWhen(s =>
                     {
                         if (Width is { } w) s.Width(w);
@@ -273,6 +307,11 @@ public sealed class AdmImage : AdmComponentBase
     /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        if (!_boundImageNode.IsNone && MountedArena is { } arena)
+        {
+            NodeImageBinding.Unbind(arena, _boundImageNode);
+            _boundImageNode = NodeId.None;
+        }
         base.OnUnmounting();
         _srcSig = null;
         _fitSig = null;

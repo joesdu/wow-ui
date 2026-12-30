@@ -1,4 +1,5 @@
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -46,7 +47,7 @@ public partial class ArcCopyButton
         if (EffectiveDisabled) return false;
 
         var payload = TextToCopy ?? string.Empty;
-        _ = Clipboard?.SetText(payload);
+        _ = (Clipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena))?.SetText(payload);
         Copied = true;
         OnCopied?.Invoke(payload);
         ScheduleReset();

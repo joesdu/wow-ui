@@ -41,7 +41,8 @@ public partial class ArcPhoneInput : IArcFormStatusTarget, IArcFormDisabledTarge
         EstimatedWidth = 220f,
         EstimatedHeight = 220f
     };
-    private readonly ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private IClipboard? _explicitClipboard;
+    private ITextMeasurer? _explicitTextMeasurer;
     private NodeId _wrapperNode = NodeId.None;
     private NodeId _popupNode = NodeId.None;
     private bool _suppressModelSync;
@@ -65,8 +66,19 @@ public partial class ArcPhoneInput : IArcFormStatusTarget, IArcFormDisabledTarge
     /// <summary>Underlying text editing model for the subscriber number portion.</summary>
     public TextEditModel EditModel { get; } = new(isMultiline: false);
 
-    /// <summary>Clipboard integration used by editing shortcuts.</summary>
-    public IClipboard Clipboard { get; set => field = value ?? ArcTextEditHelper.DefaultSharedClipboard; } = ArcTextEditHelper.DefaultSharedClipboard;
+    /// <summary>Clipboard integration used by editing shortcuts (defaults to ambient OS clipboard when hosted).</summary>
+    public IClipboard Clipboard
+    {
+        get => ArcTextEditHelper.ResolveClipboard(MountedArena, _explicitClipboard);
+        set => _explicitClipboard = value;
+    }
+
+    /// <summary>Text measurer for pointer caret placement (defaults to ambient GPU text measurer when hosted).</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => ArcTextEditHelper.ResolveTextMeasurer(MountedArena, _explicitTextMeasurer);
+        set => _explicitTextMeasurer = value;
+    }
 
     /// <summary>Inner <see cref="ElementTag.Input"/> node.</summary>
     public NodeId InputNode { get; private set; } = NodeId.None;
@@ -286,9 +298,19 @@ public partial class ArcPhoneInput : IArcFormStatusTarget, IArcFormDisabledTarge
         }
     }
 
+    private void HandleRootKeyDown(RoutedEvent evt)
+    {
+        if (Disabled || evt.IsDefaultPrevented) return;
+        if ((VirtualKey)evt.KeyCode == VirtualKey.Escape && _dropdownOpen.Peek())
+        {
+            evt.PreventDefault();
+            CloseDropdown();
+        }
+    }
+
     private void HandleKeyDown(RoutedEvent evt)
     {
-        if (Disabled) return;
+        if (Disabled || evt.IsDefaultPrevented) return;
         var key = (VirtualKey)evt.KeyCode;
         if (key == VirtualKey.Escape && _dropdownOpen.Peek())
         {
@@ -306,6 +328,6 @@ public partial class ArcPhoneInput : IArcFormStatusTarget, IArcFormDisabledTarge
     private void HandlePointerDown(RoutedEvent evt)
     {
         if (Disabled || MountedArena is not { } arena || InputNode.IsNone) return;
-        ArcTextEditHelper.MoveCaretFromPointer(arena, InputNode, EditModel, _textMeasurer, evt, IsShowingPlaceholder, ReadOnly);
+        ArcTextEditHelper.MoveCaretFromPointer(arena, InputNode, EditModel, TextMeasurer, evt, IsShowingPlaceholder, ReadOnly);
     }
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -563,6 +564,9 @@ public sealed class XCodeHighlighter : XDeclarativeComponentBase
     /// <summary>True immediately after <see cref="CopyCode"/> has been invoked.</summary>
     public bool IsCopied => _copied.Value;
 
+    /// <summary>Optional explicit <see cref="IClipboard"/> (falls back to ambient OS clipboard when hosted).</summary>
+    public IClipboard? Clipboard { get; set; }
+
     /// <summary>Callback invoked with the raw <see cref="Code"/> string when the Copy button is clicked.</summary>
     public Action<string>? OnCopy { get; set; }
 
@@ -572,11 +576,13 @@ public sealed class XCodeHighlighter : XDeclarativeComponentBase
     /// <summary>Current tokenized lines produced by <see cref="XCodeLexer.Tokenize"/>.</summary>
     public IReadOnlyList<XCodeLine> TokenizedLines => XCodeLexer.Tokenize(_code.Value, _language.Value);
 
-    /// <summary>Triggers <see cref="OnCopy"/> with the current <see cref="Code"/> and marks <see cref="IsCopied"/> true.</summary>
+    /// <summary>Copies the current <see cref="Code"/> to the active clipboard, triggers <see cref="OnCopy"/>, and marks <see cref="IsCopied"/> true.</summary>
     public void CopyCode()
     {
+        var raw = _code.Peek();
+        _ = (Clipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena))?.SetText(raw);
         _copied.Value = true;
-        OnCopy?.Invoke(_code.Peek());
+        OnCopy?.Invoke(raw);
     }
 
     /// <inheritdoc />

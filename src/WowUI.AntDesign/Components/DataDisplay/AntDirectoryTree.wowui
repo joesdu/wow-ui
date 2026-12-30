@@ -14,6 +14,7 @@
     <AntTree ref={InnerTree}
              DirectoryStyle
              ShowIcon
+             TreeData={TreeData}
              Multiple={Multiple}
              DefaultExpandAll={DefaultExpandAll}
              OnSelect={OnSelect}

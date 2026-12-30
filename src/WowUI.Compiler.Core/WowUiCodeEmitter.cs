@@ -3443,6 +3443,8 @@ public static class WowUiCodeEmitter
         if (attrName.Equals("onBlur", StringComparison.OrdinalIgnoreCase)) { eventKindName = "Blur"; return true; }
         if (attrName.Equals("onScroll", StringComparison.OrdinalIgnoreCase)) { eventKindName = "Scroll"; return true; }
         if (attrName.Equals("onPointerCancel", StringComparison.OrdinalIgnoreCase)) { eventKindName = "PointerCancel"; return true; }
+        if (attrName.Equals("onGotPointerCapture", StringComparison.OrdinalIgnoreCase)) { eventKindName = "GotPointerCapture"; return true; }
+        if (attrName.Equals("onLostPointerCapture", StringComparison.OrdinalIgnoreCase)) { eventKindName = "LostPointerCapture"; return true; }
         if (attrName.Equals("onTextInput", StringComparison.OrdinalIgnoreCase)) { eventKindName = "TextInput"; return true; }
         if (attrName.Equals("onDragStart", StringComparison.OrdinalIgnoreCase)) { eventKindName = "DragStart"; return true; }
         if (attrName.Equals("onDragMove", StringComparison.OrdinalIgnoreCase)) { eventKindName = "DragMove"; return true; }

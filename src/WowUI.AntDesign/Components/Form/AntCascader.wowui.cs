@@ -154,12 +154,13 @@ public partial class AntCascader : IAntFormStatusTarget
         var clsItem = CssAtomRegistry.Intern("ant-cascader-menu-item");
         var clsActive = CssAtomRegistry.Intern("ant-cascader-menu-item-active");
 
+        var cascaderToken = CascaderToken.FromAlias(CurrentTheme.Alias);
         var maxItems = 1;
         for (var i = 0; i < columns.Count; i++)
         {
             if (columns[i].Count > maxItems) maxItems = columns[i].Count;
         }
-        var popupHeight = MathF.Min(200f, (maxItems * 36f) + 16f);
+        var popupHeight = MathF.Min(cascaderToken.DropdownHeight, (maxItems * 36f) + 16f);
 
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Dropdown,
@@ -201,6 +202,9 @@ public partial class AntCascader : IAntFormStatusTarget
                     var col = c.CreateElement(ElementTag.ScrollView, "ant-cascader-menu");
                     StyleResolver.SetNodeScope(arena, col, StyleKey.ScopeId);
                     arena.ToggleClass(col, clsMenu, true);
+                    ref var searchColExt = ref LayoutStyleTable.Edit(arena, col);
+                    searchColExt.MinWidth = LayoutLength.Px(cascaderToken.MenuWidth);
+                    searchColExt.MaxHeight = LayoutLength.Px(cascaderToken.DropdownHeight);
                     arena.AppendChild(menus, col);
                     var scroller = new ScrollViewController(arena, col, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
                     d.Add(scroller);
@@ -240,6 +244,9 @@ public partial class AntCascader : IAntFormStatusTarget
                         var col = c.CreateElement(ElementTag.ScrollView, "ant-cascader-menu");
                         StyleResolver.SetNodeScope(arena, col, StyleKey.ScopeId);
                         arena.ToggleClass(col, clsMenu, true);
+                        ref var colExt = ref LayoutStyleTable.Edit(arena, col);
+                        colExt.MinWidth = LayoutLength.Px(cascaderToken.MenuWidth);
+                        colExt.MaxHeight = LayoutLength.Px(cascaderToken.DropdownHeight);
                         arena.AppendChild(menus, col);
                         var scroller = new ScrollViewController(arena, col, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
                         d.Add(scroller);
@@ -416,17 +423,21 @@ public partial class AntCascader : IAntFormStatusTarget
     {
         AttachArena(ctx.Arena);
         _selectedPath.Attach(ref disposables);
+        _multiplePaths.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
         var arena = ctx.Arena;
         if (OverlayManager is not null) _activeOverlays = OverlayManager;
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays) _activeOverlays = ambientOverlays;
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-cascader-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
 
         disposables.Add(new ActionDisposable(() =>
@@ -443,5 +454,9 @@ public partial class AntCascader : IAntFormStatusTarget
     {
         var token = CascaderToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        if (_openEntry is { IsOpen: true } entry && arena.IsAlive(entry.ContentNode))
+        {
+            StyleResolver.ResolveTree(arena, entry.ContentNode);
+        }
     }
 }

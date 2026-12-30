@@ -193,11 +193,17 @@ public partial class AntApp
         {
             _activeOverlays = OverlayManager;
         }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+        }
         else
         {
             _ownedOverlayRoot = arena.CreateNode(ElementTag.Portal, "ant-app-portal-root");
             arena.AppendChild(rootNode, _ownedOverlayRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedOverlayRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedOverlayRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
 
         MessageHost = new AntMessageHost

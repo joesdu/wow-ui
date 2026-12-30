@@ -220,7 +220,16 @@ public sealed class AdmDropdown : AdmComponentBase
                         {
                             if (string.Equals(list[i].Key, key, StringComparison.Ordinal))
                             {
-                                return list[i].ContentFactory?.Invoke() ?? Ui.Empty;
+                                var item = list[i];
+                                if (item.ContentFactory is not null)
+                                {
+                                    return item.ContentFactory() ?? Ui.Empty;
+                                }
+                                if (item.DefaultSlot is { } slot)
+                                {
+                                    return Ui.Component(() => new DropdownSlotHost(slot));
+                                }
+                                return Ui.Empty;
                             }
                         }
                         return Ui.Empty;
@@ -237,5 +246,16 @@ public sealed class AdmDropdown : AdmComponentBase
         base.OnUnmounting();
         _activeKeySig = null;
         _itemsSig = null;
+    }
+
+    private sealed class DropdownSlotHost(WowSlot slot) : WowComponent
+    {
+        protected override NodeId Build(ref ComponentMountContext ctx, ref DisposableBag disposables)
+        {
+            var host = ctx.CreateElement(ElementTag.Div, "adm-dropdown-slot");
+            var childCtx = ctx.ForChildContainer();
+            slot(ref childCtx, host, NodeId.None, ref disposables);
+            return host;
+        }
     }
 }

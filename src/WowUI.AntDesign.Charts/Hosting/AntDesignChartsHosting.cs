@@ -287,6 +287,25 @@ public sealed class AntDesignChartsDesignSystem : IWowUIDesignSystem
             StyleResolver.RegisterScopedStyleSheet(context.Arena, containerSheet);
         }
 
+        var mounted = context.Arena.MountedComponents;
+        for (var i = 0; i < mounted.Count; i++)
+        {
+            var comp = mounted[i];
+            if (ReferenceEquals(comp, rootComponent) || comp.RootNode.IsNone || !context.Arena.IsAlive(comp.RootNode))
+            {
+                continue;
+            }
+            switch (comp)
+            {
+                case ChartContainer nestedContainer:
+                    nestedContainer.ApplyTheme(context.Arena, in theme, cache, in patch);
+                    break;
+                case ChartCanvasBase nestedChart:
+                    nestedChart.ApplyTheme(context.Arena, in theme, cache);
+                    break;
+            }
+        }
+
         switch (rootComponent)
         {
             case ChartContainer container:

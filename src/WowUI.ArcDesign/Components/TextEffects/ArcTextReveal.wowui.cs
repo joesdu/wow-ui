@@ -98,9 +98,13 @@ public partial class ArcTextReveal
     private static List<string> SplitChars(string text)
     {
         var list = new List<string>(text.Length);
-        for (var i = 0; i < text.Length; i++)
+        var idx = 0;
+        while (idx < text.Length)
         {
-            list.Add(text.Substring(i, 1));
+            var len = Math.Max(1, StringInfo.GetNextTextElementLength(text.AsSpan(idx)));
+            len = Math.Min(len, text.Length - idx);
+            list.Add(text.Substring(idx, len));
+            idx += len;
         }
         return list;
     }

@@ -142,6 +142,8 @@ public sealed partial class AntBadge : IAntdThemedComponent
     private Signal<string?>? _textSignal;
     private Signal<ColorRgba?>? _colorSignal;
     private Signal<bool>? _smallSignal;
+    private NodeArena? _mountedArena;
+    private IDisposable? _themeSubscription;
 
     /// <summary>Most recently applied scoped stylesheet.</summary>
     public ResolvedStyleSheet? ActiveStyleSheet { get; private set; }
@@ -284,7 +286,7 @@ public sealed partial class AntBadge : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -315,6 +317,7 @@ public sealed partial class AntBadge : IAntdThemedComponent
     {
         var root = rootNode;
         var arena = ctx.Arena;
+        _mountedArena = arena;
         var scheduler = ReactiveScheduler.Current;
         var scopeId = StyleKey.ScopeId;
 
@@ -531,8 +534,22 @@ public sealed partial class AntBadge : IAntdThemedComponent
     }
 
     /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _themeSubscription?.Dispose();
+            _themeSubscription = AntComponentBase.BindStandaloneTheme(arena, RootNode, this, ActiveStyleSheet is not null);
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _themeSubscription?.Dispose();
+        _themeSubscription = null;
+        _mountedArena = null;
         IndicatorNode = NodeId.None;
         StatusDotNode = NodeId.None;
         StatusTextNode = NodeId.None;
@@ -544,5 +561,6 @@ public sealed partial class AntBadge : IAntdThemedComponent
         _textSignal = null;
         _colorSignal = null;
         _smallSignal = null;
+        base.OnUnmounting();
     }
 }

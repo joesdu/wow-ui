@@ -405,6 +405,39 @@ public partial class ArcMarkdown
                 }
             }
 
+            // Italic: *text*
+            if (c == '*' && i + 1 < text.Length && text[i + 1] != '*' && !char.IsWhiteSpace(text[i + 1]))
+            {
+                var searchFrom = i + 2;
+                var close = -1;
+                while (searchFrom < text.Length)
+                {
+                    var candidate = text.IndexOf('*', searchFrom);
+                    if (candidate < 0) break;
+                    if (candidate + 1 < text.Length && text[candidate + 1] == '*')
+                    {
+                        searchFrom = candidate + 2;
+                        continue;
+                    }
+                    if (!char.IsWhiteSpace(text[candidate - 1]))
+                    {
+                        close = candidate;
+                        break;
+                    }
+                    searchFrom = candidate + 1;
+                }
+                if (close > i + 1)
+                {
+                    FlushPlain();
+                    runs.Add(new ArcMarkdownInlineRun(
+                        string.Create(inv, $"{keyPrefix}_r{runs.Count}"),
+                        ArcMarkdownInlineKind.Italic,
+                        text[(i + 1)..close]));
+                    i = close + 1;
+                    continue;
+                }
+            }
+
             // Link: [label](url)
             if (c == '[')
             {

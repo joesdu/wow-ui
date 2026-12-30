@@ -24,12 +24,16 @@
       @if (!string.IsNullOrEmpty(SubTitle)) {
         <text class="ant-result-subtitle">{SubTitle}</text>
       }
-      <div class="ant-result-extra">
-        <slot name="extra" />
-      </div>
-      <div class="ant-result-content">
-        <slot />
-      </div>
+      @if (HasSlot("extra")) {
+        <div class="ant-result-extra">
+          <slot name="extra" />
+        </div>
+      }
+      @if (HasSlot()) {
+        <div class="ant-result-content">
+          <slot />
+        </div>
+      }
     </div>
   );
 }

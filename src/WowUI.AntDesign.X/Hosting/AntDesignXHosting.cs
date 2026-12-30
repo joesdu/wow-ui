@@ -140,10 +140,12 @@ public sealed class AntDesignXDesignSystem : IWowUIDesignSystem
         if (_options?.EagerRegisterAllStyleSheets == true)
         {
             _ = XThemeRegistry.ApplyTheme(context.Arena, NodeId.None, in theme, _provider.StyleCache, in patch);
-            return;
+        }
+        else
+        {
+            StyleResolver.RefreshLazyScopedStyleSheets(context.Arena);
         }
 
-        StyleResolver.RefreshLazyScopedStyleSheets(context.Arena);
         var mounted = context.Arena.MountedComponents;
         for (var i = 0; i < mounted.Count; i++)
         {
