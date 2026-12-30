@@ -34,6 +34,7 @@
 .arc-dialog-surface {
   display: flex;
   flex-direction: column;
+  max-height: 600px;
   background: {token.SurfaceRaisedBg};
   border-width: {token.BorderWidth};
   border-color: {token.BorderColor};
@@ -97,6 +98,9 @@
 .arc-dialog-body {
   display: flex;
   flex-direction: column;
+  flex-shrink: 1;
+  min-height: 0px;
+  overflow-y: auto;
   padding: {token.Padding};
   gap: {token.Gap};
   color: {token.ForegroundColor};

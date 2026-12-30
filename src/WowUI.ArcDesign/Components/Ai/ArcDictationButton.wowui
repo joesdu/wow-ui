@@ -20,13 +20,16 @@
          class:arc-dictation-listening={Listening}
          class:arc-dictation-disabled={Disabled}
          state:disabled={Disabled}>
-      <button class="arc-dictation-trigger"
+      <button ref={_triggerNode}
+              class="arc-dictation-trigger"
               class:arc-dictation-trigger-active={Listening}
               state:disabled={Disabled}
               tabindex={Disabled ? -1 : 0}
               onClick={HandleTriggerClick}
               onPointerDown={HandleTriggerPointerDown}
               onPointerUp={HandleTriggerPointerUp}
+              onPointerCancel={HandleTriggerPointerCancel}
+              onLostPointerCapture={HandleTriggerPointerCancel}
               onKeyDown={HandleTriggerKeyDown}>
         <ArcIcon Name={Listening ? ArcIconName.Square : ArcIconName.Mic} Size={14f} />
       </button>

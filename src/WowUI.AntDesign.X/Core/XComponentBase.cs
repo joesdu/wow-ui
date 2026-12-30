@@ -109,21 +109,54 @@ public abstract class XComponentBase : AntComponentBase
             return null;
         }
 
+        var targetScheduler = ReactiveScheduler.Current;
+        var patchScheduler = xCtx.XTokenPatchSignal switch
+        {
+            Signal<XThemeTokenPatch> sig => sig.Scheduler,
+            Computed<XThemeTokenPatch> comp => comp.Scheduler,
+            _ => targetScheduler
+        };
+        if (!patchScheduler.CheckAccess())
+        {
+            return null;
+        }
+
         return new ReactiveEffect(() =>
         {
             _ = xCtx.XTokenPatchSignal.Value;
-            if (!arena.IsAlive(rootNode))
+            if (ReferenceEquals(patchScheduler, targetScheduler))
             {
-                return;
+                if (!arena.IsAlive(rootNode))
+                {
+                    return;
+                }
+                _ = ReactiveScheduler.RunUntracked(() =>
+                {
+                    var theme = XConfigContext.PeekTheme(xCtx.Provider);
+                    RegisterThemeCascade(arena, in theme, xCtx.Provider.StyleCache, xCtx.Provider);
+                    StyleResolver.ResolveTree(arena, rootNode);
+                    return 0;
+                });
             }
-            _ = ReactiveScheduler.RunUntracked(() =>
+            else
             {
-                var theme = XConfigContext.PeekTheme(xCtx.Provider);
-                RegisterThemeCascade(arena, in theme, xCtx.Provider.StyleCache, xCtx.Provider);
-                StyleResolver.ResolveTree(arena, rootNode);
-                return 0;
-            });
-        }, ReactiveScheduler.Current);
+                targetScheduler.PostToFrame(() =>
+                {
+                    using var scope = targetScheduler.EnterScope();
+                    if (!arena.IsAlive(rootNode))
+                    {
+                        return;
+                    }
+                    _ = ReactiveScheduler.RunUntracked(() =>
+                    {
+                        var theme = XConfigContext.PeekTheme(xCtx.Provider);
+                        RegisterThemeCascade(arena, in theme, xCtx.Provider.StyleCache, xCtx.Provider);
+                        StyleResolver.ResolveTree(arena, rootNode);
+                        return 0;
+                    });
+                });
+            }
+        }, patchScheduler);
     }
 }
 
@@ -383,33 +416,103 @@ public abstract class XDeclarativeComponentBase : DeclarativeComponent, IAntdThe
         var xCtx = XConfigContext.TryGetForNode(arena, root);
         var cfg = Config ?? xCtx?.Provider ?? AntConfigContext.TryGetForNode(arena, root)?.Provider;
 
+        var targetScheduler = ReactiveScheduler.Current;
         if (cfg is not null)
         {
-            var scheduler = cfg.Theme switch
+            var themeScheduler = cfg.Theme switch
             {
                 Signal<ResolvedTheme> sig => sig.Scheduler,
                 Computed<ResolvedTheme> comp => comp.Scheduler,
-                _ => ReactiveScheduler.Current
+                _ => targetScheduler
+            };
+            var patchScheduler = xCtx?.XTokenPatchSignal switch
+            {
+                Signal<XThemeTokenPatch> pSig => pSig.Scheduler,
+                Computed<XThemeTokenPatch> pComp => pComp.Scheduler,
+                _ => null
             };
             _themeEffect?.Dispose();
-            _themeEffect = new ReactiveEffect(() =>
+            if (!themeScheduler.CheckAccess())
             {
-                var nextTheme = cfg.Theme.Value;
-                var patch = xCtx is not null ? xCtx.XTokenPatchSignal.Value : default;
-                if (!arena.IsAlive(root))
+                var snapshot = cfg.Theme switch
                 {
-                    return;
-                }
-                _ = ReactiveScheduler.RunUntracked(() =>
+                    Signal<ResolvedTheme> s => s.Peek(),
+                    Computed<ResolvedTheme> c => c.Peek(),
+                    _ => DefaultThemeCache.Value
+                };
+                var patchSnapshot = xCtx?.XTokenPatch ?? default;
+                _lastTheme = snapshot;
+                _hasTheme = true;
+                var xToken = XThemeToken.FromAlias(snapshot.Alias, in patchSnapshot);
+                ApplyTheme(arena, in snapshot, in xToken, cfg.StyleCache, GenerateXStyles, patchSnapshot.GetHash());
+                OnThemeApplied(arena, in snapshot, in xToken);
+            }
+            else
+            {
+                if (!ReferenceEquals(themeScheduler, targetScheduler) && !_hasTheme)
                 {
-                    _lastTheme = nextTheme;
+                    var snapshot = cfg.Theme switch
+                    {
+                        Signal<ResolvedTheme> s => s.Peek(),
+                        Computed<ResolvedTheme> c => c.Peek(),
+                        _ => DefaultThemeCache.Value
+                    };
+                    var patchSnapshot = xCtx?.XTokenPatch ?? default;
+                    _lastTheme = snapshot;
                     _hasTheme = true;
-                    var xToken = XThemeToken.FromAlias(nextTheme.Alias, in patch);
-                    ApplyTheme(arena, in nextTheme, in xToken, cfg.StyleCache, GenerateXStyles, patch.GetHash());
-                    OnThemeApplied(arena, in nextTheme, in xToken);
-                    return 0;
-                });
-            }, scheduler);
+                    var xToken = XThemeToken.FromAlias(snapshot.Alias, in patchSnapshot);
+                    ApplyTheme(arena, in snapshot, in xToken, cfg.StyleCache, GenerateXStyles, patchSnapshot.GetHash());
+                    OnThemeApplied(arena, in snapshot, in xToken);
+                }
+                _themeEffect = new ReactiveEffect(() =>
+                {
+                    var nextTheme = cfg.Theme.Value;
+                    var patch = xCtx is not null && ReferenceEquals(patchScheduler, themeScheduler)
+                        ? xCtx.XTokenPatchSignal.Value
+                        : (xCtx?.XTokenPatch ?? default);
+                    if (ReferenceEquals(themeScheduler, targetScheduler))
+                    {
+                        if (!arena.IsAlive(root))
+                        {
+                            return;
+                        }
+                        _ = ReactiveScheduler.RunUntracked(() =>
+                        {
+                            _lastTheme = nextTheme;
+                            _hasTheme = true;
+                            var xToken = XThemeToken.FromAlias(nextTheme.Alias, in patch);
+                            ApplyTheme(arena, in nextTheme, in xToken, cfg.StyleCache, GenerateXStyles, patch.GetHash());
+                            OnThemeApplied(arena, in nextTheme, in xToken);
+                            return 0;
+                        });
+                    }
+                    else
+                    {
+                        targetScheduler.PostToFrame(() =>
+                        {
+                            using var scope = targetScheduler.EnterScope();
+                            if (!arena.IsAlive(root))
+                            {
+                                return;
+                            }
+                            var currentPatch = xCtx?.XTokenPatch ?? default;
+                            _ = ReactiveScheduler.RunUntracked(() =>
+                            {
+                                _lastTheme = nextTheme;
+                                _hasTheme = true;
+                                var xToken = XThemeToken.FromAlias(nextTheme.Alias, in currentPatch);
+                                ApplyTheme(arena, in nextTheme, in xToken, cfg.StyleCache, GenerateXStyles, currentPatch.GetHash());
+                                OnThemeApplied(arena, in nextTheme, in xToken);
+                                return 0;
+                            });
+                        });
+                    }
+                }, themeScheduler);
+            }
+        }
+        else if (ThemeAmbient.TryGet(arena, out var ambientTheme, out var ambientCache) && ambientCache is not null)
+        {
+            ApplyTheme(arena, in ambientTheme, ambientCache);
         }
         else
         {

@@ -138,6 +138,7 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
     private float _stackWidth = 420f;
     private NodeArena? _mountedArena;
     private ReactiveScheduler? _mountedScheduler;
+    private ReactiveEffect? _ambientThemeEffect;
     private NodeId _stackNode = NodeId.None;
 
     /// <summary>Most recently applied scoped stylesheet.</summary>
@@ -159,16 +160,24 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
     /// <summary>Default auto-dismiss duration (Ant Design v5 default is 3 seconds; <see cref="TimeSpan.Zero"/> disables auto-dismiss).</summary>
     public TimeSpan DefaultDuration { get; set; } = TimeSpan.FromSeconds(3);
 
-    /// <summary>Viewport width in logical pixels used to horizontally center the top-center toast stack.</summary>
+    /// <summary>Viewport width in logical pixels used to horizontally center the top-center toast stack (0 = auto-detected from live root bounds).</summary>
     public float ViewportWidth
     {
         get;
         set
         {
-            field = float.IsFinite(value) && value > 0f ? value : 960f;
+            field = float.IsFinite(value) && value > 0f ? value : 0f;
             RepositionOverlay();
         }
-    } = 960f;
+    }
+
+    private float EffectiveViewportWidth
+        => ViewportWidth > 0f
+            ? ViewportWidth
+            : AntComponentBase.ResolveArenaViewportRect(_mountedArena, RootNode, default, 960f, 540f).Width;
+
+    private PortalOverlayManager? EffectiveOverlayManager
+        => OverlayManager ?? (_mountedArena is not null ? PortalOverlayManager.TryGetForArena(_mountedArena) : null);
 
     /// <summary>Active portal overlay entry when one or more toasts are visible, or <see langword="null"/>.</summary>
     public OverlayEntry? ActiveOverlay { get; private set; }
@@ -336,7 +345,7 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -352,7 +361,9 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
 
         var token = MessageToken.FromAlias(theme.Alias, in patch);
         _topOffset = token.TopOffset;
-        _zIndexPopup = token.ZIndexPopup;
+        _zIndexPopup = patch.ZIndexPopup.HasValue
+            ? token.ZIndexPopup
+            : Math.Max(token.ZIndexPopup, theme.Alias.ZIndexPopupBase + 60);
 
         var handle = cache.GetOrCreate(in theme, StyleKey, in token, patch.GetHash(), MessageStyles.Generate);
         if (cache.TryGetSheet(handle, out var sheet) && sheet is not null)
@@ -383,29 +394,93 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
     }
 
     /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _ambientThemeEffect?.Dispose();
+            if (AntConfigContext.TryGetForNode(arena, RootNode)?.Provider is { } cfg)
+            {
+                var targetScheduler = _mountedScheduler ?? ReactiveScheduler.Current;
+                var themeScheduler = (cfg.Theme as Signal<ResolvedTheme>)?.Scheduler ?? targetScheduler;
+                if (!themeScheduler.CheckAccess())
+                {
+                    ApplyTheme(arena, cfg);
+                }
+                else
+                {
+                    if (!ReferenceEquals(themeScheduler, targetScheduler) && ActiveStyleSheet is null)
+                    {
+                        ApplyTheme(arena, cfg);
+                    }
+                    _ambientThemeEffect = new ReactiveEffect(() =>
+                    {
+                        var nextTheme = cfg.Theme.Value;
+                        if (ReferenceEquals(themeScheduler, targetScheduler))
+                        {
+                            if (arena.IsAlive(RootNode))
+                            {
+                                _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                            }
+                        }
+                        else
+                        {
+                            targetScheduler.PostToFrame(() =>
+                            {
+                                using var scope = targetScheduler.EnterScope();
+                                if (arena.IsAlive(RootNode))
+                                {
+                                    _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                                }
+                            });
+                        }
+                    }, themeScheduler);
+                }
+            }
+            else if (ActiveStyleSheet is null)
+            {
+                if (ThemeAmbient.TryGet(arena, out var ambTheme, out var ambCache) && ambCache is not null)
+                {
+                    ApplyTheme(arena, in ambTheme, ambCache, default);
+                }
+                else
+                {
+                    var fallbackTheme = ThemeEngine.Resolve();
+                    ApplyTheme(arena, in fallbackTheme, new StyleSheetCache(), default);
+                }
+            }
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _ambientThemeEffect?.Dispose();
+        _ambientThemeEffect = null;
         Clear();
         _mountedArena = null;
         _mountedScheduler = null;
+        base.OnUnmounting();
     }
 
     private void EnsureContainerMounted()
     {
-        var arena = _mountedArena ?? OverlayManager?.Arena;
+        var manager = EffectiveOverlayManager;
+        var arena = _mountedArena ?? manager?.Arena;
         if (arena is null)
         {
             return;
         }
 
-        if (OverlayManager is { } manager)
+        if (manager is not null)
         {
             if (ActiveOverlay is { IsOpen: true } && arena.IsAlive(_stackNode))
             {
                 return;
             }
 
-            var left = MathF.Max(0f, (ViewportWidth - _stackWidth) * 0.5f);
+            var left = MathF.Max(0f, (EffectiveViewportWidth - _stackWidth) * 0.5f);
             ActiveOverlay = manager.Open(
                 new OverlayOptions
                 {
@@ -449,7 +524,7 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
 
     private void MountNoticeNode(MessageEntry entry)
     {
-        var arena = _mountedArena ?? OverlayManager?.Arena;
+        var arena = _mountedArena ?? EffectiveOverlayManager?.Arena;
         if (arena is null || _stackNode.IsNone || !arena.IsAlive(_stackNode))
         {
             return;
@@ -494,7 +569,7 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
             entry.Timer?.Dispose();
             entry.Timer = null;
 
-            var arena = _mountedArena ?? OverlayManager?.Arena;
+            var arena = _mountedArena ?? EffectiveOverlayManager?.Arena;
             if (arena is not null && !entry.NoticeNode.IsNone && arena.IsAlive(entry.NoticeNode))
             {
                 arena.DestroySubtree(entry.NoticeNode);
@@ -530,9 +605,9 @@ public sealed partial class AntMessageHost : IAntdThemedComponent
 
     private void RepositionOverlay()
     {
-        if (OverlayManager is { } manager && ActiveOverlay is { IsOpen: true } portal)
+        if (EffectiveOverlayManager is { } manager && ActiveOverlay is { IsOpen: true } portal)
         {
-            var left = MathF.Max(0f, (ViewportWidth - _stackWidth) * 0.5f);
+            var left = MathF.Max(0f, (EffectiveViewportWidth - _stackWidth) * 0.5f);
             manager.SetOverlayRect(portal, new LayoutRect(left, _topOffset, _stackWidth, 0f));
         }
     }

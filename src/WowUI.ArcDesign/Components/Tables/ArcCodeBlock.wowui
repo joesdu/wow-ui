@@ -167,6 +167,8 @@
 }
 
 .arc-codeblock-text {
+  white-space: nowrap;
+  flex-shrink: 0;
   font-family: "Cascadia Mono", Consolas, monospace;
   font-size: {token.TypeSM};
   line-height: {token.LeadingBody};

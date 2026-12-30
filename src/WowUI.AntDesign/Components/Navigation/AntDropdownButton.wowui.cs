@@ -50,7 +50,10 @@ public partial class AntDropdownButton
         if (DropdownRef is not null)
         {
             DropdownRef.MenuItems = MenuItems;
-            DropdownRef.OverlayManager = OverlayManager;
+            if (OverlayManager is not null)
+            {
+                DropdownRef.OverlayManager = OverlayManager;
+            }
             DropdownRef.ViewportRect = ViewportRect;
         }
         BindConfigThemeIfPresent(ctx.Arena, rootNode, ref disposables);

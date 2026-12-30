@@ -25,6 +25,7 @@ public partial class ArcDataGrid
 
     private readonly Dictionary<CellCoordKey, string> _cellOverrides = [];
     private readonly HashSet<string> _collapsedGroups = [with(StringComparer.Ordinal)];
+    private readonly TextEditModel _editorModel = new(isMultiline: false);
 
     private readonly ArcScopedState<int> _selectedRow = new(-1);
     private readonly ArcScopedState<int> _selectedCol = new(-1);
@@ -39,6 +40,7 @@ public partial class ArcDataGrid
     private readonly ArcScopedState<bool> _isFileDragOver = new(false);
 
     private IReadOnlyList<ArcDataGridRow>? _lastSyncedRows;
+    private string? _lastGroupByColumnKey;
     private NodeId _gridNode = NodeId.None;
     private NodeId _editorInputNode = NodeId.None;
     private bool _pendingFocusEditor;
@@ -87,10 +89,14 @@ public partial class ArcDataGrid
     {
         get
         {
-            if (_pendingFocusEditor && !_editorInputNode.IsNone && MountedArena is { } arena && arena.IsAlive(_editorInputNode))
+            if (!_editorInputNode.IsNone && MountedArena is { } arena && arena.IsAlive(_editorInputNode))
             {
-                _pendingFocusEditor = false;
-                FocusEditorInput();
+                if (_pendingFocusEditor)
+                {
+                    _pendingFocusEditor = false;
+                    FocusEditorInput();
+                }
+                SyncEditorCaret();
             }
             return _editDraft.Value;
         }
@@ -377,6 +383,7 @@ public partial class ArcDataGrid
         if (!cols[col].Editable) return;
 
         var current = ResolveCellValue(ordered[row], cols[col].Key);
+        _editorModel.SetText(current, recordUndo: false);
         var selectionChanged = _selectedRow.Peek() != row
             || _selectedCol.Peek() != col
             || _selectionEndRow.Peek() != row
@@ -407,7 +414,9 @@ public partial class ArcDataGrid
     }
 
     /// <summary>Commits <paramref name="value"/> to the currently edited cell and closes the editor.</summary>
-    public void CommitEdit(string value)
+    public void CommitEdit(string value) => CommitEditCore(value, restoreFocus: true);
+
+    private void CommitEditCore(string value, bool restoreFocus)
     {
         var editRow = _editingRow.Peek();
         var editCol = _editingCol.Peek();
@@ -417,7 +426,7 @@ public partial class ArcDataGrid
         var ordered = BuildOrderedRows();
         if (cols is null || editRow >= ordered.Count || editCol >= cols.Count || !Editable || !cols[editCol].Editable)
         {
-            CancelEdit();
+            CancelEditCore(restoreFocus);
             return;
         }
 
@@ -428,6 +437,8 @@ public partial class ArcDataGrid
         _cellOverrides[new CellCoordKey(targetRow.Id, targetCol.Key)] = nextValue;
 
         _pendingFocusEditor = false;
+        ClearEditorCaretState();
+        _editorModel.SetText(string.Empty, recordUndo: false);
         ReactiveScheduler.Current.Batch(() =>
         {
             _editingRow.Value = -1;
@@ -437,24 +448,34 @@ public partial class ArcDataGrid
         });
 
         OnCellEdited?.Invoke(editRow, editCol, nextValue);
-        RestoreGridFocus();
+        if (restoreFocus)
+        {
+            RestoreGridFocus();
+        }
     }
 
     /// <summary>Commits the active <see cref="EditDraft"/> to the currently edited cell.</summary>
     public void CommitEdit() => CommitEdit(_editDraft.Peek());
 
     /// <summary>Cancels inline editing without modifying the cell value.</summary>
-    public void CancelEdit()
+    public void CancelEdit() => CancelEditCore(restoreFocus: true);
+
+    private void CancelEditCore(bool restoreFocus)
     {
         if (_editingRow.Peek() < 0 && _editingCol.Peek() < 0) return;
         _pendingFocusEditor = false;
+        ClearEditorCaretState();
+        _editorModel.SetText(string.Empty, recordUndo: false);
         ReactiveScheduler.Current.Batch(() =>
         {
             _editingRow.Value = -1;
             _editingCol.Value = -1;
             _editDraft.Value = string.Empty;
         });
-        RestoreGridFocus();
+        if (restoreFocus)
+        {
+            RestoreGridFocus();
+        }
     }
 
     /// <summary>
@@ -732,6 +753,7 @@ public partial class ArcDataGrid
     {
         AttachArena(ctx.Arena);
         _lastSyncedRows = Rows;
+        _lastGroupByColumnKey = GroupByColumnKey;
         _selectedRow.Attach(ref disposables);
         _selectedCol.Attach(ref disposables);
         _selectionEndRow.Attach(ref disposables);
@@ -752,16 +774,30 @@ public partial class ArcDataGrid
 
         disposables.Add(new ReactiveEffect(() =>
         {
+            var nextGroupKey = GroupByColumnKey;
+            var groupChanged = !string.Equals(nextGroupKey, _lastGroupByColumnKey, StringComparison.Ordinal);
+            if (groupChanged)
+            {
+                _lastGroupByColumnKey = nextGroupKey;
+                _collapsedGroups.Clear();
+            }
+
             var nextRows = Rows;
             if (!ReferenceEquals(nextRows, _lastSyncedRows))
             {
                 _lastSyncedRows = nextRows;
                 _cellOverrides.Clear();
-                _collapsedGroups.Clear();
+                PruneCollapsedGroups(nextRows);
                 CancelEdit();
                 _revision.Value = _revision.Peek() + 1;
             }
+            else if (groupChanged)
+            {
+                _revision.Value = _revision.Peek() + 1;
+            }
         }, scheduler));
+
+        disposables.Add(new ActionDisposable(ClearEditorCaretState));
 
         disposables.Add(new ReactiveEffect(() =>
         {
@@ -845,8 +881,12 @@ public partial class ArcDataGrid
         {
             if (vk is VirtualKey.Up or VirtualKey.Down or VirtualKey.Left or VirtualKey.Right or VirtualKey.Enter or VirtualKey.F2)
             {
-                evt.PreventDefault();
-                SelectCell(0, 0);
+                var firstVisible = FindFirstVisibleRow(ordered);
+                if (firstVisible >= 0)
+                {
+                    evt.PreventDefault();
+                    SelectCell(firstVisible, 0);
+                }
             }
             return;
         }
@@ -855,14 +895,14 @@ public partial class ArcDataGrid
         {
             case VirtualKey.Up:
                 evt.PreventDefault();
-                if (isShift) SelectRange(curR, curC, Math.Max(0, endR - 1), endC);
-                else SelectCell(Math.Max(0, curR - 1), curC);
+                if (isShift) SelectRange(curR, curC, StepVisibleRow(ordered, endR, -1), endC);
+                else SelectCell(StepVisibleRow(ordered, curR, -1), curC);
                 break;
 
             case VirtualKey.Down:
                 evt.PreventDefault();
-                if (isShift) SelectRange(curR, curC, Math.Min(ordered.Count - 1, endR + 1), endC);
-                else SelectCell(Math.Min(ordered.Count - 1, curR + 1), curC);
+                if (isShift) SelectRange(curR, curC, StepVisibleRow(ordered, endR, +1), endC);
+                else SelectCell(StepVisibleRow(ordered, curR, +1), curC);
                 break;
 
             case VirtualKey.Left:
@@ -892,6 +932,52 @@ public partial class ArcDataGrid
 
     private static void HandleEditorClick(RoutedEvent evt) => evt.StopPropagation();
 
+    private void HandleEditorPointerDown(RoutedEvent evt)
+    {
+        evt.StopPropagation();
+        if (IsEditing && MountedArena is { } arena && !_editorInputNode.IsNone && arena.IsAlive(_editorInputNode))
+        {
+            ArcTextEditHelper.MoveCaretFromPointer(
+                arena,
+                _editorInputNode,
+                _editorModel,
+                ArcTextEditHelper.ResolveTextMeasurer(arena),
+                evt,
+                isShowingPlaceholder: false,
+                isReadOnly: false);
+        }
+    }
+
+    private void HandleEditorBlur(RoutedEvent _)
+    {
+        if (IsEditing)
+        {
+            // The user already moved focus elsewhere; pulling it back to the grid would make the next control unreachable by click.
+            CommitEditCore(_editDraft.Peek(), restoreFocus: false);
+        }
+    }
+
+    private void SyncEditorCaret()
+    {
+        if (MountedArena is { } arena && !_editorInputNode.IsNone && arena.IsAlive(_editorInputNode))
+        {
+            ArcTextEditHelper.SyncCaretState(
+                arena,
+                _editorInputNode,
+                _editorModel,
+                isShowingPlaceholder: false,
+                isReadOnly: false);
+        }
+    }
+
+    private void ClearEditorCaretState()
+    {
+        if (MountedArena is { } arena && !_editorInputNode.IsNone && arena.IsAlive(_editorInputNode))
+        {
+            TextInputStateTable.TryGetFor(arena)?.Clear(arena, _editorInputNode);
+        }
+    }
+
     private void FocusEditorInput()
     {
         if (MountedArena is { } arena && !_editorInputNode.IsNone && arena.IsAlive(_editorInputNode))
@@ -913,8 +999,16 @@ public partial class ArcDataGrid
         if (!IsEditing || string.IsNullOrEmpty(evt.Text)) return;
         evt.PreventDefault();
         evt.StopPropagation();
-        var current = _editDraft.Peek();
-        _editDraft.Value = evt.IsIncrementalTextInput ? current + evt.Text : evt.Text;
+        if (!evt.IsIncrementalTextInput)
+        {
+            _editorModel.SetText(evt.Text);
+        }
+        else
+        {
+            _ = _editorModel.HandleTextInput(evt.Text);
+        }
+        _editDraft.Value = _editorModel.Text;
+        SyncEditorCaret();
     }
 
     private void HandleEditorKeyDown(RoutedEvent evt)
@@ -931,10 +1025,11 @@ public partial class ArcDataGrid
                 var r = _editingRow.Peek();
                 var c = _editingCol.Peek();
                 CommitEdit();
-                var count = BuildOrderedRows().Count;
-                if (r + 1 < count)
+                var ordered = BuildOrderedRows();
+                var nextR = StepVisibleRow(ordered, r, +1);
+                if (nextR > r && nextR < ordered.Count)
                 {
-                    SelectCell(r + 1, c);
+                    SelectCell(nextR, c);
                 }
                 break;
             }
@@ -957,14 +1052,15 @@ public partial class ArcDataGrid
                 break;
             }
 
-            case VirtualKey.Backspace:
+            default:
             {
-                evt.PreventDefault();
-                evt.StopPropagation();
-                var draft = _editDraft.Peek();
-                if (draft.Length > 0)
+                var clipboard = ArcTextEditHelper.ResolveClipboard(MountedArena);
+                if (_editorModel.HandleKeyDown(vk, evt.Modifiers, clipboard))
                 {
-                    _editDraft.Value = draft[..^1];
+                    evt.PreventDefault();
+                    evt.StopPropagation();
+                    _editDraft.Value = _editorModel.Text;
+                    SyncEditorCaret();
                 }
                 break;
             }
@@ -1134,6 +1230,65 @@ public partial class ArcDataGrid
         return list;
     }
 
+    private void PruneCollapsedGroups(IReadOnlyList<ArcDataGridRow>? rows)
+    {
+        if (_collapsedGroups.Count == 0) return;
+        var groupKeyCol = ResolveValidGroupColumnKey();
+        if (groupKeyCol is null || rows is null || rows.Count == 0)
+        {
+            _collapsedGroups.Clear();
+            return;
+        }
+
+        var present = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            present.Add(NormalizeGroupLabel(rows[i].GetCellValue(groupKeyCol)));
+        }
+        _collapsedGroups.IntersectWith(present);
+    }
+
+    private int FindFirstVisibleRow(List<ArcDataGridRow> ordered)
+    {
+        if (ordered.Count == 0) return -1;
+        var groupKeyCol = ResolveValidGroupColumnKey();
+        if (groupKeyCol is null || _collapsedGroups.Count == 0) return 0;
+
+        for (var r = 0; r < ordered.Count; r++)
+        {
+            var g = NormalizeGroupLabel(ResolveCellValue(ordered[r], groupKeyCol));
+            if (!_collapsedGroups.Contains(g))
+            {
+                return r;
+            }
+        }
+        return -1;
+    }
+
+    private int StepVisibleRow(List<ArcDataGridRow> ordered, int fromRow, int delta)
+    {
+        if (ordered.Count == 0) return -1;
+        var clamped = Math.Clamp(fromRow, 0, ordered.Count - 1);
+        var groupKeyCol = ResolveValidGroupColumnKey();
+        if (groupKeyCol is null || _collapsedGroups.Count == 0)
+        {
+            return Math.Clamp(clamped + delta, 0, ordered.Count - 1);
+        }
+
+        var step = delta >= 0 ? 1 : -1;
+        var idx = clamped + step;
+        while (idx >= 0 && idx < ordered.Count)
+        {
+            var g = NormalizeGroupLabel(ResolveCellValue(ordered[idx], groupKeyCol));
+            if (!_collapsedGroups.Contains(g))
+            {
+                return idx;
+            }
+            idx += step;
+        }
+        return clamped;
+    }
+
     private static int CompareCellValues(string a, string b, bool preferNumeric)
     {
         if (preferNumeric
@@ -1143,14 +1298,6 @@ public partial class ArcDataGrid
             && double.IsFinite(db))
         {
             return da.CompareTo(db);
-        }
-
-        if (double.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out var fa)
-            && double.TryParse(b, NumberStyles.Float, CultureInfo.InvariantCulture, out var fb)
-            && double.IsFinite(fa)
-            && double.IsFinite(fb))
-        {
-            return fa.CompareTo(fb);
         }
 
         return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);

@@ -123,6 +123,13 @@ public partial class AntTextArea : IAntFormStatusTarget
 
     public void Clear() => TextValue = string.Empty;
 
+    // Only the clear button returns focus to the field; Clear() may be called while the user is typing elsewhere.
+    private void HandleClearClick()
+    {
+        Clear();
+        AntInputEditHelper.RefocusInput(MountedArena, InputNode);
+    }
+
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
@@ -254,7 +261,15 @@ public partial class AntTextArea : IAntFormStatusTarget
                     evt.PreventDefault();
                 }
             }
+            void HandleInputPointerDown(RoutedEvent evt)
+            {
+                if (Disabled) return;
+                SyncModelFromCurrent();
+                AntInputEditHelper.MoveCaretFromPointer(arena, inputNode, EditModel, TextMeasurer, evt, IsShowingPlaceholder, ReadOnly);
+            }
+
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            arena.AddEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
             disposables.Add(new ActionDisposable(() =>
             {
                 EditModel.TextChanged -= OnModelTextChanged;
@@ -265,7 +280,11 @@ public partial class AntTextArea : IAntFormStatusTarget
                 if (_focused.Peek()) (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
                 _attachedImeBridge = null;
                 TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
-                if (arena.IsAlive(inputNode)) arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                if (arena.IsAlive(inputNode))
+                {
+                    arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                    arena.RemoveEventListener(inputNode, EventKind.PointerDown, HandleInputPointerDown);
+                }
             }));
         }
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);

@@ -210,6 +210,26 @@ public sealed class AdmProgressCircle : AdmComponentBase
             }
         }));
 
+        var scheduler = ReactiveScheduler.Current;
+        var sameThemeScheduler = ReferenceEquals(cfg.ThemeSignal.Scheduler, scheduler);
+        if (!sameThemeScheduler && cfg.ThemeSignal.Scheduler.CheckAccess())
+        {
+            disposables.Add(new ReactiveEffect(() =>
+            {
+                var nextTheme = cfg.ThemeSignal.Value;
+                var nextPatch = cfg.TokenPatchSignal.Value;
+                scheduler.PostToFrame(() =>
+                {
+                    using var scope = scheduler.EnterScope();
+                    if (!arena.IsAlive(ring)) return;
+                    var effectivePatch = TokenPatch.HasAnyOverride ? TokenPatch : nextPatch;
+                    var alias = nextTheme.Alias;
+                    var token = AdmThemeToken.FromAlias(in alias, in effectivePatch);
+                    VectorPathTable.For(arena).Set(arena, ring, BuildVectorSpec(in token));
+                });
+            }, cfg.ThemeSignal.Scheduler));
+        }
+
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = Percent;
@@ -217,14 +237,16 @@ public sealed class AdmProgressCircle : AdmComponentBase
             _ = TrackWidth;
             _ = FillColor;
             _ = TrackColor;
-            var theme = cfg.ThemeSignal.Value;
-            var patch = TokenPatch.HasAnyOverride ? TokenPatch : cfg.TokenPatchSignal.Value;
+            var theme = sameThemeScheduler ? cfg.ThemeSignal.Value : cfg.ThemeSignal.Peek();
+            var patch = TokenPatch.HasAnyOverride
+                ? TokenPatch
+                : (sameThemeScheduler ? cfg.TokenPatchSignal.Value : cfg.TokenPatchSignal.Peek());
             if (!arena.IsAlive(ring)) return;
 
             var alias = theme.Alias;
             var token = AdmThemeToken.FromAlias(in alias, in patch);
             VectorPathTable.For(arena).Set(arena, ring, BuildVectorSpec(in token));
-        }, ReactiveScheduler.Current));
+        }, scheduler));
     }
 
     /// <inheritdoc />

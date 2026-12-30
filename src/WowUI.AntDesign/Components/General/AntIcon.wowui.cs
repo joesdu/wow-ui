@@ -58,7 +58,7 @@ public partial class AntIcon
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, rootNode);
             }
-            Animations?.CancelAnimation(rootNode, SpinKeyframes.Name);
+            (Animations ?? StyleResolver.GetAnimationController(arena))?.CancelAnimation(rootNode, SpinKeyframes.Name);
         }));
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);

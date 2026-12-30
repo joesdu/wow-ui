@@ -41,6 +41,7 @@
 .ant-layout-sider {
   flex-direction: column;
   flex-shrink: 0;
+  overflow: hidden;
   background: {token.SiderBg};
   color: {token.TriggerColor};
 
@@ -53,6 +54,7 @@
 .ant-layout-sider-children {
   flex-direction: column;
   flex-grow: 1;
+  overflow: hidden;
 }
 
 .ant-layout-sider-trigger {

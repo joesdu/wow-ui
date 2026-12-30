@@ -25,6 +25,7 @@
          onPointerMove={HandlePointerMove}
          onPointerUp={HandlePointerUp}
          onPointerCancel={HandlePointerCancel}
+         onLostPointerCapture={HandlePointerCancel}
          onKeyDown={HandleKeyDown}>
       <div ref={_afterNode} class="arc-compare-layer arc-compare-after">
         <div class="arc-compare-slot">
@@ -37,7 +38,7 @@
         }
       </div>
       <div ref={BeforeClipNode} class="arc-compare-layer arc-compare-before">
-        <div class="arc-compare-slot">
+        <div ref={_beforeSlotNode} class="arc-compare-slot">
           <slot name="before" />
         </div>
         @if (!string.IsNullOrEmpty(BeforeLabel)) {

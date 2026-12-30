@@ -145,12 +145,39 @@ public sealed class ArcDesignSystem : IWowUIDesignSystem
             ArcStyleRegistryHelper.RegisterGlobal(context.Arena, in theme, Provider.StyleCache, ArcThemeProvider.StyleKey, in arcToken, patchHash, ArcThemeProvider.GenerateStyles);
             ArcStyleRegistryHelper.RegisterGlobal(context.Arena, in theme, Provider.StyleCache, ArcIcon.StyleKey, in arcToken, patchHash, ArcIcon.GenerateStyles);
             StyleResolver.RefreshLazyScopedStyleSheets(context.Arena);
-            ArcComponentBase.NotifyArenaThemeApplied(context.Arena, in theme);
+            var mounted = context.Arena.MountedComponents;
+            for (var i = 0; i < mounted.Count; i++)
+            {
+                var comp = mounted[i];
+                if (ReferenceEquals(comp, rootComponent) || comp.RootNode.IsNone || !context.Arena.IsAlive(comp.RootNode))
+                {
+                    continue;
+                }
+                var compCfg = (comp as ArcComponentBase)?.Config
+                    ?? ArcThemeContext.TryGetForNode(context.Arena, comp.RootNode)?.Provider;
+                if (compCfg is not null && !ReferenceEquals(compCfg, Provider))
+                {
+                    continue;
+                }
+                if (comp is IArcCascadeThemedComponent cascade)
+                {
+                    cascade.RegisterThemeCascade(context.Arena, in theme, Provider.StyleCache, Provider);
+                }
+                else if (comp is IArcThemedComponent themed)
+                {
+                    themed.ApplyTheme(context.Arena, Provider);
+                }
+            }
+            ArcComponentBase.NotifyArenaThemeApplied(context.Arena, in theme, Provider);
         }
         if (rootComponent is IArcThemedComponent arc)
         {
             arc.ApplyTheme(context.Arena, Provider);
         }
         ThemeAmbient.Publish(context.Arena, in theme, Provider.StyleCache);
+        if (rootComponent is not IArcThemedComponent and not IThemeableComponent && context.Arena.IsAlive(context.Root))
+        {
+            StyleResolver.ResolveTree(context.Arena, context.Root);
+        }
     }
 }

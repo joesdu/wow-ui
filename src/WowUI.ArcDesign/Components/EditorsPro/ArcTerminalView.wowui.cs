@@ -71,13 +71,20 @@ public partial class ArcTerminalView
     private int _historyCursor = -1;
     private int _cachedSnapshotRevision = -1;
     private ArcTerminalLine[] _cachedSnapshot = [];
+    private ReactiveScheduler? _mountedScheduler;
+    private IClipboard _clipboard = ArcEditorsProShared.DefaultClipboard;
+    private bool _hasExplicitClipboard;
 
     /// <summary>Clipboard implementation for terminal command input copy/paste shortcuts.</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcEditorsProShared.DefaultClipboard;
-    } = ArcEditorsProShared.DefaultClipboard;
+        get => _hasExplicitClipboard ? _clipboard : (InputServicesAmbient.TryGetClipboard(MountedArena) ?? _clipboard);
+        set
+        {
+            _clipboard = value ?? ArcEditorsProShared.DefaultClipboard;
+            _hasExplicitClipboard = value is not null;
+        }
+    }
 
     /// <summary>Underlying command input <see cref="ElementTag.Input"/> node.</summary>
     public NodeId InputNode { get; private set; } = NodeId.None;
@@ -300,6 +307,8 @@ public partial class ArcTerminalView
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+        _mountedScheduler = scheduler;
+        disposables.Add(new ActionDisposable(() => _mountedScheduler = null));
 
         if (!InputNode.IsNone)
         {
@@ -389,7 +398,18 @@ public partial class ArcTerminalView
         if (MountedArena is { } arena && !_outputNode.IsNone && arena.IsAlive(_outputNode))
         {
             var estHeight = MathF.Max(0f, (_lines.Count * (Compact ? 20f : 24f)) + 64f);
-            _ = LayoutStyleTable.SetScrollOffset(arena, _outputNode, 0f, estHeight);
+            var bounds = LayoutStyleTable.GetScrollBounds(arena, _outputNode);
+            var targetY = MathF.Max(estHeight, bounds.MaxScrollY);
+            _ = LayoutStyleTable.SetScrollOffset(arena, _outputNode, 0f, targetY);
+            _mountedScheduler?.PostToFrame(() =>
+            {
+                if (MountedArena is { } postArena && !_outputNode.IsNone && postArena.IsAlive(_outputNode))
+                {
+                    var postBounds = LayoutStyleTable.GetScrollBounds(postArena, _outputNode);
+                    var postY = postBounds.MaxScrollY > 0f ? postBounds.MaxScrollY : estHeight;
+                    _ = LayoutStyleTable.SetScrollOffset(postArena, _outputNode, 0f, postY);
+                }
+            });
         }
     }
 
@@ -399,6 +419,21 @@ public partial class ArcTerminalView
         if (_lines.Count > limit)
         {
             _lines.RemoveRange(0, _lines.Count - limit);
+        }
+    }
+
+    private void HandleInputPointerDown(RoutedEvent evt)
+    {
+        if (MountedArena is { } arena && !InputNode.IsNone && arena.IsAlive(InputNode))
+        {
+            ArcTextEditHelper.MoveCaretFromPointer(
+                arena,
+                InputNode,
+                _inputModel,
+                ArcTextEditHelper.ResolveTextMeasurer(arena),
+                evt,
+                IsShowingPlaceholder,
+                isReadOnly: false);
         }
     }
 

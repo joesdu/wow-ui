@@ -35,13 +35,14 @@ public partial class ArcChatThread
         bool ShowStreamCursor);
 
     private readonly ArcScopedState<string?> _copiedMessageId = new(null);
+    private IClipboard? _explicitClipboard;
 
-    /// <summary>Clipboard integration invoked by <see cref="CopyMessage"/>.</summary>
+    /// <summary>Clipboard integration invoked by <see cref="CopyMessage"/> (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcTablesContentShared.DefaultClipboard;
-    } = ArcTablesContentShared.DefaultClipboard;
+        get => _explicitClipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? ArcTablesContentShared.DefaultClipboard;
+        set => _explicitClipboard = value;
+    }
 
     /// <summary>Identifier of the most recently copied message, if any.</summary>
     public string? LastCopiedMessageId => _copiedMessageId.Value;

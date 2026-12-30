@@ -57,6 +57,29 @@ public sealed class AntConfigContext(
         return TryGetCurrent(arena);
     }
 
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="provider"/> owns a subtree scope on <paramref name="node"/> or one of its ancestors.
+    /// Unlike <see cref="TryGetForNode"/> this never falls back to the arena stack, whose top can be a mounted sibling.
+    /// </summary>
+    internal static bool IsEnclosedBy(NodeArena arena, NodeId node, ConfigProvider provider)
+    {
+        if (!SubtreeScopes.TryGetValue(arena, out var map) || map.Count == 0)
+        {
+            return false;
+        }
+
+        var cur = node;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            if (map.TryGetValue(cur, out var scoped) && ReferenceEquals(scoped.Provider, provider))
+            {
+                return true;
+            }
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return false;
+    }
+
     /// <summary>Returns the active <see cref="AntLocale"/> for <paramref name="arena"/> (falls back to ambient <see cref="IWowLocalizer"/> when no <see cref="AntConfigProvider"/> is active, or <see cref="AntLocale.EnUS"/>).</summary>
     public static AntLocale GetLocale(NodeArena? arena, NodeId node = default)
     {
@@ -121,6 +144,7 @@ public sealed class AntConfigContext(
 public partial class AntConfigProvider
 {
     private IDisposable? _mountPushScope;
+    private ConfigProvider? _parentProvider;
 
     /// <summary>Optional external <see cref="ConfigProvider"/> instance; when omitted, one is created automatically (inheriting any outer <see cref="AntConfigProvider"/>).</summary>
     public ConfigProvider? Provider { get; set; }
@@ -142,11 +166,12 @@ public partial class AntConfigProvider
     };
 
     /// <summary>Updates the theme configuration dynamically and cascades it to all mounted AntD descendants.</summary>
-    public void UpdateTheme(ThemeConfig nextTheme, in AntdComponentTokenPatches patches = default)
+    public void UpdateTheme(ThemeConfig? nextTheme, in AntdComponentTokenPatches patches = default)
     {
         Theme = nextTheme;
         ComponentPatches = patches;
-        ActiveProvider.UpdateTheme(nextTheme, in patches);
+        var effectivePatches = ResolveEffectivePatches();
+        ActiveProvider.UpdateTheme(nextTheme, in effectivePatches);
         if (IsMountedAlive && MountedArena is { } arena)
         {
             ApplyTheme(arena, ActiveProvider);
@@ -158,7 +183,9 @@ public partial class AntConfigProvider
         var arena = ctx.Arena;
         AttachArena(arena);
 
+        // Must be captured before pushing our own context below: once pushed, TryGetCurrent resolves to this very provider.
         var parentCtx = AntConfigContext.TryGetCurrent(arena);
+        _parentProvider = parentCtx?.Provider;
         var provider = Provider;
         if (provider is null)
         {
@@ -198,6 +225,58 @@ public partial class AntConfigProvider
         }
 
         var scheduler = ReactiveScheduler.Current;
+        var parentProvider = _parentProvider;
+        var parentScheduler = parentProvider?.Theme switch
+        {
+            Signal<ResolvedTheme> pSig => pSig.Scheduler,
+            Computed<ResolvedTheme> pComp => pComp.Scheduler,
+            _ => null
+        };
+        var sameParentScheduler = ReferenceEquals(parentScheduler, scheduler);
+        if (parentProvider is not null && Provider is null && parentScheduler is not null && !sameParentScheduler && parentScheduler.CheckAccess())
+        {
+            var parentSyncInitialized = false;
+            disposables.Add(new ReactiveEffect(() =>
+            {
+                _ = parentProvider.Theme.Value;
+                if (!parentSyncInitialized)
+                {
+                    parentSyncInitialized = true;
+                    return;
+                }
+                scheduler.PostToFrame(() =>
+                {
+                    using var scope = scheduler.EnterScope();
+                    if (!arena.IsAlive(rootNode) || Provider is not null || ActiveContext is null || !IsNestedInParentProvider())
+                    {
+                        return;
+                    }
+                    var patches = ResolveEffectivePatches();
+                    ActiveContext.Provider.UpdateTheme(Theme, in patches);
+                });
+            }, parentScheduler));
+        }
+
+        var lastLocalTheme = Theme;
+        var themeSyncInitialized = false;
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            var localTheme = Theme;
+            if (parentProvider is not null && Provider is null && sameParentScheduler)
+            {
+                _ = parentProvider.Theme.Value;
+            }
+            var localThemeChanged = !ReferenceEquals(localTheme, lastLocalTheme);
+            lastLocalTheme = localTheme;
+            if (themeSyncInitialized && Provider is null && ActiveContext is not null
+                && (localThemeChanged || IsNestedInParentProvider()))
+            {
+                var patches = ResolveEffectivePatches();
+                ActiveContext.Provider.UpdateTheme(localTheme, in patches);
+            }
+            themeSyncInitialized = true;
+        }, scheduler));
+
         disposables.Add(new ReactiveEffect(() =>
         {
             if (ActiveContext is null) return;
@@ -212,6 +291,23 @@ public partial class AntConfigProvider
 
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
+
+    /// <summary>Own <see cref="ComponentPatches"/> when set; otherwise the enclosing provider's current overrides, so theme refreshes keep what was inherited at mount.</summary>
+    private AntdComponentTokenPatches ResolveEffectivePatches()
+        => !ComponentPatches.HasAnyOverride && Provider is null && IsNestedInParentProvider()
+            ? _parentProvider!.ComponentOverrides
+            : ComponentPatches;
+
+    /// <summary>
+    /// The provider captured at mount can also be a sibling (the outermost provider stays registered as the arena-level fallback),
+    /// so confirm it really encloses this subtree before following its theme or overrides.
+    /// </summary>
+    private bool IsNestedInParentProvider()
+        => _parentProvider is not null
+            && MountedArena is { } arena
+            && !RootNode.IsNone
+            && arena.IsAlive(RootNode)
+            && AntConfigContext.IsEnclosedBy(arena, arena.GetTopology(RootNode).Parent, _parentProvider);
 
     protected override void RegisterOwnStyleSheet(
         NodeArena arena,

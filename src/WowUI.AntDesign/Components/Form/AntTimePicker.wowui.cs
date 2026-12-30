@@ -352,11 +352,14 @@ public partial class AntTimePicker : IAntFormStatusTarget
     {
         var arena = ctx.Arena;
         if (OverlayManager is not null) _activeOverlays = OverlayManager;
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays) _activeOverlays = ambientOverlays;
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-timepicker-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
 
         disposables.Add(new ActionDisposable(() =>
@@ -373,5 +376,9 @@ public partial class AntTimePicker : IAntFormStatusTarget
     {
         var token = DatePickerToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        if (_openEntry is { IsOpen: true } entry && arena.IsAlive(entry.ContentNode))
+        {
+            StyleResolver.ResolveTree(arena, entry.ContentNode);
+        }
     }
 }

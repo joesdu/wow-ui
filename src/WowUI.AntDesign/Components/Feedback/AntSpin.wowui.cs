@@ -232,9 +232,18 @@ public sealed partial class AntSpin : IAntdThemedComponent
 
     /// <summary>True when the rotating <c>@keyframes</c> animation is currently active on <see cref="IndicatorNode"/>.</summary>
     public bool IsAnimating
-        => AnimationController is not null
-            && !IndicatorNode.IsNone
-            && AnimationController.HasActiveKeyframeAnimation(IndicatorNode, SpinStyles.RotateKeyframeName);
+    {
+        get
+        {
+            var controller = ResolveAnimationController();
+            return controller is not null
+                && !IndicatorNode.IsNone
+                && controller.HasActiveKeyframeAnimation(IndicatorNode, SpinStyles.RotateKeyframeName);
+        }
+    }
+
+    private AnimationController? ResolveAnimationController()
+        => AnimationController ?? (_mountedArena is not null ? StyleResolver.GetAnimationController(_mountedArena) : null);
 
     /// <inheritdoc />
     public void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache)
@@ -244,7 +253,7 @@ public sealed partial class AntSpin : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -432,9 +441,76 @@ public sealed partial class AntSpin : IAntdThemedComponent
             scheduler: scheduler);
     }
 
+    private ReactiveEffect? _ambientThemeEffect;
+
+    /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _ambientThemeEffect?.Dispose();
+            if (AntConfigContext.TryGetForNode(arena, RootNode)?.Provider is { } cfg)
+            {
+                var targetScheduler = ReactiveScheduler.Current;
+                var themeScheduler = (cfg.Theme as Signal<ResolvedTheme>)?.Scheduler ?? targetScheduler;
+                if (!themeScheduler.CheckAccess())
+                {
+                    var snapshot = AntComponentBase.PeekConfigTheme(cfg);
+                    ApplyTheme(arena, in snapshot, cfg.StyleCache, default);
+                }
+                else
+                {
+                    if (!ReferenceEquals(themeScheduler, targetScheduler) && ActiveStyleSheet is null)
+                    {
+                        var snapshot = AntComponentBase.PeekConfigTheme(cfg);
+                        ApplyTheme(arena, in snapshot, cfg.StyleCache, default);
+                    }
+                    _ambientThemeEffect = new ReactiveEffect(() =>
+                    {
+                        var nextTheme = cfg.Theme.Value;
+                        if (ReferenceEquals(themeScheduler, targetScheduler))
+                        {
+                            if (arena.IsAlive(RootNode))
+                            {
+                                _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                            }
+                        }
+                        else
+                        {
+                            targetScheduler.PostToFrame(() =>
+                            {
+                                using var scope = targetScheduler.EnterScope();
+                                if (arena.IsAlive(RootNode))
+                                {
+                                    _ = ReactiveScheduler.RunUntracked(() => { ApplyTheme(arena, in nextTheme, cfg.StyleCache, default); return 0; });
+                                }
+                            });
+                        }
+                    }, themeScheduler);
+                }
+            }
+            else if (ActiveStyleSheet is null)
+            {
+                if (ThemeAmbient.TryGet(arena, out var ambTheme, out var ambCache) && ambCache is not null)
+                {
+                    ApplyTheme(arena, in ambTheme, ambCache, default);
+                }
+                else
+                {
+                    var fallbackTheme = ThemeEngine.Resolve();
+                    ApplyTheme(arena, in fallbackTheme, new StyleSheetCache(), default);
+                }
+            }
+            SyncRotationAnimation();
+        }
+    }
+
     /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _ambientThemeEffect?.Dispose();
+        _ambientThemeEffect = null;
         CancelRotationAnimation();
         IndicatorNode = NodeId.None;
         TipNode = NodeId.None;
@@ -445,11 +521,12 @@ public sealed partial class AntSpin : IAntdThemedComponent
         _sizeSignal = null;
         _tipSignal = null;
         _motionRevisionSignal = null;
+        base.OnUnmounting();
     }
 
     private void SyncRotationAnimation()
     {
-        var controller = AnimationController;
+        var controller = ResolveAnimationController();
         var arena = _mountedArena;
         var indicator = IndicatorNode;
 
@@ -486,7 +563,7 @@ public sealed partial class AntSpin : IAntdThemedComponent
 
     private void CancelRotationAnimation()
     {
-        var controller = AnimationController;
+        var controller = ResolveAnimationController();
         var indicator = IndicatorNode;
         if (controller is not null && !indicator.IsNone)
         {

@@ -37,19 +37,42 @@ public partial class AntTree
     private readonly ScopedState<string[]> _selectedKeys = new([]);
     private readonly ScopedState<string[]> _checkedKeys = new([]);
     private readonly ScopedState<string[]> _halfCheckedKeys = new([]);
+    private bool _hasExplicitExpandedKeys;
+    private bool _defaultExpandApplied;
 
     /// <summary>Root tree nodes.</summary>
     public IReadOnlyList<AntTreeNode> TreeData
     {
         get => _treeData.Value;
-        set => _treeData.Value = value ?? [];
+        set
+        {
+            var next = value ?? [];
+            _treeData.Value = next;
+            if (IsMountedAlive && DefaultExpandAll && !_hasExplicitExpandedKeys && !_defaultExpandApplied && next.Count > 0)
+            {
+                var allBranches = new List<string>();
+                CollectBranchKeys(next, allBranches);
+                _expandedKeys.Value = allBranches.ToArray();
+                _defaultExpandApplied = true;
+            }
+            if (Checkable && !CheckStrictly && _checkedKeys.Peek().Length > 0 && next.Count > 0)
+            {
+                var (reconciled, half) = ReconcileCheckedKeysTopDown(next, _checkedKeys.Peek());
+                _checkedKeys.Value = reconciled;
+                _halfCheckedKeys.Value = half;
+            }
+        }
     }
 
     /// <summary>Currently expanded branch keys.</summary>
     public IReadOnlyList<string> ExpandedKeys
     {
         get => _expandedKeys.Value;
-        set => _expandedKeys.Value = value is null ? [] : [.. value];
+        set
+        {
+            _hasExplicitExpandedKeys = true;
+            _expandedKeys.Value = value is null ? [] : [.. value];
+        }
     }
 
     /// <summary>Currently selected node keys.</summary>
@@ -105,6 +128,11 @@ public partial class AntTree
     /// <summary>Expands or collapses the branch node with key <paramref name="key"/>.</summary>
     public void ToggleExpand(string key)
     {
+        var node = FindNode(_treeData.Peek(), key);
+        if (node is not null && (node.IsLeaf || node.Children is not { Count: > 0 }))
+        {
+            return;
+        }
         var list = new List<string>(_expandedKeys.Peek());
         if (!list.Remove(key)) list.Add(key);
         var next = list.ToArray();
@@ -171,11 +199,12 @@ public partial class AntTree
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
-        if (DefaultExpandAll && _expandedKeys.Peek().Length == 0)
+        if (DefaultExpandAll && !_hasExplicitExpandedKeys && _expandedKeys.Peek().Length == 0 && _treeData.Peek().Count > 0)
         {
             var allBranches = new List<string>();
             CollectBranchKeys(_treeData.Peek(), allBranches);
             _expandedKeys.Value = allBranches.ToArray();
+            _defaultExpandApplied = true;
         }
         if (Checkable && !CheckStrictly && _checkedKeys.Peek().Length > 0)
         {

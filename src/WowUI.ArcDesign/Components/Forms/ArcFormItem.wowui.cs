@@ -18,7 +18,7 @@ public partial class ArcFormItem<TValue> : IArcFormField, IArcFormItemHostTarget
     private readonly ArcScopedState<bool> _inheritedDisabled = new(false);
     private readonly ArcScopedState<ArcFormLayout?> _explicitLayout = new(null);
     private NodeId _controlHostNode = NodeId.None;
-    private bool _appliedInheritedDisabled;
+    private Dictionary<IArcFormDisabledTarget, bool>? _ownDisabledValues;
 
     /// <summary>Initial value restored when <see cref="Reset"/> or <see cref="ArcFormController.ResetFields"/> executes.</summary>
     public TValue InitialValue { get; set; } = default!;
@@ -225,9 +225,9 @@ public partial class ArcFormItem<TValue> : IArcFormField, IArcFormItemHostTarget
         {
             directStatus.Status = effectiveStatus;
         }
-        if (Control is IArcFormDisabledTarget directDisabled && (inheritedDisabled || _appliedInheritedDisabled))
+        if (Control is IArcFormDisabledTarget directDisabled)
         {
-            directDisabled.Disabled = inheritedDisabled;
+            ApplyInheritedDisabled(directDisabled, inheritedDisabled);
         }
 
         var owned = MountedChildren;
@@ -237,11 +237,95 @@ public partial class ArcFormItem<TValue> : IArcFormField, IArcFormItemHostTarget
             {
                 childStatus.Status = effectiveStatus;
             }
-            if (owned[i] is IArcFormDisabledTarget childDisabled && (inheritedDisabled || _appliedInheritedDisabled))
+            if (owned[i] is IArcFormDisabledTarget childDisabled)
             {
-                childDisabled.Disabled = inheritedDisabled;
+                ApplyInheritedDisabled(childDisabled, inheritedDisabled);
             }
         }
-        _appliedInheritedDisabled = inheritedDisabled;
+
+        if (MountedArena is { } arena && !_controlHostNode.IsNone && arena.IsAlive(_controlHostNode))
+        {
+            var nestedItemRoots = CollectNestedItemRoots(arena);
+            var allMounted = arena.MountedComponents;
+            for (var i = 0; i < allMounted.Count; i++)
+            {
+                var comp = allMounted[i];
+                if (ReferenceEquals(comp, this) || ReferenceEquals(comp, Control) || comp is IArcFormField)
+                {
+                    continue;
+                }
+                if (comp is not IArcFormStatusTarget and not IArcFormDisabledTarget)
+                {
+                    continue;
+                }
+                if (!IsUnderControlHost(arena, comp.RootNode, nestedItemRoots))
+                {
+                    continue;
+                }
+                if (comp is IArcFormStatusTarget slotStatus)
+                {
+                    slotStatus.Status = effectiveStatus;
+                }
+                if (comp is IArcFormDisabledTarget slotDisabled)
+                {
+                    ApplyInheritedDisabled(slotDisabled, inheritedDisabled);
+                }
+            }
+        }
+
+        if (!inheritedDisabled)
+        {
+            // Anything left belongs to controls that were removed while the form was disabled.
+            _ownDisabledValues?.Clear();
+        }
+    }
+
+    /// <summary>Disables <paramref name="target"/> with the form and later restores the value the control had on its own.</summary>
+    private void ApplyInheritedDisabled(IArcFormDisabledTarget target, bool inheritedDisabled)
+    {
+        if (inheritedDisabled)
+        {
+            _ownDisabledValues ??= [];
+            if (!_ownDisabledValues.ContainsKey(target))
+            {
+                _ownDisabledValues[target] = ReactiveScheduler.RunUntracked(() => target.Disabled);
+            }
+            target.Disabled = true;
+        }
+        else if (_ownDisabledValues is not null && _ownDisabledValues.Remove(target, out var ownDisabled))
+        {
+            target.Disabled = ownDisabled;
+        }
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="node"/> sits under this item's control host without crossing one of
+    /// <paramref name="nestedItemRoots"/>, whose controls belong to that nearer form item.
+    /// </summary>
+    private bool IsUnderControlHost(NodeArena arena, NodeId node, List<NodeId>? nestedItemRoots)
+    {
+        var cur = node;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            if (cur == _controlHostNode) return true;
+            if (nestedItemRoots is not null && nestedItemRoots.Contains(cur)) return false;
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return false;
+    }
+
+    private List<NodeId>? CollectNestedItemRoots(NodeArena arena)
+    {
+        List<NodeId>? roots = null;
+        var mounted = arena.MountedComponents;
+        for (var i = 0; i < mounted.Count; i++)
+        {
+            var comp = mounted[i];
+            if (comp is IArcFormField && !ReferenceEquals(comp, this) && IsUnderControlHost(arena, comp.RootNode, nestedItemRoots: null))
+            {
+                (roots ??= []).Add(comp.RootNode);
+            }
+        }
+        return roots;
     }
 }

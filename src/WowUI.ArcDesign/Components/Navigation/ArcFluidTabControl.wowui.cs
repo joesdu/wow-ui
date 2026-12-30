@@ -407,7 +407,12 @@ public partial class ArcFluidTabControl
 
     private void FocusTabIndex(int targetIndex)
     {
-        if (FocusManager is null || MountedArena is not { } arena || _trackNode.IsNone || !arena.IsAlive(_trackNode))
+        if (MountedArena is not { } arena || _trackNode.IsNone || !arena.IsAlive(_trackNode))
+        {
+            return;
+        }
+        var fm = FocusManager ?? WowUI.Controls.PortalOverlayManager.TryGetForArena(arena)?.FocusManager;
+        if (fm is null)
         {
             return;
         }
@@ -420,7 +425,7 @@ public partial class ArcFluidTabControl
             {
                 if (idx == targetIndex && arena.IsAlive(child) && arena.IsFocusable(child))
                 {
-                    _ = FocusManager.Focus(child);
+                    _ = fm.Focus(child);
                     return;
                 }
                 idx++;

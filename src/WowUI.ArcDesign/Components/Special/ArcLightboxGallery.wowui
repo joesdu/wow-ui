@@ -20,7 +20,11 @@
                   tabindex="0"
                   onClick={() => OpenAt(thumb.Index)}>
             <div class="arc-lightbox-thumb-art" style:background={thumb.TileBg}>
-              <ArcIcon Name={ArcIconName.Image} Size={20f} />
+              @if (!string.IsNullOrWhiteSpace(thumb.Photo.ImageUrl)) {
+                <img class="arc-lightbox-thumb-img" src={thumb.Photo.ImageUrl} fit="cover" />
+              } @else {
+                <ArcIcon Name={ArcIconName.Image} Size={20f} />
+              }
               @if (!string.IsNullOrEmpty(thumb.Photo.AspectLabel)) {
                 <div class="arc-lightbox-aspect">
                   <text class="arc-lightbox-aspect-text">{thumb.Photo.AspectLabel}</text>
@@ -62,7 +66,11 @@
                    style:background={ActivePhotoBg}
                    style:scaleX={ZoomLevel}
                    style:scaleY={ZoomLevel}>
-                <ArcIcon Name={ArcIconName.Image} Size={32f} />
+                @if (!string.IsNullOrWhiteSpace(ActivePhotoUrl)) {
+                  <img class="arc-lightbox-frame-img" src={ActivePhotoUrl} fit="contain" />
+                } @else {
+                  <ArcIcon Name={ArcIconName.Image} Size={32f} />
+                }
                 <text class="arc-lightbox-frame-title">{ActivePhotoTitle}</text>
                 @if (!string.IsNullOrEmpty(ActivePhotoUrl)) {
                   <text class="arc-lightbox-frame-url">{ActivePhotoUrl}</text>
@@ -132,7 +140,13 @@
   justify-content: center;
   height: 76px;
   border-radius: {token.RadiusControl};
+  overflow: hidden;
   color: {token.TextSecondary};
+}
+
+.arc-lightbox-thumb-img {
+  position: absolute;
+  inset: 0px;
 }
 
 .arc-lightbox-aspect {
@@ -269,6 +283,7 @@
 
 .arc-lightbox-frame {
   display: flex;
+  position: relative;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -278,7 +293,13 @@
   border-width: {token.EdgeWidth};
   border-color: {token.GlassBorder};
   border-radius: {token.RadiusPanel};
+  overflow: hidden;
   color: {token.Foreground};
+}
+
+.arc-lightbox-frame-img {
+  position: absolute;
+  inset: 0px;
 }
 
 .arc-lightbox-frame-title {

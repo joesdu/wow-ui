@@ -109,7 +109,6 @@ public static class AntInputStyles
             .WhiteSpaceNoWrap()
             .Background(transparent)
             .Color(t.TextColor)
-            .FontSize(t.InputFontSize)
             .LineHeight(a.LineHeight);
 
         css.Rule(ClassInput, ClassPlaceholder)
@@ -567,6 +566,7 @@ public sealed partial class AntInput(string? initialValue = null) : IAntFormStat
             if (!IsClearVisible) return;
             evt.StopPropagation();
             _ = Clear();
+            AntInputEditHelper.RefocusInput(arena, InputNode);
         }
 
         var inputNode = InputNode;

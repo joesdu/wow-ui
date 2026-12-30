@@ -1,3 +1,4 @@
+using System.Globalization;
 using WowUI.Core;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -33,12 +34,13 @@ public partial class ArcWaveText
             var active = Active;
             var amp = SafeAmplitudePx;
             var phase = float.IsFinite(PhaseRadians) ? PhaseRadians : 0f;
-            var chars = new ArcWaveCharacter[raw.Length];
+            var elements = SplitGraphemes(raw);
+            var chars = new ArcWaveCharacter[elements.Count];
 
-            for (var i = 0; i < raw.Length; i++)
+            for (var i = 0; i < elements.Count; i++)
             {
-                var ch = raw.Substring(i, 1);
-                var isSpace = raw[i] == ' ';
+                var ch = elements[i];
+                var isSpace = ch.Length == 1 && ch[0] == ' ';
                 var offsetY = active && !isSpace
                     ? -MathF.Sin(phase + ((i + 1) * CharacterPhaseStepRad)) * amp
                     : 0f;
@@ -46,6 +48,20 @@ public partial class ArcWaveText
             }
             return chars;
         }
+    }
+
+    private static List<string> SplitGraphemes(string text)
+    {
+        var list = new List<string>(text.Length);
+        var idx = 0;
+        while (idx < text.Length)
+        {
+            var len = Math.Max(1, StringInfo.GetNextTextElementLength(text.AsSpan(idx)));
+            len = Math.Min(len, text.Length - idx);
+            list.Add(text.Substring(idx, len));
+            idx += len;
+        }
+        return list;
     }
 
     /// <summary>Advances the wave phase deterministically by <paramref name="deltaMs"/> milliseconds.</summary>

@@ -126,7 +126,9 @@ public static class TableStyles
             .Background(t.HeaderBg)
             .Color(t.HeaderColor)
             .FontSize(t.CellFontSize)
-            .FontWeight(t.Alias.FontWeightStrong);
+            .FontWeight(t.Alias.FontWeightStrong)
+            .WhiteSpaceNoWrap()
+            .TextOverflowEllipsis();
 
         css.Rule(ClassTh, ClassThSortable)
             .When(ElementStateFlags.Hover, r => r.Background(t.HeaderSortHoverBg));
@@ -167,7 +169,9 @@ public static class TableStyles
             .FlexRow()
             .AlignCenter()
             .Padding(0f, t.CellPaddingInline)
-            .FontSize(t.CellFontSize);
+            .FontSize(t.CellFontSize)
+            .WhiteSpaceNoWrap()
+            .TextOverflowEllipsis();
 
         css.Rule(ClassColFlex)
             .FlexGrow(1f);
@@ -215,7 +219,10 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
     private bool _zebra = true;
     private AntTableSize _size = AntTableSize.Large;
     private string _emptyText = "No Data";
+    private bool _hasExplicitEmptyText;
     private string? _sortColumnKey;
+    private NodeArena? _mountedArena;
+    private IDisposable? _themeSubscription;
     private AntTableSortOrder _sortOrder = AntTableSortOrder.None;
     private Signal<IReadOnlyList<AntTableColumn<TRow>>>? _columnsSignal;
     private Signal<IReadOnlyList<TRow>>? _dataSourceSignal;
@@ -366,10 +373,17 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
         get => _emptyTextSignal is not null ? _emptyTextSignal.Value : _emptyText;
         set
         {
+            var replacesLocaleDefault = !_hasExplicitEmptyText;
+            _hasExplicitEmptyText = true;
             _emptyText = value ?? string.Empty;
             if (_emptyTextSignal is not null)
             {
                 _emptyTextSignal.Value = _emptyText;
+            }
+            if (replacesLocaleDefault && _mountedArena is { } arena && !EmptyNode.IsNone && arena.IsAlive(EmptyNode))
+            {
+                // The signal already holds this text when it equals the built-in default, so no effect would run.
+                arena.SetText(EmptyNode, _emptyText);
             }
         }
     }
@@ -530,7 +544,7 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -561,6 +575,7 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
     {
         var root = rootNode;
         var arena = ctx.Arena;
+        _mountedArena = arena;
         var scheduler = ReactiveScheduler.Current;
         var scopeId = TableStyles.StyleKey.ScopeId;
         var keySelector = _keySelector ?? throw new InvalidOperationException("AntTable.KeySelector must be set before mounting.");
@@ -649,6 +664,7 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
         theadExt.HasFlexShrink = true;
         theadExt.FlexShrink = 0f;
 
+        var headerColumnSignals = new Dictionary<string, Signal<AntTableColumn<TRow>>>(StringComparer.Ordinal);
         _ = ReactiveSlotBindings.BindKeyedList<AntTableColumn<TRow>, string>(
             arena,
             thead,
@@ -658,6 +674,8 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
             mountItem: (col, _, ref hctx, parent, insertBefore, ref hdisp) =>
             {
                 var colKey = col.Key;
+                var colSig = new Signal<AntTableColumn<TRow>>(col, scheduler);
+                headerColumnSignals[colKey] = colSig;
                 var th = hctx.CreateElement(col.IsSortable ? ElementTag.Button : ElementTag.Div, $"AntTableTh:{colKey}");
                 StyleResolver.SetNodeScope(arena, th, scopeId);
                 arena.ToggleClass(th, TableStyles.ClassTh, true);
@@ -678,41 +696,50 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
                         return;
                     }
 
+                    var currentCol = colSig.Value;
+                    ApplyColumnLayout(arena, th, currentCol.Width);
+                    arena.ToggleClass(th, TableStyles.ClassThSortable, currentCol.IsSortable);
+
                     var activeSortKey = _sortColumnSignal.Value;
                     var activeOrder = _sortOrderSignal.Value;
-                    var isSorted = col.IsSortable
+                    var isSorted = currentCol.IsSortable
                         && activeOrder != AntTableSortOrder.None
                         && string.Equals(activeSortKey, colKey, StringComparison.Ordinal);
 
                     arena.ToggleClass(th, TableStyles.ClassThSorted, isSorted);
-                    var suffix = !col.IsSortable
+                    var suffix = !currentCol.IsSortable
                         ? string.Empty
                         : isSorted
                             ? (activeOrder == AntTableSortOrder.Ascend ? " ▲" : " ▼")
                             : " ⇅";
-                    arena.SetText(th, col.Title + suffix);
+                    arena.SetText(th, currentCol.Title + suffix);
                 }, scheduler));
 
-                if (col.IsSortable)
+                arena.AddEventListener(th, EventKind.Click, _ => ToggleSort(colKey));
+                arena.AddEventListener(th, EventKind.KeyDown, e =>
                 {
-                    arena.AddEventListener(th, EventKind.Click, _ => ToggleSort(colKey));
-                    arena.AddEventListener(th, EventKind.KeyDown, e =>
+                    if (e.KeyCode is ((ushort)VirtualKey.Enter) or ((ushort)VirtualKey.Space))
                     {
-                        if (e.KeyCode is ((ushort)VirtualKey.Enter) or ((ushort)VirtualKey.Space))
-                        {
-                            e.PreventDefault();
-                            ToggleSort(colKey);
-                        }
-                    });
-                }
+                        e.PreventDefault();
+                        ToggleSort(colKey);
+                    }
+                });
 
                 hdisp.Add(new ActionDisposable(() =>
                 {
+                    headerColumnSignals.Remove(colKey);
                     if (_headerCellNodes.TryGetValue(colKey, out var cur) && cur == th)
                     {
                         _headerCellNodes.Remove(colKey);
                     }
                 }));
+            },
+            updateItem: (col, _, _) =>
+            {
+                if (headerColumnSignals.TryGetValue(col.Key, out var sig))
+                {
+                    sig.Value = col;
+                }
             },
             keyComparer: StringComparer.Ordinal,
             scheduler: scheduler);
@@ -894,7 +921,12 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
                 {
                     if (arena.IsAlive(empty))
                     {
-                        arena.SetText(empty, _emptyTextSignal.Value);
+                        // Read unconditionally: the dependency must exist while the locale default is showing, or a later EmptyText is ignored.
+                        var explicitText = _emptyTextSignal.Value;
+                        var text = _hasExplicitEmptyText
+                            ? explicitText
+                            : AntConfigContext.GetLocale(arena, root).EmptyDescription;
+                        arena.SetText(empty, text);
                     }
                 }, scheduler));
 
@@ -904,8 +936,26 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
     }
 
     /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _themeSubscription?.Dispose();
+            _themeSubscription = AntComponentBase.BindStandaloneTheme(arena, RootNode, this, ActiveStyleSheet is not null);
+            if (!EmptyNode.IsNone && arena.IsAlive(EmptyNode) && !_hasExplicitEmptyText)
+            {
+                arena.SetText(EmptyNode, AntConfigContext.GetLocale(arena, RootNode).EmptyDescription);
+            }
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _themeSubscription?.Dispose();
+        _themeSubscription = null;
+        _mountedArena = null;
         HeaderRowNode = NodeId.None;
         BodyViewportNode = NodeId.None;
         EmptyNode = NodeId.None;
@@ -925,6 +975,7 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
         _sortOrderSignal = null;
         _dataRevisionSignal = null;
         _selectionRevisionSignal = null;
+        base.OnUnmounting();
     }
 
     private void RebuildProcessedRows(
@@ -1009,12 +1060,14 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
         ext.SetOverflow(OverflowMode.Hidden);
         if (float.IsFinite(width) && width > 0f)
         {
+            arena.ToggleClass(node, TableStyles.ClassColFlex, false);
             ext.Width = LayoutLength.Px(width);
             ext.HasFlexShrink = true;
             ext.FlexShrink = 0f;
         }
         else
         {
+            ext.Width = LayoutLength.Auto;
             arena.ToggleClass(node, TableStyles.ClassColFlex, true);
             ext.HasFlexShrink = true;
             ext.FlexShrink = 1f;

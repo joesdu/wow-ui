@@ -52,6 +52,7 @@ public partial class AntProgress
     {
         get
         {
+            _ = ThemeRevision;
             if (StrokeColor.HasValue) return StrokeColor.Value;
             var alias = CurrentTheme.Alias;
             return EffectiveStatus switch
@@ -63,7 +64,14 @@ public partial class AntProgress
         }
     }
 
-    private ColorRgba ResolvedTrailColor => TrailColor ?? CurrentTheme.Alias.ColorFillSecondary;
+    private ColorRgba ResolvedTrailColor
+    {
+        get
+        {
+            _ = ThemeRevision;
+            return TrailColor ?? CurrentTheme.Alias.ColorFillSecondary;
+        }
+    }
 
     private string FormattedInfo => Format is not null
         ? Format(ClampedPercent)

@@ -96,6 +96,7 @@
                class:arc-rte-placeholder={IsShowingPlaceholder}
                state:disabled={ReadOnly}
                tabindex={ReadOnly ? -1 : 0}
+               onPointerDown={HandleInputPointerDown}
                onFocus={HandleFocus}
                onBlur={HandleBlur}
                onKeyDown={HandleKeyDown} />

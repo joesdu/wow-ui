@@ -1,4 +1,5 @@
 using WowUI.Core;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -58,7 +59,8 @@ public partial class Web3Address
             return false;
         }
 
-        _ = Clipboard?.SetText(fullAddress);
+        var activeClipboard = Clipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena);
+        _ = activeClipboard?.SetText(fullAddress);
         _copied.Value = true;
         OnCopy?.Invoke(fullAddress);
         return true;

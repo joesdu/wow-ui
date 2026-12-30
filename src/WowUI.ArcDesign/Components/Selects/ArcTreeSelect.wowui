@@ -133,6 +133,10 @@
 
 .arc-tree-select-value {
   flex-grow: 1;
+  min-width: 0px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
   font-size: {token.Global.TypeBase};
   color: {token.Global.Foreground};
 

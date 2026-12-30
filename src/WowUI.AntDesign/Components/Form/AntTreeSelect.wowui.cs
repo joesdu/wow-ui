@@ -99,12 +99,14 @@ public partial class AntTreeSelect : IAntFormStatusTarget
         var clsDrop = CssAtomRegistry.Intern("ant-tree-select-dropdown");
         var rowEstimate = Math.Max(2, CountTreeNodes(TreeData));
         var popupHeight = MathF.Min(240f, (rowEstimate * 30f) + 16f);
+        var anchorRect = OverlayPositioner.ComputeNodeViewportRect(arena, _triggerNode);
+        var popupWidth = MathF.Max(260f, anchorRect.Width);
 
         _openEntry = _activeOverlays.OpenAnchored(
             kind: OverlayKind.Dropdown,
             anchorNode: _triggerNode,
             viewportRect: ResolveViewportRect(ViewportRect),
-            popupWidth: 260f,
+            popupWidth: popupWidth,
             popupHeight: popupHeight,
             placement: OverlayPlacement.BottomLeft,
             offset: 4f,
@@ -113,6 +115,9 @@ public partial class AntTreeSelect : IAntFormStatusTarget
                 var box = c.CreateElement(ElementTag.ScrollView, "ant-tree-select-dropdown");
                 StyleResolver.SetNodeScope(arena, box, StyleKey.ScopeId);
                 arena.ToggleClass(box, clsDrop, true);
+                ref var boxExt = ref LayoutStyleTable.Edit(arena, box);
+                boxExt.Width = LayoutLength.Px(popupWidth);
+                boxExt.MaxHeight = LayoutLength.Px(240f);
                 c.AttachChild(host, box, before);
 
                 var scroller = new ScrollViewController(arena, box, ScrollPhysicsProfile.DesktopSmooth, OverflowMode.Hidden, OverflowMode.Scroll, attachWheelListener: false);
@@ -234,11 +239,14 @@ public partial class AntTreeSelect : IAntFormStatusTarget
     {
         var arena = ctx.Arena;
         if (OverlayManager is not null) _activeOverlays = OverlayManager;
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays) _activeOverlays = ambientOverlays;
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-treeselect-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
 
         disposables.Add(new ActionDisposable(() =>
@@ -255,5 +263,9 @@ public partial class AntTreeSelect : IAntFormStatusTarget
     {
         var token = CascaderToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        if (_openEntry is { IsOpen: true } entry && arena.IsAlive(entry.ContentNode))
+        {
+            StyleResolver.ResolveTree(arena, entry.ContentNode);
+        }
     }
 }

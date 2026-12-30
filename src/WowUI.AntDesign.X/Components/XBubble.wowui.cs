@@ -18,8 +18,8 @@ public partial class XBubble
     private bool _typingCompletedNotified;
     private string _lastTrackedContent = string.Empty;
 
-    /// <summary>Optional controllable <see cref="System.TimeProvider"/> driving progressive <see cref="Typing"/> animation.</summary>
-    public TimeProvider? TimeProvider { get; set; }
+    /// <summary>Optional controllable <see cref="System.TimeProvider"/> driving progressive <see cref="Typing"/> animation (defaults to <see cref="TimeProvider.System"/>).</summary>
+    public TimeProvider? TimeProvider { get; set; } = TimeProvider.System;
 
     /// <summary>Optional named slot rendered above the bubble body.</summary>
     public WowSlot? HeaderSlot
@@ -79,6 +79,10 @@ public partial class XBubble
                 return full;
             }
             var count = Math.Clamp(_revealedLength.Value, 0, full.Length);
+            if (count > 0 && count < full.Length && char.IsHighSurrogate(full[count - 1]) && char.IsLowSurrogate(full[count]))
+            {
+                count++;
+            }
             return count >= full.Length ? full : full[..count];
         }
     }
@@ -156,6 +160,10 @@ public partial class XBubble
 
         var delta = Math.Max(1, step ?? TypingStep);
         var next = Math.Min(full.Length, current + delta);
+        if (next > 0 && next < full.Length && char.IsHighSurrogate(full[next - 1]) && char.IsLowSurrogate(full[next]))
+        {
+            next++;
+        }
         _revealedLength.Value = next;
 
         if (next >= full.Length)

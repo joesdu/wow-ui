@@ -33,12 +33,14 @@
           }
         </div>
       }
-      <div class="arc-swipe-content"
+      <div ref={_contentNode}
+           class="arc-swipe-content"
            tabindex="0"
            onPointerDown={HandlePointerDown}
            onPointerMove={HandlePointerMove}
            onPointerUp={HandlePointerUp}
            onPointerCancel={HandlePointerCancel}
+           onLostPointerCapture={HandlePointerCancel}
            onKeyDown={HandleKeyDown}>
         <slot />
       </div>

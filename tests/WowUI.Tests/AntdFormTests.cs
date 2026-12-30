@@ -492,9 +492,13 @@ public sealed class AntdFormTests
         _ = pipeline.TickFrame(root, 400, 200, 1f, deltaMs: 0);
         Assert.Equal("OFF", arena.GetText(sw.InnerTextNode));
         Assert.Equal(0f, arena.GetVisualStyle(sw.ThumbNode).TranslateX, 3);
-        Assert.Equal(22f, sw.TargetThumbTranslateX == 0f ? 22f : sw.TargetThumbTranslateX); // unchecked = 0
+        Assert.Equal(0f, sw.TargetThumbTranslateX);
 
-        // Toggle ON -> smooth CompositorOnly TranslateX slide (0 -> 22px over 200ms)
+        // The track grows beyond 44px to fit the wider label ("OFF") next to the 18px thumb.
+        var trackWidth = arena.GetBoxModel(sw.RootNode).BorderBox.Width;
+        Assert.True(trackWidth > 44f, $"Expected labelled track wider than 44px, got {trackWidth}");
+
+        // Toggle ON -> smooth CompositorOnly TranslateX slide (0 -> track - thumb - 2x2px padding over 200ms)
         _ = arena.DispatchEvent(new RoutedEvent(EventKind.Click, sw.RootNode));
         Assert.True(sw.Checked);
         Assert.Equal("ON", arena.GetText(sw.InnerTextNode));
@@ -506,11 +510,13 @@ public sealed class AntdFormTests
         var midFrame = pipeline.TickFrame(root, 400, 200, 1f, deltaMs: 84);
         Assert.Equal(0, midFrame.NodesLaidOut);
         var midX = arena.GetVisualStyle(sw.ThumbNode).TranslateX;
-        Assert.InRange(midX, 2f, 20f);
+        var slideDistance = trackWidth - 18f - 4f;
+        Assert.InRange(midX, 2f, slideDistance - 2f);
 
-        // Complete slide (total 200ms) -> settles at exact 22px
+        // Complete slide (total 200ms) -> settles at the right edge of a track whose width did not change
         _ = pipeline.TickFrame(root, 400, 200, 1f, deltaMs: 250);
-        Assert.Equal(22f, arena.GetVisualStyle(sw.ThumbNode).TranslateX, 2);
+        Assert.Equal(trackWidth, arena.GetBoxModel(sw.RootNode).BorderBox.Width, 2);
+        Assert.Equal(slideDistance, arena.GetVisualStyle(sw.ThumbNode).TranslateX, 2);
         Assert.False(animations.HasActiveAnimations);
 
         // Motion = false -> instant 0-frame snap back to 0px
@@ -523,7 +529,15 @@ public sealed class AntdFormTests
         // Small size + Loading / Disabled guards
         sw.Size = AntSwitchSize.Small;
         sw.Checked = true;
+        Assert.Equal(sw.TargetThumbTranslateX, arena.GetVisualStyle(sw.ThumbNode).TranslateX, 2);
+        Assert.True(sw.TargetThumbTranslateX > 12f); // labelled small track is wider than the bare 28px one
+
+        // Without labels the track keeps the fixed 28px / 44px width and the plain slide distance
+        sw.CheckedText = null;
+        sw.UncheckedText = null;
         Assert.Equal(12f, arena.GetVisualStyle(sw.ThumbNode).TranslateX, 2);
+        sw.Size = AntSwitchSize.Default;
+        Assert.Equal(22f, arena.GetVisualStyle(sw.ThumbNode).TranslateX, 2);
         sw.Loading = true;
         Assert.False(sw.Toggle());
         sw.Loading = false;

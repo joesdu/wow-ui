@@ -1,5 +1,6 @@
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -17,6 +18,8 @@ public partial class XSender
     private readonly ScopedState<bool> _focused = new(false);
     private readonly ScopedState<bool> _recording = new(false);
     private readonly ScopedState<int> _editVersion = new(0);
+    private IImeBridge? _attachedImeBridge;
+    private IDisposable? _imeSubscription;
     private bool _suppressModelSync;
 
     /// <summary>Underlying grapheme-safe text editing model.</summary>
@@ -24,6 +27,26 @@ public partial class XSender
 
     /// <summary>Clipboard integration used by Ctrl+C / Ctrl+X / Ctrl+V (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard { get => field ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? AntInput.DefaultSharedClipboard; set; }
+
+    /// <summary>Optional IME bridge wired automatically during mount and focus transitions (defaults to ambient OS IME bridge when hosted).</summary>
+    public IImeBridge? ImeBridge
+    {
+        get => field ?? InputServicesAmbient.TryGetImeBridge(MountedArena);
+        set
+        {
+            if (ReferenceEquals(field, value)) return;
+            var prev = _attachedImeBridge ?? field;
+            if (_focused.Peek()) prev?.EndTextInput();
+            _imeSubscription?.Dispose();
+            _imeSubscription = null;
+            _attachedImeBridge = null;
+            field = value;
+            AttachEffectiveImeBridge();
+        }
+    }
+
+    /// <summary>Text measurer used for IME caret rectangle and pointer caret placement (defaults to ambient GPU text measurer when hosted).</summary>
+    public ITextMeasurer TextMeasurer { get => field ?? InputServicesAmbient.TryGetTextMeasurer(MountedArena) ?? EstimatedTextMeasurer.Instance; set; }
 
     /// <summary>Optional named header slot rendered above the prompt input (e.g. <see cref="XAttachments"/>).</summary>
     public WowSlot? HeaderSlot
@@ -190,11 +213,16 @@ public partial class XSender
             void OnModelSelectionChanged()
             {
                 _editVersion.Value = _editVersion.Peek() + 1;
+                if (arena.IsAlive(inputNode))
+                {
+                    SyncCaretState(arena, inputNode, IsShowingPlaceholder);
+                }
             }
 
             EditModel.TextChanged += OnModelTextChanged;
             EditModel.SelectionChanged += OnModelSelectionChanged;
             EditModel.CompositionChanged += OnModelSelectionChanged;
+            AttachEffectiveImeBridge();
 
             disposables.Add(new ReactiveEffect(() =>
             {
@@ -204,10 +232,12 @@ public partial class XSender
                     SyncModelFromCurrent();
                 }
                 var raw = EditModel.IsComposing ? EditModel.DisplayText : TextValue;
+                var showingPlaceholder = string.IsNullOrEmpty(raw) && !string.IsNullOrEmpty(EffectivePlaceholder);
                 var display = string.IsNullOrEmpty(raw) ? EffectivePlaceholder : raw;
                 if (arena.IsAlive(inputNode))
                 {
                     arena.SetText(inputNode, display);
+                    SyncCaretState(arena, inputNode, showingPlaceholder);
                     SemanticsTree.SetSemantics(
                         arena,
                         inputNode,
@@ -234,15 +264,42 @@ public partial class XSender
                 }
             }
 
+            void HandlePointerDown(RoutedEvent evt)
+            {
+                if (Disabled || !arena.IsAlive(inputNode))
+                {
+                    return;
+                }
+                SyncModelFromCurrent();
+                var fontSize = arena.GetVisualStyle(inputNode).FontSize;
+                if (fontSize <= 0f) fontSize = 14f;
+                var cs = StyleResolver.GetComputedStyle(arena, inputNode);
+                var lineHeightPx = cs.LineHeight > 0f ? fontSize * cs.LineHeight : MathF.Round(fontSize * 1.4f, MidpointRounding.AwayFromZero);
+                var vp = OverlayPositioner.ComputeNodeViewportRect(arena, inputNode);
+                ref var box = ref arena.GetBoxModel(inputNode);
+                var localX = evt.PointerX - (vp.X + box.Border.Left + box.Padding.Left);
+                var localY = evt.PointerY - (vp.Y + box.Border.Top + box.Padding.Top);
+                var extend = (evt.Modifiers & KeyModifiers.Shift) != 0;
+                _ = EditModel.MoveCaretToPoint(TextMeasurer, localX, localY, fontSize, lineHeightPx, extend, maxWidth: box.ContentBox.Width);
+                SyncCaretState(arena, inputNode, IsShowingPlaceholder);
+            }
+
             arena.AddEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+            arena.AddEventListener(inputNode, EventKind.PointerDown, HandlePointerDown);
             disposables.Add(new ActionDisposable(() =>
             {
                 EditModel.TextChanged -= OnModelTextChanged;
                 EditModel.SelectionChanged -= OnModelSelectionChanged;
                 EditModel.CompositionChanged -= OnModelSelectionChanged;
+                _imeSubscription?.Dispose();
+                _imeSubscription = null;
+                if (_focused.Peek()) (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
+                _attachedImeBridge = null;
+                TextInputStateTable.TryGetFor(arena)?.Clear(arena, inputNode);
                 if (arena.IsAlive(inputNode))
                 {
                     arena.RemoveEventListener(inputNode, EventKind.TextInput, HandleTextInput);
+                    arena.RemoveEventListener(inputNode, EventKind.PointerDown, HandlePointerDown);
                 }
             }));
         }
@@ -287,6 +344,63 @@ public partial class XSender
         }
     }
 
+    private void AttachEffectiveImeBridge()
+    {
+        if (MountedArena is not { } arena || InputNode.IsNone || !arena.IsAlive(InputNode)) return;
+        var effective = ImeBridge;
+        if (ReferenceEquals(_attachedImeBridge, effective) && (_imeSubscription is not null || effective is null)) return;
+        _imeSubscription?.Dispose();
+        _imeSubscription = null;
+        _attachedImeBridge = effective;
+        if (effective is not null)
+        {
+            var node = InputNode;
+            _imeSubscription = EditModel.AttachImeBridge(
+                effective,
+                () => ComputeViewportCaretRect(arena, node),
+                isActive: () => _focused.Peek());
+            if (_focused.Peek())
+            {
+                effective.BeginTextInput(ComputeViewportCaretRect(arena, node));
+            }
+        }
+    }
+
+    private LayoutRect ComputeViewportCaretRect(NodeArena arena, NodeId inputNode)
+    {
+        if (inputNode.IsNone || !arena.IsAlive(inputNode))
+        {
+            return new LayoutRect(0f, 0f, 1f, 16f);
+        }
+        var vp = OverlayPositioner.ComputeNodeViewportRect(arena, inputNode);
+        ref var box = ref arena.GetBoxModel(inputNode);
+        var fontSize = arena.GetVisualStyle(inputNode).FontSize;
+        if (fontSize <= 0f) fontSize = 14f;
+        var contentX = vp.X + box.Border.Left + box.Padding.Left;
+        var contentY = vp.Y + box.Border.Top + box.Padding.Top;
+        var lineHeight = MathF.Round(fontSize * 1.4f, MidpointRounding.AwayFromZero);
+        var lineIndex = EditModel.GetDisplayCaretLineIndex();
+        var caretX = EditModel.GetDisplayCaretX(TextMeasurer, fontSize);
+        return new LayoutRect(contentX + caretX, contentY + (lineIndex * lineHeight), 1f, lineHeight);
+    }
+
+    private void SyncCaretState(NodeArena arena, NodeId inputNode, bool showingPlaceholder)
+    {
+        if (inputNode.IsNone || !arena.IsAlive(inputNode)) return;
+        var caret = showingPlaceholder ? 0 : EditModel.DisplayCaretIndex;
+        var selStart = showingPlaceholder ? 0 : (EditModel.IsComposing ? caret : EditModel.SelectionStart);
+        var selEnd = showingPlaceholder ? 0 : (EditModel.IsComposing ? caret : EditModel.SelectionEnd);
+        TextInputStateTable.For(arena).UpdateCaretAndSelection(
+            arena,
+            inputNode,
+            caretIndex: caret,
+            selectionStart: selStart,
+            selectionEnd: selEnd,
+            isShowingPlaceholder: showingPlaceholder,
+            isReadOnly: ReadOnly,
+            forceActivityBump: true);
+    }
+
     private void HandleFocus()
     {
         if (Disabled)
@@ -295,12 +409,19 @@ public partial class XSender
         }
         SyncModelFromCurrent();
         _focused.Value = true;
+        if (MountedArena is { } arena && !InputNode.IsNone && arena.IsAlive(InputNode))
+        {
+            SyncCaretState(arena, InputNode, IsShowingPlaceholder);
+            AttachEffectiveImeBridge();
+            (_attachedImeBridge ?? ImeBridge)?.BeginTextInput(ComputeViewportCaretRect(arena, InputNode));
+        }
     }
 
     private void HandleBlur()
     {
         _focused.Value = false;
         EditModel.EndComposition();
+        (_attachedImeBridge ?? ImeBridge)?.EndTextInput();
     }
 
     private void HandleKeyDown(RoutedEvent evt)
@@ -349,5 +470,12 @@ public partial class XSender
         }
     }
 
-    private void HandleSpeechClick() => _ = ToggleSpeech();
+    private void HandleSpeechClick()
+    {
+        _ = ToggleSpeech();
+        if (MountedArena is { } arena && !InputNode.IsNone && arena.IsAlive(InputNode))
+        {
+            PortalOverlayManager.TryGetForArena(arena)?.FocusManager?.Focus(InputNode, FocusOrigin.Programmatic);
+        }
+    }
 }

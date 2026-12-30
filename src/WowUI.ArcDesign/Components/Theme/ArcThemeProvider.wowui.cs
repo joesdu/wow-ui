@@ -106,6 +106,15 @@ public partial class ArcThemeProvider
 
         MountDeclarativeChildren(Children, ref ctx, rootNode, ref disposables);
 
+        // Pop the mount-time stack frame now that subtree scope is registered on rootNode so sibling
+        // ArcThemeProvider subtrees never clobber each other; retain an arena-level fallback only if outermost.
+        _pushHandle?.Dispose();
+        _pushHandle = null;
+        if (_context is not null && ArcThemeContext.TryGetCurrent(arena) is null)
+        {
+            disposables.Add(ArcThemeContext.Push(arena, _context));
+        }
+
         var provider = Config ?? _ownedProvider;
         if (provider is not null)
         {
@@ -116,18 +125,22 @@ public partial class ArcThemeProvider
                 var nextAppearance = Appearance;
                 var nextAccent = Accent;
                 var nextDensity = Density;
+                var nextCorner = CornerStyle;
                 var nextMotion = MotionLevel;
                 var nextSize = ControlSize;
                 var nextDisabled = Disabled;
                 var nextDir = Direction;
+                var nextLocale = Locale;
 
                 if (_context is not null)
                 {
                     _context.Density = nextDensity;
+                    _context.CornerStyle = nextCorner;
                     _context.MotionLevel = nextMotion;
                     _context.ControlSize = nextSize;
                     _context.Disabled = nextDisabled;
                     _context.Direction = nextDir;
+                    _context.Locale = nextLocale;
                 }
 
                 if (firstSync)
@@ -142,18 +155,59 @@ public partial class ArcThemeProvider
                 }
             }, scheduler));
 
-            disposables.Add(new ReactiveEffect(() =>
+            var providerScheduler = provider.Theme switch
             {
-                var nextTheme = provider.Theme.Value;
-                if (!arena.IsAlive(rootNode)) return;
-                _ = ReactiveScheduler.RunUntracked(() =>
+                Signal<ResolvedTheme> s => s.Scheduler,
+                Computed<ResolvedTheme> c => c.Scheduler,
+                _ => scheduler
+            };
+            if (!providerScheduler.CheckAccess())
+            {
+                var snapshot = PeekTheme(provider);
+                RegisterThemeCascade(arena, in snapshot, provider.StyleCache, provider);
+                StyleResolver.ResolveTree(arena, rootNode);
+                NotifyArenaThemeApplied(arena, in snapshot, provider);
+            }
+            else
+            {
+                if (!ReferenceEquals(providerScheduler, scheduler))
                 {
-                    RegisterThemeCascade(arena, in nextTheme, provider.StyleCache, provider);
+                    var snapshot = PeekTheme(provider);
+                    RegisterThemeCascade(arena, in snapshot, provider.StyleCache, provider);
                     StyleResolver.ResolveTree(arena, rootNode);
-                    NotifyArenaThemeApplied(arena, in nextTheme);
-                    return 0;
-                });
-            }, scheduler));
+                    NotifyArenaThemeApplied(arena, in snapshot, provider);
+                }
+                disposables.Add(new ReactiveEffect(() =>
+                {
+                    var nextTheme = provider.Theme.Value;
+                    if (ReferenceEquals(providerScheduler, scheduler))
+                    {
+                        if (!arena.IsAlive(rootNode)) return;
+                        _ = ReactiveScheduler.RunUntracked(() =>
+                        {
+                            RegisterThemeCascade(arena, in nextTheme, provider.StyleCache, provider);
+                            StyleResolver.ResolveTree(arena, rootNode);
+                            NotifyArenaThemeApplied(arena, in nextTheme, provider);
+                            return 0;
+                        });
+                    }
+                    else
+                    {
+                        scheduler.PostToFrame(() =>
+                        {
+                            using var scope = scheduler.EnterScope();
+                            if (!arena.IsAlive(rootNode)) return;
+                            _ = ReactiveScheduler.RunUntracked(() =>
+                            {
+                                RegisterThemeCascade(arena, in nextTheme, provider.StyleCache, provider);
+                                StyleResolver.ResolveTree(arena, rootNode);
+                                NotifyArenaThemeApplied(arena, in nextTheme, provider);
+                                return 0;
+                            });
+                        });
+                    }
+                }, providerScheduler));
+            }
         }
     }
 

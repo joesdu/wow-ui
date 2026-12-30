@@ -552,6 +552,19 @@ public sealed class UiElement : UiNode
         return this;
     }
 
+    /// <summary>Prepends a single child <see cref="UiNode"/> at index 0, silently ignoring <see langword="null"/>.</summary>
+    public UiElement PrependChild(UiNode? child)
+    {
+        if (child is null)
+        {
+            return this;
+        }
+
+        _children ??= [with(4)];
+        _children.Insert(0, child);
+        return this;
+    }
+
     /// <summary>Appends a single child <see cref="UiNode"/>, silently ignoring <see langword="null"/>.</summary>
     public UiElement Child(UiNode? child)
     {

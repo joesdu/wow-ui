@@ -15,6 +15,8 @@
 ) {
   return (
     <div class="arc-dock-layout"
+         class:arc-dock-layout-autohide-right={HasAutoHidePanes && AutoHideEdge == ArcDockAutoHideEdge.Right}
+         class:arc-dock-layout-autohide-bottom={HasAutoHidePanes && AutoHideEdge == ArcDockAutoHideEdge.Bottom}
          tabindex="0"
          onKeyDown={HandleWorkspaceKeyDown}
          onPointerMove={HandleSplitterMove}
@@ -82,6 +84,14 @@
   border-color: {token.BorderSubtleColor};
   border-radius: {token.RadiusSurface};
   overflow: hidden;
+
+  &.arc-dock-layout-autohide-right {
+    flex-direction: row-reverse;
+  }
+
+  &.arc-dock-layout-autohide-bottom {
+    flex-direction: column-reverse;
+  }
 }
 
 .arc-dock-layout-main {

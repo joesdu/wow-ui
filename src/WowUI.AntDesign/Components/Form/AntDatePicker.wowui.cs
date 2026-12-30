@@ -207,7 +207,7 @@ public partial class AntDatePicker : IAntFormStatusTarget
         var clsTimeCellSel = CssAtomRegistry.Intern("ant-date-time-cell-selected");
         var clsFooter = CssAtomRegistry.Intern("ant-date-footer");
         var clsFooterTime = CssAtomRegistry.Intern("ant-date-footer-time");
-        var locale = AntConfigContext.GetLocale(arena);
+        var locale = AntConfigContext.GetLocale(arena, RootNode);
 
         var hasPresets = Presets is { Count: > 0 };
         var showTimePanel = ShowTime && Picker == AntDatePickerMode.Date;
@@ -639,11 +639,14 @@ public partial class AntDatePicker : IAntFormStatusTarget
     {
         var arena = ctx.Arena;
         if (OverlayManager is not null) _activeOverlays = OverlayManager;
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays) _activeOverlays = ambientOverlays;
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-datepicker-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            var ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = ownedOverlays;
+            disposables.Add(ownedOverlays);
         }
 
         disposables.Add(new ActionDisposable(() =>
@@ -660,5 +663,9 @@ public partial class AntDatePicker : IAntFormStatusTarget
     {
         var token = DatePickerToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        if (_openEntry is { IsOpen: true } entry && arena.IsAlive(entry.ContentNode))
+        {
+            StyleResolver.ResolveTree(arena, entry.ContentNode);
+        }
     }
 }

@@ -14,7 +14,9 @@ public partial class ArcDictationButton
     private const float WaveHeight = 18f;
     private static readonly float[] WaveLevels = [0.38f, 0.82f, 0.56f, 0.94f, 0.44f];
 
+    private NodeId _triggerNode = NodeId.None;
     private NodeId _waveCanvasNode = NodeId.None;
+    private int _capturedPointerId = -1;
 
     private bool ShowTranscriptArea => Listening || !string.IsNullOrEmpty(Transcript);
 
@@ -158,16 +160,42 @@ public partial class ArcDictationButton
         ToggleListening();
     }
 
-    private void HandleTriggerPointerDown()
+    private void HandleTriggerPointerDown(RoutedEvent evt)
     {
         if (!PushToTalk || Disabled) return;
+        if (MountedArena is { } arena && !_triggerNode.IsNone && arena.IsAlive(_triggerNode))
+        {
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(_triggerNode, evt.PointerId);
+        }
         StartListening();
     }
 
-    private void HandleTriggerPointerUp()
+    private void HandleTriggerPointerUp(RoutedEvent _)
     {
-        if (!PushToTalk || Disabled) return;
-        StopListening(commit: true);
+        // Commit first: releasing capture synchronously raises LostPointerCapture, whose cancel path would discard the transcript.
+        if (PushToTalk && !Disabled)
+        {
+            StopListening(commit: true);
+        }
+        ReleaseTriggerCapture();
+    }
+
+    private void HandleTriggerPointerCancel(RoutedEvent _)
+    {
+        ReleaseTriggerCapture();
+        if (!PushToTalk) return;
+        StopListening(commit: false);
+    }
+
+    private void ReleaseTriggerCapture()
+    {
+        var pointerId = _capturedPointerId;
+        _capturedPointerId = -1;
+        if (pointerId >= 0 && MountedArena is { } arena && !_triggerNode.IsNone && arena.IsAlive(_triggerNode))
+        {
+            arena.ReleasePointerCapture(_triggerNode, pointerId);
+        }
     }
 
     private void HandleTriggerKeyDown(RoutedEvent evt)

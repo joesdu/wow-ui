@@ -181,6 +181,7 @@ public partial class ArcColorPicker
         if (Disabled) return;
         var effective = ShowAlpha ? color : new ColorRgba(color.R, color.G, color.B, 255);
         _hasExplicitValue = true;
+        _lastObservedPacked = effective.Packed;
         SyncHsvFromColor(effective);
         if (clearDraft) _hexDraft.Value = string.Empty;
         Value = effective;
@@ -204,6 +205,7 @@ public partial class ArcColorPicker
         _hasExplicitValue = true;
 
         var rgba = HsvToRgba(h, s, v, a);
+        _lastObservedPacked = rgba.Packed;
         Value = rgba;
         OnChange?.Invoke(rgba);
     }
@@ -534,7 +536,7 @@ public partial class ArcColorPicker
             if (nextVal.Packed != _lastObservedPacked)
             {
                 _lastObservedPacked = nextVal.Packed;
-                _hasExplicitValue = nextVal.Packed != 0u;
+                _hasExplicitValue = true;
                 SyncHsvFromColor(EffectiveColor);
             }
         }, scheduler));

@@ -56,7 +56,7 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
     // Reuse the untracked callback because every materialized window shift reaches reconciliation.
     private readonly Func<byte> _reconcileUntracked;
 
-    private readonly float _fixedItemHeight;
+    private float _fixedItemHeight;
     private readonly Func<int, float>? _itemHeightProvider;
     private readonly int _overscan;
     private readonly float _fallbackViewportHeight;
@@ -261,6 +261,24 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
         }
 
         RefreshWindow(forceReconcile: true);
+    }
+
+    /// <summary>
+    /// Updates the fixed item height (in logical pixels) when variable item heights are not active,
+    /// refreshing spacers and the visible window if changed.
+    /// </summary>
+    public void UpdateFixedItemHeight(float fixedItemHeight)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!float.IsFinite(fixedItemHeight) || fixedItemHeight <= 0f)
+        {
+            return;
+        }
+        if (MathF.Abs(fixedItemHeight - _fixedItemHeight) > HeightEpsilon)
+        {
+            _fixedItemHeight = fixedItemHeight;
+            RefreshWindow(forceReconcile: false);
+        }
     }
 
     /// <summary>

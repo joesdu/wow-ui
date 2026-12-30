@@ -49,7 +49,7 @@
         }
       </div>
 
-      <div class="arc-ce-viewport">
+      <div ref={_viewportNode} class="arc-ce-viewport">
         @for (var line in RenderedLines; key: line.Number) {
           <div class="arc-ce-line"
                class:arc-ce-line-active={HighlightActiveLine && line.IsActive}
@@ -88,6 +88,7 @@
                class="arc-ce-edit-input"
                state:disabled={ReadOnly}
                tabindex={ReadOnly ? -1 : 0}
+               onPointerDown={HandleInputPointerDown}
                onFocus={HandleFocus}
                onBlur={HandleBlur}
                onKeyDown={HandleKeyDown} />
@@ -218,6 +219,7 @@
 .arc-ce-viewport {
   display: flex;
   flex-direction: column;
+  max-height: 420px;
   padding: {token.Space2} 0px;
   overflow-x: scroll;
   overflow-y: scroll;
@@ -289,6 +291,8 @@
   font-size: {token.CodeFontSize};
   line-height: {token.LeadingBody};
   color: {token.Foreground};
+  white-space: nowrap;
+  flex-shrink: 0;
 
   &.arc-ce-syn-keyword {
     color: {token.SyntaxKeyword};

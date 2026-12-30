@@ -119,6 +119,12 @@ public sealed class AntDesignSystem : IWowUIDesignSystem
                 {
                     continue;
                 }
+                var compCfg = (comp as AntComponentBase)?.Config
+                    ?? AntConfigContext.TryGetForNode(context.Arena, comp.RootNode)?.Provider;
+                if (compCfg is not null && !ReferenceEquals(compCfg, Provider))
+                {
+                    continue;
+                }
                 if (comp is IAntdCascadeThemedComponent cascade)
                 {
                     cascade.RegisterThemeCascade(context.Arena, in theme, Provider.StyleCache, Provider);
@@ -128,12 +134,17 @@ public sealed class AntDesignSystem : IWowUIDesignSystem
                     themed.ApplyTheme(context.Arena, Provider);
                 }
             }
+            AntdFullThemeRegistry.NotifyArenaThemeApplied(context.Arena, in theme);
         }
         if (rootComponent is IAntdThemedComponent antd)
         {
             antd.ApplyTheme(context.Arena, Provider);
         }
         ThemeAmbient.Publish(context.Arena, in theme, Provider.StyleCache);
+        if (rootComponent is not IAntdThemedComponent and not IThemeableComponent && context.Arena.IsAlive(context.Root))
+        {
+            StyleResolver.ResolveTree(context.Arena, context.Root);
+        }
     }
 
     private delegate StyleSheetHandle AntScopeSheetFactory(
@@ -384,7 +395,13 @@ public sealed class AntDesignSystem : IWowUIDesignSystem
         while (!cur.IsNone && arena.IsAlive(cur))
         {
             var name = arena.GetDebugName(cur);
-            if (string.Equals(name, "ant-splitter-bar", StringComparison.Ordinal)) return CursorKind.ResizeEW;
+            if (string.Equals(name, "ant-splitter-bar", StringComparison.Ordinal))
+            {
+                var parent = arena.GetTopology(cur).Parent;
+                var isVertical = !parent.IsNone && arena.IsAlive(parent) &&
+                    arena.HasClassAtom(parent, CssAtomRegistry.Intern("ant-splitter-vertical"));
+                return isVertical ? CursorKind.ResizeNS : CursorKind.ResizeEW;
+            }
             if (name is not null && name.Contains("ant-otp", StringComparison.Ordinal) && arena.IsFocusable(cur)) return CursorKind.Text;
             cur = arena.GetTopology(cur).Parent;
         }

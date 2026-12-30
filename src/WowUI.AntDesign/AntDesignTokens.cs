@@ -130,19 +130,21 @@ public sealed class ConfigProvider
         _resolvedTheme = new Signal<ResolvedTheme>(ThemeEngine.Resolve(config, parent?.Theme.Value));
     }
 
-    public void UpdateTheme(ThemeConfig nextConfig, ButtonTokenPatch buttonPatch = default)
+    public void UpdateTheme(ThemeConfig? nextConfig, ButtonTokenPatch buttonPatch = default)
     {
         ButtonOverride = buttonPatch;
         _componentOverrides.Button = buttonPatch;
-        _resolvedTheme.Value = ThemeEngine.Resolve(nextConfig, _parent?.Theme.Value);
+        var parentTheme = _parent is not null ? ReactiveScheduler.RunUntracked(() => _parent.Theme.Value) : (ResolvedTheme?)null;
+        _resolvedTheme.Value = ThemeEngine.Resolve(nextConfig, parentTheme);
     }
 
     /// <summary>Updates the active theme configuration along with component-level token override patches.</summary>
-    public void UpdateTheme(ThemeConfig nextConfig, in AntdComponentTokenPatches componentPatches)
+    public void UpdateTheme(ThemeConfig? nextConfig, in AntdComponentTokenPatches componentPatches)
     {
         _componentOverrides = componentPatches;
         ButtonOverride = componentPatches.Button;
-        _resolvedTheme.Value = ThemeEngine.Resolve(nextConfig, _parent?.Theme.Value);
+        var parentTheme = _parent is not null ? ReactiveScheduler.RunUntracked(() => _parent.Theme.Value) : (ResolvedTheme?)null;
+        _resolvedTheme.Value = ThemeEngine.Resolve(nextConfig, parentTheme);
     }
 
     /// <summary>Replaces component-level token overrides without modifying the seed theme config.</summary>

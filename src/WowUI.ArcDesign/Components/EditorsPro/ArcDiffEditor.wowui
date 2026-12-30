@@ -300,6 +300,7 @@
 .arc-diff-body {
   display: flex;
   flex-direction: column;
+  max-height: 440px;
   overflow-x: scroll;
   overflow-y: scroll;
 }

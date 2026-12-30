@@ -105,6 +105,8 @@
   display: flex;
   flex-direction: column;
   min-width: 236px;
+  max-height: 360px;
+  overflow-y: auto;
   padding: {token.Global.Space1};
   background: {token.SurfaceBg};
   border-width: {token.BorderWidth};

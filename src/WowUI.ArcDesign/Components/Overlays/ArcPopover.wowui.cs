@@ -26,6 +26,7 @@ public partial class ArcPopover
 
     private readonly ArcScopedState<bool> _uncontrolledOpen = new(false);
     private PortalOverlayManager? _activeOverlays;
+    private PortalOverlayManager? _ownedOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private ReactiveScheduler? _mountedScheduler;
     private ITimer? _hoverTimer;
@@ -48,6 +49,8 @@ public partial class ArcPopover
             if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
             {
                 CloseOverlayCore();
+                _ownedOverlays?.Dispose();
+                _ownedOverlays = null;
                 _activeOverlays = value;
                 if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
                 {
@@ -162,7 +165,8 @@ public partial class ArcPopover
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-popover-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = _ownedOverlays;
         }
 
         var scheduler = _mountedScheduler;
@@ -178,6 +182,8 @@ public partial class ArcPopover
             _isTriggerHovered = false;
             _isPopupHovered = false;
             CloseOverlayCore();
+            _ownedOverlays?.Dispose();
+            _ownedOverlays = null;
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
             _mountedScheduler = null;

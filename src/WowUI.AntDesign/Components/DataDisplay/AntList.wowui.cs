@@ -163,8 +163,11 @@ public sealed partial class AntList<TItem, TKey> : IAntdThemedComponent
     private bool _split = true;
     private AntListSize _size = AntListSize.Default;
     private string _emptyText = "No Data";
+    private bool _hasExplicitEmptyText;
     private string? _headerText;
     private string? _footerText;
+    private NodeArena? _mountedArena;
+    private IDisposable? _themeSubscription;
 
     private Signal<IEnumerable<TItem>?>? _itemsSignal;
     private Signal<int>? _collectionVersionSignal;
@@ -333,10 +336,17 @@ public sealed partial class AntList<TItem, TKey> : IAntdThemedComponent
         get => _emptyTextSignal is not null ? _emptyTextSignal.Value : _emptyText;
         set
         {
+            var replacesLocaleDefault = !_hasExplicitEmptyText;
+            _hasExplicitEmptyText = true;
             _emptyText = value ?? string.Empty;
             if (_emptyTextSignal is not null)
             {
                 _emptyTextSignal.Value = _emptyText;
+            }
+            if (replacesLocaleDefault && _mountedArena is { } arena && !EmptyNode.IsNone && arena.IsAlive(EmptyNode))
+            {
+                // The signal already holds this text when it equals the built-in default, so no effect would run.
+                arena.SetText(EmptyNode, _emptyText);
             }
         }
     }
@@ -353,7 +363,7 @@ public sealed partial class AntList<TItem, TKey> : IAntdThemedComponent
     public void ApplyTheme(NodeArena arena, ConfigProvider config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var theme = config.Theme.Value;
+        var theme = AntComponentBase.PeekConfigTheme(config);
         ApplyTheme(arena, in theme, config.StyleCache, default);
     }
 
@@ -384,6 +394,7 @@ public sealed partial class AntList<TItem, TKey> : IAntdThemedComponent
     {
         var root = rootNode;
         var arena = ctx.Arena;
+        _mountedArena = arena;
         var scheduler = ReactiveScheduler.Current;
         var scopeId = ListStyles.StyleKey.ScopeId;
         var keySelector = _keySelector ?? throw new InvalidOperationException("AntList.KeySelector must be set before mounting.");
@@ -647,7 +658,12 @@ public sealed partial class AntList<TItem, TKey> : IAntdThemedComponent
                 {
                     if (arena.IsAlive(empty))
                     {
-                        arena.SetText(empty, _emptyTextSignal.Value);
+                        // Read unconditionally: the dependency must exist while the locale default is showing, or a later EmptyText is ignored.
+                        var explicitText = _emptyTextSignal.Value;
+                        var text = _hasExplicitEmptyText
+                            ? explicitText
+                            : AntConfigContext.GetLocale(arena, root).EmptyDescription;
+                        arena.SetText(empty, text);
                     }
                 }, scheduler));
 
@@ -719,8 +735,26 @@ public sealed partial class AntList<TItem, TKey> : IAntdThemedComponent
     }
 
     /// <inheritdoc />
+    protected override void OnMounted()
+    {
+        base.OnMounted();
+        if (_mountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            _themeSubscription?.Dispose();
+            _themeSubscription = AntComponentBase.BindStandaloneTheme(arena, RootNode, this, ActiveStyleSheet is not null);
+            if (!EmptyNode.IsNone && arena.IsAlive(EmptyNode) && !_hasExplicitEmptyText)
+            {
+                arena.SetText(EmptyNode, AntConfigContext.GetLocale(arena, RootNode).EmptyDescription);
+            }
+        }
+    }
+
+    /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        _themeSubscription?.Dispose();
+        _themeSubscription = null;
+        _mountedArena = null;
         HeaderNode = NodeId.None;
         ItemsContainerNode = NodeId.None;
         FooterNode = NodeId.None;
@@ -740,6 +774,7 @@ public sealed partial class AntList<TItem, TKey> : IAntdThemedComponent
         _headerTextSignal = null;
         _footerTextSignal = null;
         _slotVersionSignal = null;
+        base.OnUnmounting();
     }
 
     private static bool IsEmptySequence(IEnumerable<TItem>? items)

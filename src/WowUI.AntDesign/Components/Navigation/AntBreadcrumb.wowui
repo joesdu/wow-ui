@@ -18,7 +18,7 @@
           <button class="ant-breadcrumb-link"
                   class:ant-breadcrumb-last={entry.IsLast}
                   tabindex={entry.IsLast ? -1 : 0}
-                  onClick={() => HandleClick(entry.Item)}>
+                  onClick={evt => HandleClick(evt, entry.Item)}>
             @if (entry.Item.Icon != AntIconName.None) {
               <AntIcon Name={entry.Item.Icon} Size={14f} />
             }

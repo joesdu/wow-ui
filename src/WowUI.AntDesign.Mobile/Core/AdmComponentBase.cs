@@ -10,7 +10,7 @@ namespace WowUI.AntDesign.Mobile;
 /// Common contract implemented by both pure C# (<see cref="AdmComponentBase"/>) and Roslyn-compiled
 /// <c>.wowui</c> (<see cref="AdmWowComponentBase"/>) Ant Design Mobile v5 components.
 /// </summary>
-public interface IAdmComponent
+public interface IAdmComponent : IThemeableComponent
 {
     /// <summary>Optional explicit <see cref="AdmConfigContext"/> overriding ambient provider inheritance.</summary>
     AdmConfigContext? Config { get; set; }
@@ -37,7 +37,7 @@ public interface IAdmComponent
     ComponentStyleKey EffectiveStyleKey { get; }
 
     /// <summary>Compiles or retrieves the cached mobile stylesheet for <paramref name="theme"/> and resolves this subtree.</summary>
-    void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache);
+    new void ApplyTheme(NodeArena arena, in ResolvedTheme theme, StyleSheetCache cache);
 }
 
 /// <summary>
@@ -168,9 +168,9 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
             root.Class(ClassName);
         }
 
-        // Zero-node arena capture probe: captures ctx.Arena during mount and returns NodeId.None so zero
-        // extra nodes are added to NodeArena, preserving exact child counts on every element tag.
-        root.Child(Ui.Component(() => new ArenaCaptureProbe(this)));
+        // Zero-node arena capture probe: prepended at index 0 so MountedArena is already populated before
+        // any child .Ref(...) or Dynamic(...) callback executes, while returning NodeId.None (zero arena nodes).
+        root.PrependChild(Ui.Component(() => new ArenaCaptureProbe(this)));
         return root;
     }
 
@@ -264,10 +264,29 @@ public abstract class AdmComponentBase : DeclarativeComponent, IAdmComponent
                 ApplyTheme(arena, in theme, cfg.StyleCache);
             }, scheduler));
         }
-        else if (arena.IsAlive(rootNode))
+        else
         {
-            var theme = cfg.ThemeSignal.Peek();
-            ApplyTheme(arena, in theme, cfg.StyleCache);
+            if (arena.IsAlive(rootNode))
+            {
+                var theme = cfg.ThemeSignal.Peek();
+                ApplyTheme(arena, in theme, cfg.StyleCache);
+            }
+            if (cfg.ThemeSignal.Scheduler.CheckAccess())
+            {
+                _rootDisposables.Add(new ReactiveEffect(() =>
+                {
+                    var theme = cfg.ThemeSignal.Value;
+                    _ = cfg.TokenPatchSignal.Value;
+                    scheduler.PostToFrame(() =>
+                    {
+                        using var scope = scheduler.EnterScope();
+                        if (arena.IsAlive(rootNode))
+                        {
+                            ApplyTheme(arena, in theme, cfg.StyleCache);
+                        }
+                    });
+                }, cfg.ThemeSignal.Scheduler));
+            }
         }
 
         OnRootMounted(arena, rootNode, ref _rootDisposables);
@@ -468,10 +487,29 @@ public abstract class AdmWowComponentBase : WowComponent, IAdmComponent
                 ApplyTheme(arena, in theme, cfg.StyleCache);
             }, scheduler));
         }
-        else if (arena.IsAlive(rootNode))
+        else
         {
-            var theme = cfg.ThemeSignal.Peek();
-            ApplyTheme(arena, in theme, cfg.StyleCache);
+            if (arena.IsAlive(rootNode))
+            {
+                var theme = cfg.ThemeSignal.Peek();
+                ApplyTheme(arena, in theme, cfg.StyleCache);
+            }
+            if (cfg.ThemeSignal.Scheduler.CheckAccess())
+            {
+                disposables.Add(new ReactiveEffect(() =>
+                {
+                    var theme = cfg.ThemeSignal.Value;
+                    _ = cfg.TokenPatchSignal.Value;
+                    scheduler.PostToFrame(() =>
+                    {
+                        using var scope = scheduler.EnterScope();
+                        if (arena.IsAlive(rootNode))
+                        {
+                            ApplyTheme(arena, in theme, cfg.StyleCache);
+                        }
+                    });
+                }, cfg.ThemeSignal.Scheduler));
+            }
         }
 
         disposables.Add(new ActionDisposable(() =>

@@ -28,8 +28,8 @@
          tabindex="0"
          onKeyDown={HandleKeyDown}>
       <div class="arc-video-stage"
-           style:width={ResolvedWidth}
-           style:height={ResolvedHeight}
+           style:width={StageWidthLength}
+           style:height={StageHeightLength}
            onClick={TogglePlay}>
         <div class="arc-video-slot-host">
           <slot />
@@ -65,7 +65,8 @@
              onPointerDown={HandleScrubPointerDown}
              onPointerMove={HandleScrubPointerMove}
              onPointerUp={HandleScrubPointerUp}
-             onPointerCancel={HandleScrubPointerCancel}>
+             onPointerCancel={HandleScrubPointerCancel}
+             onLostPointerCapture={HandleScrubPointerCancel}>
           <div class="arc-video-scrub-fill" style:width={ProgressWidthLength} />
         </div>
 
@@ -129,6 +130,10 @@
   position: relative;
   background: #0F1219;
   overflow: hidden;
+}
+
+.arc-video-fullscreen .arc-video-stage {
+  flex-grow: 1;
 }
 
 .arc-video-slot-host {

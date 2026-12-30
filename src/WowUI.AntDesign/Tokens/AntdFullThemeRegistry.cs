@@ -24,7 +24,7 @@ public static class AntdFullThemeRegistry
         return new ActionDisposable(() => list.Remove(onThemeApplied));
     }
 
-    private static void NotifyArenaThemeApplied(NodeArena arena, in ResolvedTheme theme)
+    internal static void NotifyArenaThemeApplied(NodeArena arena, in ResolvedTheme theme)
     {
         if (!ThemeListeners.TryGetValue(arena, out var list) || list.Count == 0) return;
         var snapshot = list.ToArray();

@@ -30,9 +30,10 @@ public enum AntDrawerSize : byte
 public partial class AntDrawer
 {
     private PortalOverlayManager? _activeOverlays;
+    private bool _ownsOverlayManager;
     private NodeId _ownedPortalRoot = NodeId.None;
 
-    /// <summary>Optional external <see cref="PortalOverlayManager"/>; falls back to a self-managed portal host.</summary>
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; falls back to ambient or self-managed portal host.</summary>
     public PortalOverlayManager? OverlayManager
     {
         get;
@@ -43,6 +44,11 @@ public partial class AntDrawer
             if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
             {
                 CloseOverlayCore();
+                if (_ownsOverlayManager)
+                {
+                    _activeOverlays?.Dispose();
+                    _ownsOverlayManager = false;
+                }
                 _activeOverlays = value;
                 if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
                 {
@@ -53,8 +59,8 @@ public partial class AntDrawer
         }
     }
 
-    /// <summary>Viewport bounds used to compute the edge-anchored drawer rect.</summary>
-    public LayoutRect ViewportRect { get; set; } = new(0f, 0f, 1280f, 720f);
+    /// <summary>Viewport bounds used to compute the edge-anchored drawer rect (auto-detected from live root bounds when unset).</summary>
+    public LayoutRect ViewportRect { get; set; }
 
     /// <summary>Active portal entry while open, or <see langword="null"/> when closed.</summary>
     public OverlayEntry? ActiveOverlay { get; private set; }
@@ -82,26 +88,58 @@ public partial class AntDrawer
         if (OverlayManager is not null)
         {
             _activeOverlays = OverlayManager;
+            _ownsOverlayManager = false;
+        }
+        else if (PortalOverlayManager.TryGetForArena(arena) is { } ambientOverlays)
+        {
+            _activeOverlays = ambientOverlays;
+            _ownsOverlayManager = false;
         }
         else
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "ant-drawer-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
             _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _ownsOverlayManager = true;
         }
 
         var scheduler = ReactiveScheduler.Current;
         disposables.Add(new ReactiveEffect(() =>
         {
             var isOpen = Open;
+            var mask = Mask;
+            var maskClosable = MaskClosable;
+            var keyboard = Keyboard;
+            _ = Placement;
+            _ = Size;
+            _ = Width;
+            _ = Height;
             if (!arena.IsAlive(rootNode)) return;
-            if (isOpen) OpenOverlayCore();
-            else CloseOverlayCore();
+            if (isOpen)
+            {
+                OpenOverlayCore();
+                if (ActiveOverlay is { IsOpen: true } entry)
+                {
+                    entry.DismissOnClickOutside = mask && maskClosable;
+                    entry.DismissOnEscape = keyboard;
+                    var rect = ComputeDrawerRect();
+                    _activeOverlays?.SetOverlayRect(entry, rect);
+                }
+            }
+            else
+            {
+                CloseOverlayCore();
+            }
         }, scheduler));
 
         disposables.Add(new ActionDisposable(() =>
         {
             CloseOverlayCore();
+            if (_ownsOverlayManager)
+            {
+                _activeOverlays?.Dispose();
+                _ownsOverlayManager = false;
+            }
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));
@@ -113,6 +151,10 @@ public partial class AntDrawer
     {
         var token = DrawerToken.FromAlias(theme.Alias);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, 0u);
+        if (ActiveOverlay is { IsOpen: true } overlay && arena.IsAlive(overlay.ContentNode))
+        {
+            StyleResolver.ResolveTree(arena, overlay.ContentNode);
+        }
     }
 
     private LayoutRect ComputeDrawerRect()

@@ -13,8 +13,10 @@ public partial class ArcMobileBannerNotification
 {
     private const float SwipeDismissUpThresholdPx = 28f;
 
+    private NodeId _bannerNode = NodeId.None;
     private NodeId _dismissButtonNode = NodeId.None;
     private bool _dragging;
+    private int _capturedPointerId = -1;
     private float _dragStartY;
     private float _lastDragY;
 
@@ -137,6 +139,15 @@ public partial class ArcMobileBannerNotification
     private void HandlePointerDown(RoutedEvent evt)
     {
         if (evt.PointerButton != 0) return;
+        if (!_dismissButtonNode.IsNone && MountedArena is { } arena)
+        {
+            var cur = evt.Target;
+            while (!cur.IsNone && arena.IsAlive(cur))
+            {
+                if (cur == _dismissButtonNode) return;
+                cur = arena.GetTopology(cur).Parent;
+            }
+        }
         _dragging = true;
         _dragStartY = evt.PointerY;
         _lastDragY = evt.PointerY;
@@ -146,11 +157,21 @@ public partial class ArcMobileBannerNotification
     {
         if (!_dragging) return;
         _lastDragY = evt.PointerY;
+        if (_capturedPointerId < 0
+            && MathF.Abs(_lastDragY - _dragStartY) >= 4f
+            && MountedArena is { } arena
+            && !_bannerNode.IsNone
+            && arena.IsAlive(_bannerNode))
+        {
+            _capturedPointerId = evt.PointerId;
+            arena.SetPointerCapture(_bannerNode, evt.PointerId);
+        }
     }
 
     private void HandlePointerUp(RoutedEvent evt)
     {
         if (!_dragging) return;
+        ReleaseBannerCapture();
         _dragging = false;
         var endY = evt.PointerY != 0f || _lastDragY == 0f ? evt.PointerY : _lastDragY;
         if (_dragStartY - endY >= SwipeDismissUpThresholdPx)
@@ -159,5 +180,18 @@ public partial class ArcMobileBannerNotification
         }
     }
 
-    private void HandlePointerCancel() => _dragging = false;
+    private void HandlePointerCancel()
+    {
+        ReleaseBannerCapture();
+        _dragging = false;
+    }
+
+    private void ReleaseBannerCapture()
+    {
+        if (_capturedPointerId >= 0 && MountedArena is { } arena && !_bannerNode.IsNone && arena.IsAlive(_bannerNode))
+        {
+            arena.ReleasePointerCapture(_bannerNode, _capturedPointerId);
+        }
+        _capturedPointerId = -1;
+    }
 }

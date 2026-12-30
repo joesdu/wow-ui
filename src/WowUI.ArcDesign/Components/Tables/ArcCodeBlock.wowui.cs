@@ -14,13 +14,14 @@ public partial class ArcCodeBlock
     internal sealed record CodeLineEntry(int Number, string NumberText, string Text);
 
     private readonly ArcScopedState<bool> _copied = new(false);
+    private IClipboard? _explicitClipboard;
 
-    /// <summary>Clipboard implementation invoked by <see cref="CopyCode"/>.</summary>
+    /// <summary>Clipboard implementation invoked by <see cref="CopyCode"/> (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcTablesContentShared.DefaultClipboard;
-    } = ArcTablesContentShared.DefaultClipboard;
+        get => _explicitClipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? ArcTablesContentShared.DefaultClipboard;
+        set => _explicitClipboard = value;
+    }
 
     /// <summary>True after <see cref="CopyCode"/> succeeds until reset.</summary>
     public bool IsCopied => _copied.Value;

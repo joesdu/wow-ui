@@ -24,6 +24,7 @@ public partial class ArcDropdownMenu
     private readonly ArcScopedState<bool> _uncontrolledOpen = new(false);
     private readonly List<(int Index, NodeId Node)> _rowNodes = [with(8)];
     private PortalOverlayManager? _activeOverlays;
+    private PortalOverlayManager? _ownedOverlays;
     private NodeId _ownedPortalRoot = NodeId.None;
     private bool _closingInternally;
 
@@ -41,6 +42,8 @@ public partial class ArcDropdownMenu
             if (MountedArena is { } arena && value is not null && !ReferenceEquals(_activeOverlays, value))
             {
                 CloseOverlayCore();
+                _ownedOverlays?.Dispose();
+                _ownedOverlays = null;
                 _activeOverlays = value;
                 if (!_ownedPortalRoot.IsNone && arena.IsAlive(_ownedPortalRoot))
                 {
@@ -120,7 +123,8 @@ public partial class ArcDropdownMenu
         {
             _ownedPortalRoot = arena.CreateNode(ElementTag.Portal, "arc-dropdown-portal");
             arena.AppendChild(rootNode, _ownedPortalRoot);
-            _activeOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _ownedOverlays = new PortalOverlayManager(arena, _ownedPortalRoot);
+            _activeOverlays = _ownedOverlays;
         }
 
         var scheduler = ReactiveScheduler.Current;
@@ -133,6 +137,8 @@ public partial class ArcDropdownMenu
         disposables.Add(new ActionDisposable(() =>
         {
             CloseOverlayCore();
+            _ownedOverlays?.Dispose();
+            _ownedOverlays = null;
             _activeOverlays = null;
             _ownedPortalRoot = NodeId.None;
         }));

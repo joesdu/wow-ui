@@ -2,6 +2,7 @@ using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.AntDesign.Mobile;
@@ -27,6 +28,7 @@ public sealed class AdmAvatar : AdmComponentBase
     private Signal<float>? _borderRadiusSig;
 
     private readonly NodeRef _rootRef = new();
+    private NodeId _boundImageNode = NodeId.None;
 
     /// <inheritdoc />
     public override ComponentStyleKey StyleKey => ComponentKey;
@@ -111,9 +113,28 @@ public sealed class AdmAvatar : AdmComponentBase
             {
                 if (!string.IsNullOrWhiteSpace(Src))
                 {
+                    var currentSrc = Src;
                     return Ui.Image("adm-avatar-img")
                         .Data("src", () => Src)
+                        .Ref(imgNode =>
+                        {
+                            if (!_boundImageNode.IsNone && _boundImageNode != imgNode && MountedArena is { } prevArena)
+                            {
+                                NodeImageBinding.Unbind(prevArena, _boundImageNode);
+                            }
+                            _boundImageNode = imgNode;
+                            if (!imgNode.IsNone && MountedArena is { } arena && arena.IsAlive(imgNode))
+                            {
+                                NodeImageBinding.BindSource(arena, imgNode, currentSrc, ImageFit.Cover);
+                            }
+                        })
                         .StyleWhen(s => s.Width(Size).Height(Size).BorderRadius(BorderRadius));
+                }
+
+                if (!_boundImageNode.IsNone && MountedArena is { } clearArena)
+                {
+                    NodeImageBinding.Unbind(clearArena, _boundImageNode);
+                    _boundImageNode = NodeId.None;
                 }
 
                 if (!string.IsNullOrEmpty(Fallback))
@@ -151,6 +172,11 @@ public sealed class AdmAvatar : AdmComponentBase
     /// <inheritdoc />
     protected override void OnUnmounting()
     {
+        if (!_boundImageNode.IsNone && MountedArena is { } arena)
+        {
+            NodeImageBinding.Unbind(arena, _boundImageNode);
+            _boundImageNode = NodeId.None;
+        }
         base.OnUnmounting();
         _srcSig = null;
         _fallbackSig = null;

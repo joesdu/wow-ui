@@ -16,7 +16,8 @@ public partial class ArcLazyValueField : IArcFormStatusTarget, IArcFormDisabledT
     private readonly ArcScopedState<string> _draft = new(string.Empty);
     private readonly ArcScopedState<bool> _focused = new(false);
     private readonly ArcScopedState<int> _editVersion = new(0);
-    private readonly ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private IClipboard? _explicitClipboard;
+    private ITextMeasurer? _explicitTextMeasurer;
     private string _lastCommittedValue = string.Empty;
     private bool _suppressModelSync;
     private bool _suppressBlurCommit;
@@ -24,8 +25,19 @@ public partial class ArcLazyValueField : IArcFormStatusTarget, IArcFormDisabledT
     /// <summary>Underlying text editing model holding the live draft text.</summary>
     public TextEditModel EditModel { get; } = new(isMultiline: false);
 
-    /// <summary>Clipboard integration used by editing shortcuts.</summary>
-    public IClipboard Clipboard { get; set => field = value ?? ArcTextEditHelper.DefaultSharedClipboard; } = ArcTextEditHelper.DefaultSharedClipboard;
+    /// <summary>Clipboard integration used by editing shortcuts (defaults to ambient OS clipboard when hosted).</summary>
+    public IClipboard Clipboard
+    {
+        get => ArcTextEditHelper.ResolveClipboard(MountedArena, _explicitClipboard);
+        set => _explicitClipboard = value;
+    }
+
+    /// <summary>Text measurer used for pointer caret placement (defaults to ambient GPU text measurer when hosted).</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => ArcTextEditHelper.ResolveTextMeasurer(MountedArena, _explicitTextMeasurer);
+        set => _explicitTextMeasurer = value;
+    }
 
     /// <summary>Inner <see cref="ElementTag.Input"/> node.</summary>
     public NodeId InputNode { get; private set; } = NodeId.None;
@@ -221,10 +233,14 @@ public partial class ArcLazyValueField : IArcFormStatusTarget, IArcFormDisabledT
         _focused.Value = true;
     }
 
-    private void HandleBlur()
+    private void HandleBlur(RoutedEvent evt)
     {
         _focused.Value = false;
         EditModel.EndComposition();
+        if (IsInsideComponent(evt.RelatedTarget))
+        {
+            return;
+        }
         if (_suppressBlurCommit)
         {
             _suppressBlurCommit = false;
@@ -234,6 +250,21 @@ public partial class ArcLazyValueField : IArcFormStatusTarget, IArcFormDisabledT
         {
             _ = Save();
         }
+    }
+
+    private bool IsInsideComponent(NodeId node)
+    {
+        if (node.IsNone || MountedArena is not { } arena || RootNode.IsNone || !arena.IsAlive(RootNode))
+        {
+            return false;
+        }
+        var cur = node;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            if (cur == RootNode) return true;
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return false;
     }
 
     private void HandleTextInput(RoutedEvent evt)
@@ -271,7 +302,7 @@ public partial class ArcLazyValueField : IArcFormStatusTarget, IArcFormDisabledT
     private void HandlePointerDown(RoutedEvent evt)
     {
         if (Disabled || MountedArena is not { } arena || InputNode.IsNone) return;
-        ArcTextEditHelper.MoveCaretFromPointer(arena, InputNode, EditModel, _textMeasurer, evt, IsShowingPlaceholder, ReadOnly);
+        ArcTextEditHelper.MoveCaretFromPointer(arena, InputNode, EditModel, TextMeasurer, evt, IsShowingPlaceholder, ReadOnly);
     }
 
     private void HandleActionPointerDown(RoutedEvent _)
@@ -286,10 +317,35 @@ public partial class ArcLazyValueField : IArcFormStatusTarget, IArcFormDisabledT
         _ = Save();
     }
 
+    private void HandleSaveKeyDown(RoutedEvent evt)
+    {
+        if ((VirtualKey)evt.KeyCode is VirtualKey.Enter or VirtualKey.Space)
+        {
+            _suppressBlurCommit = false;
+            evt.PreventDefault();
+            evt.StopPropagation();
+            _ = Save();
+            ArcTextEditHelper.RefocusInput(MountedArena, InputNode);
+        }
+    }
+
     private void HandleRevertClick(RoutedEvent evt)
     {
         _suppressBlurCommit = false;
         evt.StopPropagation();
         Revert();
+        ArcTextEditHelper.RefocusInput(MountedArena, InputNode);
+    }
+
+    private void HandleRevertKeyDown(RoutedEvent evt)
+    {
+        if ((VirtualKey)evt.KeyCode is VirtualKey.Enter or VirtualKey.Space)
+        {
+            _suppressBlurCommit = false;
+            evt.PreventDefault();
+            evt.StopPropagation();
+            Revert();
+            ArcTextEditHelper.RefocusInput(MountedArena, InputNode);
+        }
     }
 }

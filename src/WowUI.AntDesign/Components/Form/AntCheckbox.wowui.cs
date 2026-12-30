@@ -83,6 +83,7 @@ public static class AntCheckboxStyles
 
         css.Rule(ClassIndicator)
             .FontSize(MathF.Max(10f, t.CheckboxSize - 4f))
+            .LineHeight(1f)
             .FontWeight(700);
 
         css.Rule(ClassLabel)
@@ -221,9 +222,22 @@ public sealed partial class AntCheckbox
         StyleResolver.SetNodeScope(arena, IndicatorNode, AntCheckboxStyles.StyleKey.ScopeId);
         arena.ToggleClass(IndicatorNode, AntCheckboxStyles.ClassIndicator, true);
 
-        LabelNode = ctx.CreateText(wrapper, Label, "ant-checkbox-label");
-        StyleResolver.SetNodeScope(arena, LabelNode, AntCheckboxStyles.StyleKey.ScopeId);
-        arena.ToggleClass(LabelNode, AntCheckboxStyles.ClassLabel, true);
+        if (HasSlot())
+        {
+            var slotWrap = ctx.CreateElement(ElementTag.Span, "ant-checkbox-label");
+            StyleResolver.SetNodeScope(arena, slotWrap, AntCheckboxStyles.StyleKey.ScopeId);
+            arena.ToggleClass(slotWrap, AntCheckboxStyles.ClassLabel, true);
+            arena.AppendChild(wrapper, slotWrap);
+            LabelNode = slotWrap;
+            var childCtx = ctx.ForChildContainer();
+            MountSlot(ref childCtx, slotWrap, ref disposables);
+        }
+        else
+        {
+            LabelNode = ctx.CreateText(wrapper, Label, "ant-checkbox-label");
+            StyleResolver.SetNodeScope(arena, LabelNode, AntCheckboxStyles.StyleKey.ScopeId);
+            arena.ToggleClass(LabelNode, AntCheckboxStyles.ClassLabel, true);
+        }
 
         ApplyVisuals(arena, wrapper);
 
@@ -340,11 +354,20 @@ public sealed partial class AntCheckboxGroup
     private readonly List<AntCheckbox> _checkboxes = [];
     private readonly HashSet<string> _selected = [with(StringComparer.Ordinal)];
 
+    private DisposableBag _itemsBag;
+
     /// <summary>Checkbox options rendered in this group.</summary>
     public IReadOnlyList<AntCheckboxOption> Options
     {
         get;
-        set => field = value ?? [];
+        set
+        {
+            field = value ?? [];
+            if (IsMountedAlive && MountedArena is { } arena)
+            {
+                RebuildCheckboxes(arena, RootNode);
+            }
+        }
     } = [];
 
     /// <summary>Currently selected option values.</summary>
@@ -410,8 +433,34 @@ public sealed partial class AntCheckboxGroup
         ApplyLayout(arena, groupNode);
         ApplyRootSemantics(arena, groupNode, role: SemanticsRole.Group, name: "Checkbox Group", isEnabled: !Disabled);
 
+        RebuildCheckboxes(arena, groupNode);
+        disposables.Add(new ActionDisposable(() =>
+        {
+            _itemsBag.Dispose();
+            _itemsBag = default;
+            _checkboxes.Clear();
+        }));
+
+        BindConfigThemeIfPresent(arena, groupNode, ref disposables);
+    }
+
+    private void RebuildCheckboxes(NodeArena arena, NodeId groupNode)
+    {
+        _itemsBag.Dispose();
+        _itemsBag = default;
+        for (var i = 0; i < _checkboxes.Count; i++)
+        {
+            var oldRoot = _checkboxes[i].RootNode;
+            if (!oldRoot.IsNone && arena.IsAlive(oldRoot))
+            {
+                arena.DestroySubtree(oldRoot);
+            }
+        }
         _checkboxes.Clear();
-        var childCtx = ctx.ForChildContainer();
+
+        var childCtx = new ComponentMountContext(arena);
+        var theme = CurrentTheme;
+        var cache = ResolveStyleCache();
         for (var i = 0; i < Options.Count; i++)
         {
             var opt = Options[i];
@@ -429,11 +478,10 @@ public sealed partial class AntCheckboxGroup
                 else _selected.Remove(capturedValue);
                 ValueChanged?.Invoke(SelectedValues);
             };
-            childCtx.MountChild(cb, groupNode, ref disposables);
+            childCtx.MountChild(cb, groupNode, ref _itemsBag);
+            cb.ApplyTheme(arena, in theme, cache);
             _checkboxes.Add(cb);
         }
-
-        BindConfigThemeIfPresent(arena, groupNode, ref disposables);
     }
 
     protected override void RegisterOwnStyleSheet(

@@ -16,14 +16,26 @@ public partial class ArcInlineEdit : IArcFormDisabledTarget
     private readonly ArcScopedState<string> _draft = new(string.Empty);
     private readonly ArcScopedState<bool> _focused = new(false);
     private readonly ArcScopedState<int> _editVersion = new(0);
-    private readonly ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private IClipboard? _explicitClipboard;
+    private ITextMeasurer? _explicitTextMeasurer;
     private bool _suppressModelSync;
 
     /// <summary>Underlying text editing model active during inline editing.</summary>
     public TextEditModel EditModel { get; } = new(isMultiline: false);
 
-    /// <summary>Clipboard integration used by editing shortcuts.</summary>
-    public IClipboard Clipboard { get; set => field = value ?? ArcTextEditHelper.DefaultSharedClipboard; } = ArcTextEditHelper.DefaultSharedClipboard;
+    /// <summary>Clipboard integration used by editing shortcuts (defaults to ambient OS clipboard when hosted).</summary>
+    public IClipboard Clipboard
+    {
+        get => ArcTextEditHelper.ResolveClipboard(MountedArena, _explicitClipboard);
+        set => _explicitClipboard = value;
+    }
+
+    /// <summary>Text measurer used for pointer caret placement (defaults to ambient GPU text measurer when hosted).</summary>
+    public ITextMeasurer TextMeasurer
+    {
+        get => ArcTextEditHelper.ResolveTextMeasurer(MountedArena, _explicitTextMeasurer);
+        set => _explicitTextMeasurer = value;
+    }
 
     /// <summary>Current uncommitted draft text while <see cref="Editing"/> is true.</summary>
     public string DraftValue
@@ -137,6 +149,7 @@ public partial class ArcInlineEdit : IArcFormDisabledTarget
         EditModel.SelectionChanged += OnModelSelectionOrCompositionChanged;
         EditModel.CompositionChanged += OnModelSelectionOrCompositionChanged;
 
+        var wasEditing = Editing;
         disposables.Add(new ReactiveEffect(() =>
         {
             var isEditing = Editing;
@@ -165,6 +178,10 @@ public partial class ArcInlineEdit : IArcFormDisabledTarget
                     isFocusable: !Disabled,
                     isFocused: _focused.Peek(),
                     isHidden: AriaHidden ? true : null);
+                if (!wasEditing)
+                {
+                    ArcTextEditHelper.RefocusInput(arena, node);
+                }
             }
             else if (arena.IsAlive(rootNode))
             {
@@ -176,6 +193,7 @@ public partial class ArcInlineEdit : IArcFormDisabledTarget
                     value: currentVal,
                     isEnabled: !Disabled);
             }
+            wasEditing = isEditing;
         }, scheduler));
 
         disposables.Add(new ActionDisposable(() =>
@@ -266,7 +284,7 @@ public partial class ArcInlineEdit : IArcFormDisabledTarget
     private void HandlePointerDown(RoutedEvent evt)
     {
         if (Disabled || MountedArena is not { } arena || InputNode.IsNone) return;
-        ArcTextEditHelper.MoveCaretFromPointer(arena, InputNode, EditModel, _textMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
+        ArcTextEditHelper.MoveCaretFromPointer(arena, InputNode, EditModel, TextMeasurer, evt, IsShowingPlaceholder, isReadOnly: false);
     }
 
     private void HandleConfirmClick(RoutedEvent evt)

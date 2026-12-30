@@ -273,7 +273,8 @@ public partial class ArcPropertyGrid
             if (TryGetValue(key, out var cur) && cur.Length > 0)
             {
                 evt.PreventDefault();
-                SetValue(key, cur[..^1]);
+                var prev = WowUI.Controls.TextEditModel.SnapToGraphemeBoundary(cur, cur.Length - 1, roundUp: false);
+                SetValue(key, cur[..prev]);
             }
         }
         else if (isNumber && vk == VirtualKey.Up)

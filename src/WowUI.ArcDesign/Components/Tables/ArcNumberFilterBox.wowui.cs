@@ -38,14 +38,15 @@ public partial class ArcNumberFilterBox
     private ArcNumberFilterOperator _lastSyncedOp;
     private double? _lastSyncedMin;
     private double? _lastSyncedMax;
+    private IClipboard? _explicitClipboard;
     private bool _suppressSync;
 
-    /// <summary>Clipboard integration for keyboard editing shortcuts.</summary>
+    /// <summary>Clipboard integration for keyboard editing shortcuts (defaults to ambient OS clipboard when hosted).</summary>
     public IClipboard Clipboard
     {
-        get;
-        set => field = value ?? ArcTablesContentShared.DefaultClipboard;
-    } = ArcTablesContentShared.DefaultClipboard;
+        get => _explicitClipboard ?? InputServicesAmbient.TryGetClipboard(MountedArena) ?? ArcTablesContentShared.DefaultClipboard;
+        set => _explicitClipboard = value;
+    }
 
     /// <summary>Primary/minimum value input node.</summary>
     public NodeId MinInputNode { get; private set; } = NodeId.None;

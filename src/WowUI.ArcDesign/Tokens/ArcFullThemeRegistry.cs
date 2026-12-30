@@ -80,7 +80,7 @@ public static class ArcFullThemeRegistry
         ArcBlocksThemeRegistry.RegisterSheets(arena, in theme, cache, config);
         ArcMobileThemeRegistry.RegisterSheets(arena, in theme, cache, config);
 
-        ArcComponentBase.NotifyArenaThemeApplied(arena, in theme);
+        ArcComponentBase.NotifyArenaThemeApplied(arena, in theme, config);
     }
 
     /// <summary>
