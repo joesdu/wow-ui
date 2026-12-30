@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using WowUI.Layout;
@@ -134,7 +135,8 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         uint LogicalFontId,
         nint LogicalFontRef,
         ushort GlyphId,
-        bool IsColorGlyph);
+        bool IsColorGlyph,
+        nint ShapedLine = 0);
 
     private readonly record struct LaidOutLine(
         int StartCluster,
@@ -606,7 +608,8 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
                             cl.BackgroundRgba));
                     }
 
-                    if (!IsIgnorableWhitespace(cl.CodePoint) && (cl.ColorRgba >> 24) != 0u && cl.GlyphId != 0 && cl.LogicalFontRef != 0)
+                    if (!IsIgnorableWhitespace(cl.CodePoint) && (cl.ColorRgba >> 24) != 0u
+                        && (cl.GlyphId != 0 || cl.ShapedLine != 0) && cl.LogicalFontRef != 0)
                     {
                         EmitClusterGlyphLocked(
                             in cl,
@@ -805,7 +808,11 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
     {
         var fontSizePhys = MathF.Max(1f, cl.FontSizeLogical * scale);
         var sizePhysQuarter = Math.Clamp((int)MathF.Round(fontSizePhys * 4f), 4, 4095);
-        var physFont = GetOrCreatePhysicalFontLocked(cl.LogicalFontId, cl.LogicalFontRef, cl.IsColorGlyph, sizePhysQuarter);
+        // A shaped element already owns its fonts and positions. Scale the line as a unit.
+        var physFont = cl.ShapedLine == 0
+            ? GetOrCreatePhysicalFontLocked(cl.LogicalFontId, cl.LogicalFontRef, cl.IsColorGlyph, sizePhysQuarter)
+            : new CtFontInstance(cl.LogicalFontRef, cl.LogicalFontId, cl.AscentLogical * scale,
+                (cl.LineHeightLogical - cl.AscentLogical) * scale, 0f, cl.IsColorGlyph);
         if (physFont.FontRef == 0)
         {
             return;
@@ -866,7 +873,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         {
             if (!TryRasterizeColorGlyphCoreLocked(
                     physFont,
-                    cl.GlyphId,
+                    in cl, scale,
                     fontSizePhys,
                     out var colW,
                     out var colH,
@@ -897,7 +904,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
 
         if (!TryRasterizeAlphaGlyphCoreLocked(
                 physFont,
-                cl.GlyphId,
+                in cl, scale,
                 subBin * 0.25,
                 out var bmpW,
                 out var bmpH,
@@ -927,7 +934,8 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
 
     private bool TryRasterizeAlphaGlyphCoreLocked(
         in CtFontInstance physFont,
-        ushort glyphId,
+        in StyledGlyphCluster cl,
+        float scale,
         double subpixelOffsetX,
         out int bmpW,
         out int bmpH,
@@ -939,9 +947,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         bearingLeftPx = 0;
         bearingTopPx = 0;
 
-        var g = glyphId;
-        CGRect bbox = default;
-        _ = CTFontGetBoundingRectsForGlyphs(physFont.FontRef, kCTFontOrientationDefault, &g, &bbox, 1);
+        var bbox = GetInkBounds(in cl, physFont.FontRef, scale);
 
         if (bbox.Size.Width <= 0.05 || bbox.Size.Height <= 0.05)
         {
@@ -987,7 +993,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
 
                 // In bottom-up CG user space, placing baseline at drawY = -yBottomCg puts yTopCg at row 0 (top of buffer).
                 var pos = new CGPoint(-x0 + subpixelOffsetX, -yBottomCg);
-                CTFontDrawGlyphs(physFont.FontRef, &g, &pos, 1u, ctx);
+                DrawCluster(in cl, physFont.FontRef, scale, pos, ctx);
             }
             finally
             {
@@ -1020,7 +1026,8 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
 
     private bool TryRasterizeColorGlyphCoreLocked(
         in CtFontInstance physFont,
-        ushort glyphId,
+        in StyledGlyphCluster cl,
+        float scale,
         float fontSizePhys,
         out int bmpW,
         out int bmpH,
@@ -1037,14 +1044,10 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
             return false;
         }
 
-        var g = glyphId;
-        CGRect bbox = default;
-        _ = CTFontGetBoundingRectsForGlyphs(physFont.FontRef, kCTFontOrientationDefault, &g, &bbox, 1);
+        var bbox = GetInkBounds(in cl, physFont.FontRef, scale);
         if (bbox.Size.Width <= 0.5 || bbox.Size.Height <= 0.5)
         {
-            CGSize adv = default;
-            var advW = CTFontGetAdvancesForGlyphs(physFont.FontRef, kCTFontOrientationDefault, &g, &adv, 1);
-            var fallbackW = Math.Max(fontSizePhys, (float)advW);
+            var fallbackW = Math.Max(fontSizePhys, cl.AdvanceLogical * scale);
             var fallbackH = Math.Max(fontSizePhys, physFont.Ascent + physFont.Descent);
             bbox = new CGRect(new CGPoint(0.0, -physFont.Descent), new CGSize(fallbackW, fallbackH));
         }
@@ -1088,7 +1091,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
                 CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
 
                 var pos = new CGPoint(-x0, -yBottomCg);
-                CTFontDrawGlyphs(physFont.FontRef, &g, &pos, 1u, ctx);
+                DrawCluster(in cl, physFont.FontRef, scale, pos, ctx);
             }
             finally
             {
@@ -1396,6 +1399,11 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
 
         var primaryFamily = chain.Count > 0 ? chain[0] : FontOptions.PrimaryFamily;
         var primaryFont = GetOrCreateLogicalFontLocked(primaryFamily, fontSize, weight, fontStyle);
+        // Never evict lines referenced by other runs or the ellipsis of this paragraph.
+        if (destination == _clusterScratch && destination.Count == 0 && _elementCount >= MaxShapedElements)
+        {
+            ClearShapedElementsLocked();
+        }
         var baseNaturalH = primaryFont.Ascent + primaryFont.Descent + primaryFont.Leading;
         var baseLineH = lineHeightMultiplier > 0f ? fontSize * lineHeightMultiplier : MathF.Max(fontSize * 1.15f, baseNaturalH);
         var baseAscent = primaryFont.Ascent + ((baseLineH - (primaryFont.Ascent + primaryFont.Descent)) * 0.5f);
@@ -1447,6 +1455,29 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
                     IsColorGlyph: false));
                 idx += step;
                 continue;
+            }
+
+            // Keep the scalar fast path. A second ASCII code unit cannot extend this element.
+            if (idx + step < runText.Length && runText[idx + step] >= 0x80)
+            {
+                var elementLength = StringInfo.GetNextTextElementLength(runText.AsSpan(idx));
+                if (elementLength > step)
+                {
+                    var element = runText.AsSpan(idx, elementLength);
+                    var color = FontFallbackResolver.TryReadEmojiClusterLength(element, 0) > 0;
+                    var font = color
+                        ? GetOrCreateLogicalFontLocked(FontRegistryOptions.DefaultEmojiFamily, fontSize, weight, fontStyle)
+                        : primaryFont;
+                    if (TryShapeElementLocked(element, font, out var shaped))
+                    {
+                        destination.Add(new StyledGlyphCluster(cp, baseUtf16Offset + idx, elementLength,
+                            fontSize, weight, fontStyle, primaryFamily, colorRgba, backgroundRgba,
+                            decorations, decorationColorRgba, shaped.Width, baseLineH, baseAscent,
+                            shaped.Id, font.FontRef, 0, color, shaped.Line));
+                        idx += elementLength;
+                        continue;
+                    }
+                }
             }
 
             if (cp is 0xFE0E or 0xFE0F or 0x200D or 0x200B)
@@ -2379,6 +2410,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
 
         if (releaseCachedCtFonts)
         {
+            ClearShapedElementsLocked();
             _fontCache.Clear();
             _cascadeCache.Clear();
             _physicalFontCache.Clear();
