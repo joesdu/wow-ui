@@ -1,4 +1,5 @@
 using System.Globalization;
+using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Reactive;
@@ -14,7 +15,36 @@ public partial class ArcTimePicker
 {
     internal readonly record struct TimeUnitItem(int Value, string Label, bool IsSelected);
 
+    private readonly ArcPopupPortalHost _popupHost = new("ArcTimePickerPopup")
+    {
+        Kind = OverlayKind.Popover,
+        AutoSizeWidth = true,
+        AutoSizeHeight = true,
+        EstimatedWidth = 188f,
+        EstimatedHeight = 264f
+    };
+    private NodeId _popupNode = NodeId.None;
     private NodeId _hourColNode = NodeId.None;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; automatically discovers ambient manager when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _popupHost.ExplicitManager;
+        set => _popupHost.ExplicitManager = value;
+    }
+
+    /// <summary>Preferred anchor placement for the time picker popup (default <see cref="OverlayPlacement.BottomLeft"/>).</summary>
+    public OverlayPlacement Placement
+    {
+        get => _popupHost.Placement;
+        set => _popupHost.Placement = value;
+    }
+
+    /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Active portal overlay entry while open, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _popupHost.ActiveOverlay;
     private NodeId _minuteColNode = NodeId.None;
     private NodeId _secondColNode = NodeId.None;
 
@@ -271,6 +301,33 @@ public partial class ArcTimePicker
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+
+        _popupHost.Attach(
+            arena,
+            rootNode,
+            ref disposables,
+            isOpen: () => Open && !Disabled,
+            getPopupNode: () => _popupNode,
+            getAnchorNode: () => TriggerNode,
+            getViewportRect: () => ResolveViewportRect(ViewportRect),
+            refreshPopup: (a, popup) =>
+            {
+                var theme = CurrentTheme;
+                var globalToken = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+                var token = ArcPickerToken.FromGlobal(in globalToken);
+                ApplyExtendedLayoutTree(a, popup, in token);
+                StyleResolver.ResolveTree(a, popup);
+                SyncSelectedColumnScroll(a);
+            },
+            onDismissed: () =>
+            {
+                if (Open)
+                {
+                    Open = false;
+                    OnOpenChange?.Invoke(false);
+                }
+            });
+
         disposables.Add(new ReactiveEffect(() =>
         {
             _ = Open;
@@ -301,5 +358,11 @@ public partial class ArcTimePicker
         var globalToken = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcPickerToken.FromGlobal(in globalToken);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        _popupHost.RefreshTheme(arena, (a, popup) =>
+        {
+            ApplyExtendedLayoutTree(a, popup, in token);
+            StyleResolver.ResolveTree(a, popup);
+            SyncSelectedColumnScroll(a);
+        });
     }
 }

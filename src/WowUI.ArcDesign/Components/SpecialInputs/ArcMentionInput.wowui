@@ -18,7 +18,8 @@
 ) {
   return (
     <div class="arc-mention-root">
-      <div class="arc-mention-wrapper"
+      <div ref={_wrapperNode}
+           class="arc-mention-wrapper"
            class:arc-mention-focused={IsFocused}
            class:arc-mention-status-warning={Status == ArcStatus.Warning}
            class:arc-mention-status-danger={Status == ArcStatus.Danger}
@@ -38,7 +39,7 @@
                onPointerDown={HandlePointerDown} />
       </div>
       @if (IsPopupOpen) {
-        <div class="arc-mention-dropdown">
+        <scroll-view ref={_popupNode} class="arc-mention-dropdown">
           @for (var entry in IndexedSuggestions; key: entry.Key) {
             <button class="arc-mention-item"
                     class:arc-mention-item-active={entry.Index == HighlightedIndex}
@@ -51,7 +52,7 @@
               }
             </button>
           }
-        </div>
+        </scroll-view>
       }
     </div>
   );
@@ -134,14 +135,8 @@
 .arc-mention-dropdown {
   display: flex;
   flex-direction: column;
-  position: absolute;
-  top: 100%;
-  left: 0px;
-  right: 0px;
-  z-index: 60;
   max-height: 200px;
-  overflow-y: auto;
-  margin: 4px 0px 0px 0px;
+  overflow-y: scroll;
   padding: {token.Space1};
   gap: 2px;
   border-width: {token.EdgeWidth};

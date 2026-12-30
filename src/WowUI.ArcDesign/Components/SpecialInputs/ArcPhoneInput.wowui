@@ -17,7 +17,8 @@
 ) {
   return (
     <div class="arc-phone-root" onKeyDown={HandleKeyDown}>
-      <div class="arc-phone-wrapper"
+      <div ref={_wrapperNode}
+           class="arc-phone-wrapper"
            class:arc-phone-sm={Size == ArcControlSize.Small}
            class:arc-phone-lg={Size == ArcControlSize.Large}
            class:arc-phone-focused={IsFocused || IsDropdownOpen}
@@ -45,7 +46,7 @@
                onPointerDown={HandlePointerDown} />
       </div>
       @if (IsDropdownOpen) {
-        <div class="arc-phone-dropdown">
+        <scroll-view ref={_popupNode} class="arc-phone-dropdown">
           @for (var opt in DialCodeOptions; key: opt.CountryCode) {
             <button class="arc-phone-option"
                     class:arc-phone-option-selected={string.Equals(opt.DialCode, DialCode, StringComparison.Ordinal)}
@@ -56,7 +57,7 @@
               <text class="arc-phone-option-code">{opt.DialCode}</text>
             </button>
           }
-        </div>
+        </scroll-view>
       }
     </div>
   );
@@ -178,14 +179,9 @@
 .arc-phone-dropdown {
   display: flex;
   flex-direction: column;
-  position: absolute;
-  top: 100%;
-  left: 0px;
-  z-index: 60;
   min-width: 210px;
   max-height: 220px;
-  overflow-y: auto;
-  margin: 4px 0px 0px 0px;
+  overflow-y: scroll;
   padding: {token.Space1};
   gap: 2px;
   border-width: {token.EdgeWidth};

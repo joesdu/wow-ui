@@ -39,7 +39,7 @@
       </button>
 
       @if (Open) {
-        <div class="arc-date-picker-popup">
+        <div ref={_popupNode} class="arc-date-picker-popup">
           <ArcCalendar SelectedDate={Value}
                        DisplayMonth={Value ?? Today}
                        MinDate={MinDate}
@@ -47,6 +47,7 @@
                        DisabledDate={DisabledDate}
                        TimeProvider={TimeProvider}
                        ShowHeader={true}
+                       Borderless={true}
                        OnSelect={HandleCalendarSelect} />
           <div class="arc-date-picker-footer">
             <button class="arc-date-picker-footer-btn"
@@ -158,10 +159,11 @@
   flex-direction: column;
   width: {token.PanelWidth};
   background: {token.PanelBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
   border-radius: {token.PanelRadius};
   box-shadow: {token.PanelShadow};
   overflow: hidden;
-  z-index: 40;
 }
 
 .arc-date-picker-footer {
@@ -170,8 +172,8 @@
   align-items: center;
   justify-content: space-between;
   padding: {token.Global.Space2} {token.Global.Space3};
-  border-width: {token.Global.EdgeWidth};
-  border-color: {token.Global.BorderSubtle};
+  border-top-width: {token.Global.EdgeWidth};
+  border-top-color: {token.Global.BorderSubtle};
   background: {token.PanelBg};
 }
 

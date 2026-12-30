@@ -59,7 +59,7 @@
       </button>
 
       @if (Open) {
-        <div class="arc-multiselect-dropdown">
+        <div ref={_popupNode} class="arc-multiselect-dropdown">
           <div class="arc-multiselect-toolbar">
             <div class="arc-multiselect-search-row">
               <ArcIcon Name={ArcIconName.Search} Size={13f} />
@@ -248,10 +248,6 @@
 .arc-multiselect-dropdown {
   display: flex;
   flex-direction: column;
-  position: absolute;
-  top: 100%;
-  left: 0px;
-  right: 0px;
   padding: {token.Global.Space2};
   gap: {token.Global.Space2};
   background: {token.DropdownBg};
@@ -259,7 +255,6 @@
   border-color: {token.Global.Border};
   border-radius: {token.PanelRadius};
   box-shadow: {token.DropdownShadow};
-  z-index: 40;
 }
 
 .arc-multiselect-toolbar {

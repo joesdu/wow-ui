@@ -19,7 +19,7 @@
     <div class="arc-combobox"
          class:arc-combobox-open={Open}
          class:arc-combobox-disabled={Disabled}>
-      <div class="arc-combobox-control" class:arc-combobox-control-open={Open}>
+      <div ref={_controlNode} class="arc-combobox-control" class:arc-combobox-control-open={Open}>
         <ArcIcon Name={ArcIconName.Search} Size={14f} />
         <div class="arc-combobox-input-wrap">
           <input ref={InputNode}
@@ -49,11 +49,11 @@
       </div>
 
       @if (Open) {
-        <div class="arc-combobox-dropdown" onPointerDown={HandleControlPointerDown}>
+        <div ref={_popupNode} class="arc-combobox-dropdown" onPointerDown={HandleControlPointerDown}>
           <scroll-view class="arc-combobox-list">
             @if (ShowCustomOption) {
               <button class="arc-combobox-option arc-combobox-custom"
-                      tabindex="0"
+                      tabindex="-1"
                       onClick={CommitCustomQuery}>
                 <ArcIcon Name={ArcIconName.Plus} Size={14f} />
                 <text class="arc-combobox-option-label">{CustomOptionLabel}</text>
@@ -69,7 +69,7 @@
                         class:arc-combobox-option-selected={row.IsSelected}
                         class:arc-combobox-option-active={row.IsHighlighted}
                         state:disabled={row.Option.Disabled}
-                        tabindex={row.Option.Disabled ? -1 : 0}
+                        tabindex="-1"
                         onClick={() => PickOption(row.Option)}>
                   @if (row.Option.Icon != ArcIconName.None) {
                     <ArcIcon Name={row.Option.Icon} Size={15f} />
@@ -175,17 +175,12 @@
 .arc-combobox-dropdown {
   display: flex;
   flex-direction: column;
-  position: absolute;
-  top: 100%;
-  left: 0px;
-  right: 0px;
   padding: {token.Global.Space1};
   background: {token.DropdownBg};
   border-width: {token.Global.EdgeWidth};
   border-color: {token.Global.Border};
   border-radius: {token.PanelRadius};
   box-shadow: {token.DropdownShadow};
-  z-index: 40;
 }
 
 .arc-combobox-list {

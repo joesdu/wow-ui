@@ -1,5 +1,7 @@
 using System.Globalization;
+using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -16,6 +18,34 @@ public partial class ArcMultiSelect<TValue>
     internal readonly record struct MultiOptionRow(int Index, ArcSelectOption<TValue> Option, bool IsSelected);
 
     private readonly ArcScopedState<string> _searchQuery = new(string.Empty);
+    private readonly ArcPopupPortalHost _popupHost = new("ArcMultiSelectPopup")
+    {
+        MatchAnchorWidth = true,
+        MinPopupWidth = 220f,
+        EstimatedWidth = 260f,
+        EstimatedHeight = 260f
+    };
+    private NodeId _popupNode = NodeId.None;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; automatically discovers ambient manager when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _popupHost.ExplicitManager;
+        set => _popupHost.ExplicitManager = value;
+    }
+
+    /// <summary>Preferred anchor placement for the dropdown popup (default <see cref="OverlayPlacement.BottomLeft"/>).</summary>
+    public OverlayPlacement Placement
+    {
+        get => _popupHost.Placement;
+        set => _popupHost.Placement = value;
+    }
+
+    /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Active portal overlay entry while open, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _popupHost.ActiveOverlay;
 
     /// <summary>Value equality comparer used to match selected items against <see cref="Options"/>.</summary>
     public IEqualityComparer<TValue> Comparer { get; set; } = EqualityComparer<TValue>.Default;
@@ -269,6 +299,33 @@ public partial class ArcMultiSelect<TValue>
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+
+        _popupHost.Attach(
+            arena,
+            rootNode,
+            ref disposables,
+            isOpen: () => Open && !Disabled,
+            getPopupNode: () => _popupNode,
+            getAnchorNode: () => TriggerNode,
+            getViewportRect: () => ResolveViewportRect(ViewportRect),
+            refreshPopup: (a, popup) =>
+            {
+                var theme = CurrentTheme;
+                var globalToken = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+                var token = ArcSelectToken.FromGlobal(in globalToken);
+                ApplyExtendedLayoutTree(a, popup, in token);
+                StyleResolver.ResolveTree(a, popup);
+            },
+            onDismissed: () =>
+            {
+                _searchQuery.Value = string.Empty;
+                if (Open)
+                {
+                    Open = false;
+                    OnOpenChange?.Invoke(false);
+                }
+            });
+
         disposables.Add(new ReactiveEffect(() =>
         {
             if (!arena.IsAlive(rootNode)) return;
@@ -295,5 +352,10 @@ public partial class ArcMultiSelect<TValue>
         var globalToken = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcSelectToken.FromGlobal(in globalToken);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        _popupHost.RefreshTheme(arena, (a, popup) =>
+        {
+            ApplyExtendedLayoutTree(a, popup, in token);
+            StyleResolver.ResolveTree(a, popup);
+        });
     }
 }

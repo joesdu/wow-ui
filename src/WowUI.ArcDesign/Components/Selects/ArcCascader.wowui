@@ -36,7 +36,7 @@
       </button>
 
       @if (Open) {
-        <div class="arc-cascader-popup">
+        <div ref={_popupNode} class="arc-cascader-popup">
           @if (ActiveColumns.Count == 0) {
             <div class="arc-cascader-empty">
               <text class="arc-cascader-empty-text">No options</text>
@@ -145,9 +145,6 @@
 .arc-cascader-popup {
   display: flex;
   flex-direction: row;
-  position: absolute;
-  top: 100%;
-  left: 0px;
   padding: {token.Global.Space1};
   gap: {token.Global.Space1};
   background: {token.DropdownBg};
@@ -155,7 +152,6 @@
   border-color: {token.Global.Border};
   border-radius: {token.PanelRadius};
   box-shadow: {token.DropdownShadow};
-  z-index: 40;
 }
 
 .arc-cascader-column {

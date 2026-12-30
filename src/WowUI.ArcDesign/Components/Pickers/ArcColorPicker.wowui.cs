@@ -1,6 +1,7 @@
 using System.Globalization;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -39,6 +40,15 @@ public partial class ArcColorPicker
     private readonly ArcScopedState<float> _val = new(0.94f);
     private readonly ArcScopedState<float> _alpha = new(1f);
     private readonly ArcScopedState<string> _hexDraft = new(string.Empty);
+    private readonly ArcPopupPortalHost _popupHost = new("ArcColorPickerPopup")
+    {
+        Kind = OverlayKind.Popover,
+        AutoSizeWidth = true,
+        AutoSizeHeight = true,
+        EstimatedWidth = 250f,
+        EstimatedHeight = 264f
+    };
+    private NodeId _popupNode = NodeId.None;
     private NodeId _svPadNode = NodeId.None;
     private NodeId _svPathNode = NodeId.None;
     private NodeId _lastSvPathNode = NodeId.None;
@@ -58,6 +68,26 @@ public partial class ArcColorPicker
 
     /// <summary>Trigger size preset.</summary>
     public ArcControlSize Size { get; set; } = ArcControlSize.Medium;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; automatically discovers ambient manager when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _popupHost.ExplicitManager;
+        set => _popupHost.ExplicitManager = value;
+    }
+
+    /// <summary>Preferred anchor placement for the color picker popup (default <see cref="OverlayPlacement.BottomLeft"/>).</summary>
+    public OverlayPlacement Placement
+    {
+        get => _popupHost.Placement;
+        set => _popupHost.Placement = value;
+    }
+
+    /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Active portal overlay entry while open, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _popupHost.ActiveOverlay;
 
     /// <summary>Callback invoked when the color picker popup opens or closes.</summary>
     public Action<bool>? OnOpenChange { get; set; }
@@ -459,7 +489,7 @@ public partial class ArcColorPicker
 
     private void SyncHueSpectrum(NodeArena arena)
     {
-        if (!_lastHuePathNode.IsNone && _lastHuePathNode != _huePathNode && arena.IsAlive(_lastHuePathNode))
+        if (!_lastHuePathNode.IsNone && _lastHuePathNode != _huePathNode)
         {
             VectorPathTable.TryGetFor(arena)?.Clear(arena, _lastHuePathNode);
         }
@@ -469,7 +499,7 @@ public partial class ArcColorPicker
             VectorPathTable.For(arena).Set(arena, _huePathNode, SharedHueSpectrumSpec);
         }
 
-        if (!_lastSvPathNode.IsNone && _lastSvPathNode != _svPathNode && arena.IsAlive(_lastSvPathNode))
+        if (!_lastSvPathNode.IsNone && _lastSvPathNode != _svPathNode)
         {
             VectorPathTable.TryGetFor(arena)?.Clear(arena, _lastSvPathNode);
         }
@@ -516,6 +546,32 @@ public partial class ArcColorPicker
             SyncHueSpectrum(arena);
         }, scheduler));
 
+        _popupHost.Attach(
+            arena,
+            rootNode,
+            ref disposables,
+            isOpen: () => Open && !Disabled,
+            getPopupNode: () => _popupNode,
+            getAnchorNode: () => TriggerNode,
+            getViewportRect: () => ResolveViewportRect(ViewportRect),
+            refreshPopup: (a, popup) =>
+            {
+                var theme = CurrentTheme;
+                var globalToken = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+                var token = ArcPickerToken.FromGlobal(in globalToken);
+                ApplyExtendedLayoutTree(a, popup, in token);
+                StyleResolver.ResolveTree(a, popup);
+                SyncHueSpectrum(a);
+            },
+            onDismissed: () =>
+            {
+                if (Open)
+                {
+                    Open = false;
+                    OnOpenChange?.Invoke(false);
+                }
+            });
+
         disposables.Add(new ReactiveEffect(() =>
         {
             if (!arena.IsAlive(rootNode)) return;
@@ -531,11 +587,11 @@ public partial class ArcColorPicker
 
         disposables.Add(new ActionDisposable(() =>
         {
-            if (!_lastHuePathNode.IsNone && arena.IsAlive(_lastHuePathNode))
+            if (!_lastHuePathNode.IsNone)
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, _lastHuePathNode);
             }
-            if (!_lastSvPathNode.IsNone && arena.IsAlive(_lastSvPathNode))
+            if (!_lastSvPathNode.IsNone)
             {
                 VectorPathTable.TryGetFor(arena)?.Clear(arena, _lastSvPathNode);
             }
@@ -555,5 +611,10 @@ public partial class ArcColorPicker
         var globalToken = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcPickerToken.FromGlobal(in globalToken);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        _popupHost.RefreshTheme(arena, (a, popup) =>
+        {
+            ApplyExtendedLayoutTree(a, popup, in token);
+            StyleResolver.ResolveTree(a, popup);
+        });
     }
 }

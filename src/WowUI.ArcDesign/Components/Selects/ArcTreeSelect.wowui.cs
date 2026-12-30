@@ -1,4 +1,6 @@
+using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -27,6 +29,34 @@ public partial class ArcTreeSelect
 
     private readonly ArcScopedState<int> _expandVersion = new(0);
     private readonly HashSet<string> _expandedKeys = [with(StringComparer.Ordinal)];
+    private readonly ArcPopupPortalHost _popupHost = new("ArcTreeSelectPopup")
+    {
+        MatchAnchorWidth = true,
+        MinPopupWidth = 220f,
+        EstimatedWidth = 260f,
+        EstimatedHeight = 240f
+    };
+    private NodeId _popupNode = NodeId.None;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; automatically discovers ambient manager when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _popupHost.ExplicitManager;
+        set => _popupHost.ExplicitManager = value;
+    }
+
+    /// <summary>Preferred anchor placement for the tree dropdown popup (default <see cref="OverlayPlacement.BottomLeft"/>).</summary>
+    public OverlayPlacement Placement
+    {
+        get => _popupHost.Placement;
+        set => _popupHost.Placement = value;
+    }
+
+    /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Active portal overlay entry while open, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _popupHost.ActiveOverlay;
 
     /// <summary>Placeholder text displayed when no keys are selected.</summary>
     public string Placeholder { get; set; } = "Select node...";
@@ -278,6 +308,32 @@ public partial class ArcTreeSelect
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+
+        _popupHost.Attach(
+            arena,
+            rootNode,
+            ref disposables,
+            isOpen: () => Open && !Disabled,
+            getPopupNode: () => _popupNode,
+            getAnchorNode: () => TriggerNode,
+            getViewportRect: () => ResolveViewportRect(ViewportRect),
+            refreshPopup: (a, popup) =>
+            {
+                var theme = CurrentTheme;
+                var globalToken = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+                var token = ArcSelectToken.FromGlobal(in globalToken);
+                ApplyExtendedLayoutTree(a, popup, in token);
+                StyleResolver.ResolveTree(a, popup);
+            },
+            onDismissed: () =>
+            {
+                if (Open)
+                {
+                    Open = false;
+                    OnOpenChange?.Invoke(false);
+                }
+            });
+
         disposables.Add(new ReactiveEffect(() =>
         {
             if (!arena.IsAlive(rootNode)) return;
@@ -303,5 +359,10 @@ public partial class ArcTreeSelect
         var globalToken = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcSelectToken.FromGlobal(in globalToken);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        _popupHost.RefreshTheme(arena, (a, popup) =>
+        {
+            ApplyExtendedLayoutTree(a, popup, in token);
+            StyleResolver.ResolveTree(a, popup);
+        });
     }
 }

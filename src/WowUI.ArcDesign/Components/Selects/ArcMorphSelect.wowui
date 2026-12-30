@@ -17,19 +17,20 @@
          class:arc-morph-select-expanded={Expanded}
          class:arc-morph-select-disabled={Disabled}
          onKeyDown={HandleKeyDown}>
-      @if (!Expanded) {
-        <button class="arc-morph-badge"
-                state:disabled={Disabled}
-                tabindex={Disabled ? -1 : 0}
-                onClick={Expand}>
-          @if (SelectedIcon != ArcIconName.None) {
-            <ArcIcon Name={SelectedIcon} Size={14f} />
-          }
-          <text class="arc-morph-badge-label">{SelectedLabel}</text>
-          <ArcIcon Name={ArcIconName.ChevronsUpDown} Size={13f} />
-        </button>
-      } @else {
-        <div class="arc-morph-panel">
+      <button ref={TriggerNode}
+              class="arc-morph-badge"
+              class:arc-morph-badge-hidden={Expanded}
+              state:disabled={Disabled}
+              tabindex={Disabled || Expanded ? -1 : 0}
+              onClick={Expand}>
+        @if (SelectedIcon != ArcIconName.None) {
+          <ArcIcon Name={SelectedIcon} Size={14f} />
+        }
+        <text class="arc-morph-badge-label">{SelectedLabel}</text>
+        <ArcIcon Name={ArcIconName.ChevronsUpDown} Size={13f} />
+      </button>
+      @if (Expanded) {
+        <div ref={_popupNode} class="arc-morph-panel">
           <div class="arc-morph-header">
             <text class="arc-morph-header-title">{SelectedLabel}</text>
             <button class="arc-morph-collapse"
@@ -90,6 +91,10 @@
   &:hover {
     border-color: {token.TriggerHoverBorder};
     background: {token.OptionHoverBg};
+  }
+
+  &.arc-morph-badge-hidden {
+    visibility: hidden;
   }
 }
 

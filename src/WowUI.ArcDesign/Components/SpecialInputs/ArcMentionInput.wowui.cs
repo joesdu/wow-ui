@@ -28,10 +28,34 @@ public partial class ArcMentionInput : IArcFormStatusTarget, IArcFormDisabledTar
     private readonly ArcScopedState<string> _activeQuery = new(string.Empty);
     private readonly ArcScopedState<bool> _triggerActive = new(false);
     private readonly ArcScopedState<int> _highlightedIndex = new(0);
+    private readonly ArcPopupPortalHost _popupHost = new("ArcMentionInputPopup")
+    {
+        MatchAnchorWidth = true,
+        MinPopupWidth = 180f,
+        EstimatedWidth = 240f,
+        EstimatedHeight = 160f,
+        AllowAnchorPointerEvents = true,
+        RestoreFocusOnClose = false
+    };
     private readonly ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private NodeId _wrapperNode = NodeId.None;
+    private NodeId _popupNode = NodeId.None;
     private int _triggerStartIndex = -1;
     private int _triggerEndIndex = -1;
     private bool _suppressModelSync;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; automatically discovers ambient manager when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _popupHost.ExplicitManager;
+        set => _popupHost.ExplicitManager = value;
+    }
+
+    /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Active portal overlay entry while open, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _popupHost.ActiveOverlay;
 
     /// <summary>Underlying text editing model.</summary>
     public TextEditModel EditModel { get; } = new(isMultiline: false);
@@ -166,6 +190,24 @@ public partial class ArcMentionInput : IArcFormStatusTarget, IArcFormDisabledTar
         var inputNode = InputNode;
         var scheduler = ReactiveScheduler.Current;
 
+        _popupHost.Attach(
+            arena,
+            rootNode,
+            ref disposables,
+            isOpen: () => IsPopupOpen,
+            getPopupNode: () => _popupNode,
+            getAnchorNode: () => !_wrapperNode.IsNone ? _wrapperNode : rootNode,
+            getViewportRect: () => ResolveViewportRect(ViewportRect),
+            refreshPopup: (a, popup) =>
+            {
+                var theme = CurrentTheme;
+                var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+                var token = ArcFieldToken.FromGlobal(in global);
+                ApplyExtendedLayoutTree(a, popup, in token);
+                StyleResolver.ResolveTree(a, popup);
+            },
+            onDismissed: DismissPopup);
+
         if (!inputNode.IsNone)
         {
             void OnModelTextChanged()
@@ -228,6 +270,11 @@ public partial class ArcMentionInput : IArcFormStatusTarget, IArcFormDisabledTar
         var global = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcFieldToken.FromGlobal(in global);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        _popupHost.RefreshTheme(arena, (a, popup) =>
+        {
+            ApplyExtendedLayoutTree(a, popup, in token);
+            StyleResolver.ResolveTree(a, popup);
+        });
     }
 
     protected override void SyncSemantics(NodeArena arena, NodeId rootNode)

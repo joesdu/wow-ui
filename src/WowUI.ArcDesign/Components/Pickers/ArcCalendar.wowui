@@ -13,10 +13,11 @@
   Func<DateOnly, bool>? DisabledDate = null,
   TimeProvider? TimeProvider = null,
   bool ShowHeader = true,
+  bool Borderless = false,
   Action<DateOnly>? OnSelect = null
 ) {
   return (
-    <div class="arc-calendar">
+    <div class="arc-calendar" class:arc-calendar-borderless={Borderless}>
       @if (ShowHeader) {
         <div class="arc-calendar-header">
           <div class="arc-calendar-nav-group">
@@ -92,12 +93,18 @@
   display: flex;
   flex-direction: column;
   width: {token.PanelWidth};
+  flex-shrink: 0;
   padding: {token.Global.Space3};
   gap: {token.Global.Space2};
   background: {token.PanelBg};
   border-width: {token.Global.EdgeWidth};
   border-color: {token.Global.Border};
   border-radius: {token.PanelRadius};
+
+  &.arc-calendar-borderless {
+    border-width: 0px;
+    border-radius: 0px;
+  }
 }
 
 .arc-calendar-header {

@@ -1074,6 +1074,11 @@ public sealed class WowUIMobileSession : IMobileSystemBarsController, IDisposabl
             ApplyTheme();
             Pipeline.RequestFrame();
         }
+        if (Context.Overlays.HasOpenOverlays
+            && Context.Overlays.SyncActiveAnchors(new LayoutRect(0f, 0f, metrics.LogicalWidth, metrics.LogicalHeight)) > 0)
+        {
+            Pipeline.RequestFrame();
+        }
         if (!frame.Skipped)
         {
             RenderedFrames++;

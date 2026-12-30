@@ -1,4 +1,6 @@
+using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -18,6 +20,32 @@ public readonly record struct ArcMorphSelectOption(
 public partial class ArcMorphSelect
 {
     internal readonly record struct MorphOptionRow(ArcMorphSelectOption Option, bool IsSelected);
+
+    private readonly ArcPopupPortalHost _popupHost = new("ArcMorphSelectPopup")
+    {
+        AutoSizeWidth = true,
+        AutoSizeHeight = true,
+        AlignToAnchorOrigin = true,
+        EstimatedWidth = 204f,
+        EstimatedHeight = 164f
+    };
+    private NodeId _popupNode = NodeId.None;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; automatically discovers ambient manager when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _popupHost.ExplicitManager;
+        set => _popupHost.ExplicitManager = value;
+    }
+
+    /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Trigger pill badge node in <see cref="NodeArena"/>.</summary>
+    public NodeId TriggerNode { get; private set; } = NodeId.None;
+
+    /// <summary>Active portal overlay entry while expanded, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _popupHost.ActiveOverlay;
 
     /// <summary>Fallback label when no option matches <see cref="SelectedValue"/>.</summary>
     public string Placeholder { get; set; } = "Choose...";
@@ -129,6 +157,32 @@ public partial class ArcMorphSelect
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+
+        _popupHost.Attach(
+            arena,
+            rootNode,
+            ref disposables,
+            isOpen: () => Expanded && !Disabled,
+            getPopupNode: () => _popupNode,
+            getAnchorNode: () => TriggerNode,
+            getViewportRect: () => ResolveViewportRect(ViewportRect),
+            refreshPopup: (a, popup) =>
+            {
+                var theme = CurrentTheme;
+                var globalToken = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+                var token = ArcSelectToken.FromGlobal(in globalToken);
+                ApplyExtendedLayoutTree(a, popup, in token);
+                StyleResolver.ResolveTree(a, popup);
+            },
+            onDismissed: () =>
+            {
+                if (Expanded)
+                {
+                    Expanded = false;
+                    OnExpandedChange?.Invoke(false);
+                }
+            });
+
         disposables.Add(new ReactiveEffect(() =>
         {
             if (!arena.IsAlive(rootNode)) return;
@@ -154,5 +208,10 @@ public partial class ArcMorphSelect
         var globalToken = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcSelectToken.FromGlobal(in globalToken);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        _popupHost.RefreshTheme(arena, (a, popup) =>
+        {
+            ApplyExtendedLayoutTree(a, popup, in token);
+            StyleResolver.ResolveTree(a, popup);
+        });
     }
 }

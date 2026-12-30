@@ -128,6 +128,24 @@ public sealed class OverlayOptions
     /// <summary>Optional anchor placement request evaluated via <see cref="OverlayPositioner.Compute"/> on open.</summary>
     public OverlayPlacementRequest? AnchorPlacement { get; init; }
 
+    /// <summary>When true, keeps <c>width: auto</c> on the portal container so it shrink-wraps its content and repositions as intrinsic width changes.</summary>
+    public bool AutoSizeWidth { get; init; }
+
+    /// <summary>When true, keeps <c>height: auto</c> on the portal container so it shrink-wraps its content and repositions as intrinsic height changes.</summary>
+    public bool AutoSizeHeight { get; init; }
+
+    /// <summary>When true, matches the portal container's width to the live <see cref="AnchorNode"/> width (clamped to <see cref="MinPopupWidth"/>).</summary>
+    public bool MatchAnchorWidth { get; init; }
+
+    /// <summary>Minimum logical width floor applied when <see cref="MatchAnchorWidth"/> is true.</summary>
+    public float MinPopupWidth { get; init; }
+
+    /// <summary>When true, pointer presses inside <see cref="AnchorNode"/> pass through to the anchor controls instead of triggering <see cref="DismissOnClickOutside"/>.</summary>
+    public bool AllowAnchorPointerEvents { get; init; }
+
+    /// <summary>When true, offsets vertical placement by <c>-AnchorRect.Height</c> so the popup overlays the anchor's top-left origin in place.</summary>
+    public bool AlignToAnchorOrigin { get; init; }
+
     /// <summary>Callback invoked right before the overlay nodes and subscriptions are torn down.</summary>
     public Action<OverlayEntry, OverlayDismissReason>? OnDismissing { get; init; }
 
@@ -167,6 +185,12 @@ public sealed class OverlayEntry
         PreviousFocusedNode = previousFocusedNode;
         AnchorNode = options.AnchorNode;
         AnchorPlacement = options.AnchorPlacement;
+        AutoSizeWidth = options.AutoSizeWidth && !options.MatchAnchorWidth;
+        AutoSizeHeight = options.AutoSizeHeight;
+        MatchAnchorWidth = options.MatchAnchorWidth;
+        MinPopupWidth = MathF.Max(0f, options.MinPopupWidth);
+        AllowAnchorPointerEvents = options.AllowAnchorPointerEvents;
+        AlignToAnchorOrigin = options.AlignToAnchorOrigin;
         OnDismissing = options.OnDismissing;
         OnClosed = options.OnClosed;
         IsOpen = true;
@@ -225,6 +249,12 @@ public sealed class OverlayEntry
 
     internal bool IsAutoHeightCentered { get; set; }
     internal bool NeedsAnchorReposition { get; set; }
+    internal bool AutoSizeWidth { get; set; }
+    internal bool AutoSizeHeight { get; set; }
+    internal bool MatchAnchorWidth { get; set; }
+    internal float MinPopupWidth { get; set; }
+    internal bool AllowAnchorPointerEvents { get; set; }
+    internal bool AlignToAnchorOrigin { get; set; }
 
     internal PortalOverlayManager Owner { get; }
     internal Action<OverlayEntry, OverlayDismissReason>? OnDismissing { get; }
@@ -448,7 +478,25 @@ public sealed class PortalOverlayManager : IDisposable
 
         if (options.AnchorPlacement is { } placementRequest)
         {
-            ApplyPlacementCore(entry, placementRequest);
+            var anchorBox = placementRequest.AnchorRect;
+            if (anchorBox.Width <= 0f && anchorBox.Height <= 0f && !options.AnchorNode.IsNone && Arena.IsAlive(options.AnchorNode))
+            {
+                anchorBox = OverlayPositioner.ComputeNodeViewportRect(Arena, options.AnchorNode);
+            }
+            var initialW = entry.MatchAnchorWidth
+                ? (anchorBox.Width > 1f ? MathF.Max(entry.MinPopupWidth, anchorBox.Width) : MathF.Max(entry.MinPopupWidth, placementRequest.PopupWidth))
+                : placementRequest.PopupWidth;
+            var initialOffset = entry.AlignToAnchorOrigin && anchorBox.Height > 0f
+                ? -anchorBox.Height
+                : placementRequest.Offset;
+            var normalizedRequest = placementRequest with
+            {
+                AnchorRect = anchorBox,
+                PopupWidth = initialW,
+                Offset = initialOffset
+            };
+            entry.NeedsAnchorReposition = anchorBox.Width <= 0f && anchorBox.Height <= 0f;
+            ApplyPlacementCore(entry, normalizedRequest);
         }
         else if (options.InitialRect is { } initialRect)
         {
@@ -619,10 +667,24 @@ public sealed class PortalOverlayManager : IDisposable
                 continue;
             }
 
+            var contentBox = Arena.GetBoxModel(entry.ContentNode).BorderBox;
+            var measuredWidthChanged = entry.AutoSizeWidth
+                && contentBox.Width > 0f
+                && (entry.AnchorPlacement is not { } pw || MathF.Abs(pw.PopupWidth - contentBox.Width) > 0.5f);
+            var measuredHeightChanged = entry.AutoSizeHeight
+                && contentBox.Height > 0f
+                && (entry.AnchorPlacement is not { } ph || MathF.Abs(ph.PopupHeight - contentBox.Height) > 0.5f);
+            var matchedWidthChanged = entry.MatchAnchorWidth
+                && anchorBox.Width > 1f
+                && (entry.AnchorPlacement is not { } mw || MathF.Abs(mw.PopupWidth - MathF.Max(entry.MinPopupWidth, anchorBox.Width)) > 0.5f);
+
             var needsUpdate = entry.NeedsAnchorReposition
                 || entry.AnchorPlacement is not { } prev
                 || prev.AnchorRect != anchorBox
-                || (viewportRect.Width > 0f && viewportRect.Height > 0f && prev.ViewportRect != viewportRect);
+                || (viewportRect.Width > 0f && viewportRect.Height > 0f && prev.ViewportRect != viewportRect)
+                || measuredWidthChanged
+                || measuredHeightChanged
+                || matchedWidthChanged;
 
             if (needsUpdate && RepositionToAnchor(entry, viewportRect).HasValue)
             {
@@ -880,7 +942,8 @@ public sealed class PortalOverlayManager : IDisposable
                 continue;
             }
 
-            if (IsPointInsideOverlay(entry, x, y))
+            if (IsPointInsideOverlay(entry, x, y)
+                || (entry.AllowAnchorPointerEvents && IsPointInsideNodeViewport(entry.AnchorNode, x, y)))
             {
                 affectedEntry = entry;
                 return OverlayPointerOutcome.ContentHit;
@@ -1021,13 +1084,48 @@ public sealed class PortalOverlayManager : IDisposable
 
         var prev = entry.AnchorPlacement;
         var contentBox = Arena.GetBoxModel(entry.ContentNode).BorderBox;
-        var resolvedW = popupWidth ?? (prev is { PopupWidth: > 0f } ? prev.Value.PopupWidth : contentBox.Width);
-        var resolvedH = popupHeight ?? (prev is { PopupHeight: > 0f } ? prev.Value.PopupHeight : contentBox.Height);
         var anchorRect = OverlayPositioner.ComputeNodeViewportRect(Arena, entry.AnchorNode);
         if (anchorRect.Width > 0f || anchorRect.Height > 0f)
         {
             entry.NeedsAnchorReposition = false;
         }
+
+        float resolvedW;
+        if (popupWidth.HasValue)
+        {
+            resolvedW = popupWidth.Value;
+        }
+        else if (entry.MatchAnchorWidth)
+        {
+            resolvedW = anchorRect.Width > 1f
+                ? MathF.Max(entry.MinPopupWidth, anchorRect.Width)
+                : MathF.Max(entry.MinPopupWidth, prev?.PopupWidth ?? contentBox.Width);
+        }
+        else if (entry.AutoSizeWidth)
+        {
+            resolvedW = contentBox.Width > 0f ? contentBox.Width : (prev?.PopupWidth ?? 0f);
+        }
+        else
+        {
+            resolvedW = prev is { PopupWidth: > 0f } ? prev.Value.PopupWidth : contentBox.Width;
+        }
+
+        float resolvedH;
+        if (popupHeight.HasValue)
+        {
+            resolvedH = popupHeight.Value;
+        }
+        else if (entry.AutoSizeHeight)
+        {
+            resolvedH = contentBox.Height > 0f ? contentBox.Height : (prev?.PopupHeight ?? 0f);
+        }
+        else
+        {
+            resolvedH = prev is { PopupHeight: > 0f } ? prev.Value.PopupHeight : contentBox.Height;
+        }
+
+        var resolvedOffset = offset
+            ?? (entry.AlignToAnchorOrigin && anchorRect.Height > 0f ? -anchorRect.Height : (prev?.Offset ?? 4f));
 
         var request = new OverlayPlacementRequest(
             AnchorRect: anchorRect,
@@ -1035,7 +1133,7 @@ public sealed class PortalOverlayManager : IDisposable
             PopupHeight: resolvedH,
             ViewportRect: viewportRect,
             Placement: placement ?? prev?.Placement ?? OverlayPlacement.BottomLeft,
-            Offset: offset ?? prev?.Offset ?? 4f,
+            Offset: resolvedOffset,
             ViewportPadding: viewportPadding ?? prev?.ViewportPadding ?? 8f,
             AutoFlip: autoFlip ?? prev?.AutoFlip ?? true,
             AutoShift: autoShift ?? prev?.AutoShift ?? true,
@@ -1166,14 +1264,33 @@ public sealed class PortalOverlayManager : IDisposable
         ext.InsetRight = LayoutLength.Auto;
         ext.InsetBottom = LayoutLength.Auto;
         ext.AutoMargins = AutoMarginEdges.None;
-        if (rect.Width > 0f)
+        if (entry.AutoSizeWidth)
+        {
+            ext.Width = LayoutLength.Auto;
+        }
+        else if (rect.Width > 0f)
         {
             ext.Width = LayoutLength.Px(rect.Width);
         }
-        if (rect.Height > 0f)
+
+        if (entry.AutoSizeHeight)
+        {
+            ext.Height = LayoutLength.Auto;
+        }
+        else if (rect.Height > 0f)
         {
             ext.Height = LayoutLength.Px(rect.Height);
         }
+    }
+
+    private bool IsPointInsideNodeViewport(NodeId node, float x, float y)
+    {
+        if (node.IsNone || !Arena.IsAlive(node))
+        {
+            return false;
+        }
+        var rect = OverlayPositioner.ComputeNodeViewportRect(Arena, node);
+        return (rect.Width > 0f || rect.Height > 0f) && rect.Contains(x, y);
     }
 
     private bool IsPointInsideOverlay(OverlayEntry entry, float x, float y)

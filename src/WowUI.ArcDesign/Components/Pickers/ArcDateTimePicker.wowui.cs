@@ -1,5 +1,7 @@
 using System.Globalization;
+using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -12,6 +14,39 @@ namespace WowUI.ArcDesign;
 public partial class ArcDateTimePicker
 {
     internal readonly record struct DateTimeUnitItem(int Value, string Label, bool IsSelected);
+
+    private readonly ArcPopupPortalHost _popupHost = new("ArcDateTimePickerPopup")
+    {
+        Kind = OverlayKind.Popover,
+        AutoSizeWidth = true,
+        AutoSizeHeight = true,
+        EstimatedWidth = 400f,
+        EstimatedHeight = 352f
+    };
+    private NodeId _popupNode = NodeId.None;
+    private NodeId _hourColNode = NodeId.None;
+    private NodeId _minuteColNode = NodeId.None;
+    private NodeId _secondColNode = NodeId.None;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; automatically discovers ambient manager when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _popupHost.ExplicitManager;
+        set => _popupHost.ExplicitManager = value;
+    }
+
+    /// <summary>Preferred anchor placement for the date-time popup (default <see cref="OverlayPlacement.BottomLeft"/>).</summary>
+    public OverlayPlacement Placement
+    {
+        get => _popupHost.Placement;
+        set => _popupHost.Placement = value;
+    }
+
+    /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Active portal overlay entry while open, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _popupHost.ActiveOverlay;
 
     /// <summary>Placeholder displayed when <see cref="Value"/> is <see langword="null"/>.</summary>
     public string Placeholder { get; set; } = "Select date & time";
@@ -173,6 +208,44 @@ public partial class ArcDateTimePicker
         }
     }
 
+    private void HandleHourScroll(RoutedEvent evt) => ScrollColumn(_hourColNode, evt);
+    private void HandleMinuteScroll(RoutedEvent evt) => ScrollColumn(_minuteColNode, evt);
+    private void HandleSecondScroll(RoutedEvent evt) => ScrollColumn(_secondColNode, evt);
+
+    private void ScrollColumn(NodeId colNode, RoutedEvent evt)
+    {
+        if (MountedArena is { } arena && !colNode.IsNone && arena.IsAlive(colNode))
+        {
+            if (LayoutStyleTable.ScrollBy(arena, colNode, 0f, evt.DeltaY))
+            {
+                evt.StopPropagation();
+            }
+        }
+    }
+
+    private void SyncSelectedColumnScroll(NodeArena arena)
+    {
+        if (!Open) return;
+        var global = CurrentArcToken;
+        var token = ArcPickerToken.FromGlobal(in global);
+        var stride = token.CellSize + 2f;
+        var cur = ActiveTimeOnly;
+        ScrollColumnToIndex(arena, _hourColNode, cur.Hour, stride);
+        ScrollColumnToIndex(arena, _minuteColNode, cur.Minute, stride);
+        if (ShowSeconds)
+        {
+            ScrollColumnToIndex(arena, _secondColNode, cur.Second, stride);
+        }
+    }
+
+    private static void ScrollColumnToIndex(NodeArena arena, NodeId colNode, int index, float stride)
+    {
+        if (colNode.IsNone || !arena.IsAlive(colNode) || index < 0) return;
+        LayoutStyleTable.Edit(arena, colNode).OverflowY = OverflowMode.Scroll;
+        var targetY = MathF.Max(0f, (index - 1) * stride);
+        LayoutStyleTable.SetScrollOffset(arena, colNode, 0f, targetY);
+    }
+
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
@@ -182,9 +255,40 @@ public partial class ArcDateTimePicker
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+
+        _popupHost.Attach(
+            arena,
+            rootNode,
+            ref disposables,
+            isOpen: () => Open && !Disabled,
+            getPopupNode: () => _popupNode,
+            getAnchorNode: () => TriggerNode,
+            getViewportRect: () => ResolveViewportRect(ViewportRect),
+            refreshPopup: (a, popup) =>
+            {
+                var theme = CurrentTheme;
+                var globalToken = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+                var token = ArcPickerToken.FromGlobal(in globalToken);
+                ApplyExtendedLayoutTree(a, popup, in token);
+                StyleResolver.ResolveTree(a, popup);
+                SyncSelectedColumnScroll(a);
+            },
+            onDismissed: () =>
+            {
+                if (Open)
+                {
+                    Open = false;
+                    OnOpenChange?.Invoke(false);
+                }
+            });
+
         disposables.Add(new ReactiveEffect(() =>
         {
+            _ = Open;
+            _ = Value;
+            _ = ShowSeconds;
             if (!arena.IsAlive(rootNode)) return;
+            SyncSelectedColumnScroll(arena);
             ApplyRootSemantics(
                 arena,
                 rootNode,
@@ -213,5 +317,12 @@ public partial class ArcDateTimePicker
         {
             StyleResolver.RegisterScopedStyleSheet(arena, calSheet);
         }
+
+        _popupHost.RefreshTheme(arena, (a, popup) =>
+        {
+            ApplyExtendedLayoutTree(a, popup, in token);
+            StyleResolver.ResolveTree(a, popup);
+            SyncSelectedColumnScroll(a);
+        });
     }
 }

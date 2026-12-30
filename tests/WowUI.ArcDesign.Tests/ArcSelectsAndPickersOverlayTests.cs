@@ -1,0 +1,466 @@
+using WowUI.ArcDesign;
+using WowUI.Controls;
+using WowUI.Core;
+using WowUI.Desktop;
+using WowUI.Layout;
+using WowUI.Platform.Abstractions;
+using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Web;
+using WowUI.Style;
+using Xunit;
+
+namespace WowUI.Tests;
+
+/// <summary>
+/// Regression suite verifying that all Arc Design select dropdowns and date/time/color pickers:
+/// 1. Mount their floating panels in <see cref="PortalOverlayManager"/> above sibling cards and <c>overflow: hidden</c> containers.
+/// 2. Never stretch or enlarge their parent <see cref="ArcCard"/> / form container when opened.
+/// 3. Size <see cref="ArcDateTimePicker"/> tightly to its calendar + time columns without trailing right-side whitespace.
+/// 4. Support hit-tested selection inside the floating overlay, light-dismiss on outside click, and zero-leak teardown.
+/// </summary>
+public sealed class ArcSelectsAndPickersOverlayTests
+{
+    [Fact]
+    public void AllSelectsAndPickers_OpenInTopmostPortal_EscapeCardOverflow_AndNeverEnlargeParentContainer()
+    {
+        var builder = WowUIDesktopApplication.CreateSlimBuilder(["--headless"]);
+        builder.Window.Width = 1280;
+        builder.Window.Height = 920;
+        builder.UseArcDesign(o => o.Theme = ArcThemeConfig.LightDefault);
+
+        using var app = builder.Build();
+        var exitCode = app.Run(session =>
+        {
+            var arena = session.Arena;
+            var root = session.Context.Root;
+            var window = Assert.IsType<HeadlessDesktopWindow>(session.Window);
+
+            var stackHost = arena.CreateNode(ElementTag.Div, "CardStackHost");
+            StyleResolver.SetInlineStyle(arena, stackHost, new StyleDeclaration
+            {
+                Width = 680f,
+                Padding = EdgeInsets.All(24f),
+                Gap = 12f
+            });
+            arena.AppendChild(root, stackHost);
+
+            var lowerSiblingCard = new ArcCard
+            {
+                Title = "Lower Sibling Card",
+                Subtitle = "Must remain occluded underneath open popups above it"
+            };
+            lowerSiblingCard.SetSlot("default", (ref ComponentMountContext c, NodeId p, NodeId before, ref DisposableBag _) =>
+            {
+                var filler = c.CreateElement(ElementTag.Div, "LowerFiller");
+                StyleResolver.SetInlineStyle(c.Arena, filler, new StyleDeclaration { Height = 320f });
+                c.AttachChild(p, filler, before);
+            });
+            lowerSiblingCard.Mount(arena, stackHost);
+            _ = session.RenderFrame(16.0);
+            var baselineNodes = arena.ActiveCount;
+
+            void VerifyPopupComponent(
+                string name,
+                ArcComponentBase control,
+                Action openControl,
+                Func<bool> isControlOpen,
+                bool expectMatchTriggerWidth,
+                float? maxExpectedPopupWidth = null)
+            {
+                var upperCard = new ArcCard
+                {
+                    Title = name,
+                    Subtitle = "Enclosed inside overflow:hidden card"
+                };
+                upperCard.SetSlot("default", (ref ComponentMountContext c, NodeId p, NodeId before, ref DisposableBag d) =>
+                {
+                    c.MountChild(control, p, ref d, before);
+                });
+
+                upperCard.Mount(arena, stackHost, lowerSiblingCard.RootNode);
+                session.Context.InvalidateTheme();
+                _ = session.RenderFrame(16.0);
+                _ = session.RenderFrame(16.0);
+
+                var closedCardBox = OverlayPositioner.ComputeNodeViewportRect(arena, upperCard.RootNode);
+                Assert.True(closedCardBox.Width > 500f && closedCardBox.Height > 40f, $"{name}: unexpected closed card bounds {closedCardBox}.");
+                Assert.Equal(0, session.Context.Overlays.Count);
+
+                // Open the dropdown/picker and render two frames (layout + anchor sync).
+                openControl();
+                _ = session.RenderFrame(16.0);
+                _ = session.RenderFrame(16.0);
+
+                Assert.True(isControlOpen(), $"{name} did not report open state.");
+                Assert.Equal(1, session.Context.Overlays.Count);
+
+                // 1. Opening MUST NOT enlarge the parent ArcCard container!
+                var openCardBox = OverlayPositioner.ComputeNodeViewportRect(arena, upperCard.RootNode);
+                Assert.Equal(closedCardBox.Height, openCardBox.Height, precision: 1);
+                Assert.Equal(closedCardBox.Width, openCardBox.Width, precision: 1);
+
+                // 2. Popup MUST live in topmost PortalOverlayManager (z-index >= 1000) and extend past upperCard.Bottom over lowerSiblingCard!
+                var overlayEntry = session.Context.Overlays.Topmost!;
+                Assert.True(overlayEntry.ZIndex >= 1000, $"{name}: expected portal z-index >= 1000, got {overlayEntry.ZIndex}.");
+
+                var popupContentNode = arena.GetTopology(overlayEntry.ContentNode).FirstChild;
+                Assert.False(popupContentNode.IsNone, $"{name}: portal ContentNode had no hosted popup child.");
+                var popupBox = OverlayPositioner.ComputeNodeViewportRect(arena, popupContentNode);
+                Assert.True(popupBox.Width > 100f && popupBox.Height > 50f, $"{name}: popup has invalid bounds {popupBox}.");
+                Assert.True(popupBox.Bottom > openCardBox.Bottom + 10f,
+                    $"{name}: expected popup ({popupBox.Bottom}) to extend past card bottom ({openCardBox.Bottom}).");
+
+                if (expectMatchTriggerWidth)
+                {
+                    var ctrlBox = OverlayPositioner.ComputeNodeViewportRect(arena, control.RootNode);
+                    Assert.Equal(ctrlBox.Width, popupBox.Width, precision: 1);
+                }
+
+                if (maxExpectedPopupWidth.HasValue)
+                {
+                    Assert.True(popupBox.Width <= maxExpectedPopupWidth.Value,
+                        $"{name}: popup stretched unexpectedly to {popupBox.Width:0.#}px (expected <= {maxExpectedPopupWidth.Value:0.#}px, no right-side whitespace).");
+                }
+
+                // 3. Hit-testing a point inside the popup BELOW upperCard.Bottom (directly over lowerSiblingCard!) MUST hit the popup, NOT lowerSiblingCard!
+                var probeX = popupBox.X + MathF.Min(60f, popupBox.Width * 0.5f);
+                var probeY = MathF.Min(popupBox.Bottom - 12f, openCardBox.Bottom + 24f);
+                Assert.True(popupBox.Contains(probeX, probeY), $"{name}: probe ({probeX},{probeY}) outside popup {popupBox}.");
+                var hitNode = session.Context.Layout.HitTest(arena, root, probeX, probeY);
+                Assert.False(hitNode.IsNone, $"{name}: hit-test missed popup at ({probeX},{probeY}).");
+                Assert.True(IsDescendantOrSelf(arena, hitNode, popupContentNode),
+                    $"{name}: popup was occluded or clipped by card at ({probeX},{probeY}); hit {arena.GetDebugName(hitNode)} instead.");
+
+                // 4. Clicking outside dismisses the popup cleanly.
+                window.SimulateClick(1240f, 880f);
+                _ = session.RenderFrame(16.0);
+                _ = session.RenderFrame(16.0);
+                Assert.False(isControlOpen(), $"{name} did not close on outside click.");
+                Assert.Equal(0, session.Context.Overlays.Count);
+
+                upperCard.Unmount(arena);
+                session.Scheduler.FlushFrame();
+                _ = session.RenderFrame(16.0);
+                Assert.Equal(baselineNodes, arena.ActiveCount);
+            }
+
+            {
+                var c = new ArcSelect<string>
+                {
+                    Value = "vulkan",
+                    Searchable = true,
+                    Options = [new("vulkan", "Vulkan"), new("metal", "Metal"), new("skwasm", "Skwasm"), new("d3d", "Direct3D")]
+                };
+                VerifyPopupComponent("ArcSelect", c, () => c.OpenDropdown(), () => c.Open, expectMatchTriggerWidth: true);
+            }
+            {
+                var c = new ArcMultiSelect<string>
+                {
+                    SelectedValues = ["win", "linux"],
+                    Options = [new("win", "Windows x64"), new("linux", "Linux x64"), new("mac", "macOS arm64"), new("wasm", "WebAssembly")]
+                };
+                VerifyPopupComponent("ArcMultiSelect", c, () => c.ToggleOpen(), () => c.Open, expectMatchTriggerWidth: true);
+            }
+            {
+                var c = new ArcCombobox
+                {
+                    Placeholder = "Type or pick framework...",
+                    Options = [new("wowui", "WowUI .NET 11", "Native GPU UI"), new("arc", "WowUI.ArcDesign", "276 components"), new("impeller", "NImpeller", "Flutter GPU")]
+                };
+                VerifyPopupComponent("ArcCombobox", c, () => c.Open = true, () => c.Open, expectMatchTriggerWidth: true);
+            }
+            {
+                var c = new ArcMorphSelect
+                {
+                    SelectedValue = "fast",
+                    Options = [new("fast", "Balanced", ArcIconName.Zap), new("turbo", "Uncapped", ArcIconName.Sparkles), new("eco", "Battery", ArcIconName.ShieldCheck)]
+                };
+                VerifyPopupComponent("ArcMorphSelect", c, () => c.Expand(), () => c.Expanded, expectMatchTriggerWidth: false, maxExpectedPopupWidth: 260f);
+            }
+            {
+                var c = new ArcCascader
+                {
+                    SelectedPath = ["americas", "us", "sf"],
+                    Options =
+                    [
+                        new("americas", "Americas", [new("us", "United States", [new("sf", "San Francisco"), new("nyc", "New York")])]),
+                        new("eu", "Europe", [new("de", "Germany", [new("ber", "Berlin")])])
+                    ]
+                };
+                VerifyPopupComponent("ArcCascader", c, () => c.ToggleOpen(), () => c.Open, expectMatchTriggerWidth: false, maxExpectedPopupWidth: 480f);
+            }
+            {
+                var c = new ArcTreeSelect
+                {
+                    Checkable = true,
+                    SelectedKeys = ["core"],
+                    Nodes = [new("ui", "WowUI", [new("core", "WowUI.Core", Icon: ArcIconName.Cpu), new("arc", "WowUI.ArcDesign", Icon: ArcIconName.Sparkles)], ArcIconName.Folder)]
+                };
+                c.ExpandAll();
+                VerifyPopupComponent("ArcTreeSelect", c, () => c.Open = true, () => c.Open, expectMatchTriggerWidth: true);
+            }
+            {
+                var c = new ArcColorPicker
+                {
+                    Value = ColorRgba.FromHex("#7747FF"),
+                    ShowAlpha = true
+                };
+                VerifyPopupComponent("ArcColorPicker", c, () => c.ToggleOpen(), () => c.Open, expectMatchTriggerWidth: false, maxExpectedPopupWidth: 260f);
+            }
+            {
+                var c = new ArcDatePicker { Value = new DateOnly(2026, 12, 30) };
+                VerifyPopupComponent("ArcDatePicker", c, () => c.ToggleOpen(), () => c.Open, expectMatchTriggerWidth: false, maxExpectedPopupWidth: 300f);
+            }
+            {
+                var c = new ArcDateRangePicker { StartDate = new DateOnly(2026, 12, 10), EndDate = new DateOnly(2026, 12, 20) };
+                VerifyPopupComponent("ArcDateRangePicker", c, () => c.ToggleOpen(), () => c.Open, expectMatchTriggerWidth: false, maxExpectedPopupWidth: 300f);
+            }
+            {
+                var c = new ArcDateTimePicker { Value = new DateTime(2026, 12, 30, 14, 30, 0) };
+                VerifyPopupComponent("ArcDateTimePicker", c, () => c.ToggleOpen(), () => c.Open, expectMatchTriggerWidth: false, maxExpectedPopupWidth: 416f);
+            }
+            {
+                var c = new ArcDateTimePicker { Value = new DateTime(2026, 12, 30, 14, 30, 45), ShowSeconds = true };
+                VerifyPopupComponent("ArcDateTimePicker(Seconds)", c, () => c.ToggleOpen(), () => c.Open, expectMatchTriggerWidth: false, maxExpectedPopupWidth: 468f);
+            }
+            {
+                var c = new ArcTimePicker { Value = new TimeOnly(14, 30, 15), ShowSeconds = true };
+                VerifyPopupComponent("ArcTimePicker", c, () => c.ToggleOpen(), () => c.Open, expectMatchTriggerWidth: false, maxExpectedPopupWidth: 240f);
+            }
+            {
+                var c = new ArcPhoneInput { DialCode = "+1", Number = "555-0194" };
+                VerifyPopupComponent("ArcPhoneInput", c, () => c.ToggleDropdown(), () => c.IsDropdownOpen, expectMatchTriggerWidth: false, maxExpectedPopupWidth: 280f);
+            }
+            {
+                var c = new ArcMentionInput
+                {
+                    Value = "Ping ",
+                    Suggestions =
+                    [
+                        new("ada", "Ada Lovelace", "Architecture"),
+                        new("grace", "Grace Hopper", "Compiler"),
+                        new("alan", "Alan Turing", "Runtime")
+                    ]
+                };
+                VerifyPopupComponent(
+                    "ArcMentionInput",
+                    c,
+                    () =>
+                    {
+                        _ = session.Context.Focus.Focus(c.InputNode);
+                        c.EditModel.SetCaret(5);
+                        _ = c.EditModel.HandleTextInput("@");
+                    },
+                    () => c.IsPopupOpen,
+                    expectMatchTriggerWidth: true);
+            }
+
+            Assert.Equal(0, VectorPathTable.For(arena).Count);
+            lowerSiblingCard.Unmount(arena);
+            return 0;
+        });
+
+        Assert.Equal(0, exitCode);
+    }
+
+    [Fact]
+    public void DateTimePicker_HasZeroRightWhitespace_AutoScrollsTimeColumns_AndRendersOverlaySnapshots()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "SnapshotRoot");
+        var focus = new FocusManager(arena);
+        using var overlays = PortalOverlayManager.Create(arena, root, focus);
+        var layout = new FlexLayoutEngine();
+        using var backend = new SkiaWasmRenderBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+        pipeline.StyleRecalcHook = () => StyleResolver.ResolveDirtyTree(arena, root);
+
+        var config = new ArcConfigProvider(ArcThemeConfig.LightDefault, scheduler);
+        var theme = config.Theme.Value;
+        var alias = theme.Alias;
+        var globalToken = ArcGlobalToken.FromAlias(in alias);
+        pipeline.ClearColorRgba = globalToken.Background.Packed;
+        StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 1160f, Height = 760f, Background = globalToken.Background });
+
+        var page = arena.CreateNode(ElementTag.Div, "PageGrid");
+        ref var pageExt = ref LayoutStyleTable.Edit(arena, page);
+        pageExt.Display = LayoutDisplayMode.Flex;
+        pageExt.HasFlexDirection = true;
+        pageExt.FlexDirection = FlexDirection.Column;
+        pageExt.SetGap(14f);
+        StyleResolver.SetInlineStyle(arena, page, new StyleDeclaration { Width = 1160f, Padding = EdgeInsets.All(20f) });
+        arena.AppendChild(root, page);
+
+        NodeId CreatePairRow(string name, WowComponent left, WowComponent right)
+        {
+            var row = arena.CreateNode(ElementTag.Div, name);
+            ref var rExt = ref LayoutStyleTable.Edit(arena, row);
+            rExt.Display = LayoutDisplayMode.Flex;
+            rExt.HasFlexDirection = true;
+            rExt.FlexDirection = FlexDirection.Row;
+            rExt.HasAlignItems = true;
+            rExt.AlignItems = AlignItems.Stretch;
+            rExt.SetGap(14f);
+            arena.AppendChild(page, row);
+
+            var leftCell = arena.CreateNode(ElementTag.Div, $"{name}:L");
+            ref var lExt = ref LayoutStyleTable.Edit(arena, leftCell);
+            lExt.Display = LayoutDisplayMode.Flex;
+            lExt.HasFlexDirection = true;
+            lExt.FlexDirection = FlexDirection.Column;
+            lExt.FlexBasis = LayoutLength.Px(0f);
+            lExt.MinWidth = LayoutLength.Px(0f);
+            StyleResolver.SetInlineStyle(arena, leftCell, new StyleDeclaration { FlexGrow = 1f });
+            arena.AppendChild(row, leftCell);
+
+            var rightCell = arena.CreateNode(ElementTag.Div, $"{name}:R");
+            ref var rcExt = ref LayoutStyleTable.Edit(arena, rightCell);
+            rcExt.Display = LayoutDisplayMode.Flex;
+            rcExt.HasFlexDirection = true;
+            rcExt.FlexDirection = FlexDirection.Column;
+            rcExt.FlexBasis = LayoutLength.Px(0f);
+            rcExt.MinWidth = LayoutLength.Px(0f);
+            StyleResolver.SetInlineStyle(arena, rightCell, new StyleDeclaration { FlexGrow = 1f });
+            arena.AppendChild(row, rightCell);
+
+            left.Mount(arena, leftCell);
+            right.Mount(arena, rightCell);
+            return row;
+        }
+
+        var multiSelect = new ArcMultiSelect<string>
+        {
+            Open = true,
+            SelectedValues = ["win", "linux"],
+            Options =
+            [
+                new("win", "Windows x64"),
+                new("linux", "Linux x64"),
+                new("mac", "macOS arm64"),
+                new("wasm", "WebAssembly")
+            ],
+            Config = config
+        };
+
+        var dateTimePicker = new ArcDateTimePicker
+        {
+            Open = true,
+            Value = new DateTime(2026, 12, 30, 11, 18, 0),
+            Config = config
+        };
+
+        var morphSelect = new ArcMorphSelect
+        {
+            SelectedValue = "fast",
+            Options =
+            [
+                new("fast", "Balanced", ArcIconName.Zap),
+                new("turbo", "Uncapped", ArcIconName.Sparkles),
+                new("eco", "Battery", ArcIconName.ShieldCheck)
+            ],
+            Config = config
+        };
+
+        var colorPicker = new ArcColorPicker
+        {
+            Value = ColorRgba.FromHex("#7747FF"),
+            ShowAlpha = true,
+            Config = config
+        };
+
+        ArcCard WrapCard(string title, string sub, string group, WowComponent comp)
+        {
+            var card = new ArcCard { Title = title, Subtitle = sub, Config = config };
+            card.SetSlot("extra", (ref ComponentMountContext c, NodeId p, NodeId b, ref DisposableBag d) =>
+            {
+                c.MountChild(new ArcBadge { Text = group, Status = ArcStatus.Info, Config = config }, p, ref d, b);
+            });
+            card.SetSlot("default", (ref ComponentMountContext c, NodeId p, NodeId b, ref DisposableBag d) =>
+            {
+                c.MountChild(comp, p, ref d, b);
+            });
+            return card;
+        }
+
+        var c1 = WrapCard("ArcMultiSelect", "Multi-select dropdown floating above cards.", "Selects", multiSelect);
+        var c2 = WrapCard("ArcDateTimePicker", "Combined calendar + scrollable time column picker.", "Pickers", dateTimePicker);
+        var c3 = WrapCard("ArcMorphSelect", "Morphing pill selector keeping card height stable.", "Selects", morphSelect);
+        var c4 = WrapCard("ArcColorPicker", "2D HSV pad + spectrum bars floating cleanly.", "Pickers", colorPicker);
+
+        _ = CreatePairRow("Row1", c1, c2);
+        _ = CreatePairRow("Row2", c3, c4);
+
+        ArcFullThemeRegistry.RegisterAllSheets(arena, in theme, config.StyleCache, config);
+        StyleResolver.ResolveTree(arena, root);
+        StyleResolver.ResolveTree(arena, overlays.OverlayLayerRoot);
+        _ = pipeline.TickFrame(root, 1160f, 760f, 1f, 16.0);
+        _ = overlays.SyncActiveAnchors(new LayoutRect(0f, 0f, 1160f, 760f));
+        _ = pipeline.TickFrame(root, 1160f, 760f, 1f, 16.0);
+
+        // Verify ArcDateTimePicker popup has zero trailing right whitespace:
+        // popup.Right must tightly match timePane.Right + 1px outer border!
+        var dtPopup = dateTimePicker.ActiveOverlay!.ContentNode;
+        var dtPopupCard = arena.GetTopology(dtPopup).FirstChild;
+        var dtBody = arena.GetTopology(dtPopupCard).FirstChild;
+        var dtCalendar = arena.GetTopology(dtBody).FirstChild;
+        var dtTimePane = arena.GetTopology(dtCalendar).NextSibling;
+
+        var popupBox = OverlayPositioner.ComputeNodeViewportRect(arena, dtPopupCard);
+        var calBox = OverlayPositioner.ComputeNodeViewportRect(arena, dtCalendar);
+        var timeBox = OverlayPositioner.ComputeNodeViewportRect(arena, dtTimePane);
+        Assert.InRange(popupBox.Width - (calBox.Width + timeBox.Width), 0f, 4f);
+        Assert.InRange(MathF.Abs(calBox.Height - timeBox.Height), 0f, 2f);
+
+        var dirInfo = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dirInfo is not null && !File.Exists(Path.Combine(dirInfo.FullName, "WowUI.slnx")))
+        {
+            dirInfo = dirInfo.Parent;
+        }
+        var outDir = Path.Combine(dirInfo!.FullName, "artifacts", "verify", "arcdesign");
+        Directory.CreateDirectory(outDir);
+        Assert.True(backend.SaveSnapshotPng(Path.Combine(outDir, "arc-selects-datetime-overlay-fix.png")));
+
+        // Second snapshot: open ArcMorphSelect + ArcColorPicker and verify c3/c4 card heights stay compact!
+        var c3HeightBefore = arena.GetBoxModel(c3.RootNode).BorderBox.Height;
+        var c4HeightBefore = arena.GetBoxModel(c4.RootNode).BorderBox.Height;
+        multiSelect.Open = false;
+        dateTimePicker.Open = false;
+        morphSelect.Expand();
+        colorPicker.Open = true;
+        scheduler.FlushFrame();
+        StyleResolver.ResolveTree(arena, overlays.OverlayLayerRoot);
+        _ = pipeline.TickFrame(root, 1160f, 760f, 1f, 16.0);
+        _ = overlays.SyncActiveAnchors(new LayoutRect(0f, 0f, 1160f, 760f));
+        _ = pipeline.TickFrame(root, 1160f, 760f, 1f, 16.0);
+
+        Assert.Equal(c3HeightBefore, arena.GetBoxModel(c3.RootNode).BorderBox.Height, precision: 1);
+        Assert.Equal(c4HeightBefore, arena.GetBoxModel(c4.RootNode).BorderBox.Height, precision: 1);
+        Assert.True(backend.SaveSnapshotPng(Path.Combine(outDir, "arc-morph-colorpicker-overlay-fix.png")));
+
+        c1.Unmount(arena);
+        c2.Unmount(arena);
+        c3.Unmount(arena);
+        c4.Unmount(arena);
+        scheduler.FlushFrame();
+        Assert.Equal(0, overlays.Count);
+        Assert.Equal(0, VectorPathTable.For(arena).Count);
+    }
+
+    private static bool IsDescendantOrSelf(NodeArena arena, NodeId candidate, NodeId ancestor)
+    {
+        if (candidate.IsNone || ancestor.IsNone || !arena.IsAlive(candidate) || !arena.IsAlive(ancestor))
+        {
+            return false;
+        }
+        var cur = candidate;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            if (cur == ancestor) return true;
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return false;
+    }
+}

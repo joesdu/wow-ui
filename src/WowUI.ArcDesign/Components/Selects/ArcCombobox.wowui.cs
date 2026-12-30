@@ -1,4 +1,6 @@
+using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -22,10 +24,41 @@ public partial class ArcCombobox
 
     private readonly ArcScopedState<int> _highlightedIndex = new(-1);
     private readonly ArcScopedState<bool> _isEditingQuery = new(false);
+    private readonly ArcPopupPortalHost _popupHost = new("ArcComboboxPopup")
+    {
+        MatchAnchorWidth = true,
+        MinPopupWidth = 200f,
+        EstimatedWidth = 240f,
+        EstimatedHeight = 200f,
+        AllowAnchorPointerEvents = true,
+        RestoreFocusOnClose = false
+    };
+    private NodeId _controlNode = NodeId.None;
+    private NodeId _popupNode = NodeId.None;
     private NodeId _placeholderNode = NodeId.None;
     private string? _lastObservedValue;
     private bool _hasObservedValue;
     private bool _suppressBlurClose;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; automatically discovers ambient manager when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _popupHost.ExplicitManager;
+        set => _popupHost.ExplicitManager = value;
+    }
+
+    /// <summary>Preferred anchor placement for the dropdown popup (default <see cref="OverlayPlacement.BottomLeft"/>).</summary>
+    public OverlayPlacement Placement
+    {
+        get => _popupHost.Placement;
+        set => _popupHost.Placement = value;
+    }
+
+    /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Active portal overlay entry while open, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _popupHost.ActiveOverlay;
 
     /// <summary>Message shown when no matching options exist.</summary>
     public string EmptyText { get; set; } = "No matching options";
@@ -182,12 +215,34 @@ public partial class ArcCombobox
             _suppressBlurClose = false;
             return;
         }
+        if (MountedArena is { } arena
+            && PortalOverlayManager.TryGetForArena(arena)?.FocusManager is { FocusedNode: var nextFocus }
+            && !nextFocus.IsNone
+            && (IsDescendantOrSelf(arena, nextFocus, RootNode) || IsDescendantOrSelf(arena, nextFocus, _popupNode)))
+        {
+            return;
+        }
         if (Open)
         {
             Open = false;
             _isEditingQuery.Value = false;
             OnOpenChange?.Invoke(false);
         }
+    }
+
+    private static bool IsDescendantOrSelf(NodeArena arena, NodeId candidate, NodeId ancestor)
+    {
+        if (candidate.IsNone || ancestor.IsNone || !arena.IsAlive(candidate) || !arena.IsAlive(ancestor))
+        {
+            return false;
+        }
+        var cur = candidate;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            if (cur == ancestor) return true;
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return false;
     }
 
     private void HandleControlPointerDown(RoutedEvent _)
@@ -314,6 +369,35 @@ public partial class ArcCombobox
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
+
+        _popupHost.Attach(
+            arena,
+            rootNode,
+            ref disposables,
+            isOpen: () => Open && !Disabled,
+            getPopupNode: () => _popupNode,
+            getAnchorNode: () => !_controlNode.IsNone ? _controlNode : rootNode,
+            getViewportRect: () => ResolveViewportRect(ViewportRect),
+            refreshPopup: (a, popup) =>
+            {
+                var theme = CurrentTheme;
+                var globalToken = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+                var token = ArcSelectToken.FromGlobal(in globalToken);
+                ApplyExtendedLayoutTree(a, popup, in token);
+                StyleResolver.ResolveTree(a, popup);
+            },
+            onDismissed: () =>
+            {
+                _suppressBlurClose = false;
+                _isEditingQuery.Value = false;
+                _highlightedIndex.Value = -1;
+                if (Open)
+                {
+                    Open = false;
+                    OnOpenChange?.Invoke(false);
+                }
+            });
+
         disposables.Add(new ReactiveEffect(() =>
         {
             var curVal = Value;
@@ -359,5 +443,10 @@ public partial class ArcCombobox
         var globalToken = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcSelectToken.FromGlobal(in globalToken);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        _popupHost.RefreshTheme(arena, (a, popup) =>
+        {
+            ApplyExtendedLayoutTree(a, popup, in token);
+            StyleResolver.ResolveTree(a, popup);
+        });
     }
 }

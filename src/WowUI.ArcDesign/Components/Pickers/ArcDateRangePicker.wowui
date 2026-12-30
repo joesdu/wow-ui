@@ -41,7 +41,7 @@
       </button>
 
       @if (Open) {
-        <div class="arc-date-range-popup">
+        <div ref={_popupNode} class="arc-date-range-popup">
           <ArcCalendar SelectedDate={EndDate ?? StartDate}
                        DisplayMonth={StartDate ?? Today}
                        RangeStart={StartDate}
@@ -51,6 +51,7 @@
                        DisabledDate={DisabledDate}
                        TimeProvider={TimeProvider}
                        ShowHeader={true}
+                       Borderless={true}
                        OnSelect={HandleDatePick} />
           <div class="arc-date-range-footer">
             <div class="arc-date-range-presets">
@@ -169,10 +170,11 @@
   flex-direction: column;
   width: {token.PanelWidth};
   background: {token.PanelBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
   border-radius: {token.PanelRadius};
   box-shadow: {token.PanelShadow};
   overflow: hidden;
-  z-index: 40;
 }
 
 .arc-date-range-footer {
@@ -181,8 +183,8 @@
   align-items: center;
   justify-content: space-between;
   padding: {token.Global.Space2} {token.Global.Space3};
-  border-width: {token.Global.EdgeWidth};
-  border-color: {token.Global.BorderSubtle};
+  border-top-width: {token.Global.EdgeWidth};
+  border-top-color: {token.Global.BorderSubtle};
   background: {token.PanelBg};
 }
 

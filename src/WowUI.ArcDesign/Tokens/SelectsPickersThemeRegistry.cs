@@ -186,6 +186,9 @@ public readonly record struct ArcPickerToken(
     float CellRadius,
     BoxShadowToken PanelShadow) : IComponentToken<ArcPickerToken>
 {
+    /// <summary>Time column height matching the weekday + 6-row day grid span of an adjacent <see cref="ArcCalendar"/>.</summary>
+    public float CalendarTimeColumnHeight => 24f + Global.Space2 + (6f * CellSize) + 10f;
+
     static ArcPickerToken IComponentToken<ArcPickerToken>.FromAlias(in AliasToken alias)
         => FromAlias(in alias, default);
 

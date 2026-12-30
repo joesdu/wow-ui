@@ -34,7 +34,7 @@
       </button>
 
       @if (Open) {
-        <div class="arc-color-popup">
+        <div ref={_popupNode} class="arc-color-popup">
           <div ref={_svPadNode}
                class="arc-color-sv-pad"
                style:background={PureHueColor}
@@ -116,6 +116,7 @@
   display: flex;
   flex-direction: row;
   align-items: center;
+  align-self: flex-start;
   height: {token.ControlHeightMD};
   padding: 0px {token.Global.Space2};
   gap: {token.Global.Space2};
@@ -164,7 +165,7 @@
 .arc-color-popup {
   display: flex;
   flex-direction: column;
-  width: 248px;
+  width: 250px;
   padding: {token.Global.Space3};
   gap: {token.Global.Space3};
   background: {token.PanelBg};
@@ -172,7 +173,6 @@
   border-color: {token.Global.Border};
   border-radius: {token.PanelRadius};
   box-shadow: {token.PanelShadow};
-  z-index: 40;
 }
 
 .arc-color-sv-pad {

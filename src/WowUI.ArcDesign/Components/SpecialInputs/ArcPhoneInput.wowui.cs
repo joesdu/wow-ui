@@ -34,8 +34,30 @@ public partial class ArcPhoneInput : IArcFormStatusTarget, IArcFormDisabledTarge
     private readonly ArcScopedState<bool> _focused = new(false);
     private readonly ArcScopedState<bool> _dropdownOpen = new(false);
     private readonly ArcScopedState<int> _editVersion = new(0);
+    private readonly ArcPopupPortalHost _popupHost = new("ArcPhoneInputPopup")
+    {
+        AutoSizeWidth = true,
+        AutoSizeHeight = true,
+        EstimatedWidth = 220f,
+        EstimatedHeight = 220f
+    };
     private readonly ITextMeasurer _textMeasurer = EstimatedTextMeasurer.Instance;
+    private NodeId _wrapperNode = NodeId.None;
+    private NodeId _popupNode = NodeId.None;
     private bool _suppressModelSync;
+
+    /// <summary>Optional external <see cref="PortalOverlayManager"/>; automatically discovers ambient manager when unset.</summary>
+    public PortalOverlayManager? OverlayManager
+    {
+        get => _popupHost.ExplicitManager;
+        set => _popupHost.ExplicitManager = value;
+    }
+
+    /// <summary>Optional explicit viewport bounds used for anchor flip/shift calculations.</summary>
+    public LayoutRect ViewportRect { get; set; }
+
+    /// <summary>Active portal overlay entry while open, or <see langword="null"/>.</summary>
+    public OverlayEntry? ActiveOverlay => _popupHost.ActiveOverlay;
 
     /// <summary>Selectable country dial codes (defaults to a curated international list).</summary>
     public IReadOnlyList<ArcDialCodeOption> DialCodeOptions { get; set; } = DefaultDialCodes;
@@ -115,6 +137,24 @@ public partial class ArcPhoneInput : IArcFormStatusTarget, IArcFormDisabledTarge
         var inputNode = InputNode;
         var scheduler = ReactiveScheduler.Current;
 
+        _popupHost.Attach(
+            arena,
+            rootNode,
+            ref disposables,
+            isOpen: () => IsDropdownOpen && !Disabled && !ReadOnly,
+            getPopupNode: () => _popupNode,
+            getAnchorNode: () => !_wrapperNode.IsNone ? _wrapperNode : rootNode,
+            getViewportRect: () => ResolveViewportRect(ViewportRect),
+            refreshPopup: (a, popup) =>
+            {
+                var theme = CurrentTheme;
+                var global = ResolveArcToken(in theme, ResolveActiveConfigProvider(), out _);
+                var token = ArcFieldToken.FromGlobal(in global);
+                ApplyExtendedLayoutTree(a, popup, in token);
+                StyleResolver.ResolveTree(a, popup);
+            },
+            onDismissed: CloseDropdown);
+
         if (!inputNode.IsNone)
         {
             void OnModelTextChanged()
@@ -176,6 +216,11 @@ public partial class ArcPhoneInput : IArcFormStatusTarget, IArcFormDisabledTarge
         var global = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcFieldToken.FromGlobal(in global);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        _popupHost.RefreshTheme(arena, (a, popup) =>
+        {
+            ApplyExtendedLayoutTree(a, popup, in token);
+            StyleResolver.ResolveTree(a, popup);
+        });
     }
 
     protected override void SyncSemantics(NodeArena arena, NodeId rootNode)

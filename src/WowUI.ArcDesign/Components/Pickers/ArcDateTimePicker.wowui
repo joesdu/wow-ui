@@ -37,7 +37,7 @@
       </button>
 
       @if (Open) {
-        <div class="arc-datetime-popup">
+        <div ref={_popupNode} class="arc-datetime-popup">
           <div class="arc-datetime-body">
             <ArcCalendar SelectedDate={ActiveDateOnly}
                          DisplayMonth={ActiveDateOnly ?? TodayDate}
@@ -45,6 +45,7 @@
                          MaxDate={MaxDate}
                          TimeProvider={TimeProvider}
                          ShowHeader={true}
+                         Borderless={true}
                          OnSelect={SelectDate} />
             <div class="arc-datetime-time-pane">
               <div class="arc-datetime-time-header">
@@ -52,7 +53,7 @@
                 <text class="arc-datetime-time-title">{TimeHeaderText}</text>
               </div>
               <div class="arc-datetime-time-cols">
-                <scroll-view class="arc-datetime-time-col">
+                <scroll-view ref={_hourColNode} class="arc-datetime-time-col" onScroll={HandleHourScroll}>
                   @for (var h in HourItems; key: h.Value) {
                     <button class="arc-datetime-time-cell"
                             class:arc-datetime-time-cell-selected={h.IsSelected}
@@ -62,7 +63,7 @@
                     </button>
                   }
                 </scroll-view>
-                <scroll-view class="arc-datetime-time-col">
+                <scroll-view ref={_minuteColNode} class="arc-datetime-time-col" onScroll={HandleMinuteScroll}>
                   @for (var m in MinuteItems; key: m.Value) {
                     <button class="arc-datetime-time-cell"
                             class:arc-datetime-time-cell-selected={m.IsSelected}
@@ -73,7 +74,7 @@
                   }
                 </scroll-view>
                 @if (ShowSeconds) {
-                  <scroll-view class="arc-datetime-time-col">
+                  <scroll-view ref={_secondColNode} class="arc-datetime-time-col" onScroll={HandleSecondScroll}>
                     @for (var s in SecondItems; key: s.Value) {
                       <button class="arc-datetime-time-cell"
                               class:arc-datetime-time-cell-selected={s.IsSelected}
@@ -188,27 +189,29 @@
 .arc-datetime-popup {
   display: flex;
   flex-direction: column;
+  align-self: flex-start;
   background: {token.PanelBg};
   border-width: {token.Global.EdgeWidth};
   border-color: {token.Global.Border};
   border-radius: {token.PanelRadius};
   box-shadow: {token.PanelShadow};
   overflow: hidden;
-  z-index: 40;
 }
 
 .arc-datetime-body {
   display: flex;
   flex-direction: row;
+  flex-shrink: 0;
 }
 
 .arc-datetime-time-pane {
   display: flex;
   flex-direction: column;
-  padding: {token.Global.Space2};
+  flex-shrink: 0;
+  padding: {token.Global.Space3} {token.Global.Space2};
   gap: {token.Global.Space2};
-  border-width: {token.Global.EdgeWidth};
-  border-color: {token.Global.BorderSubtle};
+  border-left-width: {token.Global.EdgeWidth};
+  border-left-color: {token.Global.BorderSubtle};
 }
 
 .arc-datetime-time-header {
@@ -237,8 +240,8 @@
   display: flex;
   flex-direction: column;
   width: 46px;
-  height: {token.TimeColumnHeight};
-  max-height: {token.TimeColumnHeight};
+  height: {token.CalendarTimeColumnHeight};
+  max-height: {token.CalendarTimeColumnHeight};
   overflow-y: scroll;
   gap: 2px;
 }
@@ -277,8 +280,8 @@
   align-items: center;
   justify-content: space-between;
   padding: {token.Global.Space2} {token.Global.Space3};
-  border-width: {token.Global.EdgeWidth};
-  border-color: {token.Global.BorderSubtle};
+  border-top-width: {token.Global.EdgeWidth};
+  border-top-color: {token.Global.BorderSubtle};
 }
 
 .arc-datetime-now-btn {
