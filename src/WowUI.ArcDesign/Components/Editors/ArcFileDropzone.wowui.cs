@@ -29,6 +29,9 @@ public partial class ArcFileDropzone
     /// <summary>Optional file dialog service used when clicking browse with no <see cref="OnBrowseRequest"/> handler.</summary>
     public IFileDialogService? FileDialogService { get; set; }
 
+    /// <summary>Optional title displayed in the native system file picker dialog.</summary>
+    public string? DialogTitle { get; set; }
+
     /// <summary>Currently managed files in the dropzone.</summary>
     public IReadOnlyList<ArcUploadedFile> CurrentFiles => _localFiles.Value;
 
@@ -210,22 +213,37 @@ public partial class ArcFileDropzone
             OnBrowseRequest.Invoke();
             return;
         }
-        var svc = FileDialogService ?? FileDialogAmbient.TryGet(MountedArena);
+        var svc = ResolveFileDialogService();
         if (svc is { IsSupported: true })
         {
-            UiAsyncRuntime.ObserveTask(BrowseFilesAsync(svc));
+            UiAsyncRuntime.ObserveTask(BrowseFilesAsync());
         }
     }
 
-    private async Task BrowseFilesAsync(IFileDialogService service)
+    /// <summary>
+    /// Opens the configured or ambient <see cref="IFileDialogService"/> (honoring <see cref="AcceptExtensions"/>
+    /// and <see cref="Multiple"/>) and adds all accepted selections via <see cref="AddFiles"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<ArcUploadedFile>> BrowseFilesAsync(CancellationToken cancellationToken = default)
     {
-        var acceptStr = AcceptExtensions is { Count: > 0 } exts ? string.Join(",", exts) : null;
-        var picked = await service.ShowOpenFileDialogAsync(new OpenFileDialogOptions
+        if (Disabled) return [];
+
+        var service = ResolveFileDialogService();
+        if (service is not { IsSupported: true })
         {
-            AllowMultiple = Multiple,
-            Filters = FileDialogFilter.FromAcceptString(acceptStr)
-        }).ConfigureAwait(false);
-        if (picked.Count == 0) return;
+            return [];
+        }
+
+        var acceptStr = AcceptExtensions is { Count: > 0 } exts ? string.Join(",", exts) : null;
+        var picked = await service.ShowOpenFileDialogAsync(
+            new OpenFileDialogOptions
+            {
+                Title = DialogTitle,
+                AllowMultiple = Multiple,
+                Filters = FileDialogFilter.FromAcceptString(acceptStr)
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (picked.Count == 0) return [];
 
         var incoming = new ArcUploadedFile[picked.Count];
         for (var i = 0; i < picked.Count; i++)
@@ -237,13 +255,24 @@ public partial class ArcFileDropzone
 
         if (_mountedScheduler is { } sched && !sched.CheckAccess())
         {
+            var previewAccepted = new List<ArcUploadedFile>(incoming.Length);
+            for (var i = 0; i < incoming.Length; i++)
+            {
+                var candidate = incoming[i];
+                if (!IsExtensionAllowed(candidate.Name, AcceptExtensions)) continue;
+                if (MaxFileSizeBytes > 0 && candidate.SizeBytes > MaxFileSizeBytes) continue;
+                previewAccepted.Add(candidate);
+                if (!Multiple) break;
+            }
             sched.PostToFrame(() => _ = AddFiles(incoming));
+            return previewAccepted;
         }
-        else
-        {
-            _ = AddFiles(incoming);
-        }
+
+        return AddFiles(incoming);
     }
+
+    private IFileDialogService? ResolveFileDialogService()
+        => FileDialogService ?? FileDialogAmbient.TryGet(MountedArena);
 
     private void HandleDragEnter(RoutedEvent evt)
     {
@@ -299,7 +328,12 @@ public partial class ArcFileDropzone
             {
                 return true;
             }
-            var normalized = candidate.StartsWith('.') ? candidate : "." + candidate;
+            var clean = candidate.TrimStart('*', '.');
+            if (clean.Length == 0)
+            {
+                return true;
+            }
+            var normalized = "." + clean;
             if (string.Equals(ext, normalized, StringComparison.OrdinalIgnoreCase))
             {
                 return true;

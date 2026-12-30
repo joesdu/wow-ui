@@ -3,6 +3,7 @@
 @stylekey "ArcAvatarUpload"
 @using System;
 @using WowUI.Core;
+@using WowUI.Platform.Abstractions;
 @using WowUI.Style;
 
 @component ArcAvatarUpload(
@@ -12,7 +13,9 @@
   bool Circular = true,
   bool Disabled = false,
   bool Uploading = false,
+  string? Accept = ".png,.jpg,.jpeg,.webp,.gif,.bmp",
   Action? OnPickFile = null,
+  Action<SelectedFileInfo>? OnFileSelected = null,
   Action? OnRemove = null
 ) {
   return (
@@ -29,10 +32,13 @@
                class="arc-avatar-upload-img"
                style:width={EffectiveSizePx}
                style:height={EffectiveSizePx} />
-        } @else if (!string.IsNullOrEmpty(FormattedInitials)) {
-          <text class="arc-avatar-upload-initials" style:fontSize={InitialsFontSize}>{FormattedInitials}</text>
-        } @else {
-          <ArcIcon Name={ArcIconName.User} Size={EffectiveSizePx * 0.44f} />
+        }
+        @if (!IsImageLoaded) {
+          @if (!string.IsNullOrEmpty(FormattedInitials)) {
+            <text class="arc-avatar-upload-initials" style:fontSize={InitialsFontSize}>{FormattedInitials}</text>
+          } @else {
+            <ArcIcon Name={ArcIconName.User} Size={EffectiveSizePx * 0.44f} />
+          }
         }
         @if (Uploading) {
           <div class="arc-avatar-upload-overlay">

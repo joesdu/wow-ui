@@ -365,34 +365,55 @@ public partial class MobileShowcaseApp : IThemeableComponent
 
     private async Task RunPickDocumentAsync()
     {
+        string status;
         try
         {
             var files = await FileDialogs!.ShowOpenFileDialogAsync(new OpenFileDialogOptions { Title = "Select Document" }).ConfigureAwait(false);
-            ShareFileStatusText.Value = files.Count > 0
+            status = files.Count > 0
                 ? $"Picked: {files[0].Name} ({files[0].SizeBytes} B)"
                 : "File picker canceled";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            ShareFileStatusText.Value = $"File picker error: {ex.Message}";
+            status = $"File picker error: {ex.Message}";
         }
 
-        OnRequestRender?.Invoke();
+        DispatchToUi(() => ShareFileStatusText.Value = status);
     }
 
     private async Task RunShareAsync(MobileShareRequest request)
     {
+        string status;
         try
         {
             var ok = await ShareService!.ShareAsync(request).ConfigureAwait(false);
-            ShareFileStatusText.Value = ok ? "Opened native OS share sheet" : "Share canceled or unavailable";
+            status = ok ? "Opened native OS share sheet" : "Share canceled or unavailable";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            ShareFileStatusText.Value = $"Share error: {ex.Message}";
+            status = $"Share error: {ex.Message}";
         }
 
-        OnRequestRender?.Invoke();
+        DispatchToUi(() => ShareFileStatusText.Value = status);
+    }
+
+    private void DispatchToUi(Action work)
+    {
+        var sched = ShareFileStatusText.Scheduler;
+        if (sched.CheckAccess())
+        {
+            work();
+            OnRequestRender?.Invoke();
+        }
+        else
+        {
+            sched.PostToFrame(() =>
+            {
+                work();
+                OnRequestRender?.Invoke();
+            });
+            OnRequestRender?.Invoke();
+        }
     }
 
     /// <summary>Increments <see cref="ClickCount"/> by one.</summary>

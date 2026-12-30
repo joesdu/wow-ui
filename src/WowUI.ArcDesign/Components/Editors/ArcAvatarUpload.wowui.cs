@@ -1,5 +1,7 @@
 using WowUI.Core;
 using WowUI.Platform.Abstractions;
+using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.ArcDesign;
@@ -10,10 +12,16 @@ namespace WowUI.ArcDesign;
 /// </summary>
 public partial class ArcAvatarUpload
 {
-    private WowUI.Reactive.ReactiveScheduler? _mountedScheduler;
+    private readonly ArcScopedState<bool> _imageLoaded = new(false);
+    private ReactiveScheduler? _mountedScheduler;
+    private NodeId _boundImageNode = NodeId.None;
+    private string? _boundImageUrl;
 
     /// <summary>Underlying <see cref="ElementTag.Image"/> node when <see cref="ImageUrl"/> is set.</summary>
     public NodeId ImageNode { get; private set; } = NodeId.None;
+
+    /// <summary>True when <see cref="ImageUrl"/> has finished loading and decoding into <see cref="ImageNode"/>.</summary>
+    public bool IsImageLoaded => _imageLoaded.Value;
 
     /// <summary>
     /// Optional native or mock <see cref="IFileDialogService"/> used when <see cref="OnPickFile"/> is not set.
@@ -21,14 +29,8 @@ public partial class ArcAvatarUpload
     /// </summary>
     public IFileDialogService? FileDialogService { get; set; }
 
-    /// <summary>Accepted image file filter string (defaults to common image extensions).</summary>
-    public string? Accept { get; set; } = ".png,.jpg,.jpeg,.webp,.gif,.bmp";
-
     /// <summary>Optional title displayed in the native system file picker dialog.</summary>
     public string? DialogTitle { get; set; }
-
-    /// <summary>Optional callback invoked after the user picks an image file via <see cref="IFileDialogService"/>.</summary>
-    public Action<SelectedFileInfo>? OnFileSelected { get; set; }
 
     /// <summary>True when <see cref="ImageUrl"/> is non-empty.</summary>
     public bool HasImage => !string.IsNullOrWhiteSpace(ImageUrl);
@@ -71,7 +73,7 @@ public partial class ArcAvatarUpload
 
     /// <summary>
     /// Opens the configured or ambient <see cref="IFileDialogService"/> to pick a single avatar image,
-    /// updates <see cref="ImageUrl"/> to the chosen path, and invokes <see cref="OnFileSelected"/>.
+    /// updates <see cref="ImageUrl"/> to the chosen path (or in-memory payload URI), and invokes <see cref="OnFileSelected"/>.
     /// </summary>
     public async Task<SelectedFileInfo?> PickFileAsync(CancellationToken cancellationToken = default)
     {
@@ -97,28 +99,34 @@ public partial class ArcAvatarUpload
         }
 
         var selected = picked[0];
+        var resolvedUrl = selected.Path;
+        if (selected.ContentBytes is { Length: > 0 } contentBytes
+            && (string.IsNullOrWhiteSpace(resolvedUrl) || !File.Exists(resolvedUrl))
+            && MountedArena is { } arena
+            && NodeImageBinding.TryGetPipeline(arena) is { } pipeline)
+        {
+            var syntheticUri = $"arc-avatar-upload://{Guid.NewGuid():N}/{selected.Name}";
+            try
+            {
+                var decoded = SimdCodecsImageDecoder.Default.Decode(contentBytes, premultiplyAlpha: true);
+                pipeline.Images.Register(ImageKey.FromUri(syntheticUri), decoded);
+                resolvedUrl = syntheticUri;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Fall back to selected.Path so callers still observe the selection attempt.
+            }
+        }
+
         void CommitToUi()
         {
-            ImageUrl = selected.Path;
+            ImageUrl = resolvedUrl;
             OnFileSelected?.Invoke(selected);
         }
 
         if (_mountedScheduler is { } sched && !sched.CheckAccess())
         {
-            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            sched.PostToFrame(() =>
-            {
-                try
-                {
-                    CommitToUi();
-                    tcs.TrySetResult();
-                }
-                catch (Exception ex)
-                {
-                    tcs.TrySetException(ex);
-                }
-            });
-            await tcs.Task.ConfigureAwait(false);
+            sched.PostToFrame(CommitToUi);
         }
         else
         {
@@ -131,39 +139,108 @@ public partial class ArcAvatarUpload
     private IFileDialogService? ResolveFileDialogService()
         => FileDialogService ?? FileDialogAmbient.TryGet(MountedArena);
 
-    /// <summary>Triggers the avatar removal callback if interactive and an image is present.</summary>
+    /// <summary>Clears the active avatar image and triggers <see cref="OnRemove"/> if interactive and an image is present.</summary>
     public void Remove()
     {
         if (Disabled || Uploading || !HasImage) return;
-        if (OnRemove is null)
-        {
-            ImageUrl = null;
-        }
+        ImageUrl = null;
         OnRemove?.Invoke();
     }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _imageLoaded.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
         var arena = ctx.Arena;
-        var scheduler = WowUI.Reactive.ReactiveScheduler.Current;
+        var scheduler = ReactiveScheduler.Current;
         _mountedScheduler = scheduler;
-        disposables.Add(new ActionDisposable(() => _mountedScheduler = null));
-        disposables.Add(new WowUI.Reactive.ReactiveEffect(() =>
+        disposables.Add(new ActionDisposable(() =>
+        {
+            _mountedScheduler = null;
+            UnbindTrackedImage(arena);
+            _imageLoaded.Value = false;
+        }));
+        disposables.Add(new ReactiveEffect(() =>
         {
             var url = ImageUrl;
             if (!ImageNode.IsNone && arena.IsAlive(ImageNode))
             {
                 arena.SetText(ImageNode, url ?? string.Empty);
-                arena.MarkDirty(ImageNode, DirtyFlags.Paint);
             }
+            SyncImageSource(arena);
         }, scheduler));
         ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Group, name: "Avatar Upload", isEnabled: !Disabled);
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
+    }
+
+    private void SyncImageSource(NodeArena arena)
+    {
+        var src = ImageUrl;
+        if (string.IsNullOrWhiteSpace(src) || ImageNode.IsNone || !arena.IsAlive(ImageNode))
+        {
+            UnbindTrackedImage(arena);
+            _imageLoaded.Value = false;
+            return;
+        }
+
+        var imageNode = ImageNode;
+        if (!_boundImageNode.IsNone && _boundImageNode != imageNode)
+        {
+            NodeImageBinding.Unbind(arena, _boundImageNode);
+            _boundImageNode = NodeId.None;
+            _boundImageUrl = null;
+        }
+
+        var urlChanged = !string.Equals(_boundImageUrl, src, StringComparison.Ordinal);
+        _boundImageNode = imageNode;
+        _boundImageUrl = src;
+
+        var syncLoaded = false;
+        NodeImageBinding.BindSource(
+            arena,
+            imageNode,
+            src,
+            ImageFit.Cover,
+            onLoaded: (_, _) =>
+            {
+                if (_boundImageNode != imageNode || !string.Equals(_boundImageUrl, src, StringComparison.Ordinal) || !arena.IsAlive(imageNode))
+                {
+                    return;
+                }
+                syncLoaded = true;
+                _imageLoaded.Value = true;
+            },
+            onError: () =>
+            {
+                if (_boundImageNode != imageNode || !string.Equals(_boundImageUrl, src, StringComparison.Ordinal) || !arena.IsAlive(imageNode))
+                {
+                    return;
+                }
+                _imageLoaded.Value = false;
+            });
+
+        if (!syncLoaded)
+        {
+            if (urlChanged)
+            {
+                NodeImageBinding.TryGetPipeline(arena)?.ClearNodeImage(imageNode);
+            }
+            _imageLoaded.Value = false;
+        }
+    }
+
+    private void UnbindTrackedImage(NodeArena arena)
+    {
+        if (!_boundImageNode.IsNone)
+        {
+            NodeImageBinding.Unbind(arena, _boundImageNode);
+            _boundImageNode = NodeId.None;
+        }
+        _boundImageUrl = null;
     }
 
     protected override void RegisterOwnStyleSheet(

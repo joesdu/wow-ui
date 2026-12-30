@@ -552,6 +552,78 @@ public sealed class MultiWindowAndFileDialogTests
         Assert.True(window.IsDisposed);
     }
 
+    [Fact]
+    public void AndroidFileDialogMimeHelper_AndMobileBackgroundCompletion_HandleCustomExtensionsAndOffThreadContinuation()
+    {
+        // 1. Multiple image extensions (ArcAvatarUpload) resolve to ("image/*", concrete image MIMEs).
+        var imageFilters = FileDialogFilter.FromAcceptString(".png,.jpg,.jpeg,.webp,.gif,.bmp");
+        var (imgPrimary, imgExtras) = WowUI.Platform.Mobile.Android.AndroidFileDialogMimeHelper.ResolveOpenDocumentMimeTypes(imageFilters);
+        Assert.Equal("image/*", imgPrimary);
+        Assert.Equal(["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"], imgExtras);
+
+        // 2. Custom/unknown extension (.wowui in ArcFileDropzone) falls back cleanly to ("*/*", [])
+        //    so Android SAF DocumentsUI never receives "*/*" inside Intent.ExtraMimeTypes or grays out .wowui files.
+        var mixedCustomFilters = FileDialogFilter.FromAcceptString("png, *.json, .wowui");
+        Assert.Equal(["png", "json", "wowui"], mixedCustomFilters.Single().Extensions);
+        var (customPrimary, customExtras) = WowUI.Platform.Mobile.Android.AndroidFileDialogMimeHelper.ResolveOpenDocumentMimeTypes(mixedCustomFilters);
+        Assert.Equal("*/*", customPrimary);
+        Assert.Empty(customExtras);
+
+        // 3. Cross-family known extensions resolve to ("*/*", concrete MIMEs).
+        var crossFamily = FileDialogFilter.FromAcceptString(".png,.pdf");
+        var (crossPrimary, crossExtras) = WowUI.Platform.Mobile.Android.AndroidFileDialogMimeHelper.ResolveOpenDocumentMimeTypes(crossFamily);
+        Assert.Equal("*/*", crossPrimary);
+        Assert.Equal(["image/png", "application/pdf"], crossExtras);
+
+        // 4. MobileShowcaseApp.PickDocumentFile safely marshals off-UI-thread TaskCompletionSource continuations
+        //    back onto its ReactiveScheduler without cross-thread Signal exceptions.
+        using var continuationQueued = new ManualResetEventSlim(false);
+        var tcs = new TaskCompletionSource<IReadOnlyList<SelectedFileInfo>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asyncDialog = new BackgroundCompletingFileDialogService(tcs.Task);
+        using var host = new WowUI.Demo.Mobile.MobileShowcaseHost(
+            new WowUI.Platform.Mobile.MobilePlatformHost(TargetPlatformKind.Android),
+            ownsPlatformHost: true);
+        host.App.FileDialogs = asyncDialog;
+        host.Session.Scheduler.FrameWorkEnqueued += continuationQueued.Set;
+
+        host.App.PickDocumentFile();
+        Assert.Equal("Opening native file picker...", host.App.ShareFileStatusText.Value);
+
+        var bgThread = new Thread(() =>
+        {
+            tcs.SetResult([new SelectedFileInfo("/cache/wowui-file-picker/doc.pdf", "doc.pdf", 4096)]);
+        })
+        {
+            IsBackground = true
+        };
+        bgThread.Start();
+        bgThread.Join();
+
+        Assert.True(continuationQueued.Wait(millisecondsTimeout: 5000));
+        _ = host.Session.RenderFrame(forceRender: true);
+        Assert.Equal("Picked: doc.pdf (4096 B)", host.App.ShareFileStatusText.Value);
+    }
+
+    private sealed class BackgroundCompletingFileDialogService(Task<IReadOnlyList<SelectedFileInfo>> openTask) : IFileDialogService
+    {
+        public bool IsSupported => true;
+
+        public ValueTask<IReadOnlyList<SelectedFileInfo>> ShowOpenFileDialogAsync(
+            OpenFileDialogOptions? options = null,
+            CancellationToken cancellationToken = default)
+            => new(openTask);
+
+        public ValueTask<SelectedFileInfo?> ShowSaveFileDialogAsync(
+            SaveFileDialogOptions? options = null,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<SelectedFileInfo?>(null);
+
+        public ValueTask<IReadOnlyList<string>> ShowOpenFolderDialogAsync(
+            OpenFolderDialogOptions? options = null,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyList<string>>([]);
+    }
+
     private sealed class InteractiveWindowRoot : WowComponent
     {
         private ReactiveEffect? _effect;

@@ -88,6 +88,10 @@ public sealed record FileDialogFilter(string Name, IReadOnlyList<string> Extensi
                     AddExt(sub);
                 }
             }
+            else if (token is not "*" and not "*.*")
+            {
+                AddExt(token);
+            }
         }
 
         if (exts.Count == 0)

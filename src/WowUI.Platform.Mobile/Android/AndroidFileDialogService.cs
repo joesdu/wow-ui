@@ -1,14 +1,144 @@
+using WowUI.Platform.Abstractions;
 #if ANDROID
 #pragma warning disable CA1422 // Compatibility across Android API 24..37 SDKs
 using Android.App;
 using Android.Content;
 using Android.Provider;
 using Android.Util;
-using WowUI.Platform.Abstractions;
 using AndroidUri = Android.Net.Uri;
+#endif
 
 namespace WowUI.Platform.Mobile.Android;
 
+/// <summary>
+/// Pure C# MIME-type normalizer for Android Storage Access Framework (<c>Intent.ActionOpenDocument</c> and
+/// <c>Intent.ActionCreateDocument</c>). Ensures custom or unknown extensions (e.g. <c>.wowui</c>) fall back cleanly
+/// to <c>*/*</c> without injecting invalid <c>*/*</c> entries into <c>Intent.ExtraMimeTypes</c>.
+/// </summary>
+public static class AndroidFileDialogMimeHelper
+{
+    /// <summary>
+    /// Resolves the primary <c>Intent.SetType</c> MIME string and optional <c>Intent.ExtraMimeTypes</c> array
+    /// for <paramref name="filters"/>.
+    /// </summary>
+    public static (string PrimaryMimeType, string[] ExtraMimeTypes) ResolveOpenDocumentMimeTypes(IReadOnlyList<FileDialogFilter>? filters)
+    {
+        if (filters is null || filters.Count == 0)
+        {
+            return ("*/*", []);
+        }
+
+        var list = new List<string>(6);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var anyExtensions = false;
+
+        for (var i = 0; i < filters.Count; i++)
+        {
+            var exts = filters[i].Extensions;
+            if (exts is null) continue;
+
+            for (var j = 0; j < exts.Count; j++)
+            {
+                var raw = exts[j]?.Trim();
+                if (string.IsNullOrEmpty(raw)) continue;
+                anyExtensions = true;
+
+                var mime = MapExtensionToMimeType(raw);
+                if (string.Equals(mime, "*/*", StringComparison.Ordinal))
+                {
+                    // Unknown/custom extensions (such as .wowui) or wildcards must not set a partial ExtraMimeTypes
+                    // filter; otherwise Android DocumentsUI grays out the custom extension.
+                    return ("*/*", []);
+                }
+
+                if (seen.Add(mime))
+                {
+                    list.Add(mime);
+                }
+            }
+        }
+
+        if (!anyExtensions || list.Count == 0)
+        {
+            return ("*/*", []);
+        }
+
+        if (list.Count == 1)
+        {
+            return (list[0], []);
+        }
+
+        var sharedFamily = TryGetSharedTopLevelFamily(list);
+        return (sharedFamily is not null ? $"{sharedFamily}/*" : "*/*", [.. list]);
+    }
+
+    /// <summary>Maps a file extension or MIME token to an Android MIME string (or <c>"*/*"</c> when unconstrained/unknown).</summary>
+    public static string MapExtensionToMimeType(string ext)
+    {
+        if (string.IsNullOrWhiteSpace(ext)) return "*/*";
+        var trimmed = ext.Trim();
+        if (trimmed is "*" or "*.*" or "*/*") return "*/*";
+        if (trimmed.Contains('/', StringComparison.Ordinal))
+        {
+            return trimmed.ToLowerInvariant();
+        }
+
+        return trimmed.TrimStart('*', '.').ToLowerInvariant() switch
+        {
+            "png" => "image/png",
+            "jpg" or "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            "bmp" => "image/bmp",
+            "svg" => "image/svg+xml",
+            "heic" => "image/heic",
+            "heif" => "image/heif",
+            "avif" => "image/avif",
+            "ico" => "image/x-icon",
+            "pdf" => "application/pdf",
+            "json" => "application/json",
+            "xml" => "application/xml",
+            "zip" => "application/zip",
+            "gz" => "application/gzip",
+            "txt" or "md" or "log" => "text/plain",
+            "csv" => "text/csv",
+            "html" or "htm" => "text/html",
+            "css" => "text/css",
+            "mp3" => "audio/mpeg",
+            "wav" => "audio/wav",
+            "ogg" => "audio/ogg",
+            "flac" => "audio/flac",
+            "m4a" => "audio/mp4",
+            "mp4" => "video/mp4",
+            "webm" => "video/webm",
+            "mov" => "video/quicktime",
+            "mkv" => "video/x-matroska",
+            _ => "*/*"
+        };
+    }
+
+    private static string? TryGetSharedTopLevelFamily(List<string> mimes)
+    {
+        string? family = null;
+        for (var i = 0; i < mimes.Count; i++)
+        {
+            var slash = mimes[i].IndexOf('/');
+            if (slash <= 0) return null;
+            var cur = mimes[i][..slash];
+            if (family is null)
+            {
+                family = cur;
+            }
+            else if (!string.Equals(family, cur, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+        }
+        return family;
+    }
+}
+
+#if ANDROID
 /// <summary>
 /// Native Android <see cref="IFileDialogService"/> backed by the Storage Access Framework
 /// (<see cref="Intent.ActionOpenDocument"/>, <see cref="Intent.ActionCreateDocument"/>, and
@@ -22,6 +152,7 @@ public sealed class AndroidFileDialogService : IFileDialogService
     public const int OpenFolderRequestCode = 9303;
 
     private const string LogTag = "WowUI.FileDialog";
+    private const long MaxStagedCopyBytes = 64L * 1024L * 1024L;
 
     private readonly Activity _activity;
     private readonly Lock _gate = new();
@@ -67,13 +198,13 @@ public sealed class AndroidFileDialogService : IFileDialogService
         {
             try
             {
+                var (primaryMime, extraMimes) = AndroidFileDialogMimeHelper.ResolveOpenDocumentMimeTypes(options?.Filters);
                 using var intent = new Intent(Intent.ActionOpenDocument);
                 intent.AddCategory(Intent.CategoryOpenable);
-                intent.SetType(ResolvePrimaryMimeType(options?.Filters));
-                var mimeTypes = BuildMimeTypeArray(options?.Filters);
-                if (mimeTypes.Length > 1)
+                intent.SetType(primaryMime);
+                if (extraMimes.Length > 1)
                 {
-                    intent.PutExtra(Intent.ExtraMimeTypes, mimeTypes);
+                    intent.PutExtra(Intent.ExtraMimeTypes, extraMimes);
                 }
 
                 if (options?.AllowMultiple == true)
@@ -122,9 +253,10 @@ public sealed class AndroidFileDialogService : IFileDialogService
         {
             try
             {
+                var (primaryMime, _) = AndroidFileDialogMimeHelper.ResolveOpenDocumentMimeTypes(options?.Filters);
                 using var intent = new Intent(Intent.ActionCreateDocument);
                 intent.AddCategory(Intent.CategoryOpenable);
-                intent.SetType(ResolvePrimaryMimeType(options?.Filters));
+                intent.SetType(primaryMime);
                 if (!string.IsNullOrWhiteSpace(options?.SuggestedFileName))
                 {
                     intent.PutExtra(Intent.ExtraTitle, options.SuggestedFileName);
@@ -202,13 +334,13 @@ public sealed class AndroidFileDialogService : IFileDialogService
                 {
                     if (clip.GetItemAt(i)?.Uri is { } itemUri)
                     {
-                        results.Add(ReadSelectedFileInfo(itemUri));
+                        results.Add(ReadSelectedFileInfo(itemUri, stageReadableCopy: true));
                     }
                 }
             }
             else if (data.Data is { } singleUri)
             {
-                results.Add(ReadSelectedFileInfo(singleUri));
+                results.Add(ReadSelectedFileInfo(singleUri, stageReadableCopy: true));
             }
 
             CompleteOpenFile(results);
@@ -217,7 +349,7 @@ public sealed class AndroidFileDialogService : IFileDialogService
 
         if (requestCode == SaveFileRequestCode)
         {
-            CompleteSaveFile(resultCode == Result.Ok && data?.Data is { } uri ? ReadSelectedFileInfo(uri) : null);
+            CompleteSaveFile(resultCode == Result.Ok && data?.Data is { } uri ? ReadSelectedFileInfo(uri, stageReadableCopy: false) : null);
             return true;
         }
 
@@ -231,7 +363,7 @@ public sealed class AndroidFileDialogService : IFileDialogService
         return false;
     }
 
-    private SelectedFileInfo ReadSelectedFileInfo(AndroidUri uri)
+    private SelectedFileInfo ReadSelectedFileInfo(AndroidUri uri, bool stageReadableCopy)
     {
         var uriStr = uri.ToString() ?? string.Empty;
         var name = uri.LastPathSegment ?? uriStr;
@@ -269,7 +401,86 @@ public sealed class AndroidFileDialogService : IFileDialogService
             Log.Warn(LogTag, $"ContentResolver metadata query failed: {ex.Message}");
         }
 
+        if (stageReadableCopy && size <= MaxStagedCopyBytes)
+        {
+            var localPath = TryStageContentUriToCache(uri, name, out var copiedBytes);
+            if (!string.IsNullOrEmpty(localPath))
+            {
+                return new SelectedFileInfo(localPath, name, copiedBytes > 0 ? copiedBytes : size);
+            }
+        }
+
         return new SelectedFileInfo(uriStr, name, size);
+    }
+
+    private string? TryStageContentUriToCache(AndroidUri uri, string displayName, out long copiedBytes)
+    {
+        copiedBytes = 0;
+        try
+        {
+            using var input = _activity.ContentResolver?.OpenInputStream(uri);
+            if (input is null)
+            {
+                return null;
+            }
+
+            var baseCacheDir = _activity.CacheDir?.AbsolutePath ?? Path.GetTempPath();
+            var stagingDir = Path.Combine(baseCacheDir, "wowui-file-picker");
+            Directory.CreateDirectory(stagingDir);
+
+            var safeName = SanitizeFileName(displayName);
+            var destPath = Path.Combine(stagingDir, $"{Guid.NewGuid():N}_{safeName}");
+            using (var output = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.Read))
+            {
+                Span<byte> buffer = stackalloc byte[16384];
+                int read;
+                while ((read = input.Read(buffer)) > 0)
+                {
+                    copiedBytes += read;
+                    if (copiedBytes > MaxStagedCopyBytes)
+                    {
+                        output.Close();
+                        try { File.Delete(destPath); } catch { }
+                        copiedBytes = 0;
+                        return null;
+                    }
+                    output.Write(buffer[..read]);
+                }
+            }
+
+            return destPath;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.Warn(LogTag, $"Staging content URI to local cache failed: {ex.Message}");
+            copiedBytes = 0;
+            return null;
+        }
+    }
+
+    private static string SanitizeFileName(string rawName)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+        {
+            return "picked.bin";
+        }
+
+        var leaf = Path.GetFileName(rawName.Trim());
+        if (string.IsNullOrWhiteSpace(leaf))
+        {
+            return "picked.bin";
+        }
+
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = leaf.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (Array.IndexOf(invalid, chars[i]) >= 0 || chars[i] is ':' or '/' or '\\')
+            {
+                chars[i] = '_';
+            }
+        }
+        return new string(chars);
     }
 
     private void CompleteOpenFile(IReadOnlyList<SelectedFileInfo> files)
@@ -307,54 +518,6 @@ public sealed class AndroidFileDialogService : IFileDialogService
 
         tcs?.TrySetResult(folders);
     }
-
-    private static string ResolvePrimaryMimeType(IReadOnlyList<FileDialogFilter>? filters)
-    {
-        var mimes = BuildMimeTypeArray(filters);
-        return mimes.Length == 1 ? mimes[0] : "*/*";
-    }
-
-    private static string[] BuildMimeTypeArray(IReadOnlyList<FileDialogFilter>? filters)
-    {
-        if (filters is null || filters.Count == 0)
-        {
-            return ["*/*"];
-        }
-
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < filters.Count; i++)
-        {
-            var exts = filters[i].Extensions;
-            for (var j = 0; j < exts.Count; j++)
-            {
-                var mime = MapExtensionToMimeType(exts[j]);
-                if (!string.IsNullOrEmpty(mime))
-                {
-                    set.Add(mime);
-                }
-            }
-        }
-
-        return set.Count == 0 ? ["*/*"] : [.. set];
-    }
-
-    private static string MapExtensionToMimeType(string ext) => ext.Trim().TrimStart('.').ToLowerInvariant() switch
-    {
-        "png" => "image/png",
-        "jpg" or "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "bmp" => "image/bmp",
-        "svg" => "image/svg+xml",
-        "pdf" => "application/pdf",
-        "json" => "application/json",
-        "txt" or "md" => "text/plain",
-        "csv" => "text/csv",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "mp4" => "video/mp4",
-        _ => "*/*"
-    };
 }
 #pragma warning restore CA1422
 #endif

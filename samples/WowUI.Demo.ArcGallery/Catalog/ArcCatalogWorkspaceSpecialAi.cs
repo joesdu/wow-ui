@@ -10,35 +10,24 @@ public static partial class ArcComponentCatalog
         // 12. EDITORS & PRO MEDIA (13 = 4 Editors + 9 EditorsPro)
         // ═══════════════════════════════════════════════════════════════════════
         list.Add(new("ArcAvatarUpload", typeof(ArcAvatarUpload), ArcGalleryPage.Editors, "Editors",
-            "Avatar uploader with initials fallback, Upload & Remove actions.", false,
+            "Avatar uploader with native file picker, live preview & Remove action.", false,
             ctx => new ArcAvatarUpload
             {
                 Initials = "WD",
-                OnPickFile = () => ctx.LogInteraction("ArcAvatarUpload pick requested"),
+                OnFileSelected = f => ctx.LogInteraction($"ArcAvatarUpload picked '{f.Name}'"),
                 OnRemove = () => ctx.LogInteraction("ArcAvatarUpload removed")
             }));
 
         list.Add(new("ArcFileDropzone", typeof(ArcFileDropzone), ArcGalleryPage.Editors, "Editors",
-            "OS drag-and-drop + browse file upload zone with extension checks.", false,
-            ctx =>
+            "OS drag-and-drop + native browse file upload zone with extension checks.", false,
+            ctx => new ArcFileDropzone
             {
-                ArcFileDropzone? dz = null;
-                var seq = 1;
-                dz = new ArcFileDropzone
-                {
-                    AcceptExtensions = [".png", ".json", ".wowui"],
-                    MaxFileSizeBytes = 10 * 1024 * 1024,
-                    Compact = ctx.IsCompact,
-                    Files = [new("f0", "App.wowui", 4280)],
-                    OnBrowseRequest = () =>
-                    {
-                        dz!.AddFiles([new($"f{seq}", $"Sample_{seq}.json", 1240 * seq)]);
-                        seq++;
-                        ctx.LogInteraction("ArcFileDropzone added sample file");
-                    },
-                    OnFileRemoved = f => ctx.LogInteraction($"ArcFileDropzone removed {f.Name}")
-                };
-                return dz;
+                AcceptExtensions = [".png", ".jpg", ".json", ".wowui"],
+                MaxFileSizeBytes = 10 * 1024 * 1024,
+                Compact = ctx.IsCompact,
+                Files = [new("f0", "App.wowui", 4280)],
+                OnFilesAdded = files => ctx.LogInteraction($"ArcFileDropzone added {files.Count} file(s)"),
+                OnFileRemoved = f => ctx.LogInteraction($"ArcFileDropzone removed {f.Name}")
             }));
 
         list.Add(new("ArcPropertyGrid", typeof(ArcPropertyGrid), ArcGalleryPage.Editors, "Editors",
