@@ -75,8 +75,7 @@ public sealed class InputCaretRenderingTests
         {
             var cmd = backend.LastCommands[i];
             if (cmd.Kind == DisplayListCommandKind.DrawRect
-                && cmd.Rect.Width > 0.5f
-                && cmd.Rect.Width <= 2.5f
+                && MathF.Abs(cmd.Rect.Width - 1.5f) < 0.05f
                 && cmd.Rect.Height >= 8f)
             {
                 list.Add(cmd);

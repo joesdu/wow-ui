@@ -227,6 +227,96 @@ public sealed class AntdFormTests
         Assert.Equal(0.5, num.Value);
     }
 
+    [Fact]
+    public void AntInputNumber_StepperButtonsStayWithinWrapperBounds_AcrossAllSizesThemesAndCustomHeights()
+    {
+        var arena = new NodeArena();
+        var layout = new FlexLayoutEngine();
+        var light = new ConfigProvider(LightConfig());
+        var compact = new ConfigProvider(CompactConfig());
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        ref var rootSpec = ref arena.GetLayoutSpec(root);
+        rootSpec.Width = 320f;
+        rootSpec.HasExplicitWidth = true;
+
+        using var num = new AntInputNumber(8)
+        {
+            Min = 1,
+            Max = 64,
+            Size = AntControlSize.Small
+        };
+        num.Mount(arena, root);
+
+        var handlerWrap = arena.GetTopology(num.StepUpButtonNode).Parent;
+        Assert.False(handlerWrap.IsNone);
+        Assert.True(LayoutStyleTable.TryGetClipRect(arena, num.RootNode, out _, out _));
+
+        foreach (var provider in new[] { light, compact })
+        {
+            num.ApplyTheme(arena, provider);
+            foreach (var size in new[] { AntControlSize.Small, AntControlSize.Middle, AntControlSize.Large })
+            {
+                num.Size = size;
+                _ = layout.ComputeLayout(arena, root, 320f, 200f);
+                AssertStepperContained(arena, num, handlerWrap);
+            }
+        }
+
+        // Custom compact inline height override (18px outer -> 16px inner -> two 8px buttons)
+        num.ApplyTheme(arena, light);
+        StyleResolver.SetInlineStyle(arena, num.RootNode, new StyleDeclaration { Height = 18f });
+        StyleResolver.ResolveTree(arena, num.RootNode);
+        _ = layout.ComputeLayout(arena, root, 320f, 200f);
+        Assert.Equal(18f, arena.GetBoxModel(num.RootNode).BorderBox.Height, 2);
+        AssertStepperContained(arena, num, handlerWrap);
+
+        // Controls=false collapses the stepper to zero width so InputNode takes the full inner width; Controls=true restores it
+        StyleResolver.ClearInlineStyle(arena, num.RootNode);
+        num.Size = AntControlSize.Small;
+        StyleResolver.ResolveTree(arena, num.RootNode);
+        num.Controls = false;
+        _ = layout.ComputeLayout(arena, root, 320f, 200f);
+        var wrapperBoxNoControls = arena.GetBoxModel(num.RootNode);
+        Assert.Equal(0f, arena.GetBoxModel(handlerWrap).BorderBox.Width, 2);
+        Assert.Equal(wrapperBoxNoControls.BorderBox.Width - wrapperBoxNoControls.Border.Horizontal, arena.GetBoxModel(num.InputNode).BorderBox.Width, 2);
+
+        num.Controls = true;
+        _ = layout.ComputeLayout(arena, root, 320f, 200f);
+        Assert.Equal(22f, arena.GetBoxModel(handlerWrap).BorderBox.Width, 2);
+        AssertStepperContained(arena, num, handlerWrap);
+
+        static void AssertStepperContained(NodeArena a, AntInputNumber ctrl, NodeId wrap)
+        {
+            ref var wrapperModel = ref a.GetBoxModel(ctrl.RootNode);
+            var innerTop = wrapperModel.BorderBox.Y + wrapperModel.Border.Top;
+            var innerBottom = wrapperModel.BorderBox.Bottom - wrapperModel.Border.Bottom;
+            var innerRight = wrapperModel.BorderBox.Right - wrapperModel.Border.Right;
+            var innerHeight = wrapperModel.BorderBox.Height - wrapperModel.Border.Vertical;
+
+            ref var inputModel = ref a.GetBoxModel(ctrl.InputNode);
+            ref var wrapModel = ref a.GetBoxModel(wrap);
+            ref var upModel = ref a.GetBoxModel(ctrl.StepUpButtonNode);
+            ref var downModel = ref a.GetBoxModel(ctrl.StepDownButtonNode);
+
+            // Inner border only: left divider on handler-wrap, top divider on down-button (no 4-sided box bleeding over outer border)
+            Assert.Equal(new EdgeInsets(0f, 0f, 0f, 1f), wrapModel.Border);
+            Assert.Equal(new EdgeInsets(1f, 0f, 0f, 0f), downModel.Border);
+
+            Assert.InRange(inputModel.BorderBox.Y, innerTop - 0.01f, innerTop + 0.01f);
+            Assert.InRange(inputModel.BorderBox.Bottom, innerBottom - 0.01f, innerBottom + 0.01f);
+
+            Assert.InRange(wrapModel.BorderBox.Y, innerTop - 0.01f, innerTop + 0.01f);
+            Assert.InRange(wrapModel.BorderBox.Bottom, innerBottom - 0.01f, innerBottom + 0.01f);
+            Assert.InRange(wrapModel.BorderBox.Right, innerRight - 0.01f, innerRight + 0.01f);
+            Assert.Equal(innerHeight, wrapModel.BorderBox.Height, 2);
+
+            Assert.Equal(innerHeight * 0.5f, upModel.BorderBox.Height, 2);
+            Assert.Equal(innerHeight * 0.5f, downModel.BorderBox.Height, 2);
+            Assert.InRange(upModel.BorderBox.Y, innerTop - 0.01f, innerTop + 0.01f);
+            Assert.InRange(downModel.BorderBox.Bottom, innerBottom - 0.01f, innerBottom + 0.01f);
+        }
+    }
+
     // -------------------------------------------------------------------------
     // 3. AntCheckbox & AntCheckboxGroup
     // -------------------------------------------------------------------------

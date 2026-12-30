@@ -182,6 +182,8 @@
 
 - [x] **FIX-43** 统一加固 `AppleCoreTextEngine` 合流后的孤立 `\r`、零宽格式码点（`U+200B` `ZWSP` / 孤立或跨段 `VS15`·`VS16`·`ZWJ`）与键帽/符号型彩色 Emoji（`IsColorGlyph`）断行及字距边界，消除窄列幽灵空行、宽字符后断点被 `\r` 吞没及行尾多余字距，并提取跨平台可测核心 `BuildWrappedClusterLinesCore` 补齐白盒与 CoreText 回归单测。完成于 2026-12-30；验证：`.\build\verify.ps1 -Gpu -Screenshot artifacts\verify\gpu-fix43.bmp` 全 4 步通过（Debug 全仓完整重建 0 警告 0 错误、`WowUI.Tests` 1,543 通过 / 23 Apple 专属跳过 / 0 失败 + `ArcDesign.Tests` + `PreviewHost.Tests` 全过、无头演示通过、GPU 冒烟 45/45 帧且截图目检正常），Release `PerfZeroAllocTests` + `WrapCore` 8/8（0 警告）通过；macOS / iOS 真机 CoreText 运行时未在本机执行（未验证）。下一个任务：暂无。
 
+- [x] **FIX-44** 修复 `AntInputNumber` 右侧步进加减按钮溢出输入框外框并遮挡外层圆角边框问题：根因是 `.ant-input-number` 原为 `align-items: center`，且 `.ant-input-number-handler-wrap` 未沿交叉轴拉伸并使用了四边全边框 `.Border(...)`，两枚按钮继承 `1.5714` 行高撑至 `34px`，在 `Small`（`24px` / Compact `20px`）与 `Middle`（`32px`）尺寸下均超出输入框高度。修复：将 `.ant-input-number` 改为交叉轴拉伸并开启圆角内框 `Overflow = Hidden` 裁剪；`.ant-input-number-input` 与 `.ant-input-number-handler-wrap` 均设为 `height: 100%` 并补齐 `Small`/`Large` 字号与内边距规则；步进容器改为单侧内分隔线 `BorderLeft`（RTL 下自动切换 `BorderRight`），上下按钮设为 `height: 50%; flex-basis: 0px; min-height: 0px; line-height: 1` 并在下按钮绘制 `BorderTop` 水平中线分隔，同时完善 `Controls = false` 零宽折叠。完成于 2026-12-30；验证：新增 `AntdFormTests.AntInputNumber_StepperButtonsStayWithinWrapperBounds_AcrossAllSizesThemesAndCustomHeights`，`.\build\verify.ps1 -Gpu -Screenshot artifacts\verify\gpu.bmp` 全 4 步通过（Debug 全仓完整重建 0 警告 0 错误、`WowUI.Tests` 1,544 通过 / 23 Apple 专属跳过 / 0 失败 + `ArcDesign.Tests` + `PreviewHost.Tests` 全过、无头演示通过、GPU 冒烟 45/45 帧），`Demo.Gallery --focus-input number` Light 与 Dark+Compact 实机 D3D11 GPU 截屏人工目检通过；macOS / Linux / Android / iOS / WASM 运行时未在本机执行（未验证）。下一个任务：暂无。
+
 ## 使用规则
 
 1. 按里程碑顺序推进（M0 → M10），里程碑内按编号顺序推进；除非用户明确调整优先级。

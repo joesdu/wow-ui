@@ -13,6 +13,6 @@
 <style scoped lang="less" token="InputToken">
 .ant-input-number {
   flex-direction: row;
-  align-items: center;
+  align-items: stretch;
 }
 </style>

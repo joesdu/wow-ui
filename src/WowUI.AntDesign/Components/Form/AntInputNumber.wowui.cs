@@ -15,8 +15,14 @@ public static class AntInputNumberStyles
     public static readonly ushort ClassInput = CssAtomRegistry.Intern("ant-input-number-input");
     public static readonly ushort ClassHandlerWrap = CssAtomRegistry.Intern("ant-input-number-handler-wrap");
     public static readonly ushort ClassHandlerBtn = CssAtomRegistry.Intern("ant-input-number-handler");
+    /// <summary>Increment (<c>▲</c>) step button modifier class.</summary>
+    public static readonly ushort ClassHandlerUp = CssAtomRegistry.Intern("ant-input-number-handler-up");
+    /// <summary>Decrement (<c>▼</c>) step button modifier class carrying the middle divider border.</summary>
+    public static readonly ushort ClassHandlerDown = CssAtomRegistry.Intern("ant-input-number-handler-down");
     public static readonly ushort ClassSm = CssAtomRegistry.Intern("ant-input-number-sm");
     public static readonly ushort ClassLg = CssAtomRegistry.Intern("ant-input-number-lg");
+    /// <summary>RTL layout modifier class flipping the stepper divider border to the inline-start (right) edge.</summary>
+    public static readonly ushort ClassRtl = CssAtomRegistry.Intern("ant-input-number-rtl");
     public static readonly ushort ClassFocused = CssAtomRegistry.Intern("ant-input-number-focused");
     public static readonly ushort ClassDisabled = CssAtomRegistry.Intern("ant-input-number-disabled");
     public static readonly ushort ClassStatusWarning = CssAtomRegistry.Intern("ant-input-number-status-warning");
@@ -25,6 +31,11 @@ public static class AntInputNumberStyles
 
     private static readonly StyleSelector SelWarningFocused = AntSelectorHelpers.Classes(ClassWrapper, ClassStatusWarning, ClassFocused);
     private static readonly StyleSelector SelErrorFocused = AntSelectorHelpers.Classes(ClassWrapper, ClassStatusError, ClassFocused);
+    private static readonly StyleSelector SelSmInput = StyleSelector.Parse(".ant-input-number-sm .ant-input-number-input");
+    private static readonly StyleSelector SelLgInput = StyleSelector.Parse(".ant-input-number-lg .ant-input-number-input");
+    private static readonly StyleSelector SelSmHandlerBtn = StyleSelector.Parse(".ant-input-number-sm .ant-input-number-handler");
+    private static readonly StyleSelector SelLgHandlerBtn = StyleSelector.Parse(".ant-input-number-lg .ant-input-number-handler");
+    private static readonly StyleSelector SelRtlHandlerWrap = StyleSelector.Parse(".ant-input-number-rtl .ant-input-number-handler-wrap");
 
     public static ResolvedStyleSheet Generate(in InputToken token)
     {
@@ -35,7 +46,7 @@ public static class AntInputNumberStyles
 
         css.Rule(ClassWrapper)
             .FlexRow()
-            .AlignCenter()
+            .AlignItems(0)
             .Height(t.ControlHeight)
             .Background(t.Bg)
             .Border(a.LineWidth, t.BorderColor)
@@ -43,7 +54,9 @@ public static class AntInputNumberStyles
             .Color(t.TextColor)
             .FontSize(t.InputFontSize)
             .LineHeight(a.LineHeight)
-            .When(ElementStateFlags.Hover, r => r.BorderColor(t.HoverBorderColor))
+            .When(ElementStateFlags.Hover, r => r
+                .Background(t.HoverBg)
+                .BorderColor(t.HoverBorderColor))
             .When(ElementStateFlags.Disabled, r => r
                 .Background(t.DisabledBg)
                 .BorderColor(t.BorderColor)
@@ -57,21 +70,25 @@ public static class AntInputNumberStyles
         css.Rule(ClassWrapper, ClassLg)
             .Height(t.ControlHeightLG)
             .FontSize(t.InputFontSizeLG)
+            .LineHeight(a.LineHeightLG)
             .BorderRadius(t.BorderRadiusLG);
 
         css.Rule(ClassWrapper, ClassFocused)
+            .Background(t.ActiveBg)
             .BorderColor(t.ActiveBorderColor)
             .BoxShadow(new BoxShadowLayer(0f, 0f, 0f, t.ActiveShadowSpread, t.ActiveShadowColor));
 
         css.Rule(ClassWrapper, ClassStatusWarning)
-            .BorderColor(a.ColorWarning);
+            .BorderColor(a.ColorWarning)
+            .When(ElementStateFlags.Hover, r => r.BorderColor(a.ColorWarningBorderHover));
 
         css.Rule(SelWarningFocused)
             .BorderColor(a.ColorWarning)
             .BoxShadow(new BoxShadowLayer(0f, 0f, 0f, t.ActiveShadowSpread, t.WarningActiveShadowColor));
 
         css.Rule(ClassWrapper, ClassStatusError)
-            .BorderColor(a.ColorError);
+            .BorderColor(a.ColorError)
+            .When(ElementStateFlags.Hover, r => r.BorderColor(a.ColorErrorBorderHover));
 
         css.Rule(SelErrorFocused)
             .BorderColor(a.ColorError)
@@ -84,12 +101,25 @@ public static class AntInputNumberStyles
             .BoxShadow(BoxShadowToken.None);
 
         css.Rule(ClassInput)
+            .FlexRow()
+            .AlignCenter()
             .FlexGrow(1f)
+            .Height(CssLength.Percent(100f))
             .WhiteSpaceNoWrap()
-            .Padding(t.PaddingBlock, t.PaddingInline)
+            .Padding(0f, t.PaddingInline)
             .Background(transparent)
             .Color(t.TextColor)
-            .FontSize(t.InputFontSize);
+            .FontSize(t.InputFontSize)
+            .LineHeight(a.LineHeight);
+
+        css.Rule(SelSmInput)
+            .Padding(0f, t.PaddingInlineSM)
+            .FontSize(t.InputFontSizeSM);
+
+        css.Rule(SelLgInput)
+            .Padding(0f, t.PaddingInlineLG)
+            .FontSize(t.InputFontSizeLG)
+            .LineHeight(a.LineHeightLG);
 
         css.Rule(ClassInput, ClassPlaceholder)
             .Color(t.PlaceholderColor);
@@ -99,19 +129,42 @@ public static class AntInputNumberStyles
 
         css.Rule(ClassHandlerWrap)
             .FlexColumn()
+            .AlignItems(0)
             .Width(22f)
-            .Border(a.LineWidth, a.ColorBorder);
+            .Height(CssLength.Percent(100f))
+            .Background(transparent)
+            .BorderLeft(a.LineWidth, t.BorderColor);
+
+        css.Rule(SelRtlHandlerWrap)
+            .BorderLeftWidth(0f)
+            .BorderRight(a.LineWidth, t.BorderColor);
 
         css.Rule(ClassHandlerBtn)
             .FlexRow()
             .JustifyCenter()
             .AlignCenter()
             .FlexGrow(1f)
+            .Width(CssLength.Percent(100f))
+            .Height(CssLength.Percent(50f))
+            .LineHeight(1f)
             .Background(transparent)
             .Color(a.ColorTextDescription)
-            .FontSize(10f)
-            .When(ElementStateFlags.Hover, r => r.Color(a.ColorPrimary))
-            .When(ElementStateFlags.Disabled, r => r.Color(a.ColorTextDisabled));
+            .FontSize(8f)
+            .When(ElementStateFlags.Hover, r => r
+                .Background(a.ColorFillAlter)
+                .Color(a.ColorPrimary))
+            .When(ElementStateFlags.Disabled, r => r
+                .Background(transparent)
+                .Color(a.ColorTextDisabled));
+
+        css.Rule(SelSmHandlerBtn)
+            .FontSize(7f);
+
+        css.Rule(SelLgHandlerBtn)
+            .FontSize(9f);
+
+        css.Rule(ClassHandlerBtn, ClassHandlerDown)
+            .BorderTop(a.LineWidth, t.BorderColor);
 
         return css.Build();
     }
@@ -318,13 +371,20 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         var arena = ctx.Arena;
         EditModel.IsReadOnly = ReadOnly;
 
+        // Clip child content to the inner rounded padding box so the right-hand stepper never bleeds over rounded borders.
+        ref var wrapperLayout = ref LayoutStyleTable.Edit(arena, wrapper);
+        wrapperLayout.OverflowX = OverflowMode.Hidden;
+        wrapperLayout.OverflowY = OverflowMode.Hidden;
+
         InputNode = ctx.CreateElement(ElementTag.Input, "ant-input-number-input");
         StyleResolver.SetNodeScope(arena, InputNode, AntInputNumberStyles.StyleKey.ScopeId);
         arena.ToggleClass(InputNode, AntInputNumberStyles.ClassInput, true);
         ref var inputLayout = ref LayoutStyleTable.Edit(arena, InputNode);
         inputLayout.MinWidth = LayoutLength.Px(0f);
+        inputLayout.MinHeight = LayoutLength.Px(0f);
         inputLayout.HasFlexShrink = true;
         inputLayout.FlexShrink = 1f;
+        inputLayout.AlignSelf = AlignSelf.Stretch;
         inputLayout.OverflowX = OverflowMode.Hidden;
         inputLayout.OverflowY = OverflowMode.Hidden;
         arena.AppendChild(wrapper, InputNode);
@@ -333,13 +393,25 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         StyleResolver.SetNodeScope(arena, _handlerWrapNode, AntInputNumberStyles.StyleKey.ScopeId);
         arena.ToggleClass(_handlerWrapNode, AntInputNumberStyles.ClassHandlerWrap, true);
         ref var handlerLayout = ref LayoutStyleTable.Edit(arena, _handlerWrapNode);
+        handlerLayout.MinHeight = LayoutLength.Px(0f);
         handlerLayout.HasFlexShrink = true;
         handlerLayout.FlexShrink = 0f;
+        handlerLayout.AlignSelf = AlignSelf.Stretch;
+        handlerLayout.OverflowX = OverflowMode.Hidden;
+        handlerLayout.OverflowY = OverflowMode.Hidden;
         arena.AppendChild(wrapper, _handlerWrapNode);
 
         StepUpButtonNode = ctx.CreateElement(ElementTag.Button, "ant-input-number-handler-up");
         StyleResolver.SetNodeScope(arena, StepUpButtonNode, AntInputNumberStyles.StyleKey.ScopeId);
         arena.ToggleClass(StepUpButtonNode, AntInputNumberStyles.ClassHandlerBtn, true);
+        arena.ToggleClass(StepUpButtonNode, AntInputNumberStyles.ClassHandlerUp, true);
+        ref var upLayout = ref LayoutStyleTable.Edit(arena, StepUpButtonNode);
+        upLayout.FlexBasis = LayoutLength.Px(0f);
+        upLayout.MinHeight = LayoutLength.Px(0f);
+        upLayout.HasFlexShrink = true;
+        upLayout.FlexShrink = 1f;
+        upLayout.OverflowX = OverflowMode.Hidden;
+        upLayout.OverflowY = OverflowMode.Hidden;
         arena.SetTabIndex(StepUpButtonNode, -1);
         arena.SetText(StepUpButtonNode, "▲");
         arena.AppendChild(_handlerWrapNode, StepUpButtonNode);
@@ -347,6 +419,14 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         StepDownButtonNode = ctx.CreateElement(ElementTag.Button, "ant-input-number-handler-down");
         StyleResolver.SetNodeScope(arena, StepDownButtonNode, AntInputNumberStyles.StyleKey.ScopeId);
         arena.ToggleClass(StepDownButtonNode, AntInputNumberStyles.ClassHandlerBtn, true);
+        arena.ToggleClass(StepDownButtonNode, AntInputNumberStyles.ClassHandlerDown, true);
+        ref var downLayout = ref LayoutStyleTable.Edit(arena, StepDownButtonNode);
+        downLayout.FlexBasis = LayoutLength.Px(0f);
+        downLayout.MinHeight = LayoutLength.Px(0f);
+        downLayout.HasFlexShrink = true;
+        downLayout.FlexShrink = 1f;
+        downLayout.OverflowX = OverflowMode.Hidden;
+        downLayout.OverflowY = OverflowMode.Hidden;
         arena.SetTabIndex(StepDownButtonNode, -1);
         arena.SetText(StepDownButtonNode, "▼");
         arena.AppendChild(_handlerWrapNode, StepDownButtonNode);
@@ -489,6 +569,11 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         StyleSheetCache cache,
         ConfigProvider? config)
     {
+        if (!RootNode.IsNone && arena.IsAlive(RootNode))
+        {
+            ApplyVisualClasses(arena, RootNode);
+        }
+
         var patch = config?.ComponentOverrides.Input ?? default;
         var token = InputToken.FromAlias(theme.Alias, in patch);
         var handle = cache.GetOrCreate(in theme, AntInputNumberStyles.StyleKey, in token, patch.GetHash(), AntInputNumberStyles.Generate);
@@ -590,7 +675,7 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
     {
         if (!IsMountedAlive || MountedArena is null) return;
         ApplyVisualClasses(MountedArena, RootNode);
-        StyleResolver.ResolveNode(MountedArena, RootNode);
+        StyleResolver.ResolveTree(MountedArena, RootNode);
     }
 
     private void SyncInteractionStates()
@@ -616,12 +701,15 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
     {
         if (!IsMountedAlive || MountedArena is null || _handlerWrapNode.IsNone || !MountedArena.IsAlive(_handlerWrapNode)) return;
         ApplyControlsVisibility(MountedArena, _handlerWrapNode);
+        StyleResolver.ResolveNode(MountedArena, _handlerWrapNode);
     }
 
     private void ApplyVisualClasses(NodeArena arena, NodeId wrapper)
     {
+        var isRtl = AmbientDirection == AntDirection.Rtl || arena.GetLayoutSpec(wrapper).Direction == LayoutDirection.Rtl;
         arena.ToggleClass(wrapper, AntInputNumberStyles.ClassSm, Size == AntControlSize.Small);
         arena.ToggleClass(wrapper, AntInputNumberStyles.ClassLg, Size == AntControlSize.Large);
+        arena.ToggleClass(wrapper, AntInputNumberStyles.ClassRtl, isRtl);
         arena.ToggleClass(wrapper, AntInputNumberStyles.ClassStatusWarning, Status == AntFormStatus.Warning);
         arena.ToggleClass(wrapper, AntInputNumberStyles.ClassStatusError, Status == AntFormStatus.Error);
         arena.ToggleClass(wrapper, AntInputNumberStyles.ClassFocused, _focused);
@@ -708,6 +796,8 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
 
     private void ApplyControlsVisibility(NodeArena arena, NodeId wrap)
     {
+        ref var handlerLayout = ref LayoutStyleTable.Edit(arena, wrap);
+        handlerLayout.Display = Controls ? LayoutDisplayMode.Flex : LayoutDisplayMode.None;
         if (Controls)
         {
             StyleResolver.ClearInlineStyle(arena, wrap);
@@ -716,6 +806,7 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         {
             StyleResolver.SetInlineStyle(arena, wrap, new StyleDeclaration
             {
+                Border = EdgeInsets.Zero,
                 Width = 0f,
                 Height = 0f,
                 Opacity = 0f
