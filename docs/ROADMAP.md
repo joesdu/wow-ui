@@ -195,6 +195,8 @@
 
 - [x] **REL-25** 发布 `0.2.1`（2026-12-30）：汇总 `STARTUP-01`、`FIX-36`~`FIX-47` 与 `AUDIT-01`，通过 `.\build\set-version.ps1 0.2.1` 同步 `Directory.Build.props` 与全部 5 套官方模板，并同步更新 `CHANGELOG.md`、双语 `README`、`GETTING_STARTED`、`VERSIONING`、`tutorial`、`Demo.Browser` 版本标签与 `release.yml` 默认标签。验证：`.\build\set-version.ps1 -Check` 通过、`.\build\verify.ps1 -Gpu` 全 4 步通过、`.\build\pack.ps1 -Configuration Release` 全 6 步通过（38 `.nupkg` + 35 `.snupkg`、3 组消费者与 5 套模板烟雾全过）、`.\build\check-visual-regression.ps1 -Configuration Release -NoBuild` Light/Dark 0 像素差异、`.\build\check-aot-budget.ps1 -SkipGpu` 4/4 全绿通过（`demo-desktop` `18.26/19.00 MB`、`demo-gallery` `13.88/15.00 MB`、`demo-hotreload` `5.88/7.50 MB`、`wowui-lsp` `4.90/5.50 MB` / `23.6 ms`）。下一个任务：暂无。
 
+- [x] **FIX-48** 修复 `GpuRenderBackendTests.AppleCoreTextEngine_WrapAfterWideCluster_PreservesWordAndLetterSpacing` 在云端 `macos-arm64` CI 上的比例字体宽度断言假设缺陷：`"ab\u200Bcd"` 软断行为 `"ab"` 与 `"cd"` 两行后，`MeasureRichText` 返回最大行宽 `MathF.Max(Width("ab"), Width("cd"))`（macOS SF Pro 14pt 下 `"cd"` 为 `17.1328125pt`，宽于 `"ab"` 的 `17.0234375pt`），修正该断言并补充 `"ab\u200Bab"` 对称行尾零额外字距校验，同时在跨平台白盒单测 `AppleCoreTextEngine_WrapCore_HandlesZeroWidthFormattersColorKeycapsAndStrayCarriageReturns` 中复现该比例字宽数据。完成于 2026-12-30；验证：`.\build\verify.ps1` 全 3 步通过（Debug 全仓完整重建 0 警告 0 错误、`WowUI.Tests` 1,566 通过 / 23 Apple 跳过 / 0 失败 + `WowUI.ArcDesign.Tests` + `WowUI.PreviewHost.Tests` 全过、无头演示通过）；macOS / iOS 真机 CoreText 运行时未在 Windows 本机实跑（未验证，待推送后由 GitHub Actions `macos-arm64` 验证）。下一个任务：暂无。
+
 ## 使用规则
 
 1. 按里程碑顺序推进（M0 → M10），里程碑内按编号顺序推进；除非用户明确调整优先级。

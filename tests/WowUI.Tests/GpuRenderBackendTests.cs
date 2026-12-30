@@ -1254,7 +1254,11 @@ public sealed class GpuRenderBackendTests
             Assert.Equal(Width("abcd"), Width("ab\u200Bcd"), precision: 2);
             var zwspWrapped = engine.MeasureRichText("ab\u200Bcd", fontSize, Width("abc"), style);
             Assert.Equal(2, zwspWrapped.LineCount);
-            Assert.Equal(Width("ab"), zwspWrapped.Width, precision: 2);
+            Assert.Equal(MathF.Max(Width("ab"), Width("cd")), zwspWrapped.Width, precision: 2);
+
+            var zwspSymmetric = engine.MeasureRichText("ab\u200Bab", fontSize, Width("aba"), style);
+            Assert.Equal(2, zwspSymmetric.LineCount);
+            Assert.Equal(Width("ab"), zwspSymmetric.Width, precision: 2);
 
             var breakAll = new TextParagraphStyle { LetterSpacing = 1f, WordBreak = CssWordBreak.BreakAll };
             var split = engine.MeasureRichText("中中ii", fontSize, width, breakAll);
@@ -1345,20 +1349,22 @@ public sealed class GpuRenderBackendTests
         AppleCoreTextEngine.BuildWrappedClusterLinesCore(cjkAndZwjEmoji[1..], flags[..3], 14f, 1f, style: null, lines);
         Assert.Equal(2, lines.Count);
 
-        // 4. ZWSP (U+200B) acts as a zero-width break opportunity without contributing letter-spacing or phantom lines.
+        // 4. ZWSP (U+200B) acts as a zero-width break opportunity without contributing letter-spacing or phantom lines,
+        //    preserving distinct proportional line widths (e.g. SF Pro 14pt "ab" = 17.0234375 vs wider "cd" = 17.1328125).
         var zwspWords = new List<AppleCoreTextEngine.StyledGlyphCluster>
         {
-            Cluster('a', 7f),
-            Cluster('b', 7f),
+            Cluster('a', 7.8046875f),
+            Cluster('b', 8.21875f),
             Cluster(0x200B, 0f),
-            Cluster('c', 7f),
-            Cluster('d', 7f)
+            Cluster('c', 7.9140625f),
+            Cluster('d', 8.21875f)
         };
-        AppleCoreTextEngine.BuildWrappedClusterLinesCore(zwspWords, flags[..zwspWords.Count], 14f, 24f, spacedStyle, lines);
+        var proportionalStyle = new TextParagraphStyle { LetterSpacing = 1f };
+        AppleCoreTextEngine.BuildWrappedClusterLinesCore(zwspWords, flags[..zwspWords.Count], 14f, 25.9375f, proportionalStyle, lines);
         Assert.Equal(2, lines.Count);
-        Assert.Equal(16f, lines[0].WidthLogical, precision: 3); // 'a' (7) + spacing (2) + 'b' (7)
+        Assert.Equal(17.0234375f, lines[0].WidthLogical, precision: 3); // "ab" + 1px spacing, zero trailing spacing for U+200B
         Assert.Equal(3, lines[1].StartCluster);
-        Assert.Equal(16f, lines[1].WidthLogical, precision: 3);
+        Assert.Equal(17.1328125f, lines[1].WidthLogical, precision: 3); // "cd" + 1px spacing
 
         AppleCoreTextEngine.BuildWrappedClusterLinesCore(
             [Cluster('A', 8f), Cluster(0x200B, 0f), Cluster('B', 8f)],
