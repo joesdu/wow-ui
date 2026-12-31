@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -119,6 +120,7 @@ public sealed unsafe partial class Win32DropTarget : IDisposable
     private DragDataTransfer? _activeData;
     private bool _revoked;
     private bool _disposed;
+    private bool _nativeFreed;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeDropTargetObject
@@ -150,6 +152,15 @@ public sealed unsafe partial class Win32DropTarget : IDisposable
 
     /// <summary>Raw unmanaged <c>IDropTarget*</c> pointer (for diagnostics and Windows COM verification tests).</summary>
     public nint NativeComPointer => (nint)_nativeObj;
+
+    /// <summary>True once <see cref="Dispose"/> has executed.</summary>
+    public bool IsDisposed => _disposed;
+
+    /// <summary>HRESULT returned by <c>ole32!RevokeDragDrop</c> during teardown, or <see langword="null"/> when fallback/unrevoked.</summary>
+    public int? LastRevokeHResult { get; private set; }
+
+    /// <summary>True once the unmanaged COM object's reference count reached zero and its <see cref="GCHandle"/> and memory were freed.</summary>
+    public bool IsNativeObjectFreed => Volatile.Read(ref _nativeFreed);
 
     /// <summary>Attaches OLE <c>IDropTarget</c> (or <c>WM_DROPFILES</c> fallback) to <paramref name="window"/>.</summary>
     [SupportedOSPlatform("windows")]
@@ -240,7 +251,12 @@ public sealed unsafe partial class Win32DropTarget : IDisposable
         if (!_revoked && _hwnd != 0)
         {
             _revoked = true;
-            _ = RevokeDragDrop(_hwnd);
+            var hr = RevokeDragDrop(_hwnd);
+            LastRevokeHResult = hr;
+            if (hr < 0)
+            {
+                Trace.WriteLine($"[WowUI.Platform.Desktop] RevokeDragDrop(0x{_hwnd:X}) failed with HRESULT 0x{hr:X8}.");
+            }
         }
 
         if (_nativeObj != null)
@@ -501,6 +517,10 @@ public sealed unsafe partial class Win32DropTarget : IDisposable
                 var gcHandle = GCHandle.FromIntPtr(handlePtr);
                 if (gcHandle.IsAllocated)
                 {
+                    if (gcHandle.Target is Win32DropTarget target)
+                    {
+                        Volatile.Write(ref target._nativeFreed, true);
+                    }
                     gcHandle.Free();
                 }
             }

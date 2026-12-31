@@ -2817,6 +2817,8 @@ public sealed unsafe partial class Win32NativeWindow : IDisposable
                 StopModalHeartbeat();
                 EnableModalOwnerOnce();
                 NotifyDestroyingOnce();
+                DropTarget?.Dispose();
+                DropTarget = null;
                 CompositionSurface?.Dispose();
                 CompositionSurface = null;
                 _ = _windows.TryUnregister(hwnd);

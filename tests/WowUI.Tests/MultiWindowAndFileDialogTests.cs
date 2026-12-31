@@ -541,6 +541,80 @@ public sealed class MultiWindowAndFileDialogTests
     }
 
     [Fact]
+    public void Win32NativeWindow_NormalCloseAndDispose_RevokesOleDropTargetBeforeHwndDestroyed_WithZeroLeak()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        Exception? threadFailure = null;
+        var staThread = new Thread(() =>
+        {
+            try
+            {
+                var cancelFirstClose = true;
+                using var window = new Win32NativeWindow(
+                    "DropTarget Teardown Test",
+                    320,
+                    200,
+                    enableDirectComposition: false,
+                    new WindowCreateOptions { DeferShow = true });
+
+                var dropTarget = window.DropTarget;
+                Assert.NotNull(dropTarget);
+                Assert.False(dropTarget!.UsesWmDropFilesFallback);
+                Assert.True(dropTarget.IsOleDropTargetActive);
+                Assert.NotEqual(0, dropTarget.NativeComPointer);
+                Assert.False(dropTarget.IsNativeObjectFreed);
+
+                window.Closing += args =>
+                {
+                    if (cancelFirstClose)
+                    {
+                        args.Cancel = true;
+                    }
+                };
+
+                // 1. Cancelled WM_CLOSE keeps window and OLE DropTarget alive
+                Assert.False(window.TryRequestClose());
+                window.PollEvents();
+                Assert.NotEqual(0, window.Hwnd);
+                Assert.Same(dropTarget, window.DropTarget);
+                Assert.True(dropTarget.IsOleDropTargetActive);
+                Assert.False(dropTarget.IsDisposed);
+
+                // 2. Confirmed WM_CLOSE -> DestroyWindow -> WM_DESTROY revokes OLE DropTarget while HWND is still valid
+                cancelFirstClose = false;
+                Assert.True(window.TryRequestClose());
+                window.PollEvents();
+
+                Assert.Equal(0, window.Hwnd);
+                Assert.Null(window.DropTarget);
+                Assert.True(dropTarget.IsDisposed);
+                Assert.Equal(0, dropTarget.LastRevokeHResult); // S_OK
+                Assert.Equal(0, dropTarget.NativeComPointer);
+                Assert.True(dropTarget.IsNativeObjectFreed);
+
+                // 3. Subsequent window.Dispose() and dropTarget.Dispose() are idempotent no-ops
+                dropTarget.Dispose();
+                window.Dispose();
+                Assert.Equal(0, dropTarget.LastRevokeHResult);
+                Assert.True(dropTarget.IsNativeObjectFreed);
+            }
+            catch (Exception ex)
+            {
+                threadFailure = ex;
+            }
+        });
+        staThread.IsBackground = true;
+        staThread.SetApartmentState(ApartmentState.STA);
+        staThread.Start();
+        Assert.True(staThread.Join(TimeSpan.FromSeconds(15)), "STA Win32DropTarget test timed out.");
+        if (threadFailure is not null)
+        {
+            throw new InvalidOperationException("STA Win32DropTarget verification failed.", threadFailure);
+        }
+    }
+
+    [Fact]
     public void DesktopPlatformHost_WindowDestroying_DetachesRenderBackendCleanly()
     {
         var window = new HeadlessDesktopWindow(400, 300);
