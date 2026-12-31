@@ -1,0 +1,717 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcLookup"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcLookup(
+  IReadOnlyList<ArcLookupColumn>? Columns = null,
+  IReadOnlyList<ArcLookupItem>? Items = null,
+  string? Value = null,
+  IReadOnlyList<string>? Values = null,
+  bool Multiple = false,
+  ArcLookupPresentationMode Mode = ArcLookupPresentationMode.Dropdown,
+  string Placeholder = "Search or select...",
+  string ModalTitle = "Select Record",
+  bool AllowClear = true,
+  bool Disabled = false,
+  bool ReadOnly = false,
+  int PageSize = 8,
+  ArcControlSize Size = ArcControlSize.Medium,
+  ArcStatus Status = ArcStatus.Default,
+  bool Open = false,
+  PortalOverlayManager? OverlayManager = null,
+  Action<string?>? OnChange = null,
+  Action<IReadOnlyList<string>>? OnValuesChange = null
+) {
+  return (
+    <div class="arc-lookup"
+         class:arc-lookup-open={Open}
+         class:arc-lookup-disabled={Disabled}
+         class:arc-lookup-readonly={ReadOnly}>
+      <button ref={TriggerNode}
+              class="arc-lookup-trigger"
+              class:arc-lookup-sm={Size == ArcControlSize.Small}
+              class:arc-lookup-lg={Size == ArcControlSize.Large}
+              class:arc-lookup-open={Open}
+              class:arc-lookup-readonly={ReadOnly}
+              class:arc-lookup-info={Status == ArcStatus.Info}
+              class:arc-lookup-success={Status == ArcStatus.Success}
+              class:arc-lookup-warning={Status == ArcStatus.Warning}
+              class:arc-lookup-danger={Status == ArcStatus.Danger}
+              state:disabled={Disabled}
+              tabindex={Disabled ? -1 : 0}
+              onClick={HandleTriggerClick}
+              onKeyDown={HandleKeyDown}>
+        <text class="arc-lookup-value" class:arc-lookup-placeholder={!HasSelection}>{TriggerDisplayText}</text>
+        <div class="arc-lookup-suffix">
+          @if (ShowClearButton) {
+            <button class="arc-lookup-clear" tabindex="-1" onClick={HandleClearClick}>
+              <ArcIcon Name={ArcIconName.X} Size={13f} />
+            </button>
+          }
+          <ArcIcon Name={Mode == ArcLookupPresentationMode.Modal ? ArcIconName.Search : (Open ? ArcIconName.ChevronUp : ArcIconName.ChevronDown)} Size={14f} />
+        </div>
+      </button>
+
+      @if (Open) {
+        <div ref={_popupNode}
+             class="arc-lookup-popup"
+             class:arc-lookup-popup-modal={Mode == ArcLookupPresentationMode.Modal}>
+          @if (Mode == ArcLookupPresentationMode.Modal) {
+            <div class="arc-lookup-modal-head">
+              <text class="arc-lookup-modal-title">{ModalTitle}</text>
+              <button class="arc-lookup-modal-close" tabindex="0" onClick={HandleCloseClick}>
+                <ArcIcon Name={ArcIconName.X} Size={15f} />
+              </button>
+            </div>
+          }
+
+          <div class="arc-lookup-search-bar">
+            <div class="arc-lookup-search-box">
+              <ArcIcon Name={ArcIconName.Search} Size={14f} />
+              <input ref={_searchInputNode}
+                     class="arc-lookup-search-input"
+                     tabindex="0"
+                     bind:value={SearchInputText}
+                     onKeyDown={HandleKeyDown} />
+              @if (!string.IsNullOrEmpty(SearchQuery)) {
+                <button class="arc-lookup-clear" tabindex="-1" onClick={HandleClearSearchClick}>
+                  <ArcIcon Name={ArcIconName.X} Size={12f} />
+                </button>
+              }
+            </div>
+
+            <div class="arc-lookup-tabs">
+              <button class="arc-lookup-tab"
+                      class:arc-lookup-tab-active={ActiveTab == ArcLookupFilterTab.All}
+                      tabindex="0"
+                      onClick={HandleTabAllClick}>
+                <text class="arc-lookup-tab-text">All</text>
+              </button>
+              <button class="arc-lookup-tab"
+                      class:arc-lookup-tab-active={ActiveTab == ArcLookupFilterTab.Recent}
+                      tabindex="0"
+                      onClick={HandleTabRecentClick}>
+                <text class="arc-lookup-tab-text">{RecentTabLabel}</text>
+              </button>
+              <button class="arc-lookup-tab"
+                      class:arc-lookup-tab-active={ActiveTab == ArcLookupFilterTab.Favorites}
+                      tabindex="0"
+                      onClick={HandleTabFavoritesClick}>
+                <text class="arc-lookup-tab-text">{FavoritesTabLabel}</text>
+              </button>
+            </div>
+          </div>
+
+          <div class="arc-lookup-table-head">
+            @if (Multiple) {
+              <div class="arc-lookup-check-col" />
+            }
+            @for (var col in EffectiveColumns; key: col.Key) {
+              <div class="arc-lookup-th"
+                   class:arc-lookup-align-right={col.Align == ArcDataGridColumnAlign.Right}
+                   class:arc-lookup-align-center={col.Align == ArcDataGridColumnAlign.Center}
+                   style:width={col.WidthPx}>
+                <text class="arc-lookup-th-text">{col.Title}</text>
+              </div>
+            }
+            <div class="arc-lookup-fav-col" />
+          </div>
+
+          <scroll-view class="arc-lookup-body">
+            @if (IsLoading) {
+              <div class="arc-lookup-state-box">
+                <text class="arc-lookup-state-text">{LoadingText}</text>
+              </div>
+            } @else if (!string.IsNullOrEmpty(LoadError)) {
+              <div class="arc-lookup-state-box">
+                <text class="arc-lookup-error-text">{LoadError}</text>
+                <button class="arc-lookup-retry-btn" tabindex="0" onClick={HandleRetryClick}>
+                  <text class="arc-lookup-retry-text">Retry</text>
+                </button>
+              </div>
+            } @else if (VisibleRows.Length == 0) {
+              <div class="arc-lookup-state-box">
+                <text class="arc-lookup-state-text">{EmptyText}</text>
+              </div>
+            } @else {
+              @for (var row in VisibleRows; key: row.Key) {
+                <div class="arc-lookup-row"
+                     class:arc-lookup-row-selected={row.IsSelected}
+                     class:arc-lookup-row-highlighted={row.IsHighlighted}
+                     class:arc-lookup-row-disabled={row.Item.Disabled}
+                     onClick={() => HandleRowClick(row.RowIndex)}>
+                  @if (Multiple) {
+                    <div class="arc-lookup-check-col">
+                      <div class="arc-lookup-checkbox" class:arc-lookup-checkbox-on={row.IsSelected}>
+                        <text class="arc-lookup-checkbox-glyph">{row.IsSelected ? "✓" : ""}</text>
+                      </div>
+                    </div>
+                  }
+                  @for (var cell in row.Cells; key: cell.Key) {
+                    <div class="arc-lookup-cell"
+                         class:arc-lookup-align-right={cell.AlignRight}
+                         class:arc-lookup-align-center={cell.AlignCenter}
+                         style:width={cell.WidthPx}>
+                      <text class="arc-lookup-cell-text">{cell.Text}</text>
+                    </div>
+                  }
+                  <button class="arc-lookup-fav-btn"
+                          tabindex="-1"
+                          onClick={(RoutedEvent evt) => HandleFavoriteClick(evt, row.Key)}>
+                    <text class="arc-lookup-fav-glyph" class:arc-lookup-fav-on={row.IsFavorite}>{row.IsFavorite ? "★" : "☆"}</text>
+                  </button>
+                </div>
+              }
+            }
+          </scroll-view>
+
+          <div class="arc-lookup-footer">
+            <div class="arc-lookup-footer-left">
+              @if (QuickCreateContent is not null) {
+                <ArcDynamicSlotHost Component={QuickCreateContent} />
+              } @else if (HasQuickCreateAction) {
+                <button class="arc-lookup-create-btn" tabindex="0" onClick={HandleQuickCreateClick}>
+                  <ArcIcon Name={ArcIconName.Plus} Size={12f} />
+                  <text class="arc-lookup-create-text">{EffectiveQuickCreateText}</text>
+                </button>
+              }
+              <text class="arc-lookup-summary">{PaginationSummaryText}</text>
+            </div>
+
+            <div class="arc-lookup-pager">
+              <button class="arc-lookup-page-btn"
+                      state:disabled={!HasPreviousPage || IsLoading}
+                      tabindex={HasPreviousPage && !IsLoading ? 0 : -1}
+                      onClick={HandlePrevPageClick}>
+                <text class="arc-lookup-page-btn-text">‹ Prev</text>
+              </button>
+              <text class="arc-lookup-page-indicator">{PageIndicatorText}</text>
+              <button class="arc-lookup-page-btn"
+                      state:disabled={!HasNextPage || IsLoading}
+                      tabindex={HasNextPage && !IsLoading ? 0 : -1}
+                      onClick={HandleNextPageClick}>
+                <text class="arc-lookup-page-btn-text">Next ›</text>
+              </button>
+              @if (Multiple || Mode == ArcLookupPresentationMode.Modal) {
+                <button class="arc-lookup-done-btn" tabindex="0" onClick={HandleCloseClick}>
+                  <text class="arc-lookup-done-text">Done</text>
+                </button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcSelectToken">
+.arc-lookup {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  width: 100%;
+  min-width: 0px;
+
+  &.arc-lookup-disabled {
+    opacity: 0.5;
+  }
+}
+
+.arc-lookup-trigger {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: {token.ControlHeightMD};
+  padding: 0px {token.OptionPaddingX};
+  gap: {token.Global.Space2};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  color: {token.Global.Foreground};
+  font-size: {token.Global.TypeBase};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &.arc-lookup-open {
+    border-color: {token.TriggerFocusBorder};
+  }
+
+  &.arc-lookup-readonly {
+    background: {token.Global.SurfaceMuted};
+  }
+
+  &.arc-lookup-sm {
+    height: {token.ControlHeightSM};
+    font-size: {token.Global.TypeSM};
+  }
+
+  &.arc-lookup-lg {
+    height: {token.ControlHeightLG};
+    font-size: {token.Global.TypeLG};
+  }
+
+  &.arc-lookup-info {
+    border-color: {token.Global.Info};
+  }
+
+  &.arc-lookup-success {
+    border-color: {token.Global.Success};
+  }
+
+  &.arc-lookup-warning {
+    border-color: {token.Global.Warning};
+  }
+
+  &.arc-lookup-danger {
+    border-color: {token.Global.Danger};
+  }
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+.arc-lookup-value {
+  flex-grow: 1;
+  min-width: 0px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: {token.Global.Foreground};
+  font-size: {token.Global.TypeBase};
+
+  &.arc-lookup-placeholder {
+    color: {token.Global.TextMuted};
+  }
+}
+
+.arc-lookup-suffix {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  gap: {token.Global.Space1};
+  color: {token.Global.TextMuted};
+}
+
+.arc-lookup-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: {token.Global.RadiusXS};
+  background: transparent;
+  color: {token.Global.TextMuted};
+  border-width: 0px;
+
+  &:hover {
+    background: {token.OptionHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-lookup-popup {
+  display: flex;
+  flex-direction: column;
+  min-width: 440px;
+  background: {token.DropdownBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.PanelRadius};
+  box-shadow: {token.DropdownShadow};
+  overflow: hidden;
+
+  &.arc-lookup-popup-modal {
+    width: 100%;
+    min-width: 480px;
+  }
+}
+
+.arc-lookup-modal-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Global.Space3} {token.Global.Space4};
+  background: {token.Global.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Global.BorderSubtle};
+}
+
+.arc-lookup-modal-title {
+  font-size: {token.Global.TypeBase};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Global.Foreground};
+}
+
+.arc-lookup-modal-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  color: {token.Global.TextSecondary};
+  border-width: 0px;
+  border-radius: {token.Global.RadiusXS};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+    color: {token.Global.Foreground};
+  }
+}
+
+.arc-lookup-search-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space2};
+  padding: {token.Global.Space2} {token.Global.Space3};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Global.BorderSubtle};
+}
+
+.arc-lookup-search-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  height: 30px;
+  padding: 0px {token.Global.Space2};
+  gap: {token.Global.Space1};
+  background: {token.TriggerBg};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.TriggerBorder};
+  border-radius: {token.ControlRadius};
+  min-width: 140px;
+}
+
+.arc-lookup-search-input {
+  flex-grow: 1;
+  height: 100%;
+  background: transparent;
+  color: {token.Global.Foreground};
+  font-size: {token.Global.TypeSM};
+  border-width: 0px;
+}
+
+.arc-lookup-tabs {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.arc-lookup-tab {
+  padding: 4px {token.Global.Space2};
+  background: transparent;
+  color: {token.Global.TextSecondary};
+  border-width: 0px;
+  border-radius: {token.Global.RadiusXS};
+
+  &:hover {
+    background: {token.OptionHoverBg};
+    color: {token.Global.Foreground};
+  }
+
+  &.arc-lookup-tab-active {
+    background: {token.OptionSelectedBg};
+    color: {token.OptionSelectedFg};
+  }
+}
+
+.arc-lookup-tab-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-lookup-table-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: 30px;
+  padding: 0px {token.Global.Space2};
+  background: {token.Global.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Global.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-lookup-th {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 0px {token.Global.Space2};
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.arc-lookup-th-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.Global.TextSecondary};
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.arc-lookup-body {
+  display: flex;
+  flex-direction: column;
+  max-height: {token.DropdownMaxHeight};
+  overflow-y: auto;
+}
+
+.arc-lookup-popup-modal .arc-lookup-body {
+  max-height: 340px;
+}
+
+.arc-lookup-state-box {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Global.Space2};
+  min-height: 84px;
+  padding: {token.Global.Space4};
+}
+
+.arc-lookup-state-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.TextMuted};
+}
+
+.arc-lookup-error-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Danger};
+}
+
+.arc-lookup-retry-btn {
+  padding: 3px {token.Global.Space2};
+  background: {token.Global.DangerSubtle};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Danger};
+  border-radius: {token.ControlRadius};
+}
+
+.arc-lookup-retry-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.Danger};
+}
+
+.arc-lookup-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: {token.OptionHeight};
+  padding: 0px {token.Global.Space2};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Global.BorderSubtle};
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.OptionHoverBg};
+  }
+
+  &.arc-lookup-row-highlighted {
+    background: {token.OptionHoverBg};
+  }
+
+  &.arc-lookup-row-selected {
+    background: {token.OptionSelectedBg};
+  }
+
+  &.arc-lookup-row-disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-lookup-check-col {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  flex-shrink: 0;
+}
+
+.arc-lookup-checkbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.BorderStrong};
+  border-radius: {token.Global.RadiusXS};
+  background: {token.TriggerBg};
+
+  &.arc-lookup-checkbox-on {
+    background: {token.Global.Accent};
+    border-color: {token.Global.Accent};
+  }
+}
+
+.arc-lookup-checkbox-glyph {
+  font-size: 10px;
+  font-weight: {token.Global.WeightSemibold};
+  color: {token.TriggerBg};
+}
+
+.arc-lookup-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 0px {token.Global.Space2};
+  flex-shrink: 0;
+  overflow: hidden;
+  min-width: 0px;
+}
+
+.arc-lookup-cell-text {
+  font-size: {token.Global.TypeSM};
+  color: {token.Global.Foreground};
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0px;
+}
+
+.arc-lookup-align-right {
+  justify-content: flex-end;
+}
+
+.arc-lookup-align-center {
+  justify-content: center;
+}
+
+.arc-lookup-fav-col {
+  width: 26px;
+  flex-shrink: 0;
+}
+
+.arc-lookup-fav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  background: transparent;
+  border-width: 0px;
+  flex-shrink: 0;
+}
+
+.arc-lookup-fav-glyph {
+  font-size: 13px;
+  color: {token.Global.TextMuted};
+
+  &.arc-lookup-fav-on {
+    color: {token.Global.Warning};
+  }
+}
+
+.arc-lookup-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Global.Space2};
+  padding: {token.Global.Space2} {token.Global.Space3};
+  background: {token.Global.SurfaceMuted};
+  flex-shrink: 0;
+}
+
+.arc-lookup-footer-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space2};
+  min-width: 0px;
+}
+
+.arc-lookup-create-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 3px {token.Global.Space2};
+  background: {token.TriggerBg};
+  color: {token.Global.AccentStrong};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Accent};
+  border-radius: {token.ControlRadius};
+}
+
+.arc-lookup-create-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+}
+
+.arc-lookup-summary {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextMuted};
+  white-space: nowrap;
+}
+
+.arc-lookup-pager {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Global.Space1};
+  flex-shrink: 0;
+}
+
+.arc-lookup-page-btn {
+  padding: 3px {token.Global.Space2};
+  background: {token.TriggerBg};
+  color: {token.Global.Foreground};
+  border-width: {token.Global.EdgeWidth};
+  border-color: {token.Global.Border};
+  border-radius: {token.ControlRadius};
+
+  &:hover {
+    border-color: {token.TriggerHoverBorder};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-lookup-page-btn-text {
+  font-size: {token.Global.TypeXS};
+}
+
+.arc-lookup-page-indicator {
+  font-size: {token.Global.TypeXS};
+  color: {token.Global.TextSecondary};
+  padding: 0px 4px;
+  white-space: nowrap;
+}
+
+.arc-lookup-done-btn {
+  padding: 3px {token.Global.Space2};
+  background: {token.Global.Accent};
+  border-width: 0px;
+  border-radius: {token.ControlRadius};
+}
+
+.arc-lookup-done-text {
+  font-size: {token.Global.TypeXS};
+  font-weight: {token.Global.WeightMedium};
+  color: {token.Global.AccentForeground};
+}
+</style>

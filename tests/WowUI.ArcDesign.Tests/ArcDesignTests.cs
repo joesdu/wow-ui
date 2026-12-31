@@ -325,7 +325,7 @@ public sealed class ArcDesignTests
             new ArcForm(),
             new ArcFormItem<string> { Label = "Email", Name = "email" },
 
-            // Selects (9)
+            // Selects (10)
             new ArcSelect<string> { Options = [new("1", "One"), new("2", "Two")], Value = "1" },
             new ArcSelectItem { Label = "Item" },
             new ArcMultiSelect<string> { Options = [new("1", "One"), new("2", "Two")] },
@@ -335,6 +335,7 @@ public sealed class ArcDesignTests
             new ArcTreeSelect(),
             new ArcChipGroup(),
             new ArcTransferBox(),
+            new ArcLookup { Items = [new("1", "SUP-01", "Acme Corp")] },
 
             // Sliders (5)
             new ArcSlider { Value = 50.0 },
@@ -488,8 +489,8 @@ public sealed class ArcDesignTests
             new ArcVectorSearch { QueryLabel = "arc-design" }
         ];
 
-        Assert.Equal(160, allComponents.Length);
-        Assert.Equal(276, ArcFullThemeRegistry.TotalComponentCount);
+        Assert.Equal(161, allComponents.Length);
+        Assert.Equal(277, ArcFullThemeRegistry.TotalComponentCount);
 
         foreach (var component in allComponents)
         {

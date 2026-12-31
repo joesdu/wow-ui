@@ -264,24 +264,24 @@ public static partial class ArcComponentCatalog
 
     private static IReadOnlyList<ArcGalleryCategoryInfo> BuildCategories() =>
     [
-        new(ArcGalleryPage.Overview, "Overview", ArcIconName.LayoutGrid, 276, "Featured highlights, live charts & theme controls"),
-        new(ArcGalleryPage.Buttons, "Buttons & Theme", ArcIconName.Sparkles, 13, "Icons (1), ThemeProvider (1), Buttons (11)"),
-        new(ArcGalleryPage.Toggles, "Toggles & Sliders", ArcIconName.SlidersHorizontal, 14, "Toggles (9), Sliders & Ranges (5)"),
-        new(ArcGalleryPage.Inputs, "Inputs & Forms", ArcIconName.Type, 20, "TextFields (9), SpecialInputs (9), Forms (2)"),
-        new(ArcGalleryPage.Selects, "Selects & Pickers", ArcIconName.ListFilter, 15, "Selects (9), Date/Time/Color Pickers (6)"),
-        new(ArcGalleryPage.Overlays, "Overlays & Menus", ArcIconName.Layers, 11, "Overlays (7), Context/Dropdown/Radial/User Menus (4)"),
-        new(ArcGalleryPage.Feedback, "Feedback & Nav", ArcIconName.Bell, 19, "Messages (5), Navigation (4), Progress (7), Gestures (3)"),
-        new(ArcGalleryPage.CardsContent, "Cards & Content", ArcIconName.FileText, 19, "Cards (4), Avatars (4), Activity (2), Expand (5), Content (4)"),
-        new(ArcGalleryPage.Tables, "Tables & DataGrid", ArcIconName.Table, 10, "Tables/Tree/Filters/JSON (9), Spreadsheet DataGrid (1)"),
-        new(ArcGalleryPage.Charts, "Charts (14)", ArcIconName.ChartBar, 14, "All 14 GPU VectorPath charts with live hover tooltips"),
-        new(ArcGalleryPage.AdvancedCharts, "Adv. Charts (9)", ArcIconName.Activity, 9, "All 9 advanced GPU charts with live hover tooltips"),
-        new(ArcGalleryPage.LayoutMedia, "Layout, Media & Art", ArcIconName.Image, 22, "Layout (7), Media (4), TextEffects (6), QR (1), Illustrations (4)"),
-        new(ArcGalleryPage.Editors, "Editors & Media Pro", ArcIconName.Code, 13, "Editors (4), Code/Diff/RichText/Terminal/PDF/Audio/Video/A2UI (9)"),
-        new(ArcGalleryPage.Workspace, "Dock, Flow & Ribbon", ArcIconName.GitBranch, 15, "IDE Dock (6), Workflow DAG (3), Office Ribbon (6)"),
-        new(ArcGalleryPage.Special, "Special (28)", ArcIconName.Sparkles, 28, "Glass, Holo, MagnifyDock, ActivityRings, TimeDial, Voice & more"),
-        new(ArcGalleryPage.Ai, "AI Suite (22)", ArcIconName.Brain, 22, "Agent Plan, ContextWindow tooltip, CommandPalette, CostCalc & more"),
-        new(ArcGalleryPage.Blocks, "Blocks & Screens", ArcIconName.PanelLeft, 16, "Full SaaS screens, auth, pricing, checkout, kanban & dashboards"),
-        new(ArcGalleryPage.Mobile, "Mobile Suite", ArcIconName.Smartphone, 16, "Touch-first 44px/36px navigation, sheets, PIN, wheel & swipe")
+        new(ArcGalleryPage.Overview, "Overview", ArcIconName.LayoutGrid, AllEntries.Count, "Featured highlights, live charts & theme controls"),
+        new(ArcGalleryPage.Buttons, "Buttons & Theme", ArcIconName.Sparkles, GetEntriesForPage(ArcGalleryPage.Buttons).Count, "Icons, ThemeProvider & Buttons"),
+        new(ArcGalleryPage.Toggles, "Toggles & Sliders", ArcIconName.SlidersHorizontal, GetEntriesForPage(ArcGalleryPage.Toggles).Count, "Toggles, Sliders & Ranges"),
+        new(ArcGalleryPage.Inputs, "Inputs & Forms", ArcIconName.Type, GetEntriesForPage(ArcGalleryPage.Inputs).Count, "TextFields, SpecialInputs & Forms"),
+        new(ArcGalleryPage.Selects, "Selects & Pickers", ArcIconName.ListFilter, GetEntriesForPage(ArcGalleryPage.Selects).Count, "Selects, Lookup & Date/Time/Color Pickers"),
+        new(ArcGalleryPage.Overlays, "Overlays & Menus", ArcIconName.Layers, GetEntriesForPage(ArcGalleryPage.Overlays).Count, "Overlays & Context/Dropdown/Radial/User Menus"),
+        new(ArcGalleryPage.Feedback, "Feedback & Nav", ArcIconName.Bell, GetEntriesForPage(ArcGalleryPage.Feedback).Count, "Messages, Navigation, Progress & Gestures"),
+        new(ArcGalleryPage.CardsContent, "Cards & Content", ArcIconName.FileText, GetEntriesForPage(ArcGalleryPage.CardsContent).Count, "Cards, Avatars, Activity, Expand & Content"),
+        new(ArcGalleryPage.Tables, "Tables & DataGrid", ArcIconName.Table, GetEntriesForPage(ArcGalleryPage.Tables).Count, "Tables/Tree/Filters/JSON & Spreadsheet DataGrid"),
+        new(ArcGalleryPage.Charts, "Charts (14)", ArcIconName.ChartBar, GetEntriesForPage(ArcGalleryPage.Charts).Count, "All 14 GPU VectorPath charts with live hover tooltips"),
+        new(ArcGalleryPage.AdvancedCharts, "Adv. Charts (9)", ArcIconName.Activity, GetEntriesForPage(ArcGalleryPage.AdvancedCharts).Count, "All 9 advanced GPU charts with live hover tooltips"),
+        new(ArcGalleryPage.LayoutMedia, "Layout, Media & Art", ArcIconName.Image, GetEntriesForPage(ArcGalleryPage.LayoutMedia).Count, "Layout, Media, TextEffects, QR/Barcode & Illustrations"),
+        new(ArcGalleryPage.Editors, "Editors & Media Pro", ArcIconName.Code, GetEntriesForPage(ArcGalleryPage.Editors).Count, "Editors, Code/Diff/RichText/Terminal/PDF/Audio/Video/A2UI"),
+        new(ArcGalleryPage.Workspace, "Dock, Flow & Ribbon", ArcIconName.GitBranch, GetEntriesForPage(ArcGalleryPage.Workspace).Count, "IDE Dock, Workflow DAG & Office Ribbon"),
+        new(ArcGalleryPage.Special, "Special (28)", ArcIconName.Sparkles, GetEntriesForPage(ArcGalleryPage.Special).Count, "Glass, Holo, MagnifyDock, ActivityRings, TimeDial, Voice & more"),
+        new(ArcGalleryPage.Ai, "AI Suite (22)", ArcIconName.Brain, GetEntriesForPage(ArcGalleryPage.Ai).Count, "Agent Plan, ContextWindow tooltip, CommandPalette, CostCalc & more"),
+        new(ArcGalleryPage.Blocks, "Blocks & Screens", ArcIconName.PanelLeft, GetEntriesForPage(ArcGalleryPage.Blocks).Count, "Full SaaS screens, auth, pricing, checkout, kanban & dashboards"),
+        new(ArcGalleryPage.Mobile, "Mobile Suite", ArcIconName.Smartphone, GetEntriesForPage(ArcGalleryPage.Mobile).Count, "Touch-first 44px/36px navigation, sheets, PIN, wheel & swipe")
     ];
 
     internal static WowSlot TextSlot(string text, float fontSize = 13f) =>

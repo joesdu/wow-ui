@@ -23,8 +23,9 @@ public sealed class ArcDesignInteractionAndTooltipTests
     public void ArcComponentCatalog_CoversAll276ArcDesignComponents_WithZeroMissingOrDuplicates()
     {
         var entries = ArcComponentCatalog.AllEntries;
-        Assert.Equal(276, entries.Count);
-        Assert.Equal(ArcFullThemeRegistry.TotalComponentCount, entries.Count);
+        var expectedCount = ArcFullThemeRegistry.TotalComponentCount;
+        Assert.True(expectedCount >= 277);
+        Assert.Equal(expectedCount, entries.Count);
 
         var nameSet = new HashSet<string>(StringComparer.Ordinal);
         var typeSet = new HashSet<Type>();
@@ -40,15 +41,15 @@ public sealed class ArcDesignInteractionAndTooltipTests
             .Where(t => !t.IsAbstract && typeof(ArcComponentBase).IsAssignableFrom(t))
             .ToArray();
 
-        Assert.Equal(276, assemblyTypes.Length);
+        Assert.Equal(expectedCount, assemblyTypes.Length);
         var missing = assemblyTypes.Where(t => !typeSet.Contains(t)).Select(t => t.Name).ToArray();
         Assert.Empty(missing);
 
-        // Verify sidebar category counts sum to exactly 276 (excluding Overview summary entry).
+        // Verify sidebar category counts sum to exact TotalComponentCount (excluding Overview summary entry).
         var categorySum = ArcComponentCatalog.Categories
             .Where(c => c.Page != ArcGalleryPage.Overview)
             .Sum(c => c.ComponentCount);
-        Assert.Equal(276, categorySum);
+        Assert.Equal(expectedCount, categorySum);
 
         // Verify live search finds components across categories.
         var chartMatches = ArcComponentCatalog.Search("Chart");

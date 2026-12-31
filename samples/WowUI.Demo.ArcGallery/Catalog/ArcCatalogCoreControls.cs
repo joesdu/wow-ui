@@ -552,7 +552,7 @@ public static partial class ArcComponentCatalog
             }));
 
         // ═══════════════════════════════════════════════════════════════════════
-        // 4. SELECTS & PICKERS (15 = 9 Selects + 6 Pickers)
+        // 4. SELECTS & PICKERS (16 = 10 Selects + 6 Pickers)
         // ═══════════════════════════════════════════════════════════════════════
         list.Add(new("ArcSelect", typeof(ArcSelect<>), ArcGalleryPage.Selects, "Selects",
             "Searchable portal dropdown select with icons & clear action.", false,
@@ -569,6 +569,33 @@ public static partial class ArcComponentCatalog
                     new("skwasm", "Skwasm Web", "WebAssembly canvas", ArcIconName.Globe)
                 ],
                 OnChange = v => ctx.LogInteraction($"ArcSelect -> {v ?? "null"}")
+            }));
+
+        list.Add(new("ArcLookup", typeof(ArcLookup), ArcGalleryPage.Selects, "Selects",
+            "Multi-column F7 ERP lookup selector with async pagination, tabs & cascading filters.", false,
+            ctx => new ArcLookup
+            {
+                Value = "sup-01",
+                AllowClear = true,
+                PageSize = 4,
+                OverlayManager = ctx.Overlays,
+                QuickCreateText = "New Supplier",
+                Columns =
+                [
+                    new("code", "Code", 88f),
+                    new("name", "Supplier", 168f),
+                    new("region", "Region", 96f)
+                ],
+                Items =
+                [
+                    new("sup-01", "SUP-001", "Apex Precision Metals", "APM", "Tier-1 CNC vendor", new Dictionary<string, string> { ["region"] = "East" }, isFavorite: true),
+                    new("sup-02", "SUP-002", "Northstar Silicon Wafer", "NSW", "Semiconductor substrates", new Dictionary<string, string> { ["region"] = "North" }),
+                    new("sup-03", "SUP-003", "Veridian Logistics Co.", "VLC", "Cold-chain freight", new Dictionary<string, string> { ["region"] = "South" }, isFavorite: true),
+                    new("sup-04", "SUP-004", "Helios Optics Lab", "HOL", "Laser & lens assemblies", new Dictionary<string, string> { ["region"] = "West" }),
+                    new("sup-05", "SUP-005", "Cobalt Industrial Fasteners", "CIF", "ISO 9001 hardware", new Dictionary<string, string> { ["region"] = "East" })
+                ],
+                OnChange = v => ctx.LogInteraction($"ArcLookup -> {v ?? "null"}"),
+                OnQuickCreate = q => ctx.LogInteraction($"ArcLookup QuickCreate('{q}')")
             }));
 
         list.Add(new("ArcSelectItem", typeof(ArcSelectItem), ArcGalleryPage.Selects, "Selects",

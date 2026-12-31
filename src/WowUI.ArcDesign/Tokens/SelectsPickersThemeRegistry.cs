@@ -241,7 +241,7 @@ internal static class ArcSelectsPickersThemeRegistry
     {
         ArgumentNullException.ThrowIfNull(coordinator);
 
-        // Selects (9)
+        // Selects (10)
         coordinator.RegisterComponentType<ArcSelectToken>(ArcSelectStyles.StyleKey, ArcSelectStyles.GenerateStyles);
         coordinator.RegisterComponentType<ArcSelectToken>(ArcSelectItem.StyleKey, ArcSelectItem.GenerateStyles);
         coordinator.RegisterComponentType<ArcSelectToken>(ArcMultiSelectStyles.StyleKey, ArcMultiSelectStyles.GenerateStyles);
@@ -251,6 +251,7 @@ internal static class ArcSelectsPickersThemeRegistry
         coordinator.RegisterComponentType<ArcSelectToken>(ArcTreeSelect.StyleKey, ArcTreeSelect.GenerateStyles);
         coordinator.RegisterComponentType<ArcSelectToken>(ArcChipGroup.StyleKey, ArcChipGroup.GenerateStyles);
         coordinator.RegisterComponentType<ArcSelectToken>(ArcTransferBox.StyleKey, ArcTransferBox.GenerateStyles);
+        coordinator.RegisterComponentType<ArcSelectToken>(ArcLookup.StyleKey, ArcLookup.GenerateStyles);
 
         // Sliders (5)
         coordinator.RegisterComponentType<ArcSliderToken>(ArcSlider.StyleKey, ArcSlider.GenerateStyles);
@@ -287,7 +288,7 @@ internal static class ArcSelectsPickersThemeRegistry
         var sliderToken = ArcSliderToken.FromGlobal(in globalToken);
         var pickerToken = ArcPickerToken.FromGlobal(in globalToken);
 
-        // Selects (9)
+        // Selects (10)
         RegisterSheet(arena, in theme, cache, ArcSelectStyles.StyleKey, in selectToken, patchHash, ArcSelectStyles.GenerateStyles);
         RegisterSheet(arena, in theme, cache, ArcSelectItem.StyleKey, in selectToken, patchHash, ArcSelectItem.GenerateStyles);
         RegisterSheet(arena, in theme, cache, ArcMultiSelectStyles.StyleKey, in selectToken, patchHash, ArcMultiSelectStyles.GenerateStyles);
@@ -297,6 +298,7 @@ internal static class ArcSelectsPickersThemeRegistry
         RegisterSheet(arena, in theme, cache, ArcTreeSelect.StyleKey, in selectToken, patchHash, ArcTreeSelect.GenerateStyles);
         RegisterSheet(arena, in theme, cache, ArcChipGroup.StyleKey, in selectToken, patchHash, ArcChipGroup.GenerateStyles);
         RegisterSheet(arena, in theme, cache, ArcTransferBox.StyleKey, in selectToken, patchHash, ArcTransferBox.GenerateStyles);
+        RegisterSheet(arena, in theme, cache, ArcLookup.StyleKey, in selectToken, patchHash, ArcLookup.GenerateStyles);
 
         // Sliders (5)
         RegisterSheet(arena, in theme, cache, ArcSlider.StyleKey, in sliderToken, patchHash, ArcSlider.GenerateStyles);

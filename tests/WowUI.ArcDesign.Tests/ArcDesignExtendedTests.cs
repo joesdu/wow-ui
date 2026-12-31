@@ -176,8 +176,7 @@ public sealed class ArcDesignExtendedTests
         ];
 
         Assert.Equal(116, extendedComponents.Length);
-        Assert.Equal(276, 160 + extendedComponents.Length);
-        Assert.Equal(ArcFullThemeRegistry.TotalComponentCount, 160 + extendedComponents.Length);
+        Assert.Equal(ArcFullThemeRegistry.TotalComponentCount, 161 + extendedComponents.Length);
 
         foreach (var component in extendedComponents)
         {

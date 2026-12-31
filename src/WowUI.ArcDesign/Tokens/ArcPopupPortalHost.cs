@@ -2,6 +2,7 @@ using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
 using WowUI.Reactive;
+using WowUI.Style;
 
 namespace WowUI.ArcDesign;
 
@@ -46,6 +47,12 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
     public bool DismissOnClickOutside { get; init; } = true;
     public bool DismissOnEscape { get; init; } = true;
     public bool RestoreFocusOnClose { get; init; } = true;
+    public bool CenterInViewportModal { get; set; }
+    public float ModalWidth { get; set; } = 560f;
+    public ColorRgba BackdropColor { get; set; }
+    public bool MaskClosable { get; set; } = true;
+
+    private bool _activeIsCenteredModal;
 
     public OverlayEntry? ActiveOverlay => _activeEntry;
     public NodeId HostedPopupNode => _hostedPopupNode;
@@ -182,7 +189,9 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
         var manager = ResolveManager(arena);
         var effectiveAnchor = !anchorNode.IsNone && arena.IsAlive(anchorNode) ? anchorNode : _componentRoot;
 
-        if (_activeEntry is { IsOpen: true } existing && ReferenceEquals(_activeManager, manager))
+        if (_activeEntry is { IsOpen: true } existing
+            && ReferenceEquals(_activeManager, manager)
+            && _activeIsCenteredModal == CenterInViewportModal)
         {
             if (_hostedPopupNode != popupNode)
             {
@@ -194,71 +203,116 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
                 AttachPopupToOverlay(arena, existing, popupNode, refreshPopup);
             }
 
-            if (existing.AnchorNode != effectiveAnchor)
+            if (!CenterInViewportModal)
             {
-                existing.AnchorNode = effectiveAnchor;
-            }
+                if (existing.AnchorNode != effectiveAnchor)
+                {
+                    existing.AnchorNode = effectiveAnchor;
+                }
 
-            _ = manager.RepositionToAnchor(existing, viewportRect, placement: Placement);
+                _ = manager.RepositionToAnchor(existing, viewportRect, placement: Placement);
+            }
             return;
         }
 
         CloseOverlayProgrammatically();
+        _activeIsCenteredModal = CenterInViewportModal;
 
-        var anchorRect = OverlayPositioner.ComputeNodeViewportRect(arena, effectiveAnchor);
-        var initialWidth = MatchAnchorWidth
-            ? (anchorRect.Width > 1f ? MathF.Max(MinPopupWidth, anchorRect.Width) : MathF.Max(MinPopupWidth, EstimatedWidth))
-            : EstimatedWidth;
-        var initialOffset = AlignToAnchorOrigin && anchorRect.Height > 0f ? -anchorRect.Height : Offset;
-
-        var request = new OverlayPlacementRequest(
-            AnchorRect: anchorRect,
-            PopupWidth: initialWidth,
-            PopupHeight: EstimatedHeight,
-            ViewportRect: viewportRect,
-            Placement: Placement,
-            Offset: initialOffset,
-            ViewportPadding: 8f,
-            AutoFlip: AutoFlip,
-            AutoShift: AutoShift);
-
-        var entry = manager.Open(new OverlayOptions
+        OverlayEntry entry;
+        if (CenterInViewportModal)
         {
-            Kind = Kind,
-            DebugName = _debugName,
-            AnchorNode = effectiveAnchor,
-            AnchorPlacement = request,
-            AutoSizeWidth = AutoSizeWidth && !MatchAnchorWidth,
-            AutoSizeHeight = AutoSizeHeight,
-            MatchAnchorWidth = MatchAnchorWidth,
-            MinPopupWidth = MinPopupWidth,
-            AllowAnchorPointerEvents = AllowAnchorPointerEvents,
-            AlignToAnchorOrigin = AlignToAnchorOrigin,
-            DismissOnClickOutside = DismissOnClickOutside,
-            DismissOnEscape = DismissOnEscape,
-            RestoreFocusOnClose = RestoreFocusOnClose,
-            OnDismissing = (dismissingEntry, _) =>
+            entry = manager.Open(new OverlayOptions
             {
-                DetachHostedPopup(arena, dismissingEntry.ContentNode);
-                _themeScopeHandle?.Dispose();
-                _themeScopeHandle = null;
-            },
-            OnClosed = (closedEntry, reason) =>
+                Kind = OverlayKind.Modal,
+                DebugName = _debugName,
+                ShowBackdrop = true,
+                BackdropColor = BackdropColor,
+                BlockUnderlyingPointerEvents = true,
+                CenterInViewport = true,
+                Width = ModalWidth > 0f ? ModalWidth : 560f,
+                DismissOnClickOutside = MaskClosable,
+                DismissOnEscape = DismissOnEscape,
+                RestoreFocusOnClose = RestoreFocusOnClose,
+                OnDismissing = (dismissingEntry, _) =>
+                {
+                    DetachHostedPopup(arena, dismissingEntry.ContentNode);
+                    _themeScopeHandle?.Dispose();
+                    _themeScopeHandle = null;
+                },
+                OnClosed = (closedEntry, reason) =>
+                {
+                    if (ReferenceEquals(_activeEntry, closedEntry))
+                    {
+                        _activeEntry = null;
+                        _activeManager = null;
+                        _hostedPopupNode = NodeId.None;
+                    }
+                    _themeScopeHandle?.Dispose();
+                    _themeScopeHandle = null;
+                    if (!_closingProgrammatically && reason != OverlayDismissReason.OverlayLayerDisposed)
+                    {
+                        onDismissed();
+                    }
+                }
+            });
+        }
+        else
+        {
+            var anchorRect = OverlayPositioner.ComputeNodeViewportRect(arena, effectiveAnchor);
+            var initialWidth = MatchAnchorWidth
+                ? (anchorRect.Width > 1f ? MathF.Max(MinPopupWidth, anchorRect.Width) : MathF.Max(MinPopupWidth, EstimatedWidth))
+                : EstimatedWidth;
+            var initialOffset = AlignToAnchorOrigin && anchorRect.Height > 0f ? -anchorRect.Height : Offset;
+
+            var request = new OverlayPlacementRequest(
+                AnchorRect: anchorRect,
+                PopupWidth: initialWidth,
+                PopupHeight: EstimatedHeight,
+                ViewportRect: viewportRect,
+                Placement: Placement,
+                Offset: initialOffset,
+                ViewportPadding: 8f,
+                AutoFlip: AutoFlip,
+                AutoShift: AutoShift);
+
+            entry = manager.Open(new OverlayOptions
             {
-                if (ReferenceEquals(_activeEntry, closedEntry))
+                Kind = Kind,
+                DebugName = _debugName,
+                AnchorNode = effectiveAnchor,
+                AnchorPlacement = request,
+                AutoSizeWidth = AutoSizeWidth && !MatchAnchorWidth,
+                AutoSizeHeight = AutoSizeHeight,
+                MatchAnchorWidth = MatchAnchorWidth,
+                MinPopupWidth = MinPopupWidth,
+                AllowAnchorPointerEvents = AllowAnchorPointerEvents,
+                AlignToAnchorOrigin = AlignToAnchorOrigin,
+                DismissOnClickOutside = DismissOnClickOutside,
+                DismissOnEscape = DismissOnEscape,
+                RestoreFocusOnClose = RestoreFocusOnClose,
+                OnDismissing = (dismissingEntry, _) =>
                 {
-                    _activeEntry = null;
-                    _activeManager = null;
-                    _hostedPopupNode = NodeId.None;
-                }
-                _themeScopeHandle?.Dispose();
-                _themeScopeHandle = null;
-                if (!_closingProgrammatically && reason != OverlayDismissReason.OverlayLayerDisposed)
+                    DetachHostedPopup(arena, dismissingEntry.ContentNode);
+                    _themeScopeHandle?.Dispose();
+                    _themeScopeHandle = null;
+                },
+                OnClosed = (closedEntry, reason) =>
                 {
-                    onDismissed();
+                    if (ReferenceEquals(_activeEntry, closedEntry))
+                    {
+                        _activeEntry = null;
+                        _activeManager = null;
+                        _hostedPopupNode = NodeId.None;
+                    }
+                    _themeScopeHandle?.Dispose();
+                    _themeScopeHandle = null;
+                    if (!_closingProgrammatically && reason != OverlayDismissReason.OverlayLayerDisposed)
+                    {
+                        onDismissed();
+                    }
                 }
-            }
-        });
+            });
+        }
 
         _activeEntry = entry;
         _activeManager = manager;
