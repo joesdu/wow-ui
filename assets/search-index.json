@@ -48,10 +48,10 @@
     "type": "page",
     "group": "站点导航",
     "groupEn": "Pages",
-    "title": "生态与 IDE 工具链 (v0.2.1 · 38 包)",
-    "titleEn": "Ecosystem & IDE Toolchain (v0.2.1 · 38 Packages)",
-    "desc": "Visual Studio / VS Code VSIX (v0.4.2)、wowui-lsp、进程内 Roslyn 实时设计器、5 套模板与 38 个 NuGet 包",
-    "descEn": "Visual Studio & VS Code extensions (v0.4.2), wowui-lsp, Roslyn Live Designer, 5 templates, and 38 NuGet packages",
+    "title": "生态与 IDE 工具链 (v0.2.1 · 39 包)",
+    "titleEn": "Ecosystem & IDE Toolchain (v0.2.1 · 39 Packages)",
+    "desc": "Visual Studio / VS Code VSIX (v0.4.2)、wowui-lsp、进程内 Roslyn 实时设计器、5 套模板与 39 个 NuGet 包",
+    "descEn": "Visual Studio & VS Code extensions (v0.4.2), wowui-lsp, Roslyn Live Designer, 5 templates, and 39 NuGet packages",
     "keywords": "ecosystem ide vsix vscode visual studio lsp previewhost devtools hotreload nuget templates"
   },
   {
@@ -82,10 +82,10 @@
     "groupEn": "Docs",
     "title": "项目总览与核心特性",
     "titleEn": "Overview & Core Highlights",
-    "desc": "WowUI 框架定位、核心亮点、快速入门流程、六端可插拔 GPU 渲染架构图与 38 包生态总览。",
-    "descEn": "Framework positioning, core highlights, quick start, pluggable 6-platform GPU rendering architecture, and 38-package ecosystem.",
+    "desc": "WowUI 框架定位、核心亮点、快速入门流程、六端可插拔 GPU 渲染架构图与 39 包生态总览。",
+    "descEn": "Framework positioning, core highlights, quick start, pluggable 6-platform GPU rendering architecture, and 39-package ecosystem.",
     "url": "docs.html#/overview",
-    "keywords": "overview 项目总览与核心特性 Overview & Core Highlights WowUI 框架定位、核心亮点、快速入门流程、六端可插拔 GPU 渲染架构图与 38 包生态总览。 目录 - 核心特点 - 快速入门 - 1. 环境准备 - 2. 安装 IDE 插件（Visual Studio / VS Code v0.4.2） - 3. 安装项目模板并创建应用 - 4. 引用 NuGet 包与切换渲染引擎（类 Avalonia 标准模式） - 5. 开发调试、热重载与发布事项 - .wowui 语法特点 - 编译期增量代码生成原理 - 渲染原理与核心架构 - 总体分层架构 - 六阶段按需 GPU 渲染管线 - 六端可插拔图形、排版与窗口后端矩阵 - Design Token 与双层按需样式引擎 - 面向数据的 NodeArena 与纯 C# 布局引擎 - 单核多前端响应式架构 - 实测性能、内存与 Native AOT 基线 - 1. 核心算法微基准与交互延迟（win-x64 Release） - 2. 硬件 GPU 内存占用与 Native AOT 可部署体积基线 - 组件生态与工程结构 - 组件与扩展包生态（38 个锁步 NuGet 包） - 仓库目录结构 - 从源码构建与验证 - 文档导航 - 许可证"
+    "keywords": "overview 项目总览与核心特性 Overview & Core Highlights WowUI 框架定位、核心亮点、快速入门流程、六端可插拔 GPU 渲染架构图与 39 包生态总览。 目录 - 核心特点 - 快速入门 - 1. 环境准备 - 2. 安装 IDE 插件（Visual Studio / VS Code v0.4.2） - 3. 安装项目模板并创建应用 - 4. 引用 NuGet 包与切换渲染引擎（类 Avalonia 标准模式） - 5. 开发调试、热重载与发布事项 - .wowui 语法特点 - 编译期增量代码生成原理 - 渲染原理与核心架构 - 总体分层架构 - 六阶段按需 GPU 渲染管线 - 六端可插拔图形、排版与窗口后端矩阵 - Design Token 与双层按需样式引擎 - 面向数据的 NodeArena 与纯 C# 布局引擎 - 单核多前端响应式架构 - 实测性能、内存与 Native AOT 基线 - 1. 核心算法微基准与交互延迟（win-x64 Release） - 2. 硬件 GPU 内存占用与 Native AOT 可部署体积基线 - 组件生态与工程结构 - 组件与扩展包生态（38 个锁步 NuGet 包） - 仓库目录结构 - 从源码构建与验证 - 文档导航 - 许可证"
   },
   {
     "type": "doc",
@@ -137,10 +137,10 @@
     "groupEn": "Tutorial",
     "title": "第 01 章 · 认识 WowUI 与设计思路",
     "titleEn": "Ch 01 · Overview & Architecture",
-    "desc": "五项架构决策、分层模型、38 个 NuGet 包地图与技术选型原则。",
-    "descEn": "Five core architectural decisions, layered model, 38-package map, and engineering trade-offs.",
+    "desc": "五项架构决策、分层模型、39 个 NuGet 包地图与技术选型原则。",
+    "descEn": "Five core architectural decisions, layered model, 39-package map, and engineering trade-offs.",
     "url": "docs.html#/tutorial-01",
-    "keywords": "tutorial-01 第 01 章 · 认识 WowUI 与设计思路 Ch 01 · Overview & Architecture 五项架构决策、分层模型、38 个 NuGet 包地图与技术选型原则。 1.1 WowUI 是什么？ - 1.2 为什么要坚持五项核心设计原则？ - 1.3 整体分层与一帧是如何画出来的？ - 1.4 仓库的 38 个可打包 NuGet 包全景图 - 1.5 关于跨平台验证与当前边界 - 下一章"
+    "keywords": "tutorial-01 第 01 章 · 认识 WowUI 与设计思路 Ch 01 · Overview & Architecture 五项架构决策、分层模型、39 个 NuGet 包地图与技术选型原则。 1.1 WowUI 是什么？ - 1.2 为什么要坚持五项核心设计原则？ - 1.3 整体分层与一帧是如何画出来的？ - 1.4 仓库的 38 个可打包 NuGet 包全景图 - 1.5 关于跨平台验证与当前边界 - 下一章"
   },
   {
     "type": "doc",
@@ -322,12 +322,12 @@
     "type": "doc",
     "group": "文档",
     "groupEn": "Docs",
-    "title": "版本策略与 38 个 NuGet 包拓扑",
-    "titleEn": "Versioning & 38 NuGet Packages",
+    "title": "版本策略与 39 个 NuGet 包拓扑",
+    "titleEn": "Versioning & 39 NuGet Packages",
     "desc": "SemVer 2.0 承诺、分层依赖关系图、单包源生成器自动传递、开发工具零残留剥离与发布检查清单。",
     "descEn": "SemVer 2.0 policy, layered dependency graph, automatic analyzer flow, Release DevTools stripping & release checklist.",
     "url": "docs.html#/versioning",
-    "keywords": "versioning 版本策略与 38 个 NuGet 包拓扑 Versioning & 38 NuGet Packages SemVer 2.0 承诺、分层依赖关系图、单包源生成器自动传递、开发工具零残留剥离与发布检查清单。 1. SemVer 2.0 版本策略 - 2. NuGet 包分层与依赖图 - 2.1 全量 38 个 NuGet 包清单 - 2.2 推荐消费者安装组合（类 Avalonia 标准 NuGet 模式） - 3. WowUI.Compiler 全包链自动传递与开发期程序集零残留机制 - 4. Native AOT 兼容性保证、6 端 CI 状态与 Beta 就绪标准 - 4.1 Native AOT 与全量裁剪兼容性保证 - 4.2 六端 CI 矩阵与诚实验证状态 - 4.3 0.2.0-beta.1 Beta 就绪标准（已达成） - 5. 发布检查清单（Release Checklist）"
+    "keywords": "versioning 版本策略与 39 个 NuGet 包拓扑 Versioning & 39 NuGet Packages SemVer 2.0 承诺、分层依赖关系图、单包源生成器自动传递、开发工具零残留剥离与发布检查清单。 1. SemVer 2.0 版本策略 - 2. NuGet 包分层与依赖图 - 2.1 全量 38 个 NuGet 包清单 - 2.2 推荐消费者安装组合（类 Avalonia 标准 NuGet 模式） - 3. WowUI.Compiler 全包链自动传递与开发期程序集零残留机制 - 4. Native AOT 兼容性保证、6 端 CI 状态与 Beta 就绪标准 - 4.1 Native AOT 与全量裁剪兼容性保证 - 4.2 六端 CI 矩阵与诚实验证状态 - 4.3 0.2.0-beta.1 Beta 就绪标准（已达成） - 5. 发布检查清单（Release Checklist）"
   },
   {
     "type": "doc",

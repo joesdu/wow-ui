@@ -2,7 +2,7 @@
 
 > Native GPU declarative UI framework for .NET 11 / C# 15 with compile-time .wowui SFCs, zero Virtual DOM diffing, zero-reflection Native AOT, unified 6-platform hardware GPU rendering (WowUI.Rendering.Gpu default D3D11/Metal/GLES3/WebGL2 + pluggable Avalonia.NImpeller & Skwasm), and Ant Design / Arc Design ecosystems.
 
-- Version: v0.2.1 (38 lockstep NuGet packages, VS & VS Code extensions v0.4.2, MIT License)
+- Version: v0.2.1 (39 lockstep NuGet packages, VS & VS Code extensions v0.4.2, MIT License)
 - Updated: 2026-12-30
 - Website: https://joesdu.github.io/wow-ui/
 - Live Skwasm Playground: https://joesdu.github.io/wow-ui/playground/
@@ -31,12 +31,12 @@ dotnet run
 
 ## Documentation
 
-- [项目总览与核心特性 (Overview & Core Highlights)](https://joesdu.github.io/wow-ui/docs.html#/overview): WowUI 框架定位、核心亮点、快速入门流程、六端可插拔 GPU 渲染架构图与 38 包生态总览。
+- [项目总览与核心特性 (Overview & Core Highlights)](https://joesdu.github.io/wow-ui/docs.html#/overview): WowUI 框架定位、核心亮点、快速入门流程、六端可插拔 GPU 渲染架构图与 39 包生态总览。
 - [快速上手指南 (Getting Started)](https://joesdu.github.io/wow-ui/docs.html#/getting-started): 安装 .NET 11 SDK、官方 dotnet new 模板与单包开箱编译的 NuGet 包，编写并启动第一个原生 GPU 应用。
 - [用 AI 构建 WowUI 应用 (Build with AI (AI-First Guide))](https://joesdu.github.io/wow-ui/docs.html#/ai-guide): 通过 llms.txt、llms-full.txt、黄金守则与无头验证闭环让 AI 助手高效编写零反射 Native AOT 代码。
 - [在线 Skwasm Playground 指南 (Skwasm Live Playground)](https://joesdu.github.io/wow-ui/docs.html#/playground): 基于单线程 .NET 11 WASM + SkiaSharp WASM 的零安装浏览器体验、快捷键与本地构建方式。
 - [10 章中文实战教程导航 (10-Chapter Practical Tutorial)](https://joesdu.github.io/wow-ui/docs.html#/tutorial-readme): 面向初次接触 WowUI 的 .NET 开发者，围绕 NoteDesk 应用从零起步直至 Native AOT 发布。
-- [第 01 章 · 认识 WowUI 与设计思路 (Ch 01 · Overview & Architecture)](https://joesdu.github.io/wow-ui/docs.html#/tutorial-01): 五项架构决策、分层模型、38 个 NuGet 包地图与技术选型原则。
+- [第 01 章 · 认识 WowUI 与设计思路 (Ch 01 · Overview & Architecture)](https://joesdu.github.io/wow-ui/docs.html#/tutorial-01): 五项架构决策、分层模型、39 个 NuGet 包地图与技术选型原则。
 - [第 02 章 · 开发环境准备与包安装 (Ch 02 · Environment & Packages)](https://joesdu.github.io/wow-ui/docs.html#/tutorial-02): 检查 .NET 11 SDK / GPU / MSVC，配置 NuGet 源并跑通首个环境自检工程。
 - [第 03 章 · 编写第一个 .wowui 组件 (Ch 03 · First .wowui Component)](https://joesdu.github.io/wow-ui/docs.html#/tutorial-03): 创建 NoteDesk 工程并编写 QuickNoteCard.wowui，逐行理解 @component 与 Token-CSS。
 - [第 04 章 · 创建并运行第一个桌面 APP (Ch 04 · First Desktop App)](https://joesdu.github.io/wow-ui/docs.html#/tutorial-04): 挂载组件至原生 GPU 窗口，贯通帧管线、鼠标交互、按需渲染与主题切换。
@@ -53,12 +53,12 @@ dotnet run
 - [框架架构设计与渲染管线蓝图 (Architecture & Rendering Blueprint)](https://joesdu.github.io/wow-ui/docs.html#/architecture): NodeArena (SoA)、Glitch-Free Signal DAG、纯 C# 布局引擎、19 类 DisplayList IR 与六端可插拔 GPU 引擎设计。
 - [六端跨平台实现与诚实验证矩阵 (Six-Platform Architecture Guide)](https://joesdu.github.io/wow-ui/docs.html#/cross-platform): Windows、macOS、Linux、Android、iOS、WebAssembly 窗口/图形后端、条件构建与实测验证边界。
 - [性能微基准、零分配与 Native AOT 预算 (Benchmarks & Native AOT Budgets)](https://joesdu.github.io/wow-ui/docs.html#/benchmarks-aot): BenchmarkDotNet 实测数据、稳态 0 B / 0 GC 门禁与 4 大 Native AOT 目标体积与冷启动预算。
-- [版本策略与 38 个 NuGet 包拓扑 (Versioning & 38 NuGet Packages)](https://joesdu.github.io/wow-ui/docs.html#/versioning): SemVer 2.0 承诺、分层依赖关系图、单包源生成器自动传递、开发工具零残留剥离与发布检查清单。
+- [版本策略与 39 个 NuGet 包拓扑 (Versioning & 39 NuGet Packages)](https://joesdu.github.io/wow-ui/docs.html#/versioning): SemVer 2.0 承诺、分层依赖关系图、单包源生成器自动传递、开发工具零残留剥离与发布检查清单。
 - [版本更新日志（Changelog） (Changelog)](https://joesdu.github.io/wow-ui/docs.html#/changelog): v0.2.1 至早期里程碑的完整功能新增、缺陷修复与实测工程演进记录。
 
 ## Interactive & Catalog Pages
 
 - [Component Directory](https://joesdu.github.io/wow-ui/components.html): AntDesign (70), ArcDesign (276), Mobile (69), Charts (42), AI X (16), Web3 (12), LiveMarkdown (27-lang streaming), Controls, Lucide (2,199 icons).
 - [Sample Apps](https://joesdu.github.io/wow-ui/samples.html): QuickStart, Desktop, Gallery, ArcGallery, R3Arc, HotReload, Mobile, Browser, NoteDesk.
-- [IDE & Ecosystem](https://joesdu.github.io/wow-ui/ecosystem.html): Visual Studio 2022/2026 VSIX (v0.4.2), VS Code VSIX (v0.4.2), wowui-lsp (4.84 MB AOT), PreviewHost, F12 DevTools v2, 38 NuGet packages.
+- [IDE & Ecosystem](https://joesdu.github.io/wow-ui/ecosystem.html): Visual Studio 2022/2026 VSIX (v0.4.2), VS Code VSIX (v0.4.2), wowui-lsp (4.84 MB AOT), PreviewHost, F12 DevTools v2, 39 NuGet packages.
 - [Engine Tour](https://joesdu.github.io/wow-ui/tour.html): Interactive Signal DAG, Token-CSS, and 6-stage GPU pipeline explorer.

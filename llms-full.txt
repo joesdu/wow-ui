@@ -1,6 +1,6 @@
 # WowUI - Full Documentation Context (v0.2.1)
 
-> Generated on 2026-12-30 from https://github.com/joesdu/wow-ui (38 lockstep NuGet packages, VS/VS Code extensions v0.4.2).
+> Generated on 2026-12-30 from https://github.com/joesdu/wow-ui (39 lockstep NuGet packages, VS/VS Code extensions v0.4.2).
 
 ================================================================================
 # DOC: 项目总览与核心特性 (README.md)
@@ -1093,7 +1093,7 @@ remote.Start();
 WowUI 天生面向 **确定性编译期检查 + 零反射 Native AOT + 无头自动化验证**，非常契合 AI 编程助手（Antigravity、Claude Code、Codex、Cursor、GitHub Copilot）协同开发。
 
 > [!TIP]
-> 你可以直接将本站根目录的 [llms.txt](https://joesdu.github.io/wow-ui/llms.txt) 或全量上下文 [llms-full.txt](https://joesdu.github.io/wow-ui/llms-full.txt) 提供给你的 AI 助手，让它在几秒内准确掌握 `.wowui` 语法、38 个 NuGet 包分层、Design Token、布局心智模型与验证命令。
+> 你可以直接将本站根目录的 [llms.txt](https://joesdu.github.io/wow-ui/llms.txt) 或全量上下文 [llms-full.txt](https://joesdu.github.io/wow-ui/llms-full.txt) 提供给你的 AI 助手，让它在几秒内准确掌握 `.wowui` 语法、39 个 NuGet 包分层、Design Token、布局心智模型与验证命令。
 
 ## 1. 给 AI 助手的快捷上下文入口
 
@@ -2956,7 +2956,7 @@ Swapchain=24.9ms | FontRead=1.5ms (3.3MB) | FontReg=8.0ms | MountTheme=7.4ms | F
 
 ================================================================================
 
-# DOC: 版本策略与 38 个 NuGet 包拓扑 (docs/VERSIONING.md)
+# DOC: 版本策略与 39 个 NuGet 包拓扑 (docs/VERSIONING.md)
 
 # WowUI 版本策略、包分层与 Native AOT 兼容性保证（Versioning & Packaging）
 

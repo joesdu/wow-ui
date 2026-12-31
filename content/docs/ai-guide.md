@@ -3,7 +3,7 @@
 WowUI 天生面向 **确定性编译期检查 + 零反射 Native AOT + 无头自动化验证**，非常契合 AI 编程助手（Antigravity、Claude Code、Codex、Cursor、GitHub Copilot）协同开发。
 
 > [!TIP]
-> 你可以直接将本站根目录的 [llms.txt](https://joesdu.github.io/wow-ui/llms.txt) 或全量上下文 [llms-full.txt](https://joesdu.github.io/wow-ui/llms-full.txt) 提供给你的 AI 助手，让它在几秒内准确掌握 `.wowui` 语法、38 个 NuGet 包分层、Design Token、布局心智模型与验证命令。
+> 你可以直接将本站根目录的 [llms.txt](https://joesdu.github.io/wow-ui/llms.txt) 或全量上下文 [llms-full.txt](https://joesdu.github.io/wow-ui/llms-full.txt) 提供给你的 AI 助手，让它在几秒内准确掌握 `.wowui` 语法、39 个 NuGet 包分层、Design Token、布局心智模型与验证命令。
 
 ## 1. 给 AI 助手的快捷上下文入口
 
