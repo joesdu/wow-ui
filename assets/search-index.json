@@ -272,7 +272,7 @@
     "desc": "基础原语、Ant Design 70 组件与 57 组 ComponentToken、ArcDesign 276 组件及 Mobile / Charts / X / Web3 生态目录。",
     "descEn": "Core primitives, Ant Design 70 components & 57 ComponentTokens, ArcDesign 276 components, and Mobile/Charts/X/Web3.",
     "url": "docs.html#/components",
-    "keywords": "components 组件库与 Design Token 全景目录 Components & Design Tokens 基础原语、Ant Design 70 组件与 57 组 ComponentToken、ArcDesign 276 组件及 Mobile / Charts / X / Web3 生态目录。 1. 基础原语层（WowUI.Controls） - 2. 主题系统、代码后置与统一注册表 - 3. Ant Design 完整 70 组件目录（102 组 .wowui + .wowui.cs） - 3.1 General 通用（4 / 4） - 3.2 Layout 布局（7 / 7） - 3.3 Navigation 导航（7 / 7） - 3.4 Data Entry 数据录入（18 / 18） - 3.5 Data Display 数据展示（20 / 20） - 3.6 Feedback 反馈（11 / 11） - 3.7 Other 其他（3 / 3） - 4. 全部 57 组 Ant Design [DesignToken] 组件 Token 一览 - 5. 官方扩展图标库：WowUI.Lucide.Icons - 6. Ant Design 扩展生态组件库（Mobile / Charts / X / Web3） - 7. 运行交互式 Component Gallery"
+    "keywords": "components 组件库与 Design Token 全景目录 Components & Design Tokens 基础原语、Ant Design 70 组件与 57 组 ComponentToken、ArcDesign 276 组件及 Mobile / Charts / X / Web3 生态目录。 1. 基础原语层（WowUI.Controls） - 2. 主题系统、代码后置与统一注册表 - 3. Ant Design 完整 72 组件目录（104 组 .wowui + .wowui.cs） - 3.1 General 通用（4 / 4） - 3.2 Layout 布局（7 / 7） - 3.3 Navigation 导航（7 / 7） - 3.4 Data Entry 数据录入（18 / 18） - 3.5 Data Display 数据展示（20 / 20） - 3.6 Feedback 反馈（11 / 11） - 3.7 Other 其他（3 / 3） - 4. 全部 57 组 Ant Design [DesignToken] 组件 Token 一览 - 5. 官方扩展图标库：WowUI.Lucide.Icons - 6. Ant Design 扩展生态组件库（Mobile / Charts / X / Web3） - 7. 运行交互式 Component Gallery"
   },
   {
     "type": "doc",
