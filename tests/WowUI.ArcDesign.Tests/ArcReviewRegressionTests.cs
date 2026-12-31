@@ -423,6 +423,67 @@ public sealed class ArcReviewRegressionTests
     }
 
     [Fact]
+    public void ArcDataGrid_ImportDelimitedText_DeduplicatesDuplicateAndEmptyHeaders_PreservesAllCellsAndRendersCleanly()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+
+        // 1. Mounted grid with no Columns/Rows importing duplicate headers ("Name,Name\nA,B")
+        var grid = new ArcDataGrid();
+        grid.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        var importedCount = grid.ImportDelimitedText("Name,Name\nA,B");
+        scheduler.FlushFrame();
+
+        Assert.Equal(1, importedCount);
+        Assert.NotNull(grid.Columns);
+        Assert.Equal(2, grid.Columns!.Count);
+        Assert.Equal("Name", grid.Columns[0].Key);
+        Assert.Equal("Name", grid.Columns[0].Title);
+        Assert.Equal("Name_2", grid.Columns[1].Key);
+        Assert.Equal("Name", grid.Columns[1].Title);
+
+        Assert.NotNull(grid.Rows);
+        var row = Assert.Single(grid.Rows!);
+        Assert.Equal("A", row.Cells["Name"]);
+        Assert.Equal("B", row.Cells["Name_2"]);
+        grid.Unmount(arena);
+
+        // 2. Empty headers + pre-existing suffix collision ("Col2,,Name_2,Name,Name\n1,2,3,4,5")
+        var collisionGrid = new ArcDataGrid();
+        collisionGrid.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.Equal(1, collisionGrid.ImportDelimitedText("Col2,,Name_2,Name,Name\n1,2,3,4,5"));
+        scheduler.FlushFrame();
+
+        var cols = collisionGrid.Columns!;
+        Assert.Equal(["Col2", "Col2_2", "Name_2", "Name", "Name_3"], cols.Select(static c => c.Key).ToArray());
+        Assert.Equal(["Col2", "Col2", "Name_2", "Name", "Name"], cols.Select(static c => c.Title).ToArray());
+        var row2 = Assert.Single(collisionGrid.Rows!);
+        Assert.Equal("1", row2.Cells["Col2"]);
+        Assert.Equal("2", row2.Cells["Col2_2"]);
+        Assert.Equal("3", row2.Cells["Name_2"]);
+        Assert.Equal("4", row2.Cells["Name"]);
+        Assert.Equal("5", row2.Cells["Name_3"]);
+
+        // 3. Re-importing into existing columns matches header and preserves cell mapping
+        Assert.Equal(1, collisionGrid.ImportDelimitedText("Col2,Col2,Name_2,Name,Name\n10,20,30,40,50"));
+        scheduler.FlushFrame();
+        var row3 = Assert.Single(collisionGrid.Rows!);
+        Assert.Equal("10", row3.Cells["Col2"]);
+        Assert.Equal("20", row3.Cells["Col2_2"]);
+        Assert.Equal("30", row3.Cells["Name_2"]);
+        Assert.Equal("40", row3.Cells["Name"]);
+        Assert.Equal("50", row3.Cells["Name_3"]);
+
+        collisionGrid.Unmount(arena);
+    }
+
+    [Fact]
     public void ArcDataGrid_BlurCommit_LeavesFocusOnTheNewControl()
         => RunHeadless(session =>
         {

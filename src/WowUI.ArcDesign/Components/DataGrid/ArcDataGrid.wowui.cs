@@ -1885,11 +1885,25 @@ public partial class ArcDataGrid
         if (existingCols is null || existingCols.Count == 0)
         {
             var header = parsedRows[0];
-            var createdCols = new ArcDataGridColumn[header.Count];
-            for (var c = 0; c < header.Count; c++)
+            var maxCols = header.Count;
+            for (var r = 1; r < parsedRows.Count; r++)
             {
-                var title = string.IsNullOrWhiteSpace(header[c]) ? $"Col{c + 1}" : header[c].Trim();
-                createdCols[c] = new ArcDataGridColumn(title, title);
+                if (parsedRows[r].Count > maxCols)
+                {
+                    maxCols = parsedRows[r].Count;
+                }
+            }
+
+            var usedKeys = new HashSet<string>(maxCols, StringComparer.Ordinal);
+            var createdCols = new ArcDataGridColumn[maxCols];
+            for (var c = 0; c < maxCols; c++)
+            {
+                var rawHeader = c < header.Count ? header[c] : null;
+                var title = string.IsNullOrWhiteSpace(rawHeader)
+                    ? string.Create(CultureInfo.InvariantCulture, $"Col{c + 1}")
+                    : rawHeader.Trim();
+                var uniqueKey = AllocateUniqueColumnKey(title, usedKeys);
+                createdCols[c] = new ArcDataGridColumn(uniqueKey, title);
             }
             targetCols = createdCols;
             _syncedColumnsSource = createdCols;
@@ -4069,6 +4083,25 @@ public partial class ArcDataGrid
     }
 
     private sealed record GridDragToken(bool IsColumn, int SourceIndex);
+
+    private static string AllocateUniqueColumnKey(string baseKey, HashSet<string> usedKeys)
+    {
+        if (usedKeys.Add(baseKey))
+        {
+            return baseKey;
+        }
+
+        var suffix = 2;
+        while (true)
+        {
+            var candidate = string.Create(CultureInfo.InvariantCulture, $"{baseKey}_{suffix}");
+            if (usedKeys.Add(candidate))
+            {
+                return candidate;
+            }
+            suffix++;
+        }
+    }
 
     private static bool MatchesExistingHeader(List<string> row, IReadOnlyList<ArcDataGridColumn> cols)
     {
