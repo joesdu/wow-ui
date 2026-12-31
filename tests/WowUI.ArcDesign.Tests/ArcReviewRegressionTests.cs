@@ -251,6 +251,82 @@ public sealed class ArcReviewRegressionTests
     }
 
     [Fact]
+    public void ArcNumberField_And_ArcMoneyInput_RoundingNeverOvershootsMaxOrUndershootsMin()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+
+        // 1. ArcNumberField: Max = 9.6m, Min = 0.4m, Precision = 0
+        var numChanges = new List<decimal>();
+        var num = new ArcNumberField
+        {
+            Min = 0.4m,
+            Max = 9.6m,
+            Precision = 0,
+            Value = 5m,
+            OnChange = numChanges.Add
+        };
+        num.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        num.SetClampedValue(9.5m);
+        scheduler.FlushFrame();
+        Assert.Equal(9m, num.Value);
+        Assert.True(num.Value <= num.Max);
+        Assert.Equal("9", num.FormattedValue);
+        Assert.Equal("9", num.EditModel.Text);
+        Assert.False(num.CanIncrement);
+        num.StepUp();
+        Assert.Equal(9m, num.Value);
+        Assert.Single(numChanges);
+        Assert.Equal(9m, numChanges[0]);
+
+        num.SetClampedValue(0.45m);
+        scheduler.FlushFrame();
+        Assert.Equal(1m, num.Value);
+        Assert.True(num.Value >= num.Min);
+        Assert.Equal("1", num.FormattedValue);
+        Assert.False(num.CanDecrement);
+        num.StepDown();
+        Assert.Equal(1m, num.Value);
+        num.Unmount(arena);
+
+        // 2. ArcMoneyInput: Max = 9.6m, Min = 0.4m, Precision = 0
+        var moneyChanges = new List<decimal>();
+        var money = new ArcMoneyInput
+        {
+            Min = 0.4m,
+            Max = 9.6m,
+            Precision = 0,
+            Amount = 5m,
+            OnChange = moneyChanges.Add
+        };
+        money.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        money.SetAmount(9.5m);
+        scheduler.FlushFrame();
+        Assert.Equal(9m, money.Amount);
+        Assert.True(money.Amount <= money.Max);
+        Assert.Equal("$9", money.FormattedAmount);
+        Assert.False(money.CanIncrement);
+        money.StepUp();
+        Assert.Equal(9m, money.Amount);
+        Assert.Single(moneyChanges);
+        Assert.Equal(9m, moneyChanges[0]);
+
+        money.SetAmount(0.45m);
+        scheduler.FlushFrame();
+        Assert.Equal(1m, money.Amount);
+        Assert.True(money.Amount >= money.Min);
+        Assert.Equal("$1", money.FormattedAmount);
+        Assert.False(money.CanDecrement);
+        money.Unmount(arena);
+    }
+
+    [Fact]
     public void ArcDataGrid_BlurCommit_LeavesFocusOnTheNewControl()
         => RunHeadless(session =>
         {

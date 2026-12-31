@@ -55,10 +55,26 @@ public partial class ArcNumberField : IArcFormStatusTarget, IArcFormDisabledTarg
     }
 
     /// <summary>True when stepping upward is permitted.</summary>
-    public bool CanIncrement => !Disabled && !ReadOnly && (!Max.HasValue || Value < Max.Value);
+    public bool CanIncrement
+    {
+        get
+        {
+            if (Disabled || ReadOnly) return false;
+            ResolveEffectiveBounds(Min, Max, Precision, out _, out var effMax);
+            return !effMax.HasValue || Value < effMax.Value;
+        }
+    }
 
     /// <summary>True when stepping downward is permitted.</summary>
-    public bool CanDecrement => !Disabled && !ReadOnly && (!Min.HasValue || Value > Min.Value);
+    public bool CanDecrement
+    {
+        get
+        {
+            if (Disabled || ReadOnly) return false;
+            ResolveEffectiveBounds(Min, Max, Precision, out var effMin, out _);
+            return !effMin.HasValue || Value > effMin.Value;
+        }
+    }
 
     /// <summary>Formatted representation of <see cref="Value"/> honoring <see cref="Precision"/>.</summary>
     public string FormattedValue => FormatDecimal(Value, Precision);
@@ -322,15 +338,47 @@ public partial class ArcNumberField : IArcFormStatusTarget, IArcFormDisabledTarg
         ArcTextEditHelper.RefocusInput(MountedArena, InputNode);
     }
 
+    private static void ResolveEffectiveBounds(
+        decimal? min,
+        decimal? max,
+        int? precision,
+        out decimal? effectiveMin,
+        out decimal? effectiveMax)
+    {
+        if (min.HasValue && max.HasValue && min.Value > max.Value)
+        {
+            (min, max) = (max, min);
+        }
+
+        if (precision.HasValue)
+        {
+            var digits = Math.Clamp(precision.Value, 0, 28);
+            var gridMin = min.HasValue ? Math.Round(min.Value, digits, MidpointRounding.ToPositiveInfinity) : (decimal?)null;
+            var gridMax = max.HasValue ? Math.Round(max.Value, digits, MidpointRounding.ToNegativeInfinity) : (decimal?)null;
+            if (!gridMin.HasValue || !gridMax.HasValue || gridMin.Value <= gridMax.Value)
+            {
+                effectiveMin = gridMin;
+                effectiveMax = gridMax;
+                return;
+            }
+        }
+
+        effectiveMin = min;
+        effectiveMax = max;
+    }
+
     private static decimal ClampAndRound(decimal value, decimal? min, decimal? max, int? precision)
     {
+        ResolveEffectiveBounds(min, max, precision, out var effMin, out var effMax);
         var result = value;
-        if (min.HasValue && result < min.Value) result = min.Value;
-        if (max.HasValue && result > max.Value) result = max.Value;
+        if (effMin.HasValue && result < effMin.Value) result = effMin.Value;
+        if (effMax.HasValue && result > effMax.Value) result = effMax.Value;
         if (precision.HasValue)
         {
             var digits = Math.Clamp(precision.Value, 0, 28);
             result = Math.Round(result, digits, MidpointRounding.AwayFromZero);
+            if (effMin.HasValue && result < effMin.Value) result = effMin.Value;
+            if (effMax.HasValue && result > effMax.Value) result = effMax.Value;
         }
         return result;
     }

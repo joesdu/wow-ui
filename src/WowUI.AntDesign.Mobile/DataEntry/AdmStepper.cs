@@ -60,6 +60,7 @@ public sealed class AdmStepper : AdmComponentBase
         {
             if (_minSig is not null) _minSig.Value = value;
             _min = value;
+            NormalizeCurrentValue();
         }
     }
 
@@ -71,6 +72,7 @@ public sealed class AdmStepper : AdmComponentBase
         {
             if (_maxSig is not null) _maxSig.Value = value;
             _max = value;
+            NormalizeCurrentValue();
         }
     }
 
@@ -95,6 +97,7 @@ public sealed class AdmStepper : AdmComponentBase
             var safe = value.HasValue ? Math.Clamp(value.Value, 0, 10) : (int?)null;
             if (_digitsSig is not null) _digitsSig.Value = safe;
             _digits = safe;
+            NormalizeCurrentValue();
         }
     }
 
@@ -128,24 +131,40 @@ public sealed class AdmStepper : AdmComponentBase
         ? Value.ToString($"F{d}", CultureInfo.InvariantCulture)
         : Value.ToString("G", CultureInfo.InvariantCulture);
 
-    /// <summary>True when decrementing is currently disabled.</summary>
-    public bool CanDecrement => !Disabled && !ReadOnly && Value > Min;
+    /// <summary>True when decrementing is currently permitted.</summary>
+    public bool CanDecrement
+    {
+        get
+        {
+            if (Disabled || ReadOnly) return false;
+            ResolveEffectiveBounds(out var effMin, out _);
+            return double.IsNegativeInfinity(effMin) || (Value - effMin > 1e-12);
+        }
+    }
 
-    /// <summary>True when incrementing is currently disabled.</summary>
-    public bool CanIncrement => !Disabled && !ReadOnly && Value < Max;
+    /// <summary>True when incrementing is currently permitted.</summary>
+    public bool CanIncrement
+    {
+        get
+        {
+            if (Disabled || ReadOnly) return false;
+            ResolveEffectiveBounds(out _, out var effMax);
+            return double.IsPositiveInfinity(effMax) || (effMax - Value > 1e-12);
+        }
+    }
 
     /// <summary>Decreases <see cref="Value"/> by <see cref="Step"/> and fires <see cref="OnChange"/>.</summary>
     public void Decrement()
     {
         if (!CanDecrement) return;
-        SetValue(Value - Step);
+        SetValue(StepWithDecimalPrecision(Value, -Step));
     }
 
     /// <summary>Increases <see cref="Value"/> by <see cref="Step"/> and fires <see cref="OnChange"/>.</summary>
     public void Increment()
     {
         if (!CanIncrement) return;
-        SetValue(Value + Step);
+        SetValue(StepWithDecimalPrecision(Value, Step));
     }
 
     /// <summary>Updates <see cref="Value"/> with clamping/rounding and fires <see cref="OnChange"/> when modified.</summary>
@@ -233,13 +252,70 @@ public sealed class AdmStepper : AdmComponentBase
             enabledGetter: () => !Disabled);
     }
 
-    private double ClampAndRound(double raw)
+    private void NormalizeCurrentValue()
     {
-        if (!double.IsFinite(raw)) raw = double.IsFinite(Min) ? Min : 0.0;
-        var clamped = Math.Clamp(raw, Min, Max);
+        var current = _valueSig is not null ? _valueSig.Peek() : _value;
+        var normalized = ClampAndRound(current);
+        if (_valueSig is not null) _valueSig.Value = normalized;
+        _value = normalized;
+    }
+
+    private static double StepWithDecimalPrecision(double current, double delta)
+    {
+        if (Math.Abs(current) < 1e15 && Math.Abs(delta) < 1e15)
+        {
+            return (double)((decimal)current + (decimal)delta);
+        }
+        return current + delta;
+    }
+
+    private static double RoundDoubleBound(double bound, int digits, MidpointRounding mode)
+    {
+        if (!double.IsFinite(bound) || Math.Abs(bound) >= 1e15)
+        {
+            return bound;
+        }
+
+        var dec = (decimal)bound;
+        var nearestGrid = Math.Round(dec, digits, MidpointRounding.AwayFromZero);
+        if ((double)nearestGrid == bound)
+        {
+            return bound;
+        }
+
+        return (double)Math.Round(dec, digits, mode);
+    }
+
+    private void ResolveEffectiveBounds(out double effMin, out double effMax)
+    {
+        var rawMin = Min <= Max ? Min : Max;
+        var rawMax = Min <= Max ? Max : Min;
         if (Digits is int d)
         {
-            clamped = Math.Round(clamped, d, MidpointRounding.AwayFromZero);
+            var gridMin = RoundDoubleBound(rawMin, d, MidpointRounding.ToPositiveInfinity);
+            var gridMax = RoundDoubleBound(rawMax, d, MidpointRounding.ToNegativeInfinity);
+            if (gridMin <= gridMax)
+            {
+                effMin = gridMin;
+                effMax = gridMax;
+                return;
+            }
+        }
+        effMin = rawMin;
+        effMax = rawMax;
+    }
+
+    private double ClampAndRound(double raw)
+    {
+        ResolveEffectiveBounds(out var effMin, out var effMax);
+        if (!double.IsFinite(raw)) raw = double.IsFinite(effMin) ? effMin : 0.0;
+        var clamped = Math.Clamp(raw, effMin, effMax);
+        if (Digits is int d)
+        {
+            clamped = Math.Abs(clamped) < 1e28
+                ? (double)Math.Round((decimal)clamped, d, MidpointRounding.AwayFromZero)
+                : Math.Round(clamped, d, MidpointRounding.AwayFromZero);
+            clamped = Math.Clamp(clamped, effMin, effMax);
         }
         return clamped;
     }

@@ -54,6 +54,28 @@ public partial class ArcMoneyInput : IArcFormStatusTarget, IArcFormDisabledTarge
         }
     }
 
+    /// <summary>True when stepping upward is permitted.</summary>
+    public bool CanIncrement
+    {
+        get
+        {
+            if (Disabled || ReadOnly) return false;
+            ResolveEffectiveBounds(Min, Max, Precision, out _, out var effMax);
+            return !effMax.HasValue || Amount < effMax.Value;
+        }
+    }
+
+    /// <summary>True when stepping downward is permitted.</summary>
+    public bool CanDecrement
+    {
+        get
+        {
+            if (Disabled || ReadOnly) return false;
+            ResolveEffectiveBounds(Min, Max, Precision, out var effMin, out _);
+            return !effMin.HasValue || Amount > effMin.Value;
+        }
+    }
+
     /// <summary>Formatted amount including <see cref="CurrencySymbol"/> (e.g. <c>"$1,234.50"</c>).</summary>
     public string FormattedAmount
     {
@@ -84,14 +106,14 @@ public partial class ArcMoneyInput : IArcFormStatusTarget, IArcFormDisabledTarge
     /// <summary>Increments <see cref="Amount"/> by <see cref="Step"/>.</summary>
     public void StepUp()
     {
-        if (Disabled || ReadOnly) return;
+        if (!CanIncrement) return;
         SetAmount(Amount + (Step > 0m ? Step : 1m));
     }
 
     /// <summary>Decrements <see cref="Amount"/> by <see cref="Step"/>.</summary>
     public void StepDown()
     {
-        if (Disabled || ReadOnly) return;
+        if (!CanDecrement) return;
         SetAmount(Amount - (Step > 0m ? Step : 1m));
     }
 
@@ -319,13 +341,43 @@ public partial class ArcMoneyInput : IArcFormStatusTarget, IArcFormDisabledTarge
         return decimal.TryParse(cleaned, NumberStyles.Number, CultureInfo.InvariantCulture, out parsed);
     }
 
+    private static void ResolveEffectiveBounds(
+        decimal? min,
+        decimal? max,
+        int precision,
+        out decimal? effectiveMin,
+        out decimal? effectiveMax)
+    {
+        if (min.HasValue && max.HasValue && min.Value > max.Value)
+        {
+            (min, max) = (max, min);
+        }
+
+        var digits = Math.Clamp(precision, 0, 8);
+        var gridMin = min.HasValue ? Math.Round(min.Value, digits, MidpointRounding.ToPositiveInfinity) : (decimal?)null;
+        var gridMax = max.HasValue ? Math.Round(max.Value, digits, MidpointRounding.ToNegativeInfinity) : (decimal?)null;
+        if (!gridMin.HasValue || !gridMax.HasValue || gridMin.Value <= gridMax.Value)
+        {
+            effectiveMin = gridMin;
+            effectiveMax = gridMax;
+            return;
+        }
+
+        effectiveMin = min;
+        effectiveMax = max;
+    }
+
     private static decimal ClampAndRound(decimal value, decimal? min, decimal? max, int precision)
     {
+        ResolveEffectiveBounds(min, max, precision, out var effMin, out var effMax);
         var result = value;
-        if (min.HasValue && result < min.Value) result = min.Value;
-        if (max.HasValue && result > max.Value) result = max.Value;
+        if (effMin.HasValue && result < effMin.Value) result = effMin.Value;
+        if (effMax.HasValue && result > effMax.Value) result = effMax.Value;
         var digits = Math.Clamp(precision, 0, 8);
-        return Math.Round(result, digits, MidpointRounding.AwayFromZero);
+        result = Math.Round(result, digits, MidpointRounding.AwayFromZero);
+        if (effMin.HasValue && result < effMin.Value) result = effMin.Value;
+        if (effMax.HasValue && result > effMax.Value) result = effMax.Value;
+        return result;
     }
 
     private static string FormatDisplay(decimal amount, int precision, bool focused)

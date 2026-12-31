@@ -3081,4 +3081,63 @@ public sealed class AntdMobileTests
         Assert.Equal(customBase, session.EffectiveSystemBars);
         Assert.Equal(34f, session.RootPadding.Bottom, precision: 2);
     }
+
+    [Fact]
+    public void AdmStepper_RoundingNeverOvershootsMaxOrUndershootsMin_AndAlignsCanIncrement()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+
+        var changes = new List<double>();
+        using var stepper = new AdmStepper
+        {
+            Min = 0.004,
+            Max = 2.006,
+            Digits = 2,
+            Step = 0.01,
+            Value = 2.0,
+            OnChange = changes.Add
+        };
+        stepper.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.Equal(2.0, stepper.Value);
+        Assert.Equal("2.00", stepper.FormattedValue);
+        Assert.False(stepper.CanIncrement);
+
+        stepper.Increment();
+        Assert.Equal(2.0, stepper.Value);
+        Assert.True(stepper.Value <= stepper.Max);
+        Assert.Empty(changes);
+
+        stepper.SetValue(2.005);
+        Assert.Equal(2.0, stepper.Value);
+        Assert.True(stepper.Value <= stepper.Max);
+        Assert.Empty(changes);
+
+        stepper.SetValue(0.004);
+        Assert.Equal(0.01, stepper.Value);
+        Assert.True(stepper.Value >= stepper.Min);
+        Assert.Equal("0.01", stepper.FormattedValue);
+        Assert.False(stepper.CanDecrement);
+
+        // Exact IEEE-754 decimal boundary (Max = 2.01, Digits = 2) remains reachable without off-by-one floor
+        using var exactStepper = new AdmStepper
+        {
+            Min = 0,
+            Max = 2.01,
+            Digits = 2,
+            Step = 0.01,
+            Value = 2.0
+        };
+        Assert.True(exactStepper.CanIncrement);
+        exactStepper.Increment();
+        Assert.Equal(2.01, exactStepper.Value, precision: 6);
+        Assert.Equal("2.01", exactStepper.FormattedValue);
+        Assert.False(exactStepper.CanIncrement);
+
+        stepper.Unmount(arena);
+    }
 }
