@@ -131,6 +131,11 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
             Haptics = IosHost.Haptics;
             FileDialogs = IosHost.FileDialogs;
             Share = IosHost.Share;
+            Sensors = IosHost.Sensors;
+            Biometrics = IosHost.Biometrics;
+            Location = IosHost.Location;
+            CameraPreview = IosHost.CameraPreview;
+            LiveActivities = IosHost.LiveActivities;
 
             IosHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
             IosHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -155,6 +160,11 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
             Haptics = AndroidHost.Haptics;
             FileDialogs = AndroidHost.FileDialogs;
             Share = AndroidHost.Share;
+            Sensors = AndroidHost.Sensors;
+            Biometrics = AndroidHost.Biometrics;
+            Location = AndroidHost.Location;
+            CameraPreview = AndroidHost.CameraPreview;
+            LiveActivities = AndroidHost.LiveActivities;
 
             AndroidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
             AndroidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -183,6 +193,11 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         Haptics = androidHost.Haptics;
         FileDialogs = androidHost.FileDialogs;
         Share = androidHost.Share;
+        Sensors = androidHost.Sensors;
+        Biometrics = androidHost.Biometrics;
+        Location = androidHost.Location;
+        CameraPreview = androidHost.CameraPreview;
+        LiveActivities = androidHost.LiveActivities;
 
         androidHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
         androidHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -209,6 +224,11 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
         Haptics = iosHost.Haptics;
         FileDialogs = iosHost.FileDialogs;
         Share = iosHost.Share;
+        Sensors = iosHost.Sensors;
+        Biometrics = iosHost.Biometrics;
+        Location = iosHost.Location;
+        CameraPreview = iosHost.CameraPreview;
+        LiveActivities = iosHost.LiveActivities;
 
         iosHost.SurfaceDestroyed += () => SurfaceDestroyed?.Invoke();
         iosHost.SurfaceCreated += () => SurfaceRecreated?.Invoke();
@@ -266,6 +286,21 @@ public sealed class MobilePlatformHost : IPlatformHost, ISurfaceLifecycleHost
 
     /// <summary>Active mobile system share sheet service (native Android/iOS implementation or <see cref="HeadlessMobileShareService"/>).</summary>
     public IMobileShareService Share { get; }
+
+    /// <summary>Active mobile motion and environmental sensor service (native Android/iOS implementation or <see cref="HeadlessMobileSensorService"/>).</summary>
+    public IMobileSensorService Sensors { get; }
+
+    /// <summary>Active mobile biometric authentication service (native Android/iOS implementation or <see cref="HeadlessMobileBiometricService"/>).</summary>
+    public IMobileBiometricService Biometrics { get; }
+
+    /// <summary>Active mobile GPS/geolocation service (native Android/iOS implementation or <see cref="HeadlessMobileLocationService"/>).</summary>
+    public IMobileLocationService Location { get; }
+
+    /// <summary>Active mobile live in-app camera viewfinder service (native Android/iOS implementation or <see cref="HeadlessMobileCameraPreviewService"/>).</summary>
+    public IMobileCameraPreviewService CameraPreview { get; }
+
+    /// <summary>Active mobile Dynamic Island / Live Activity service (iOS ActivityKit, Android Live Updates, or <see cref="HeadlessMobileLiveActivityService"/>).</summary>
+    public IMobileLiveActivityService LiveActivities { get; }
 
     /// <inheritdoc />
     public SurfaceState SurfaceState => _lifecycleHost.SurfaceState;

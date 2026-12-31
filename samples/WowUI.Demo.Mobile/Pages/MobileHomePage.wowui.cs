@@ -36,6 +36,7 @@ public partial class MobileHomePage : IThemeableComponent
     private void HandleToggleTheme() => Host.HandleToggleTheme();
     private void HandleOpenDetail() => Host.OpenDetail("impeller");
     private void HandleOpenImmersive() => Host.OpenImmersiveDemo();
+    private void HandleOpenHardwareLab() => Host.OpenHardwareLab("all");
 
     private void HandleDarkSwitchChange(bool next)
     {

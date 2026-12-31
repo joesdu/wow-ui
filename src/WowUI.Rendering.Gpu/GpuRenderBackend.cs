@@ -80,7 +80,12 @@ public sealed class GpuRenderBackend : IRenderBackend, IRichTextMeasurer, ITextC
     private long _lastRasterMsBits;
     private long _headlessDisplayListHits;
     private long _headlessDisplayListMisses;
-    private GpuCacheStats _publishedStats;
+    private RawGpuCacheStats _rawPublishedStats;
+    private GpuCacheStats? _publishedStats;
+    private string? _cachedBackendName;
+    private string? _cachedBackendApiName;
+    private bool _cachedBackendIsLive;
+    private RenderExecutionMode _cachedBackendExecMode;
     private GpuStartupTimings _startupTimings;
     private int _disposedFlag;
 
@@ -189,9 +194,31 @@ public sealed class GpuRenderBackend : IRenderBackend, IRichTextMeasurer, ITextC
     }
 
     /// <inheritdoc />
-    public string BackendName => IsNativeGpuActive
-        ? $"WowUI.Gpu ({_device.ApiName} Live GPU, {(ExecutionMode == RenderExecutionMode.DualThreadPipelined ? "DualThread" : "SingleThread")})"
-        : $"WowUI.Gpu ({_device.ApiName} Headless, {(ExecutionMode == RenderExecutionMode.DualThreadPipelined ? "DualThread" : "SingleThread")})";
+    public string BackendName
+    {
+        get
+        {
+            var api = _device.ApiName;
+            var live = IsNativeGpuActive;
+            var mode = ExecutionMode;
+            if (_cachedBackendName is { } cached
+                && ReferenceEquals(_cachedBackendApiName, api)
+                && _cachedBackendIsLive == live
+                && _cachedBackendExecMode == mode)
+            {
+                return cached;
+            }
+
+            var built = live
+                ? $"WowUI.Gpu ({api} Live GPU, {(mode == RenderExecutionMode.DualThreadPipelined ? "DualThread" : "SingleThread")})"
+                : $"WowUI.Gpu ({api} Headless, {(mode == RenderExecutionMode.DualThreadPipelined ? "DualThread" : "SingleThread")})";
+            _cachedBackendApiName = api;
+            _cachedBackendIsLive = live;
+            _cachedBackendExecMode = mode;
+            _cachedBackendName = built;
+            return built;
+        }
+    }
 
     /// <inheritdoc />
     public RenderExecutionMode ExecutionMode { get; private set; }
@@ -1130,7 +1157,7 @@ public sealed class GpuRenderBackend : IRenderBackend, IRichTextMeasurer, ITextC
 
         lock (_statsLock)
         {
-            return _publishedStats;
+            return _publishedStats ??= _rawPublishedStats.ToStats();
         }
     }
 
@@ -1150,7 +1177,7 @@ public sealed class GpuRenderBackend : IRenderBackend, IRichTextMeasurer, ITextC
         var hits = live ? _batchCompiler.DisplayListCacheHits : Volatile.Read(ref _headlessDisplayListHits);
         var misses = live ? _batchCompiler.DisplayListCacheMisses : Volatile.Read(ref _headlessDisplayListMisses);
 
-        var snapshot = new GpuCacheStats(
+        var nextRaw = new RawGpuCacheStats(
             BackendName: BackendName,
             CachedDisplayLists: cachedDisplayLists,
             CachedParagraphs: cachedParagraphs,
@@ -1166,8 +1193,41 @@ public sealed class GpuRenderBackend : IRenderBackend, IRichTextMeasurer, ITextC
 
         lock (_statsLock)
         {
-            _publishedStats = snapshot;
+            if (_rawPublishedStats != nextRaw)
+            {
+                _rawPublishedStats = nextRaw;
+                _publishedStats = null;
+            }
         }
+    }
+
+    private readonly record struct RawGpuCacheStats(
+        string BackendName,
+        int CachedDisplayLists,
+        int CachedParagraphs,
+        int CachedTextures,
+        long EstimatedGpuMemoryBytes,
+        long DisplayListCacheHits,
+        long DisplayListCacheMisses,
+        long TextureCacheBytes,
+        long TextureCacheMaxBytes,
+        long TextureCacheHits,
+        long TextureCacheMisses,
+        long TextureCacheEvictions)
+    {
+        public GpuCacheStats ToStats() => new(
+            BackendName,
+            CachedDisplayLists,
+            CachedParagraphs,
+            CachedTextures,
+            EstimatedGpuMemoryBytes,
+            DisplayListCacheHits,
+            DisplayListCacheMisses,
+            TextureCacheBytes,
+            TextureCacheMaxBytes,
+            TextureCacheHits,
+            TextureCacheMisses,
+            TextureCacheEvictions);
     }
 
     /// <inheritdoc />

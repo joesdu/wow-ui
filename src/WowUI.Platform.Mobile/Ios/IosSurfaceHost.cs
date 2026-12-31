@@ -70,6 +70,21 @@ public sealed class IosSurfaceHostOptions
 
     /// <summary>Optional mobile OS share sheet service overriding <see cref="HeadlessMobileShareService"/>.</summary>
     public IMobileShareService? ShareService { get; init; }
+
+    /// <summary>Optional mobile motion/environmental sensor service overriding <see cref="HeadlessMobileSensorService"/>.</summary>
+    public IMobileSensorService? SensorService { get; init; }
+
+    /// <summary>Optional mobile biometric authentication service overriding <see cref="HeadlessMobileBiometricService"/>.</summary>
+    public IMobileBiometricService? BiometricService { get; init; }
+
+    /// <summary>Optional mobile GPS/location service overriding <see cref="HeadlessMobileLocationService"/>.</summary>
+    public IMobileLocationService? LocationService { get; init; }
+
+    /// <summary>Optional mobile live camera viewfinder service overriding <see cref="HeadlessMobileCameraPreviewService"/>.</summary>
+    public IMobileCameraPreviewService? CameraPreviewService { get; init; }
+
+    /// <summary>Optional mobile Dynamic Island / ActivityKit service overriding <see cref="IosMobileLiveActivityService"/>.</summary>
+    public IMobileLiveActivityService? LiveActivityService { get; init; }
 }
 
 /// <summary>
@@ -218,6 +233,10 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
     private readonly ImpellerIosSurfaceBridge? _defaultBackendBridge;
     private readonly bool _ownsBackendBridge;
     private readonly bool _ownsDeviceFeatures;
+    private readonly bool _ownsSensors;
+    private readonly bool _ownsLocation;
+    private readonly bool _ownsCameraPreview;
+    private readonly bool _ownsLiveActivities;
     private IWowUIRenderBackendFactory? _activeFactory;
     private TouchInputRouter? _touchRouter;
     private bool _hasCreatedSurfaceBefore;
@@ -253,6 +272,15 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         Haptics = _options.HapticsService ?? new HeadlessMobileHapticsService();
         FileDialogs = _options.FileDialogService ?? UnsupportedFileDialogService.Instance;
         Share = _options.ShareService ?? new HeadlessMobileShareService();
+        _ownsSensors = _options.SensorService is null;
+        Sensors = _options.SensorService ?? new HeadlessMobileSensorService(timeProvider: _options.TimeProvider);
+        Biometrics = _options.BiometricService ?? new HeadlessMobileBiometricService();
+        _ownsLocation = _options.LocationService is null;
+        Location = _options.LocationService ?? new HeadlessMobileLocationService(Permissions, _options.TimeProvider);
+        _ownsCameraPreview = _options.CameraPreviewService is null;
+        CameraPreview = _options.CameraPreviewService ?? new HeadlessMobileCameraPreviewService(Permissions, _options.TimeProvider);
+        _ownsLiveActivities = _options.LiveActivityService is null;
+        LiveActivities = _options.LiveActivityService ?? new IosMobileLiveActivityService(fallbackNotifications: Notifications);
 
         var scale = MathF.Max(1f, _options.InitialScaleFactor);
         PhysicalWidth = Math.Max(1, (int)MathF.Round(_options.InitialLogicalWidth * scale));
@@ -299,6 +327,21 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>iOS native share sheet service (<c>UIActivityViewController</c>).</summary>
     public IMobileShareService Share { get; }
+
+    /// <summary>iOS CoreMotion and relative altimeter sensor service (<c>CMMotionManager</c>/<c>CMAltimeter</c> or headless fallback).</summary>
+    public IMobileSensorService Sensors { get; }
+
+    /// <summary>iOS Face ID / Touch ID biometric authentication service (<c>LAContext</c> or headless fallback).</summary>
+    public IMobileBiometricService Biometrics { get; }
+
+    /// <summary>iOS CoreLocation GPS/GNSS service (<c>CLLocationManager</c> or headless fallback).</summary>
+    public IMobileLocationService Location { get; }
+
+    /// <summary>iOS live in-app AVCaptureSession viewfinder service (<c>IosMobileCameraPreviewService</c> or headless fallback).</summary>
+    public IMobileCameraPreviewService CameraPreview { get; }
+
+    /// <summary>iOS 16.2+ Dynamic Island / ActivityKit bridge service (<see cref="IosMobileLiveActivityService"/>).</summary>
+    public IMobileLiveActivityService LiveActivities { get; }
 
     /// <summary>Bound <c>UIView</c> native pointer (optional diagnostic handle).</summary>
     public nint ViewHandle { get; private set; }
@@ -644,6 +687,9 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         AppLifecycleState = state;
         var isBackground = state is MobileAppLifecycleState.Paused or MobileAppLifecycleState.Stopped or MobileAppLifecycleState.Destroyed;
         DisplayLink.UpdateLifecycleState(state);
+        Sensors.SetLifecycleSuspended(isBackground);
+        Location.SetLifecycleSuspended(isBackground);
+        CameraPreview.SetLifecycleSuspended(isBackground);
         DrawableSource?.SetBackgroundSuspended(isBackground);
         if (isBackground && RenderBackend is { } backend)
         {
@@ -779,6 +825,22 @@ public sealed class IosSurfaceHost : ISurfaceLifecycleHost, IDisposable
         if (_ownsDeviceFeatures)
         {
             DeviceFeatures.Dispose();
+        }
+        if (_ownsSensors)
+        {
+            Sensors.Dispose();
+        }
+        if (_ownsLocation)
+        {
+            Location.Dispose();
+        }
+        if (_ownsCameraPreview)
+        {
+            CameraPreview.Dispose();
+        }
+        if (_ownsLiveActivities)
+        {
+            LiveActivities.Dispose();
         }
 
         Notifications.Dispose();

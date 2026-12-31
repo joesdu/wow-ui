@@ -56,6 +56,10 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     private global::Java.Lang.Runnable? _longPressRunnable;
     private DeferredNotificationCenter? _deferredNotifications;
     private IMobileDeviceFeatureService? _ownedDeviceService;
+    private IMobileSensorService? _ownedSensorService;
+    private IMobileLocationService? _ownedLocationService;
+    private IMobileCameraPreviewService? _ownedCameraPreviewService;
+    private IMobileLiveActivityService? _ownedLiveActivityService;
     private ImeInsetsAnimationCallback? _insetsAnimationCallback;
     private global::Java.Lang.Object? _backCallbackOwner;
     private IOnBackInvokedCallback? _backInvokedCallback;
@@ -150,6 +154,26 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
     /// <summary>Creates the live Android share sheet service injected into <see cref="AndroidSurfaceHost"/>.</summary>
     protected virtual IMobileShareService CreateShareService()
         => new AndroidMobileShareService(this);
+
+    /// <summary>Creates the live Android motion and environmental sensor service injected into <see cref="AndroidSurfaceHost"/>.</summary>
+    protected virtual IMobileSensorService CreateSensorService()
+        => new AndroidMobileSensorService(this);
+
+    /// <summary>Creates the live Android biometric authentication service injected into <see cref="AndroidSurfaceHost"/>.</summary>
+    protected virtual IMobileBiometricService CreateBiometricService()
+        => new AndroidMobileBiometricService(this);
+
+    /// <summary>Creates the live Android GNSS/GPS and network geolocation service injected into <see cref="AndroidSurfaceHost"/>.</summary>
+    protected virtual IMobileLocationService CreateLocationService(AndroidMobilePermissionService permissions)
+        => new AndroidMobileLocationService(this, permissions);
+
+    /// <summary>Creates the live Android Camera2 in-app viewfinder streaming service injected into <see cref="AndroidSurfaceHost"/>.</summary>
+    protected virtual IMobileCameraPreviewService CreateCameraPreviewService(AndroidMobilePermissionService permissions)
+        => new AndroidMobileCameraPreviewService(this, permissions);
+
+    /// <summary>Creates the live Android Live Updates / promoted ongoing capsule service injected into <see cref="AndroidSurfaceHost"/>.</summary>
+    protected virtual IMobileLiveActivityService CreateLiveActivityService(AndroidMobilePermissionService permissions)
+        => new AndroidMobileLiveActivityService(this, permissions);
 
     /// <summary>Optional hook allowing subclasses to persist additional state during <see cref="OnSaveInstanceState(Bundle)"/>.</summary>
     protected virtual void OnSaveCustomInstanceState(Bundle outState)
@@ -356,9 +380,18 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         var hapticsService = CreateHapticsService();
         var fileDialogService = CreateFileDialogService();
         var shareService = CreateShareService();
+        var sensorService = CreateSensorService();
+        var biometricService = CreateBiometricService();
+        var locationService = CreateLocationService(PermissionService);
+        var cameraPreviewService = CreateCameraPreviewService(PermissionService);
+        var liveActivityService = CreateLiveActivityService(PermissionService);
         var deferredNotifications = new DeferredNotificationCenter();
         _deferredNotifications = deferredNotifications;
         _ownedDeviceService = CreateDeviceService(deferredNotifications, PermissionService);
+        _ownedSensorService = sensorService;
+        _ownedLocationService = locationService;
+        _ownedCameraPreviewService = cameraPreviewService;
+        _ownedLiveActivityService = liveActivityService;
 
         AndroidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
         {
@@ -371,7 +404,12 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
             DeviceService = _ownedDeviceService,
             HapticsService = hapticsService,
             FileDialogService = fileDialogService,
-            ShareService = shareService
+            ShareService = shareService,
+            SensorService = sensorService,
+            BiometricService = biometricService,
+            LocationService = locationService,
+            CameraPreviewService = cameraPreviewService,
+            LiveActivityService = liveActivityService
         });
         deferredNotifications.Attach(AndroidHost.Notifications);
 
@@ -540,6 +578,14 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         AndroidHost = null;
         _ownedDeviceService?.Dispose();
         _ownedDeviceService = null;
+        _ownedSensorService?.Dispose();
+        _ownedSensorService = null;
+        _ownedLocationService?.Dispose();
+        _ownedLocationService = null;
+        _ownedCameraPreviewService?.Dispose();
+        _ownedCameraPreviewService = null;
+        _ownedLiveActivityService?.Dispose();
+        _ownedLiveActivityService = null;
         _deferredNotifications?.Dispose();
         _deferredNotifications = null;
         PermissionService = null;

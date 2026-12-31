@@ -85,6 +85,21 @@ public sealed class AndroidSurfaceHostOptions
     /// <summary>Optional mobile OS share sheet service (defaults to <see cref="HeadlessMobileShareService"/> when omitted).</summary>
     public IMobileShareService? ShareService { get; init; }
 
+    /// <summary>Optional mobile motion/environmental sensor service (defaults to <see cref="HeadlessMobileSensorService"/> when omitted).</summary>
+    public IMobileSensorService? SensorService { get; init; }
+
+    /// <summary>Optional mobile biometric authentication service (defaults to <see cref="HeadlessMobileBiometricService"/> when omitted).</summary>
+    public IMobileBiometricService? BiometricService { get; init; }
+
+    /// <summary>Optional mobile GPS/location service (defaults to <see cref="HeadlessMobileLocationService"/> when omitted).</summary>
+    public IMobileLocationService? LocationService { get; init; }
+
+    /// <summary>Optional mobile live camera viewfinder service (defaults to <see cref="HeadlessMobileCameraPreviewService"/> when omitted).</summary>
+    public IMobileCameraPreviewService? CameraPreviewService { get; init; }
+
+    /// <summary>Optional mobile Live Activity / Dynamic Island service (defaults to <see cref="HeadlessMobileLiveActivityService"/> when omitted).</summary>
+    public IMobileLiveActivityService? LiveActivityService { get; init; }
+
     /// <summary>Optional host OS native typography bridge (defaults to <see cref="AndroidSystemTypographyBridge.Shared"/> on live Android).</summary>
     public INativeSystemTypographyBridge? SystemTypographyBridge { get; init; }
 }
@@ -340,6 +355,10 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
     private readonly ImpellerAndroidSurfaceBridge? _defaultBackendBridge;
     private readonly bool _ownsBackendBridge;
     private readonly bool _ownsDeviceFeatures;
+    private readonly bool _ownsSensors;
+    private readonly bool _ownsLocation;
+    private readonly bool _ownsCameraPreview;
+    private readonly bool _ownsLiveActivities;
     private readonly INativeSystemTypographyBridge? _typographyBridge;
     private IWowUIRenderBackendFactory? _activeFactory;
     private AndroidVulkanSurfaceProvider? _vulkanProvider;
@@ -397,6 +416,15 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         Haptics = _options.HapticsService ?? new HeadlessMobileHapticsService();
         FileDialogs = _options.FileDialogService ?? UnsupportedFileDialogService.Instance;
         Share = _options.ShareService ?? new HeadlessMobileShareService();
+        _ownsSensors = _options.SensorService is null;
+        Sensors = _options.SensorService ?? new HeadlessMobileSensorService(timeProvider: _options.TimeProvider);
+        Biometrics = _options.BiometricService ?? new HeadlessMobileBiometricService();
+        _ownsLocation = _options.LocationService is null;
+        Location = _options.LocationService ?? new HeadlessMobileLocationService(Permissions, _options.TimeProvider);
+        _ownsCameraPreview = _options.CameraPreviewService is null;
+        CameraPreview = _options.CameraPreviewService ?? new HeadlessMobileCameraPreviewService(Permissions, _options.TimeProvider);
+        _ownsLiveActivities = _options.LiveActivityService is null;
+        LiveActivities = _options.LiveActivityService ?? new HeadlessMobileLiveActivityService();
     }
 
     /// <summary>Android <c>AChoreographer</c> VSync frame pacer.</summary>
@@ -428,6 +456,21 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
 
     /// <summary>Android native share sheet service (<c>Intent.ActionSend</c>).</summary>
     public IMobileShareService Share { get; }
+
+    /// <summary>Android hardware motion and environmental sensor service (<c>SensorManager</c> or headless fallback).</summary>
+    public IMobileSensorService Sensors { get; }
+
+    /// <summary>Android biometric authentication service (<c>BiometricPrompt</c> or headless fallback).</summary>
+    public IMobileBiometricService Biometrics { get; }
+
+    /// <summary>Android GNSS/GPS and network geolocation service (<c>LocationManager</c> or headless fallback).</summary>
+    public IMobileLocationService Location { get; }
+
+    /// <summary>Android live in-app Camera2 viewfinder service (<c>AndroidMobileCameraPreviewService</c> or headless fallback).</summary>
+    public IMobileCameraPreviewService CameraPreview { get; }
+
+    /// <summary>Android Live Updates / promoted ongoing capsule service (<c>AndroidMobileLiveActivityService</c> or headless fallback).</summary>
+    public IMobileLiveActivityService LiveActivities { get; }
 
     /// <summary>Active GPU backend selected for this Android host.</summary>
     public AndroidGraphicsBackendKind ActiveBackendKind { get; private set; }
@@ -700,10 +743,14 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         }
 
         AppLifecycleState = state;
+        var isBackground = state is MobileAppLifecycleState.Paused or MobileAppLifecycleState.Stopped or MobileAppLifecycleState.Destroyed;
         Choreographer.UpdateLifecycleState(state);
+        Sensors.SetLifecycleSuspended(isBackground);
+        Location.SetLifecycleSuspended(isBackground);
+        CameraPreview.SetLifecycleSuspended(isBackground);
         AppLifecycleChanged?.Invoke(state);
 
-        if (state is MobileAppLifecycleState.Paused or MobileAppLifecycleState.Stopped or MobileAppLifecycleState.Destroyed)
+        if (isBackground)
         {
             _touchRouter?.CancelAllActiveTouches();
         }
@@ -934,6 +981,22 @@ public sealed class AndroidSurfaceHost : ISurfaceLifecycleHost, IDisposable
         if (_ownsDeviceFeatures)
         {
             DeviceFeatures.Dispose();
+        }
+        if (_ownsSensors)
+        {
+            Sensors.Dispose();
+        }
+        if (_ownsLocation)
+        {
+            Location.Dispose();
+        }
+        if (_ownsCameraPreview)
+        {
+            CameraPreview.Dispose();
+        }
+        if (_ownsLiveActivities)
+        {
+            LiveActivities.Dispose();
         }
 
         Notifications.Dispose();

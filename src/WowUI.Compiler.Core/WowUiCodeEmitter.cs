@@ -194,6 +194,10 @@ public static class WowUiCodeEmitter
         {
             baseListName += ", global::WowUI.Core.IDevToolsInspectableComponent";
         }
+        if (doc.LiveActivity != null && !hasTypeParams)
+        {
+            baseListName += ", global::WowUI.Core.IWowLiveActivityComponent";
+        }
         EmitClassDeclarationHeader(sb, doc, baseListName, hasTypeParams, emitDeclLines, emitSlotMetadata: true);
         sb.Append("{\n");
         if (!hasTypeParams)
@@ -402,6 +406,10 @@ public static class WowUiCodeEmitter
         {
             EmitDevToolsInspectionMembers(sb, doc, options);
         }
+        if (doc.LiveActivity != null && !hasTypeParams)
+        {
+            WowUiLiveActivitySwiftEmitter.EmitCSharpLiveActivityMembers(sb, doc);
+        }
 
         AppendLf(sb, "}");
 
@@ -454,6 +462,10 @@ public static class WowUiCodeEmitter
         var fallbackBaseListName = options?.EmitDevToolsMetadata == true
             ? baseTypeName + ", global::WowUI.Core.IDevToolsInspectableComponent"
             : baseTypeName;
+        if (doc.LiveActivity != null && !hasTypeParams)
+        {
+            fallbackBaseListName += ", global::WowUI.Core.IWowLiveActivityComponent";
+        }
         EmitClassDeclarationHeader(sb, doc, fallbackBaseListName, hasTypeParams, emitDeclLines, emitSlotMetadata: false);
         sb.Append("{\n");
         if (!hasTypeParams)
@@ -484,6 +496,10 @@ public static class WowUiCodeEmitter
         if (options?.EmitDevToolsMetadata == true)
         {
             EmitDevToolsInspectionMembers(sb, doc, options);
+        }
+        if (doc.LiveActivity != null && !hasTypeParams)
+        {
+            WowUiLiveActivitySwiftEmitter.EmitCSharpLiveActivityMembers(sb, doc);
         }
         AppendLf(sb, "}");
 

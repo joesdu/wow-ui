@@ -1041,7 +1041,8 @@ public static class WowUiLexer
            || MatchKeywordAt(source, pos, "@inherits", out _)
            || MatchKeywordAt(source, pos, "@typeparam", out _)
            || MatchKeywordAt(source, pos, "@stylekey", out _)
-           || MatchKeywordAt(source, pos, "@codebehind", out _);
+           || MatchKeywordAt(source, pos, "@codebehind", out _)
+           || MatchKeywordAt(source, pos, "@liveActivity", out _);
 
     internal static bool IsLineStart(string source, int pos)
     {

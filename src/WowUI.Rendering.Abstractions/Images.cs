@@ -98,6 +98,7 @@ public sealed class DecodedImage
 {
     private static long s_nextContentId;
     private readonly byte[] _rgba8888Pixels;
+    private long _contentId;
 
     /// <summary>Creates an immutable decoded image by defensively copying <paramref name="rgba8888Pixels"/>.</summary>
     public DecodedImage(
@@ -153,7 +154,7 @@ public sealed class DecodedImage
         ByteSize = expectedBytes;
         IsPremultiplied = isPremultiplied;
         SourceFormat = sourceFormat;
-        ContentId = Interlocked.Increment(ref s_nextContentId);
+        _contentId = Interlocked.Increment(ref s_nextContentId);
     }
 
     /// <summary>
@@ -170,7 +171,16 @@ public sealed class DecodedImage
         => new(width, height, ownedRgba8888Pixels, isPremultiplied, sourceFormat, takeOwnership: true);
 
     /// <summary>Process-unique monotonic content identity distinguishing distinct decoded bitmaps even if reused under the same <see cref="ImageKey"/> and dimensions.</summary>
-    public long ContentId { get; }
+    public long ContentId => Volatile.Read(ref _contentId);
+
+    internal Span<byte> MutableVideoSlotPixels => _rgba8888Pixels;
+
+    internal long AdvanceVideoSlotContentId()
+    {
+        var next = Interlocked.Increment(ref s_nextContentId);
+        Volatile.Write(ref _contentId, next);
+        return next;
+    }
 
     /// <summary>Decoded pixel width.</summary>
     public int Width { get; }

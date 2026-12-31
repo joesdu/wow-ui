@@ -53,7 +53,8 @@ public sealed class WowUiLanguageService
         new("@inherits", LspCompletionItemKind.Keyword, "Declare a custom component base class (@inherits AntComponentBase)", "@inherits "),
         new("@typeparam", LspCompletionItemKind.Keyword, "Declare a generic type parameter (@typeparam TItem where TItem : notnull)", "@typeparam "),
         new("@stylekey", LspCompletionItemKind.Keyword, "Override the generated ComponentStyleKey name", "@stylekey "),
-        new("@codebehind", LspCompletionItemKind.Keyword, "Emit OnBuilding/OnBuilt partial hooks for .wowui.cs code-behind", "@codebehind")
+        new("@codebehind", LspCompletionItemKind.Keyword, "Emit OnBuilding/OnBuilt partial hooks for .wowui.cs code-behind", "@codebehind"),
+        new("@liveActivity", LspCompletionItemKind.Keyword, "Compile component for iOS Dynamic Island (ActivityKit/SwiftUI), Android Live Updates, and AdmDynamicIsland", "@liveActivity ")
     ];
 
     private static readonly LspCompletionItem[] TemplateDirectiveCompletions =

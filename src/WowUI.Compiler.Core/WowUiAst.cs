@@ -565,6 +565,7 @@ public sealed class WowUiDocument(string filePath, string componentName)
     public string? BaseType { get; set; }
     public WowSourceSpan BaseTypeSpan { get; set; }
     public string? StyleKeyName { get; set; }
+    public WowLiveActivityDirective? LiveActivity { get; set; }
     public List<WowTypeParamDirective> TypeParams { get; } = [];
     public bool CodeBehindHooks { get; set; }
     public List<string> Usings { get; } = [];

@@ -37,6 +37,21 @@ public sealed class WowUIMobileOptions
     /// <summary>Optional mobile share sheet service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
     public IMobileShareService? ShareService { get; set; }
 
+    /// <summary>Optional mobile motion/environmental sensor service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
+    public IMobileSensorService? SensorService { get; set; }
+
+    /// <summary>Optional mobile biometric authentication service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
+    public IMobileBiometricService? BiometricService { get; set; }
+
+    /// <summary>Optional mobile GPS/location service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
+    public IMobileLocationService? LocationService { get; set; }
+
+    /// <summary>Optional mobile live camera viewfinder service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
+    public IMobileCameraPreviewService? CameraPreviewService { get; set; }
+
+    /// <summary>Optional mobile Dynamic Island / Live Activity service used when <see cref="ExistingPlatformHost"/> is not supplied.</summary>
+    public IMobileLiveActivityService? LiveActivityService { get; set; }
+
     /// <summary>When <see langword="true"/> (default), disposing the session also disposes <see cref="ExistingPlatformHost"/>.</summary>
     public bool OwnsPlatformHost { get; set; } = true;
 

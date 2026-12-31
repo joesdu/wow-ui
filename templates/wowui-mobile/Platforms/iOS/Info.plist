@@ -49,6 +49,12 @@
 	<string>This app uses your location while in use.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>This app accesses your photo library to pick and save images.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>This app uses Face ID to verify your identity.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>This app uses motion and barometer sensors for interactive telemetry.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	-->
 	<key>UILaunchScreen</key>
 	<dict/>

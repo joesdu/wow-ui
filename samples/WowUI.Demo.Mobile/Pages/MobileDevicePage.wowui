@@ -265,6 +265,123 @@
         </div>
       </AdmCard>
 
+      <AdmCard Title="Dynamic Island / Live Activity (.wowui)">
+        <div class="card-stack">
+          <AdmButton
+            Text="Open Full Hardware &amp; Island Lab ›"
+            Color={AdmButtonColor.Success}
+            Fill={AdmButtonFill.Solid}
+            Size={AdmButtonSize.Middle}
+            Block={true}
+            OnClick={HandleOpenHardwareLab}
+          />
+          <div class="row-between">
+            <text class="control-label">ActivityKit &amp; Live Updates</text>
+            <AdmTag
+              Text={Host.LiveIslandActive.Value ? "Active" : "Idle"}
+              Color={Host.LiveIslandActive.Value ? AdmTagColor.Success : AdmTagColor.Default}
+              Round={true}
+            />
+          </div>
+          <text class="telemetry-text">{Host.LiveIslandStatusText.Value}</text>
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text={Host.LiveIslandActive.Value ? "Advance ETA" : "Launch Island"}
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleStartOrAdvanceIsland}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="End Island"
+                Color={AdmButtonColor.Danger}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                Disabled={!Host.LiveIslandActive.Value}
+                OnClick={HandleEndIsland}
+              />
+            </div>
+          </div>
+        </div>
+      </AdmCard>
+
+      <AdmCard Title="In-App Live Camera Viewfinder">
+        <div class="card-stack">
+          <text class="telemetry-text">{Host.LiveCameraHudText.Value}</text>
+          @if (Host.LiveCameraVisible.Value) {
+            <AdmCameraView
+              Height={210f}
+              BorderRadius={14f}
+              OnSnapshot={HandleLiveCameraSnapshot}
+            />
+          }
+          <AdmButton
+            Text={Host.LiveCameraVisible.Value ? "Close Live Viewfinder" : "Open Live Viewfinder"}
+            Color={AdmButtonColor.Primary}
+            Fill={Host.LiveCameraVisible.Value ? AdmButtonFill.Outline : AdmButtonFill.Solid}
+            Size={AdmButtonSize.Small}
+            Block={true}
+            OnClick={HandleToggleLiveViewfinder}
+          />
+        </div>
+      </AdmCard>
+
+      <AdmCard Title="Motion Sensors (Gyro / Attitude / Shake)">
+        <div class="card-stack">
+          <div class="row-between">
+            <text class="control-label">60Hz IMU &amp; Compass</text>
+            <AdmTag
+              Text={Host.SensorsActive.Value ? "Sampling" : "Idle 0mW"}
+              Color={Host.SensorsActive.Value ? AdmTagColor.Primary : AdmTagColor.Default}
+              Round={true}
+            />
+          </div>
+          <text class="telemetry-text">{Host.SensorTelemetryText.Value}</text>
+          <AdmButton
+            Text={Host.SensorsActive.Value ? "Stop Sensors" : "Start Gyro & Attitude"}
+            Color={Host.SensorsActive.Value ? AdmButtonColor.Warning : AdmButtonColor.Primary}
+            Fill={Host.SensorsActive.Value ? AdmButtonFill.Outline : AdmButtonFill.Solid}
+            Size={AdmButtonSize.Small}
+            Block={true}
+            OnClick={HandleToggleSensors}
+          />
+        </div>
+      </AdmCard>
+
+      <AdmCard Title="Biometrics &amp; GPS Geolocation">
+        <div class="card-stack">
+          <text class="telemetry-text">{Host.BiometricStatusText.Value}</text>
+          <text class="telemetry-text">{Host.GpsStatusText.Value}</text>
+          <div class="action-row">
+            <div class="action-flex">
+              <AdmButton
+                Text="Verify Biometric"
+                Color={AdmButtonColor.Primary}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleVerifyBiometric}
+              />
+            </div>
+            <div class="action-flex">
+              <AdmButton
+                Text="Get GPS Fix"
+                Color={AdmButtonColor.Success}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                Block={true}
+                OnClick={HandleRequestGps}
+              />
+            </div>
+          </div>
+        </div>
+      </AdmCard>
+
       <AdmCard Title="Dynamic App Launcher Icon">
         <div class="card-stack">
           <text class="telemetry-text">{Host.LauncherIconStatusText.Value}</text>

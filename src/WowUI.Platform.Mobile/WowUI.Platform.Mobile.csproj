@@ -28,7 +28,7 @@
   <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-ios'">
     <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
     <DefineConstants>$(DefineConstants);IOS</DefineConstants>
-    <MtouchExtraArgs>$(MtouchExtraArgs) --gcc_flags="-framework Metal -framework QuartzCore -framework UIKit -framework CoreGraphics -framework CoreText -framework UserNotifications -framework AVFoundation -framework Photos -framework CoreLocation"</MtouchExtraArgs>
+    <MtouchExtraArgs>$(MtouchExtraArgs) --gcc_flags="-framework Metal -framework QuartzCore -framework UIKit -framework CoreGraphics -framework CoreText -framework UserNotifications -framework AVFoundation -framework Photos -framework CoreLocation -framework CoreMotion -framework LocalAuthentication -framework CoreMedia -framework CoreVideo"</MtouchExtraArgs>
   </PropertyGroup>
 
   <ItemGroup>

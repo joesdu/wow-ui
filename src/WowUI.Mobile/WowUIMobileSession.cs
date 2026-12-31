@@ -58,6 +58,11 @@ public sealed class WowUIMobileSession : IMobileSystemBarsController, IDisposabl
     private readonly IDisposable _caretMeasurerAmbientHandle;
     private readonly IDisposable _hapticsAmbientHandle;
     private readonly IDisposable _systemBarsAmbientHandle;
+    private readonly IDisposable _sensorsAmbientHandle;
+    private readonly IDisposable _biometricsAmbientHandle;
+    private readonly IDisposable _locationAmbientHandle;
+    private readonly IDisposable _cameraPreviewAmbientHandle;
+    private readonly IDisposable _liveActivityAmbientHandle;
     private readonly StyleSheetCache _defaultStyleCache = new();
     private readonly ResolvedTheme _defaultTheme = ThemeEngine.Resolve();
     private readonly bool _ownsPlatformHost;
@@ -111,7 +116,8 @@ public sealed class WowUIMobileSession : IMobileSystemBarsController, IDisposabl
         Layout = new FlexLayoutEngine(Backend.TextMeasurer);
         Pipeline = new RenderFramePipeline(Arena, Scheduler, Layout, Backend)
         {
-            EnableAutoFadingScrollbars = options.EnableAutoFadingScrollbars
+            EnableAutoFadingScrollbars = options.EnableAutoFadingScrollbars,
+            FrameRequestedHook = OnPipelineFrameRequested
         };
         NodeImageBinding.AttachPipeline(Arena, Pipeline);
         _inputServicesAmbientHandle = InputServicesAmbient.Register(
@@ -122,6 +128,11 @@ public sealed class WowUIMobileSession : IMobileSystemBarsController, IDisposabl
         _caretMeasurerAmbientHandle = TextCaretMeasurerAmbient.Register(Arena, Backend.CaretMeasurer);
         _hapticsAmbientHandle = MobileHapticsAmbient.Register(Arena, platform.Haptics);
         _systemBarsAmbientHandle = MobileSystemBarsAmbient.Register(Arena, this);
+        _sensorsAmbientHandle = MobileSensorsAmbient.Register(Arena, platform.Sensors);
+        _biometricsAmbientHandle = MobileBiometricsAmbient.Register(Arena, platform.Biometrics);
+        _locationAmbientHandle = MobileLocationAmbient.Register(Arena, platform.Location);
+        _cameraPreviewAmbientHandle = MobileCameraPreviewAmbient.Register(Arena, platform.CameraPreview);
+        _liveActivityAmbientHandle = MobileLiveActivityAmbient.Register(Arena, platform.LiveActivities);
         var animations = new AnimationController();
         animations.AttachToArena(Arena);
         Pipeline.Animations = animations;
@@ -536,6 +547,16 @@ public sealed class WowUIMobileSession : IMobileSystemBarsController, IDisposabl
         }
     }
 
+    private bool _inRequestRender;
+
+    private void OnPipelineFrameRequested()
+    {
+        if (!_disposed && !_inRequestRender)
+        {
+            RenderRequested?.Invoke();
+        }
+    }
+
     /// <summary>Marks the render pipeline dirty and notifies the host platform via <see cref="RenderRequested"/>.</summary>
     public void RequestRender()
     {
@@ -544,7 +565,15 @@ public sealed class WowUIMobileSession : IMobileSystemBarsController, IDisposabl
             return;
         }
 
-        Pipeline.RequestFrame();
+        _inRequestRender = true;
+        try
+        {
+            Pipeline.RequestFrame();
+        }
+        finally
+        {
+            _inRequestRender = false;
+        }
         RenderRequested?.Invoke();
     }
 
@@ -1100,6 +1129,7 @@ public sealed class WowUIMobileSession : IMobileSystemBarsController, IDisposabl
         _lastScrolledNode = NodeId.None;
 
         DeveloperTools.Dispose();
+        Pipeline.FrameRequestedHook = null;
         Scheduler.FrameWorkEnqueued -= RequestRender;
         Context.BackNavigationStateChanged -= NotifyBackStateChanged;
         Context.Focus.FocusChanged -= OnFocusChanged;
@@ -1145,6 +1175,11 @@ public sealed class WowUIMobileSession : IMobileSystemBarsController, IDisposabl
         Context.Overlays.Dispose();
         _systemBarsOverrides.Clear();
         _edgeGradientCache.Clear();
+        _liveActivityAmbientHandle.Dispose();
+        _cameraPreviewAmbientHandle.Dispose();
+        _locationAmbientHandle.Dispose();
+        _biometricsAmbientHandle.Dispose();
+        _sensorsAmbientHandle.Dispose();
         _systemBarsAmbientHandle.Dispose();
         _hapticsAmbientHandle.Dispose();
         _caretMeasurerAmbientHandle.Dispose();

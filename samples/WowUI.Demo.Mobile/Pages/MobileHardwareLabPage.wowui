@@ -1,0 +1,461 @@
+@namespace WowUI.Demo.Mobile.Pages;
+@using System;
+@using WowUI.AntDesign.Mobile;
+@using WowUI.Demo.Mobile;
+@using WowUI.Platform.Abstractions;
+
+@component MobileHardwareLabPage(MobileShowcaseApp? App = null) {
+  return (
+    <div class="lab-body">
+      <AdmNoticeBar
+        Content="On-Device Hardware Lab • Tap a tab below to focus or scroll all"
+        Color={AdmNoticeBarColor.Info}
+      />
+
+      <AdmSegmented
+        Options={SectionOptions}
+        Value={Host.LabSectionKey.Value}
+        Block={true}
+        OnChange={HandleSectionChange}
+      />
+
+      @if (ShowIslandSection()) {
+        <AdmCard Title="1. Dynamic Island &amp; Live Updates (.wowui)">
+          <div class="card-stack">
+            <div class="row-between">
+              <text class="control-label">Scenario Preset</text>
+              <AdmTag
+                Text={Host.LiveIslandActive.Value ? "Active Capsule" : "Idle"}
+                Color={Host.LiveIslandActive.Value ? AdmTagColor.Success : AdmTagColor.Default}
+                Round={true}
+              />
+            </div>
+
+            <AdmSegmented
+              Options={IslandScenarioOptions}
+              Value={Host.IslandScenarioKey.Value}
+              Block={true}
+              OnChange={HandleIslandScenarioChange}
+            />
+
+            <div class="row-between">
+              <text class="control-label">Mount .wowui Subtree in Expanded Pill</text>
+              <AdmSwitch
+                Checked={Host.IslandMountWowUiSubtree.Value}
+                CheckedText=".wowui"
+                UncheckedText="Spark"
+                OnChange={HandleIslandSubtreeModeChange}
+              />
+            </div>
+
+            <div class="slider-block">
+              <div class="row-between">
+                <text class="metric-caption">ActivityKit 4 KB Payload Budget</text>
+                <text class="metric-mono">{IslandBudgetPercentText()}</text>
+              </div>
+              <AdmProgressBar Percent={Host.LiveIslandBudgetPercent.Value} ShowText={false} />
+            </div>
+
+            <text class="telemetry-text">{Host.LiveIslandStatusText.Value}</text>
+            <text class="metric-mono">{Host.LiveIslandDiagnosticsLine.Value}</text>
+
+            <div class="action-row">
+              <div class="action-flex">
+                <AdmButton
+                  Text={Host.LiveIslandActive.Value ? "Step +25% / Update" : "Launch Island"}
+                  Color={AdmButtonColor.Primary}
+                  Fill={AdmButtonFill.Solid}
+                  Size={AdmButtonSize.Small}
+                  Block={true}
+                  OnClick={HandleLaunchOrStepIsland}
+                />
+              </div>
+              <div class="action-flex">
+                <AdmButton
+                  Text={Host.LiveIslandExpanded.Value ? "Collapse Pill" : "Expand Pill"}
+                  Color={AdmButtonColor.Primary}
+                  Fill={AdmButtonFill.Outline}
+                  Size={AdmButtonSize.Small}
+                  Block={true}
+                  Disabled={!Host.LiveIslandActive.Value}
+                  OnClick={HandleToggleExpandIsland}
+                />
+              </div>
+              <AdmButton
+                Text="End"
+                Color={AdmButtonColor.Danger}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                Disabled={!Host.LiveIslandActive.Value}
+                OnClick={HandleEndIsland}
+              />
+            </div>
+          </div>
+        </AdmCard>
+      }
+
+      @if (ShowCameraSection()) {
+        <AdmCard Title="2. In-App Live Camera Viewfinder (0-GC)">
+          <div class="card-stack">
+            <div class="row-between">
+              <text class="control-label">GPU Texture Stream</text>
+              <AdmTag
+                Text={Host.LiveCameraVisible.Value ? "LIVE STREAM" : "Closed"}
+                Color={Host.LiveCameraVisible.Value ? AdmTagColor.Success : AdmTagColor.Default}
+                Round={true}
+              />
+            </div>
+
+            <text class="telemetry-text">{Host.LiveCameraHudText.Value}</text>
+            <text class="metric-mono">{Host.LiveCameraProbeLine.Value}</text>
+
+            @if (Host.LiveCameraVisible.Value) {
+              <AdmCameraView
+                Height={240f}
+                BorderRadius={16f}
+                OnFrame={Host.InspectLiveCameraFrame}
+                OnSnapshot={HandleViewfinderHudSnap}
+              />
+
+              <div class="slider-block">
+                <div class="row-between">
+                  <text class="control-label">Smooth Optical / Digital Zoom</text>
+                  <AdmTag Text={ZoomBadgeText()} Color={AdmTagColor.Primary} Fill={AdmTagFill.Outline} Round={true} />
+                </div>
+                <AdmSlider
+                  Min={10f}
+                  Max={40f}
+                  Step={1f}
+                  Value={Host.LiveCameraZoomSlider.Value}
+                  OnChange={HandleCameraZoomSlider}
+                />
+              </div>
+            }
+
+            <div class="action-row">
+              <div class="action-flex">
+                <AdmButton
+                  Text={Host.LiveCameraVisible.Value ? "Close Viewfinder" : "Open Live Viewfinder"}
+                  Color={AdmButtonColor.Primary}
+                  Fill={Host.LiveCameraVisible.Value ? AdmButtonFill.Outline : AdmButtonFill.Solid}
+                  Size={AdmButtonSize.Small}
+                  Block={true}
+                  OnClick={HandleToggleCamera}
+                />
+              </div>
+              @if (Host.LiveCameraVisible.Value) {
+                <div class="action-flex">
+                  <AdmButton
+                    Text="Save PNG Frame"
+                    Color={AdmButtonColor.Success}
+                    Fill={AdmButtonFill.Solid}
+                    Size={AdmButtonSize.Small}
+                    Block={true}
+                    OnClick={HandleSaveCameraPng}
+                  />
+                </div>
+              }
+            </div>
+
+            @if (!string.IsNullOrEmpty(Host.LiveCameraSnappedPath.Value)) {
+              <div class="snap-box">
+                <div class="row-between">
+                  <text class="metric-caption">Captured Viewfinder Still (PNG)</text>
+                  <AdmButton
+                    Text="Clear"
+                    Color={AdmButtonColor.Default}
+                    Fill={AdmButtonFill.Outline}
+                    Size={AdmButtonSize.Small}
+                    OnClick={HandleClearCameraPng}
+                  />
+                </div>
+                <div class="snap-frame">
+                  <img src={Host.LiveCameraSnappedPath.Value} fit="cover" class="snap-img" />
+                </div>
+              </div>
+            }
+          </div>
+        </AdmCard>
+      }
+
+      @if (ShowSensorsSection()) {
+        <AdmCard Title="3. IMU Sensors (Gyro / Attitude / Compass / Baro)">
+          <div class="card-stack">
+            <div class="row-between">
+              <text class="metric-caption">{Host.SensorHardwareMaskText.Value}</text>
+              <AdmTag
+                Text={Host.SensorsActive.Value ? "Sampling" : "0mW Idle"}
+                Color={Host.SensorsActive.Value ? AdmTagColor.Primary : AdmTagColor.Default}
+                Round={true}
+              />
+            </div>
+
+            <AdmSegmented
+              Options={SensorRateOptions}
+              Value={Host.SensorRateKey.Value}
+              Block={true}
+              OnChange={HandleSensorRateChange}
+            />
+
+            <div class="sensor-grid">
+              <div class="sensor-item">
+                <text class="metric-caption">Gyroscope (Angular Velocity)</text>
+                <text class="metric-mono">{Host.GyroReadoutText.Value}</text>
+              </div>
+
+              <div class="sensor-item">
+                <text class="metric-caption">Accelerometer (Linear + Gravity)</text>
+                <text class="metric-mono">{Host.AccelReadoutText.Value}</text>
+              </div>
+
+              <div class="sensor-item">
+                <text class="metric-caption">3D Spatial Attitude (Euler)</text>
+                <text class="metric-mono">{Host.AttitudeReadoutText.Value}</text>
+                <div class="level-bars">
+                  <div class="row-between">
+                    <text class="metric-caption">Roll Tilt</text>
+                    <text class="metric-caption">Pitch Tilt</text>
+                  </div>
+                  <AdmProgressBar Percent={Host.AttitudeRollBarPercent.Value} ShowText={false} />
+                  <AdmProgressBar Percent={Host.AttitudePitchBarPercent.Value} ShowText={false} />
+                </div>
+              </div>
+
+              <div class="sensor-item">
+                <text class="metric-caption">Magnetometer &amp; Compass</text>
+                <text class="metric-mono">{Host.MagCompassReadoutText.Value}</text>
+              </div>
+
+              <div class="sensor-item">
+                <text class="metric-caption">Barometer &amp; Relative Altitude</text>
+                <text class="metric-mono">{Host.BarometerReadoutText.Value}</text>
+              </div>
+
+              <div class="sensor-item">
+                <div class="row-between">
+                  <text class="metric-caption">Shake Gesture Detector (2.25g)</text>
+                  <AdmBadge Count={Host.ShakeCount.Value}>
+                    <AdmTag Text="Shakes" Color={AdmTagColor.Warning} Round={true} />
+                  </AdmBadge>
+                </div>
+                <text class="metric-mono">{Host.ShakeReadoutText.Value}</text>
+              </div>
+            </div>
+
+            <div class="action-row">
+              <div class="action-flex">
+                <AdmButton
+                  Text={Host.SensorsActive.Value ? "Stop All Sensors" : "Start IMU & Barometer"}
+                  Color={Host.SensorsActive.Value ? AdmButtonColor.Warning : AdmButtonColor.Primary}
+                  Fill={Host.SensorsActive.Value ? AdmButtonFill.Outline : AdmButtonFill.Solid}
+                  Size={AdmButtonSize.Small}
+                  Block={true}
+                  OnClick={HandleToggleSensors}
+                />
+              </div>
+              <AdmButton
+                Text="Reset Shake"
+                Color={AdmButtonColor.Default}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                OnClick={HandleResetShake}
+              />
+            </div>
+          </div>
+        </AdmCard>
+      }
+
+      @if (ShowBioGpsSection()) {
+        <AdmCard Title="4. Biometric Auth (Face ID / Fingerprint)">
+          <div class="card-stack">
+            <text class="metric-mono">{Host.BiometricHardwareText.Value}</text>
+            <text class="telemetry-text">{Host.BiometricStatusText.Value}</text>
+            <div class="action-row">
+              <div class="action-flex">
+                <AdmButton
+                  Text="Biometric + PIN"
+                  Color={AdmButtonColor.Primary}
+                  Fill={AdmButtonFill.Solid}
+                  Size={AdmButtonSize.Small}
+                  Block={true}
+                  OnClick={HandleBiometricWithFallback}
+                />
+              </div>
+              <div class="action-flex">
+                <AdmButton
+                  Text="Strict Biometric"
+                  Color={AdmButtonColor.Primary}
+                  Fill={AdmButtonFill.Outline}
+                  Size={AdmButtonSize.Small}
+                  Block={true}
+                  OnClick={HandleBiometricStrict}
+                />
+              </div>
+            </div>
+          </div>
+        </AdmCard>
+
+        <AdmCard Title="5. GNSS / GPS Geolocation &amp; Live Tracking">
+          <div class="card-stack">
+            <div class="row-between">
+              <text class="control-label">Accuracy Profile</text>
+              <AdmTag
+                Text={GpsFixBadgeText()}
+                Color={Host.GpsTrackingActive.Value ? AdmTagColor.Success : AdmTagColor.Primary}
+                Round={true}
+              />
+            </div>
+
+            <AdmSegmented
+              Options={GpsAccuracyOptions}
+              Value={Host.GpsAccuracyKey.Value}
+              Block={true}
+              OnChange={HandleGpsAccuracyChange}
+            />
+
+            <text class="metric-mono">{Host.GpsStatusText.Value}</text>
+            <text class="telemetry-text">{Host.GpsKinematicsLine.Value}</text>
+
+            <div class="action-row">
+              <div class="action-flex">
+                <AdmButton
+                  Text="Single Fix"
+                  Color={AdmButtonColor.Primary}
+                  Fill={AdmButtonFill.Solid}
+                  Size={AdmButtonSize.Small}
+                  Block={true}
+                  OnClick={HandleSingleGpsFix}
+                />
+              </div>
+              <div class="action-flex">
+                <AdmButton
+                  Text={Host.GpsTrackingActive.Value ? "Stop Tracking" : "Live Tracking"}
+                  Color={Host.GpsTrackingActive.Value ? AdmButtonColor.Warning : AdmButtonColor.Success}
+                  Fill={Host.GpsTrackingActive.Value ? AdmButtonFill.Solid : AdmButtonFill.Outline}
+                  Size={AdmButtonSize.Small}
+                  Block={true}
+                  OnClick={HandleToggleGpsTracking}
+                />
+              </div>
+              <AdmButton
+                Text="Copy"
+                Color={AdmButtonColor.Default}
+                Fill={AdmButtonFill.Outline}
+                Size={AdmButtonSize.Small}
+                OnClick={HandleCopyGps}
+              />
+            </div>
+          </div>
+        </AdmCard>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="css" token="AdmThemeToken">
+.lab-body {
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+  width: 100%;
+}
+
+.card-stack {
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.row-between {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  width: 100%;
+  gap: 8px;
+}
+
+.slider-block {
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.sensor-grid {
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.sensor-item {
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border-radius: {token.RadiusM};
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+  background: {token.ColorBox};
+  width: 100%;
+}
+
+.level-bars {
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  width: 100%;
+}
+
+.snap-box {
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.snap-frame {
+  width: 100%;
+  height: 160px;
+  border-radius: {token.RadiusM};
+  overflow: hidden;
+  border-width: {token.HairlineWidth};
+  border-color: {token.ColorBorder};
+}
+
+.snap-img {
+  width: 100%;
+  height: 160px;
+}
+
+.action-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.action-flex {
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.control-label {
+  font-size: {token.FontSizeBase};
+  color: {token.ColorText};
+  font-weight: 500;
+}
+
+.telemetry-text {
+  font-size: {token.FontSizeSM};
+  color: {token.ColorTextSecondary};
+}
+
+.metric-caption {
+  font-size: {token.FontSizeXS};
+  color: {token.ColorTextSecondary};
+}
+
+.metric-mono {
+  font-size: {token.FontSizeSM};
+  font-weight: 500;
+  color: {token.ColorText};
+}
+</style>

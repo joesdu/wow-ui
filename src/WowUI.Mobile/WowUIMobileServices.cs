@@ -25,6 +25,11 @@ public interface IWowUIMobileServices
     IMobileHapticsService Haptics { get; }
     IFileDialogService FileDialogs { get; }
     IMobileShareService Share { get; }
+    IMobileSensorService Sensors { get; }
+    IMobileBiometricService Biometrics { get; }
+    IMobileLocationService Location { get; }
+    IMobileCameraPreviewService CameraPreview { get; }
+    IMobileLiveActivityService LiveActivities { get; }
     IUiDispatcher Dispatcher { get; }
 }
 
@@ -48,6 +53,11 @@ internal sealed class WowUIMobileServices : IWowUIMobileServices
     public IMobileHapticsService Haptics => Session.Platform.Haptics;
     public IFileDialogService FileDialogs => Session.Platform.FileDialogs;
     public IMobileShareService Share => Session.Platform.Share;
+    public IMobileSensorService Sensors => Session.Platform.Sensors;
+    public IMobileBiometricService Biometrics => Session.Platform.Biometrics;
+    public IMobileLocationService Location => Session.Platform.Location;
+    public IMobileCameraPreviewService CameraPreview => Session.Platform.CameraPreview;
+    public IMobileLiveActivityService LiveActivities => Session.Platform.LiveActivities;
     public IUiDispatcher Dispatcher => Session.Dispatcher;
 
     internal void Attach(WowUIMobileSession session) => _session = session;

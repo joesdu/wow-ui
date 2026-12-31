@@ -2,6 +2,7 @@ using System.Globalization;
 using WowUI.AntDesign.Mobile;
 using WowUI.Core;
 using WowUI.Platform.Abstractions;
+using WowUI.Rendering.Abstractions;
 using WowUI.Style;
 
 namespace WowUI.Demo.Mobile.Pages;
@@ -63,4 +64,13 @@ public partial class MobileDevicePage : IThemeableComponent
     private void HandleSelectIconBlue() => Host.SwitchLauncherIcon(MobileLauncherIconPreset.Blue);
     private void HandleSelectIconDark() => Host.SwitchLauncherIcon(MobileLauncherIconPreset.Dark);
     private void HandleSelectIconEmerald() => Host.SwitchLauncherIcon(MobileLauncherIconPreset.Emerald);
+    private void HandleStartOrAdvanceIsland() => Host.StartOrAdvanceLiveIsland();
+    private void HandleEndIsland() => Host.EndLiveIsland();
+    private void HandleToggleLiveViewfinder() => Host.ToggleLiveCameraViewfinder();
+    private void HandleToggleSensors() => Host.ToggleMotionSensors();
+    private void HandleVerifyBiometric() => Host.TriggerBiometricAuth();
+    private void HandleRequestGps() => Host.RequestCurrentGpsLocation();
+    private void HandleOpenHardwareLab() => Host.OpenHardwareLab("all");
+    private void HandleLiveCameraSnapshot(DecodedImage img)
+        => Host.LiveCameraHudText.Value = string.Create(CultureInfo.InvariantCulture, $"Captured {img.Width}x{img.Height} GPU frame");
 }

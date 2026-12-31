@@ -21,6 +21,10 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
 {
     private DeferredNotificationCenter? _deferredNotifications;
     private IMobileDeviceFeatureService? _ownedDeviceService;
+    private IMobileSensorService? _ownedSensorService;
+    private IMobileLocationService? _ownedLocationService;
+    private IMobileCameraPreviewService? _ownedCameraPreviewService;
+    private IMobileLiveActivityService? _ownedLiveActivityService;
 
     /// <inheritdoc />
     public override UIWindow? Window { get; set; }
@@ -87,6 +91,26 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
     /// <summary>Creates the live iOS <c>UIActivityViewController</c> share sheet service.</summary>
     protected virtual IMobileShareService CreateShareService()
         => new IosMobileShareService();
+
+    /// <summary>Creates the live iOS <c>CoreMotion</c> and barometer sensor service.</summary>
+    protected virtual IMobileSensorService CreateSensorService()
+        => new IosMobileSensorService();
+
+    /// <summary>Creates the live iOS Face ID / Touch ID biometric authentication service.</summary>
+    protected virtual IMobileBiometricService CreateBiometricService()
+        => new IosMobileBiometricService();
+
+    /// <summary>Creates the live iOS <c>CLLocationManager</c> geolocation service.</summary>
+    protected virtual IMobileLocationService CreateLocationService(IosMobilePermissionService permissions)
+        => new IosMobileLocationService(permissions);
+
+    /// <summary>Creates the live iOS <c>AVCaptureSession</c> in-app camera viewfinder streaming service.</summary>
+    protected virtual IMobileCameraPreviewService CreateCameraPreviewService(IosMobilePermissionService permissions)
+        => new IosMobileCameraPreviewService(permissions);
+
+    /// <summary>Creates the live iOS 16.2+ Dynamic Island / ActivityKit bridge service.</summary>
+    protected virtual IMobileLiveActivityService CreateLiveActivityService(INotificationCenter notifications)
+        => new IosMobileLiveActivityService(fallbackNotifications: notifications);
 
     /// <summary>Creates the native iOS permission service for <see cref="IosSurfaceHostOptions.PermissionService"/>.</summary>
     protected virtual IosMobilePermissionService CreatePermissionService()
@@ -169,12 +193,21 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
         var fileDialogService = CreateFileDialogService();
         var shareService = CreateShareService();
         var permissionService = CreatePermissionService();
+        var sensorService = CreateSensorService();
+        var biometricService = CreateBiometricService();
+        var locationService = CreateLocationService(permissionService);
+        var cameraPreviewService = CreateCameraPreviewService(permissionService);
         var deferredNotifications = new DeferredNotificationCenter();
+        var liveActivityService = CreateLiveActivityService(deferredNotifications);
         var deviceService = CreateDeviceService(deferredNotifications, permissionService);
         NotificationAdapter = notificationAdapter;
         PermissionService = permissionService;
         _deferredNotifications = deferredNotifications;
         _ownedDeviceService = deviceService;
+        _ownedSensorService = sensorService;
+        _ownedLocationService = locationService;
+        _ownedCameraPreviewService = cameraPreviewService;
+        _ownedLiveActivityService = liveActivityService;
 
         var iosHost = new IosSurfaceHost(new IosSurfaceHostOptions
         {
@@ -188,7 +221,12 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
             DeviceService = deviceService,
             HapticsService = hapticsService,
             FileDialogService = fileDialogService,
-            ShareService = shareService
+            ShareService = shareService,
+            SensorService = sensorService,
+            BiometricService = biometricService,
+            LocationService = locationService,
+            CameraPreviewService = cameraPreviewService,
+            LiveActivityService = liveActivityService
         });
         deferredNotifications.Attach(iosHost.Notifications);
         DeviceService = iosHost.DeviceFeatures;
@@ -345,6 +383,18 @@ public abstract class WowUiIosSceneDelegate : UIWindowSceneDelegate
         _ownedDeviceService?.Dispose();
         _ownedDeviceService = null;
         DeviceService = null;
+
+        _ownedSensorService?.Dispose();
+        _ownedSensorService = null;
+
+        _ownedLocationService?.Dispose();
+        _ownedLocationService = null;
+
+        _ownedCameraPreviewService?.Dispose();
+        _ownedCameraPreviewService = null;
+
+        _ownedLiveActivityService?.Dispose();
+        _ownedLiveActivityService = null;
 
         _deferredNotifications?.Dispose();
         _deferredNotifications = null;

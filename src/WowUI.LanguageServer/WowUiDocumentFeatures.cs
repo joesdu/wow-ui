@@ -677,6 +677,6 @@ internal static class WowUiDocumentFeatures
     private static bool IsTokenChar(char c) => WorkspaceSymbolIndex.IsIdentPart(c) || c == '-';
 
     private static bool IsDirectiveWord(string s)
-        => s is "@namespace" or "@using" or "@import" or "@component" or "@param" or "@inherits" or "@typeparam" or "@stylekey" or "@codebehind"
+        => s is "@namespace" or "@using" or "@import" or "@component" or "@param" or "@inherits" or "@typeparam" or "@stylekey" or "@codebehind" or "@liveActivity"
             or "@if" or "@else" or "@for" or "@switch" or "@case" or "@default";
 }

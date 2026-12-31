@@ -214,7 +214,13 @@ public sealed class WowUIMobileApplication : IDisposable
         if (Options.DeviceService is null
             && Options.HapticsService is null
             && Options.FileDialogService is null
-            && Options.ShareService is null)
+            && Options.ShareService is null
+            && Options.SensorService is null
+            && Options.BiometricService is null
+            && Options.LocationService is null
+            && Options.CameraPreviewService is null
+            && Options.LiveActivityService is null
+            && Options.TimeProvider is null)
         {
             return new MobilePlatformHost(Options.Platform, Options.InitialSafeArea, Options.PermissionService);
         }
@@ -224,11 +230,17 @@ public sealed class WowUIMobileApplication : IDisposable
             var iosHost = new IosSurfaceHost(new IosSurfaceHostOptions
             {
                 InitialSafeArea = Options.InitialSafeArea ?? IosSafeAreaObserver.DynamicIslandPortrait,
+                TimeProvider = Options.TimeProvider,
                 PermissionService = Options.PermissionService,
                 DeviceService = Options.DeviceService,
                 HapticsService = Options.HapticsService,
                 FileDialogService = Options.FileDialogService,
-                ShareService = Options.ShareService
+                ShareService = Options.ShareService,
+                SensorService = Options.SensorService,
+                BiometricService = Options.BiometricService,
+                LocationService = Options.LocationService,
+                CameraPreviewService = Options.CameraPreviewService,
+                LiveActivityService = Options.LiveActivityService
             });
             return new MobilePlatformHost(iosHost);
         }
@@ -238,11 +250,17 @@ public sealed class WowUIMobileApplication : IDisposable
             var androidHost = new AndroidSurfaceHost(new AndroidSurfaceHostOptions
             {
                 InitialSafeArea = Options.InitialSafeArea ?? new SafeAreaInsets(Top: 28f, Right: 0f, Bottom: 24f, Left: 0f),
+                TimeProvider = Options.TimeProvider,
                 PermissionService = Options.PermissionService,
                 DeviceService = Options.DeviceService,
                 HapticsService = Options.HapticsService,
                 FileDialogService = Options.FileDialogService,
-                ShareService = Options.ShareService
+                ShareService = Options.ShareService,
+                SensorService = Options.SensorService,
+                BiometricService = Options.BiometricService,
+                LocationService = Options.LocationService,
+                CameraPreviewService = Options.CameraPreviewService,
+                LiveActivityService = Options.LiveActivityService
             });
             return new MobilePlatformHost(androidHost);
         }
@@ -297,6 +315,11 @@ public sealed class WowUIMobileApplicationBuilder : IWowUIBuilder, IHostApplicat
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Haptics);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().FileDialogs);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Share);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Sensors);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Biometrics);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().Location);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().CameraPreview);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIMobileServices>().LiveActivities);
     }
 
     /// <summary>Mobile platform host and viewport options.</summary>

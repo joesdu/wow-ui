@@ -14,6 +14,11 @@ internal sealed class ArenaPlatformAmbientSlot
     public AmbientInputServices? InputServices;
     public IMobileHapticsService? Haptics;
     public IMobileSystemBarsController? SystemBars;
+    public IMobileSensorService? Sensors;
+    public IMobileBiometricService? Biometrics;
+    public IMobileLocationService? Location;
+    public IMobileCameraPreviewService? CameraPreview;
+    public IMobileLiveActivityService? LiveActivities;
 }
 
 internal static class ArenaPlatformAmbientTable

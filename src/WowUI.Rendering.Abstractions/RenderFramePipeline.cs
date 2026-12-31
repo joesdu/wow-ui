@@ -1075,8 +1075,17 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         RequestFrame();
     }
 
+    /// <summary>Optional host wake callback invoked when <see cref="RequestFrame"/> transitions the pending frame flag from 0 to 1.</summary>
+    public Action? FrameRequestedHook { get; set; }
+
     /// <summary>Requests a frame render on the next tick (thread-safe). Used for overlay changes, repaint events, or explicit invalidation.</summary>
-    public void RequestFrame() => Interlocked.Exchange(ref _frameRequested, 1);
+    public void RequestFrame()
+    {
+        if (Interlocked.Exchange(ref _frameRequested, 1) == 0)
+        {
+            FrameRequestedHook?.Invoke();
+        }
+    }
 
     private void RequestFrameIfOutsidePrePaint()
     {

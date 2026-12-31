@@ -1,0 +1,129 @@
+@namespace WowUI.Demo.Mobile.Components
+@using WowUI.AntDesign.Mobile
+@liveActivity "WowUiDelivery" appGroup="group.dev.wowui.demo.mobile"
+
+@param string Title = "WowUI GPU Express"
+@param string Subtitle = "Rider approaching · 120fps telemetry"
+@param string CompactLeading = "LIVE"
+@param string CompactTrailing = "4 min"
+@param string MinimalText = "4m"
+@param float Progress = 0.65f
+@param int CountdownSeconds = 240
+@param bool IsExpress = true
+
+<template>
+  <div class="island-root">
+    <div class="island-compact-row">
+      <div data-island-region="compact-leading" class="region-leading">
+        <text class="pill-badge">{CompactLeading}</text>
+      </div>
+      <div data-island-region="compact-trailing" class="region-trailing">
+        <text class="pill-eta">{CompactTrailing}</text>
+      </div>
+      <div data-island-region="minimal" class="region-minimal">
+        <text class="pill-eta">{MinimalText}</text>
+      </div>
+    </div>
+
+    <div data-island-region="expanded" class="region-expanded">
+      <div class="exp-top">
+        <text class="exp-title">{Title}</text>
+        <text data-timer-seconds={CountdownSeconds} class="exp-timer">{CompactTrailing}</text>
+      </div>
+      <text class="exp-subtitle">{Subtitle}</text>
+      <progress value={Progress} class="exp-progress" />
+      @if (IsExpress) {
+        <img data-snapshot-slot="sparkline" class="exp-sparkline" />
+      }
+    </div>
+  </div>
+</template>
+
+<style scoped lang="css" token="AdmThemeToken">
+.island-root {
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 16px;
+  background: #0B0F19;
+}
+
+.island-compact-row {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.region-leading {
+  flex-direction: row;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: {token.ColorPrimary};
+}
+
+.region-trailing {
+  flex-direction: row;
+  align-items: center;
+}
+
+.region-minimal {
+  flex-direction: row;
+  align-items: center;
+}
+
+.pill-badge {
+  font-size: {token.FontSizeXS};
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+.pill-eta {
+  font-size: {token.FontSizeSM};
+  font-weight: 600;
+  color: #38BDF8;
+}
+
+.region-expanded {
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 18px;
+  background: #0F172A;
+}
+
+.exp-top {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.exp-title {
+  font-size: {token.FontSizeBase};
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+.exp-timer {
+  font-size: {token.FontSizeSM};
+  font-weight: 600;
+  color: #38BDF8;
+}
+
+.exp-subtitle {
+  font-size: {token.FontSizeXS};
+  color: #94A3B8;
+}
+
+.exp-progress {
+  height: 6px;
+  border-radius: 3px;
+}
+
+.exp-sparkline {
+  height: 44px;
+  border-radius: 8px;
+}
+</style>

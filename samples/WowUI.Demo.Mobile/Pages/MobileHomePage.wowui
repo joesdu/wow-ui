@@ -76,6 +76,14 @@
                 Block={true}
                 OnClick={HandleOpenImmersive}
               />
+              <AdmButton
+                Text="Dynamic Island &amp; Hardware Lab ›"
+                Color={AdmButtonColor.Success}
+                Fill={AdmButtonFill.Solid}
+                Size={AdmButtonSize.Middle}
+                Block={true}
+                OnClick={HandleOpenHardwareLab}
+              />
             </div>
           </div>
         </AdmCard>

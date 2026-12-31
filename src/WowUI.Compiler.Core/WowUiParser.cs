@@ -395,7 +395,101 @@ public static class WowUiParser
                     doc.StyleKeyName = rawKey;
                 }
             }
+            else if (string.Equals(d.Keyword, "@liveActivity", StringComparison.Ordinal))
+            {
+                ParseLiveActivityDirective(d, doc);
+            }
         }
+    }
+
+    private static void ParseLiveActivityDirective(WowTopLevelDirectiveToken d, WowUiDocument doc)
+    {
+        var raw = d.Body.Trim().TrimEnd(';').Trim();
+        var typeId = doc.ComponentName;
+        string? appGroup = null;
+
+        if (raw.Length > 0)
+        {
+            var pos = 0;
+            while (pos < raw.Length)
+            {
+                while (pos < raw.Length && char.IsWhiteSpace(raw[pos])) pos++;
+                if (pos >= raw.Length) break;
+
+                if (raw[pos] == '"')
+                {
+                    var closeQuote = raw.IndexOf('"', pos + 1);
+                    if (closeQuote < 0)
+                    {
+                        doc.Diagnostics.Add(new WowDiagnostic(
+                            "WOW003",
+                            "Unclosed string literal in @liveActivity directive.",
+                            WowDiagnosticSeverity.Error,
+                            d.Span));
+                        return;
+                    }
+                    var val = raw.Substring(pos + 1, closeQuote - pos - 1).Trim();
+                    if (val.Length > 0)
+                    {
+                        typeId = val;
+                    }
+                    pos = closeQuote + 1;
+                }
+                else
+                {
+                    var eq = raw.IndexOf('=', pos);
+                    if (eq > pos)
+                    {
+                        var key = raw.Substring(pos, eq - pos).Trim();
+                        pos = eq + 1;
+                        while (pos < raw.Length && char.IsWhiteSpace(raw[pos])) pos++;
+                        string val;
+                        if (pos < raw.Length && raw[pos] == '"')
+                        {
+                            var closeQuote = raw.IndexOf('"', pos + 1);
+                            if (closeQuote < 0)
+                            {
+                                doc.Diagnostics.Add(new WowDiagnostic(
+                                    "WOW003",
+                                    "Unclosed attribute value in @liveActivity directive.",
+                                    WowDiagnosticSeverity.Error,
+                                    d.Span));
+                                return;
+                            }
+                            val = raw.Substring(pos + 1, closeQuote - pos - 1).Trim();
+                            pos = closeQuote + 1;
+                        }
+                        else
+                        {
+                            var startVal = pos;
+                            while (pos < raw.Length && !char.IsWhiteSpace(raw[pos])) pos++;
+                            val = raw.Substring(startVal, pos - startVal);
+                        }
+
+                        if (string.Equals(key, "appGroup", StringComparison.OrdinalIgnoreCase))
+                        {
+                            appGroup = string.IsNullOrWhiteSpace(val) ? null : val;
+                        }
+                        else if (string.Equals(key, "id", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(val))
+                        {
+                            typeId = val;
+                        }
+                    }
+                    else
+                    {
+                        var startIdent = pos;
+                        while (pos < raw.Length && !char.IsWhiteSpace(raw[pos])) pos++;
+                        var ident = raw.Substring(startIdent, pos - startIdent);
+                        if (!string.IsNullOrWhiteSpace(ident))
+                        {
+                            typeId = ident;
+                        }
+                    }
+                }
+            }
+        }
+
+        doc.LiveActivity = new WowLiveActivityDirective(typeId, appGroup, d.Span);
     }
 
     private static void ParseInheritsDirective(

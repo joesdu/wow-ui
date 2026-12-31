@@ -6,7 +6,40 @@
          into $(PublishDir)symbols\ during PublishAot builds for production llvm-addr2line crash symbolication.
          Opt out via <WowUIArchiveNativeSymbols>false</WowUIArchiveNativeSymbols>. -->
     <WowUIArchiveNativeSymbols Condition="'$(WowUIArchiveNativeSymbols)' == ''">true</WowUIArchiveNativeSymbols>
+
+    <!-- Optional macOS/Xcode Swift ActivityKit static bridge compilation hook for @liveActivity .wowui components.
+         When <WowUIBuildLiveActivitySwiftBridge>true</WowUIBuildLiveActivitySwiftBridge> and @(WowUILiveActivitySwiftSource)
+         items are present on a macOS host with xcrun, compiles the transpiled Swift bridge into a static archive
+         and links its @_cdecl("wowui_live_activity_*") exports directly into the iOS Mach-O executable. -->
+    <WowUIBuildLiveActivitySwiftBridge Condition="'$(WowUIBuildLiveActivitySwiftBridge)' == ''">false</WowUIBuildLiveActivitySwiftBridge>
   </PropertyGroup>
+
+  <Target Name="_WowUiCompileIosLiveActivitySwiftBridge"
+          BeforeTargets="_CompileToNative;MTouch"
+          Condition="'$(WowUIBuildLiveActivitySwiftBridge)' == 'true'
+                 and $(TargetFramework.Contains('-ios'))
+                 and '@(WowUILiveActivitySwiftSource)' != ''
+                 and '$(OS)' == 'Unix'">
+    <PropertyGroup>
+      <_WowUiIosSwiftSdk Condition="$(RuntimeIdentifier.Contains('simulator'))">iphonesimulator</_WowUiIosSwiftSdk>
+      <_WowUiIosSwiftSdk Condition="'$(_WowUiIosSwiftSdk)' == ''">iphoneos</_WowUiIosSwiftSdk>
+      <_WowUiIosSwiftArch Condition="$(RuntimeIdentifier.Contains('x64'))">x86_64</_WowUiIosSwiftArch>
+      <_WowUiIosSwiftArch Condition="'$(_WowUiIosSwiftArch)' == ''">arm64</_WowUiIosSwiftArch>
+      <_WowUiIosSwiftTarget Condition="'$(_WowUiIosSwiftSdk)' == 'iphonesimulator'">$(_WowUiIosSwiftArch)-apple-ios16.2-simulator</_WowUiIosSwiftTarget>
+      <_WowUiIosSwiftTarget Condition="'$(_WowUiIosSwiftSdk)' != 'iphonesimulator'">$(_WowUiIosSwiftArch)-apple-ios16.2</_WowUiIosSwiftTarget>
+      <_WowUiSwiftOutDir>$(IntermediateOutputPath)wowui-live-activity\</_WowUiSwiftOutDir>
+      <_WowUiSwiftObjPath>$(_WowUiSwiftOutDir)WowUiLiveActivityBridge.o</_WowUiSwiftObjPath>
+      <_WowUiSwiftLibPath>$(_WowUiSwiftOutDir)libWowUiLiveActivityBridge.a</_WowUiSwiftLibPath>
+    </PropertyGroup>
+
+    <MakeDir Directories="$(_WowUiSwiftOutDir)" />
+    <Exec Command="xcrun --sdk $(_WowUiIosSwiftSdk) swiftc -parse-as-library -O -target $(_WowUiIosSwiftTarget) -c @(WowUILiveActivitySwiftSource->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(_WowUiSwiftObjPath)&quot;" />
+    <Exec Command="xcrun ar rcs &quot;$(_WowUiSwiftLibPath)&quot; &quot;$(_WowUiSwiftObjPath)&quot;" />
+
+    <PropertyGroup>
+      <MtouchExtraArgs>$(MtouchExtraArgs) --gcc_flags="-L$(_WowUiSwiftOutDir) -lWowUiLiveActivityBridge -Wl,-force_load,$(_WowUiSwiftLibPath)"</MtouchExtraArgs>
+    </PropertyGroup>
+  </Target>
 
   <Target Name="_WowUiArchiveAndroidNativeAotSymbols"
           AfterTargets="_AndroidLinkNativeAotSharedLibrary;LinkNative;Publish"

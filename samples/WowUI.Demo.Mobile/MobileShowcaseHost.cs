@@ -129,6 +129,10 @@ public sealed class MobileShowcaseHost : IDisposable
                 routes.Map("/immersive/:preset", static ctx => MobileImmersivePage.CreateForRoutePreset(
                     ctx.Services!.GetRequiredService<MobileShowcaseApp>(),
                     ctx.Params.GetString("preset", "auto")), static r => r.Name("immersive-preset"));
+                routes.Map("/lab", static ctx => new MobileHardwareLabPage
+                {
+                    App = ctx.Services!.GetRequiredService<MobileShowcaseApp>()
+                }, static r => r.Name("lab"));
                 routes.MapFallback(static ctx => new MobileHomePage
                 {
                     App = ctx.Services!.GetRequiredService<MobileShowcaseApp>()
@@ -154,8 +158,13 @@ public sealed class MobileShowcaseHost : IDisposable
         App.Haptics = platformHost.Haptics;
         App.FileDialogs = platformHost.FileDialogs;
         App.ShareService = platformHost.Share;
+        App.BiometricService = platformHost.Biometrics;
+        App.CameraPreviewService = platformHost.CameraPreview;
+        App.LiveActivityService = platformHost.LiveActivities;
+        App.UiDispatcher = Session.Dispatcher;
         App.PermissionService = activePermissions;
         App.AttachDeviceService(DeviceService);
+        App.AttachSensorAndLocationServices(platformHost.Sensors, platformHost.Location);
         App.AttachRouter(Router);
         App.RefreshPermissions();
         App.RefreshDeviceState();

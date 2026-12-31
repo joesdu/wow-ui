@@ -108,6 +108,28 @@ internal sealed class GpuTextureCache(long maxBytes = GpuTextureCache.DefaultMax
                 return replacement;
             }
 
+            if (existing.Width == image.Width && existing.Height == image.Height)
+            {
+                // Same dimensions and not pinned earlier in this frame: update GPU texture pixels in-place
+                // (glTexSubImage2D / ID3D11DeviceContext::UpdateSubresource / MTLTexture::replaceRegion) with zero allocations.
+                var updatedHandle = device is not null
+                    ? device.UploadTexture(existing.Handle, image.Width, image.Height, image.PixelSpan)
+                    : existing.Handle;
+                if (!requiresLiveHandle || updatedHandle != 0UL)
+                {
+                    Uploads++;
+                    existing.Handle = updatedHandle;
+                    existing.ContentId = image.ContentId;
+                    existing.Version = version;
+                    if (_activeFrameId != 0UL)
+                    {
+                        existing.LastUsedFrameId = _activeFrameId;
+                    }
+                    MoveToHead(existing);
+                    return updatedHandle;
+                }
+            }
+
             RemoveEntry(device, existing, countAsEviction: false);
         }
 

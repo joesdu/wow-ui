@@ -2,9 +2,11 @@ using System.Globalization;
 using WowUI.AntDesign.Charts;
 using WowUI.AntDesign.Mobile;
 using WowUI.Core;
+using WowUI.Demo.Mobile.Components;
 using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
 using WowUI.Router;
 using WowUI.Style;
 
@@ -28,14 +30,21 @@ public partial class MobileShowcaseApp : IThemeableComponent
     ];
 
     private IMobileDeviceFeatureService? _deviceService;
+    private IMobileSensorService? _sensorService;
+    private IMobileLocationService? _locationService;
     private WowRouter? _router;
     private IDisposable? _routerBeforeSub;
     private IDisposable? _routerAfterSub;
     private RouterOutlet? _routerOutlet;
     private NodeArena? _mountedArena;
+    private readonly ReactiveScheduler _uiScheduler = ReactiveScheduler.Current;
     private NodeId _scrollContainerNode = NodeId.None;
     private int _chartEpoch = 1;
     private int _sentNotificationCount;
+    private int _islandStep;
+    private int _shakeCount;
+    private int _cameraProbeCounter;
+    private MobileGeoCoordinate? _firstGpsOrigin;
 
     /// <summary>Initializes the showcase state with the first GPU chart dataset batch.</summary>
     public MobileShowcaseApp()
@@ -75,6 +84,9 @@ public partial class MobileShowcaseApp : IThemeableComponent
 
     /// <summary>True when the full-bleed immersive system-bars showcase route (<c>/immersive</c>) is currently active.</summary>
     public Signal<bool> IsImmersiveRoute { get; } = new(false);
+
+    /// <summary>True when the dedicated native hardware &amp; Dynamic Island test lab route (<c>/lab</c>) is currently active.</summary>
+    public Signal<bool> IsLabRoute { get; } = new(false);
 
     /// <summary>Active route parameter for <c>/detail/:topic</c>.</summary>
     public Signal<string> DetailTopic { get; } = new("impeller");
@@ -124,6 +136,39 @@ public partial class MobileShowcaseApp : IThemeableComponent
     public Signal<string> ShareFileStatusText { get; } = new("Ready • Native File Picker & Share");
     public Signal<MobileLauncherIconPreset> ActiveLauncherIcon { get; } = new(MobileLauncherIconPreset.Blue);
     public Signal<string> LauncherIconStatusText { get; } = new("Tap an icon to switch Home Screen alias");
+    public Signal<string> LabSectionKey { get; } = new("all");
+    public Signal<bool> LiveIslandActive { get; } = new(false);
+    public Signal<bool> LiveIslandExpanded { get; } = new(false);
+    public Signal<string> IslandScenarioKey { get; } = new("delivery");
+    public Signal<bool> IslandMountWowUiSubtree { get; } = new(false);
+    public Signal<float> LiveIslandBudgetPercent { get; } = new(0f);
+    public Signal<string> LiveIslandStatusText { get; } = new("Idle • .wowui -> SwiftUI ActivityKit & Android Live Update");
+    public Signal<string> LiveIslandDiagnosticsLine { get; } = new("Payload: 0 / 4096 B · SwiftUI: ready");
+    public Signal<bool> LiveCameraVisible { get; } = new(false);
+    public Signal<float> LiveCameraZoomSlider { get; } = new(10f);
+    public Signal<string> LiveCameraHudText { get; } = new("Zero-alloc VideoFrameBuffer viewfinder ready");
+    public Signal<string> LiveCameraProbeLine { get; } = new("Frame Tap: idle (open viewfinder to sample center RGB & Luma)");
+    public Signal<string> LiveCameraSnappedPath { get; } = new(string.Empty);
+    public Signal<bool> SensorsActive { get; } = new(false);
+    public Signal<string> SensorRateKey { get; } = new("ui");
+    public Signal<string> SensorHardwareMaskText { get; } = new("Hardware: probing sensors...");
+    public Signal<string> SensorTelemetryText { get; } = new("Gyro 0.00, 0.00, 0.00 rad/s • Pitch 0° Roll 0° • Heading 0°");
+    public Signal<string> GyroReadoutText { get; } = new("X 0.00 · Y 0.00 · Z 0.00 rad/s (|ω| 0.00)");
+    public Signal<string> AccelReadoutText { get; } = new("X 0.00 · Y 0.00 · Z 9.81 m/s² (1.00g)");
+    public Signal<string> MagCompassReadoutText { get; } = new("Heading 0° N · Mag (0.0, 0.0, 0.0 μT)");
+    public Signal<string> AttitudeReadoutText { get; } = new("Pitch 0.0° · Roll 0.0° · Yaw 0.0°");
+    public Signal<float> AttitudeRollBarPercent { get; } = new(50f);
+    public Signal<float> AttitudePitchBarPercent { get; } = new(50f);
+    public Signal<string> BarometerReadoutText { get; } = new("Pressure: idle (start sensors to sample hPa / Δm)");
+    public Signal<int> ShakeCount { get; } = new(0);
+    public Signal<string> ShakeReadoutText { get; } = new("Shakes: 0 (shake phone to test G-force threshold + haptics)");
+    public Signal<string> BiometricHardwareText { get; } = new("Modality: probing...");
+    public Signal<string> BiometricStatusText { get; } = new("Ready • Face ID / Touch ID / BiometricPrompt");
+    public Signal<string> GpsAccuracyKey { get; } = new("best");
+    public Signal<bool> GpsTrackingActive { get; } = new(false);
+    public Signal<int> GpsFixCount { get; } = new(0);
+    public Signal<string> GpsStatusText { get; } = new("Idle • Tap Single Fix or Start Tracking");
+    public Signal<string> GpsKinematicsLine { get; } = new("Alt: -- · Speed: -- · Bearing: -- · Moved: 0.0m");
 
     // ---- Permissions page state ----
     public Signal<string> RuntimeLabelText { get; } = new("Headless Simulation");
@@ -162,6 +207,18 @@ public partial class MobileShowcaseApp : IThemeableComponent
 
     /// <summary>Platform share sheet service wired to native Android <c>Intent.ActionSend</c> / iOS <c>UIActivityViewController</c>.</summary>
     public IMobileShareService? ShareService { get; set; }
+
+    /// <summary>Platform biometric service wired to iOS Face ID / Touch ID or Android <c>BiometricPrompt</c>.</summary>
+    public IMobileBiometricService? BiometricService { get; set; }
+
+    /// <summary>Platform in-app live camera stream service feeding <c>AdmCameraView</c>.</summary>
+    public IMobileCameraPreviewService? CameraPreviewService { get; set; }
+
+    /// <summary>Platform Dynamic Island / Live Activity service driving iOS ActivityKit and Android Live Updates.</summary>
+    public IMobileLiveActivityService? LiveActivityService { get; set; }
+
+    /// <summary>UI thread dispatcher for marshalling async completions back onto the session thread.</summary>
+    public IUiDispatcher? UiDispatcher { get; set; }
 
     /// <summary>Binds <paramref name="router"/> so bottom tabs, detail push/pop, and header navigation stay synchronized with the router history stack.</summary>
     public void AttachRouter(WowRouter router)
@@ -204,6 +261,723 @@ public partial class MobileShowcaseApp : IThemeableComponent
         _deviceService.AudioStateChanged -= OnAudioStateChanged;
         _deviceService.CameraCaptureCompleted -= OnCameraCaptureCompleted;
         _deviceService = null;
+    }
+
+    /// <summary>Binds motion sensor and GPS geolocation services to reactive telemetry signals.</summary>
+    public void AttachSensorAndLocationServices(IMobileSensorService sensors, IMobileLocationService location)
+    {
+        ArgumentNullException.ThrowIfNull(sensors);
+        ArgumentNullException.ThrowIfNull(location);
+        DetachSensorAndLocationServices();
+
+        _sensorService = sensors;
+        _locationService = location;
+        _sensorService.GyroscopeChanged += OnGyroscopeChanged;
+        _sensorService.AccelerometerChanged += OnAccelerometerChanged;
+        _sensorService.MagnetometerChanged += OnMagnetometerChanged;
+        _sensorService.AttitudeChanged += OnAttitudeChanged;
+        _sensorService.BarometerChanged += OnBarometerChanged;
+        _sensorService.ShakeDetected += OnShakeDetected;
+        _locationService.LocationChanged += OnLocationChanged;
+        _locationService.LocationError += OnLocationError;
+        RefreshHardwareCapabilities();
+    }
+
+    /// <summary>Detaches motion sensor and GPS geolocation subscriptions.</summary>
+    public void DetachSensorAndLocationServices()
+    {
+        if (_sensorService is not null)
+        {
+            _sensorService.GyroscopeChanged -= OnGyroscopeChanged;
+            _sensorService.AccelerometerChanged -= OnAccelerometerChanged;
+            _sensorService.MagnetometerChanged -= OnMagnetometerChanged;
+            _sensorService.AttitudeChanged -= OnAttitudeChanged;
+            _sensorService.BarometerChanged -= OnBarometerChanged;
+            _sensorService.ShakeDetected -= OnShakeDetected;
+            _sensorService = null;
+        }
+
+        if (_locationService is not null)
+        {
+            _locationService.LocationChanged -= OnLocationChanged;
+            _locationService.LocationError -= OnLocationError;
+            _locationService = null;
+        }
+    }
+
+    /// <summary>Refreshes physical sensor channel mask and biometric hardware readiness indicators.</summary>
+    public void RefreshHardwareCapabilities()
+    {
+        if (_sensorService is { } s)
+        {
+            var mask = s.SupportedSensors;
+            SensorHardwareMaskText.Value = mask == MobileSensorMask.None
+                ? "Supported Sensors: None detected"
+                : $"Supported: {mask} ({(s.IsNativeRuntime ? "Native Hardware" : "Headless Sim")})";
+            if ((mask & MobileSensorMask.Barometer) == 0)
+            {
+                BarometerReadoutText.Value = "Barometer: not present on this device";
+            }
+        }
+
+        if (BiometricService is { } bio)
+        {
+            var avail = bio.CheckAvailability();
+            BiometricHardwareText.Value = $"Hardware: {bio.PrimaryBiometricKind} · Status: {avail}";
+        }
+    }
+
+    /// <summary>Pushes the dedicated native hardware &amp; Dynamic Island lab route (<c>/lab</c>) onto the router history stack.</summary>
+    public void OpenHardwareLab(string? section = null)
+    {
+        if (!string.IsNullOrWhiteSpace(section))
+        {
+            LabSectionKey.Value = section;
+        }
+        RefreshHardwareCapabilities();
+
+        if (_router is not null)
+        {
+            ObserveNavigation(_router.NavigateAsync("/lab"));
+            return;
+        }
+
+        IsDetailRoute.Value = false;
+        IsImmersiveRoute.Value = false;
+        IsLabRoute.Value = true;
+        CurrentRoutePath.Value = "/lab";
+        NotifyBackStateChanged();
+    }
+
+    /// <summary>Changes the active scenario preset for the Dynamic Island test lab and updates immediately if active.</summary>
+    public void SetIslandScenario(string scenarioKey)
+    {
+        IslandScenarioKey.Value = scenarioKey;
+        _islandStep = 0;
+        if (LiveIslandActive.Value)
+        {
+            StartOrAdvanceLiveIsland();
+        }
+    }
+
+    /// <summary>Toggles whether the expanded in-app Dynamic Island mounts the live <see cref="DeliveryLiveIsland"/> <c>.wowui</c> subtree directly.</summary>
+    public void SetIslandMountWowUiSubtree(bool mountSubtree)
+    {
+        IslandMountWowUiSubtree.Value = mountSubtree;
+        if (LiveIslandActive.Value)
+        {
+            _islandStep = Math.Max(0, _islandStep - 1);
+            StartOrAdvanceLiveIsland();
+        }
+    }
+
+    /// <summary>Toggles expanded vs compact presentation of the top <see cref="AdmDynamicIsland"/> capsule.</summary>
+    public void ToggleLiveIslandExpanded()
+    {
+        LiveIslandExpanded.Value = !LiveIslandExpanded.Value;
+        OnRequestRender?.Invoke();
+    }
+
+    /// <summary>Starts or advances the <see cref="DeliveryLiveIsland"/> <c>@liveActivity</c> <c>.wowui</c> Dynamic Island capsule.</summary>
+    public void StartOrAdvanceLiveIsland()
+    {
+        if (LiveActivityService is not { } svc)
+        {
+            return;
+        }
+
+        _islandStep = (_islandStep % 4) + 1;
+        var scenario = IslandScenarioKey.Value;
+        string title;
+        string badge;
+        string eta;
+        string minimal;
+        string subtitle;
+        float progress;
+        int sec;
+        byte accentR;
+        byte accentG;
+        byte accentB;
+
+        if (string.Equals(scenario, "nav", StringComparison.Ordinal))
+        {
+            title = "Turn-by-Turn GNSS";
+            badge = "NAV";
+            (eta, minimal, progress, sec, subtitle) = _islandStep switch
+            {
+                1 => ("1.8 km", "1.8k", 0.25f, 210, "Keep right onto Century Ave · GPS Best"),
+                2 => ("850 m", "850m", 0.55f, 110, "Turn left in 300m · 120Hz compass locked"),
+                3 => ("180 m", "180m", 0.85f, 35, "Approaching destination on the right"),
+                _ => ("Here", "OK", 1.0f, 0, "Arrived at destination · Guidance complete")
+            };
+            (accentR, accentG, accentB) = (34, 197, 94);
+        }
+        else if (string.Equals(scenario, "workout", StringComparison.Ordinal))
+        {
+            title = "Outdoor Tempo Run";
+            badge = "RUN";
+            (eta, minimal, progress, sec, subtitle) = _islandStep switch
+            {
+                1 => ("4'32\"", "4'32", 0.30f, 900, "Zone 3 Aerobic · 156 BPM · Cadence 176"),
+                2 => ("4'18\"", "4'18", 0.60f, 540, "Zone 4 Threshold · 168 BPM · Elevation +14m"),
+                3 => ("4'05\"", "4'05", 0.90f, 120, "Final 400m Kick · 177 BPM · Cadence 184"),
+                _ => ("5.0 km", "5K", 1.0f, 0, "Goal achieved · Avg Pace 4'19\"/km")
+            };
+            (accentR, accentG, accentB) = (249, 115, 22);
+        }
+        else
+        {
+            title = "WowUI GPU Express";
+            badge = "LIVE";
+            (eta, minimal, progress, sec, subtitle) = _islandStep switch
+            {
+                1 => ("8 min", "8m", 0.28f, 480, "Kitchen preparing · Dual-compile SwiftUI active"),
+                2 => ("5 min", "5m", 0.58f, 300, "Rider picked up · Heading via expressway"),
+                3 => ("2 min", "2m", 0.84f, 120, "Rider 320m away · High-refresh telemetry"),
+                _ => ("Arrived", "OK", 1.0f, 0, "Delivered at front lobby · Tap Open for details")
+            };
+            (accentR, accentG, accentB) = (56, 189, 248);
+        }
+
+        var islandComponent = new DeliveryLiveIsland
+        {
+            Title = title,
+            Subtitle = subtitle,
+            CompactLeading = badge,
+            CompactTrailing = eta,
+            MinimalText = minimal,
+            Progress = progress,
+            CountdownSeconds = sec,
+            IsExpress = true
+        };
+
+        ReadOnlySpan<float> sparkSamples = _islandStep switch
+        {
+            1 => [18f, 26f, 24f, 35f, 42f, 48f, 54f],
+            2 => [28f, 44f, 52f, 49f, 68f, 79f, 88f],
+            3 => [42f, 58f, 74f, 82f, 95f, 106f, 114f],
+            _ => [64f, 82f, 96f, 108f, 115f, 119f, 120f]
+        };
+        var sparkline = LiveActivityMiniChartRasterizer.RenderSparkline(
+            sparkSamples,
+            width: 180,
+            height: 46,
+            accentR: accentR,
+            accentG: accentG,
+            accentB: accentB);
+        var snapshots = new Dictionary<string, DecodedImage>(StringComparer.Ordinal)
+        {
+            ["sparkline"] = sparkline
+        };
+
+        Func<WowComponent>? subtreeFactory = IslandMountWowUiSubtree.Value
+            ? () => new DeliveryLiveIsland
+            {
+                Title = title,
+                Subtitle = subtitle,
+                CompactLeading = badge,
+                CompactTrailing = eta,
+                MinimalText = minimal,
+                Progress = progress,
+                CountdownSeconds = sec,
+                IsExpress = false
+            }
+            : null;
+
+        _ = RunLiveIslandUpsertAsync(svc, islandComponent, snapshots, subtreeFactory);
+    }
+
+    private async Task RunLiveIslandUpsertAsync(
+        IMobileLiveActivityService svc,
+        DeliveryLiveIsland component,
+        Dictionary<string, DecodedImage> snapshots,
+        Func<WowComponent>? subtreeFactory)
+    {
+        var swiftLineCount = CountLines(DeliveryLiveIsland.TranspiledSwiftLiveActivitySource);
+        var res = await svc.StartOrUpdateComponentAsync(
+            "demo-delivery-1",
+            component,
+            offscreenSnapshots: snapshots,
+            deepLinkUri: "wowui://detail/device",
+            inAppPreviewFactory: subtreeFactory).ConfigureAwait(false);
+
+        PostToUi(() =>
+        {
+            LiveIslandActive.Value = res.Success;
+            LiveIslandStatusText.Value = res.Message;
+            LiveIslandBudgetPercent.Value = Math.Clamp((res.PayloadBytes * 100f) / IMobileLiveActivityService.MaxActivityKitPayloadBytes, 0f, 100f);
+            LiveIslandDiagnosticsLine.Value = string.Create(
+                CultureInfo.InvariantCulture,
+                $"Payload {res.PayloadBytes}/{IMobileLiveActivityService.MaxActivityKitPayloadBytes} B · OS={res.DispatchedToNativeOs} · SwiftUI={swiftLineCount} lines");
+        });
+    }
+
+    /// <summary>Ends the active Dynamic Island / Live Activity session.</summary>
+    public void EndLiveIsland()
+    {
+        if (LiveActivityService is not { } svc)
+        {
+            return;
+        }
+
+        _islandStep = 0;
+        _ = RunEndLiveIslandAsync(svc);
+    }
+
+    private async Task RunEndLiveIslandAsync(IMobileLiveActivityService svc)
+    {
+        _ = await svc.EndAsync("demo-delivery-1").ConfigureAwait(false);
+        PostToUi(() =>
+        {
+            LiveIslandActive.Value = false;
+            LiveIslandExpanded.Value = false;
+            LiveIslandBudgetPercent.Value = 0f;
+            LiveIslandStatusText.Value = "Ended Dynamic Island session";
+        });
+    }
+
+    /// <summary>Toggles visibility of the embedded <see cref="AdmCameraView"/> live GPU viewfinder.</summary>
+    public void ToggleLiveCameraViewfinder()
+    {
+        var next = !LiveCameraVisible.Value;
+        LiveCameraVisible.Value = next;
+        LiveCameraHudText.Value = next
+            ? "Streaming live frames into zero-alloc VideoFrameBuffer"
+            : "Live viewfinder closed";
+        if (!next)
+        {
+            LiveCameraProbeLine.Value = "Frame Tap: idle (open viewfinder to sample center RGB & Luma)";
+        }
+        OnRequestRender?.Invoke();
+    }
+
+    /// <summary>Updates live camera digital/optical zoom from a 10..40 slider value (<c>1.0x .. 4.0x</c>).</summary>
+    public void UpdateLiveCameraZoomSlider(float sliderVal10X)
+    {
+        LiveCameraZoomSlider.Value = sliderVal10X;
+        var ratio = Math.Clamp(sliderVal10X / 10f, 1f, 4f);
+        if (CameraPreviewService is { } cam)
+        {
+            _ = cam.SetZoomRatio(ratio);
+            LiveCameraHudText.Value = string.Create(CultureInfo.InvariantCulture, $"Zoom {cam.ZoomRatio:F1}x · {cam.ActiveFacing} lens");
+        }
+        OnRequestRender?.Invoke();
+    }
+
+    /// <summary>Saves the current live camera viewfinder frame to disk as a PNG and displays it in the captured preview slot.</summary>
+    public void SaveLiveCameraPngSnapshot()
+    {
+        if (CameraPreviewService is not { } cam)
+        {
+            return;
+        }
+
+        var path = Path.Combine(
+            Path.GetTempPath(),
+            string.Create(CultureInfo.InvariantCulture, $"wowui_viewfinder_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}.png"));
+        var res = cam.CaptureSnapshot(path);
+        LiveCameraHudText.Value = res.Message;
+        if (res.Success && !string.IsNullOrEmpty(res.ImagePath))
+        {
+            LiveCameraSnappedPath.Value = res.ImagePath!;
+            Haptics?.Trigger(MobileHapticFeedbackKind.Success);
+        }
+        OnRequestRender?.Invoke();
+    }
+
+    /// <summary>Clears the saved live viewfinder PNG preview.</summary>
+    public void ClearLiveCameraSnapshot()
+    {
+        LiveCameraSnappedPath.Value = string.Empty;
+        OnRequestRender?.Invoke();
+    }
+
+    /// <summary>Zero-copy <see cref="MobileCameraFrameCallback"/> inspecting center pixel RGB and average luma every 4th frame.</summary>
+    public void InspectLiveCameraFrame(MobileCameraFrameView frame)
+    {
+        if ((++_cameraProbeCounter & 3) != 1 || frame.Width <= 0 || frame.Height <= 0)
+        {
+            return;
+        }
+
+        var span = frame.PremultipliedRgba8888;
+        var cx = frame.Width / 2;
+        var cy = frame.Height / 2;
+        var centerOffset = ((cy * frame.Width) + cx) * 4;
+        if (centerOffset + 3 >= span.Length)
+        {
+            return;
+        }
+
+        var cr = span[centerOffset];
+        var cg = span[centerOffset + 1];
+        var cb = span[centerOffset + 2];
+
+        // Sample 16 sparse points across the frame for O(1) average brightness estimation
+        var lumaSum = 0;
+        var step = Math.Max(4, (span.Length / 4 / 16) * 4);
+        var count = 0;
+        for (var i = 0; i + 2 < span.Length && count < 16; i += step)
+        {
+            lumaSum += ((span[i] * 77) + (span[i + 1] * 150) + (span[i + 2] * 29)) >> 8;
+            count++;
+        }
+        var lumaPct = count > 0 ? (lumaSum * 100f) / (count * 255f) : 0f;
+        var seq = frame.FrameSequence;
+        var fw = frame.Width;
+        var fh = frame.Height;
+        var facing = frame.Facing;
+
+        PostToUi(() => LiveCameraProbeLine.Value = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Frame #{seq} · {fw}×{fh} ({facing}) · Luma {lumaPct:F0}% · Center #{cr:X2}{cg:X2}{cb:X2}"));
+    }
+
+    /// <summary>Changes the target IMU sensor sampling rate tier (<c>normal</c> 20Hz, <c>ui</c> 60Hz, <c>game</c> 120Hz).</summary>
+    public void SetSensorSampleRate(string rateKey)
+    {
+        SensorRateKey.Value = rateKey;
+        if (SensorsActive.Value && _sensorService is { } sensors)
+        {
+            _ = sensors.Start(MobileSensorMask.All, ResolveSampleRate(rateKey));
+            UpdateSensorReadout();
+            OnRequestRender?.Invoke();
+        }
+    }
+
+    /// <summary>Resets the shake gesture counter.</summary>
+    public void ResetShakeCounter()
+    {
+        _shakeCount = 0;
+        ShakeCount.Value = 0;
+        ShakeReadoutText.Value = "Shakes: 0 (counter reset)";
+        OnRequestRender?.Invoke();
+    }
+
+    /// <summary>Toggles 60/120Hz gyroscope, accelerometer, magnetometer, spatial attitude, and barometer sampling.</summary>
+    public void ToggleMotionSensors()
+    {
+        if (_sensorService is not { } sensors)
+        {
+            return;
+        }
+
+        if (SensorsActive.Value)
+        {
+            sensors.Stop();
+            SensorsActive.Value = false;
+            SensorTelemetryText.Value = "Sensors stopped (0 mW idle)";
+        }
+        else
+        {
+            var active = sensors.Start(MobileSensorMask.All, ResolveSampleRate(SensorRateKey.Value));
+            SensorsActive.Value = active != MobileSensorMask.None;
+            UpdateSensorReadout();
+        }
+        OnRequestRender?.Invoke();
+    }
+
+    /// <summary>Presents the native OS biometric prompt with device PIN/passcode fallback allowed.</summary>
+    public void TriggerBiometricAuth() => TriggerBiometricAuthWithMode(allowDeviceCredentialFallback: true);
+
+    /// <summary>Presents the native OS biometric prompt with configurable PIN/passcode fallback policy.</summary>
+    public void TriggerBiometricAuthWithMode(bool allowDeviceCredentialFallback)
+    {
+        if (BiometricService is not { } bio)
+        {
+            return;
+        }
+
+        RefreshHardwareCapabilities();
+        BiometricStatusText.Value = allowDeviceCredentialFallback
+            ? "Awaiting Biometric or Device PIN..."
+            : "Awaiting Strict Biometric (no PIN fallback)...";
+        _ = RunBiometricAuthAsync(bio, allowDeviceCredentialFallback);
+    }
+
+    private async Task RunBiometricAuthAsync(IMobileBiometricService bio, bool allowFallback)
+    {
+        var res = await bio.AuthenticateAsync(new MobileBiometricPromptOptions
+        {
+            Title = allowFallback ? "WowUI Security Check" : "Strict Biometric Check",
+            Subtitle = allowFallback ? "Biometric or Device Credential" : "Hardware Biometrics Only",
+            Description = "Verify identity via Face ID, Touch ID, or Fingerprint.",
+            NegativeButtonText = "Cancel",
+            AllowDeviceCredentialFallback = allowFallback
+        }).ConfigureAwait(false);
+
+        PostToUi(() =>
+        {
+            BiometricStatusText.Value = res.Message;
+            Haptics?.Trigger(res.IsAuthenticated ? MobileHapticFeedbackKind.Success : MobileHapticFeedbackKind.Warning);
+        });
+    }
+
+    /// <summary>Updates the desired GNSS/GPS accuracy profile.</summary>
+    public void SetGpsAccuracy(string accuracyKey)
+    {
+        GpsAccuracyKey.Value = accuracyKey;
+        if (GpsTrackingActive.Value && _locationService is { } loc)
+        {
+            loc.StopTracking();
+            GpsTrackingActive.Value = loc.StartTracking(ResolveLocationAccuracy(accuracyKey), minDistanceMeters: 2f);
+        }
+    }
+
+    /// <summary>Requests a single current GNSS/GPS geolocation fix.</summary>
+    public void RequestCurrentGpsLocation()
+    {
+        if (_locationService is not { } loc)
+        {
+            return;
+        }
+
+        GpsStatusText.Value = $"Acquiring {GpsAccuracyKey.Value} GNSS/Network fix...";
+        _ = RunGpsQueryAsync(loc, ResolveLocationAccuracy(GpsAccuracyKey.Value));
+    }
+
+    private async Task RunGpsQueryAsync(IMobileLocationService loc, MobileLocationAccuracy accuracy)
+    {
+        var res = await loc.GetCurrentLocationAsync(accuracy).ConfigureAwait(false);
+        PostToUi(() =>
+        {
+            if (res.Success)
+            {
+                RecordLocationFixOnUi(res.Coordinate);
+            }
+            else
+            {
+                GpsStatusText.Value = res.Message;
+            }
+            RefreshPermissions();
+        });
+    }
+
+    /// <summary>Toggles continuous foreground GNSS/GPS location tracking.</summary>
+    public void ToggleGpsTracking()
+    {
+        if (_locationService is not { } loc)
+        {
+            return;
+        }
+
+        if (GpsTrackingActive.Value)
+        {
+            loc.StopTracking();
+            GpsTrackingActive.Value = false;
+            GpsStatusText.Value = "Continuous GPS tracking stopped";
+        }
+        else
+        {
+            _firstGpsOrigin = null;
+            var started = loc.StartTracking(ResolveLocationAccuracy(GpsAccuracyKey.Value), minDistanceMeters: 2f);
+            GpsTrackingActive.Value = started;
+            if (started)
+            {
+                GpsStatusText.Value = "Live GPS tracking started (walk outdoors to observe Δm)";
+            }
+        }
+        OnRequestRender?.Invoke();
+    }
+
+    /// <summary>Copies the most recent GPS coordinates to the native OS clipboard.</summary>
+    public void CopyGpsCoordinatesToClipboard()
+    {
+        if (_locationService?.LastKnownLocation is not { } fix)
+        {
+            GpsStatusText.Value = "Acquire a GPS fix first before copying coordinates";
+            return;
+        }
+
+        var text = string.Create(CultureInfo.InvariantCulture, $"{fix.Latitude:F6}, {fix.Longitude:F6}");
+        if (Clipboard is { } cb)
+        {
+            var vt = cb.SetTextAsync(text);
+            if (!vt.IsCompletedSuccessfully)
+            {
+                _ = vt.AsTask();
+            }
+        }
+        Haptics?.Trigger(MobileHapticFeedbackKind.Selection);
+        GpsStatusText.Value = $"Copied \"{text}\" to clipboard";
+        OnRequestRender?.Invoke();
+    }
+
+    private void HandleIslandExpandedChange(bool expanded) => LiveIslandExpanded.Value = expanded;
+
+    private void HandleIslandDeepLink(string uri)
+    {
+        if (MobileDeepLinkNormalizer.NormalizeToRoutePath(uri) is { } routePath && _router is not null)
+        {
+            ObserveNavigation(_router.NavigateAsync(routePath));
+        }
+    }
+
+    private void OnGyroscopeChanged(MobileVector3Sample sample)
+    {
+        _ = sample;
+        UpdateSensorReadout();
+        OnRequestRender?.Invoke();
+    }
+
+    private void OnAccelerometerChanged(MobileVector3Sample sample)
+    {
+        _ = sample;
+        UpdateSensorReadout();
+        OnRequestRender?.Invoke();
+    }
+
+    private void OnMagnetometerChanged(MobileVector3Sample sample)
+    {
+        _ = sample;
+        UpdateSensorReadout();
+        OnRequestRender?.Invoke();
+    }
+
+    private void OnAttitudeChanged(MobileAttitudeSample sample)
+    {
+        _ = sample;
+        UpdateSensorReadout();
+        OnRequestRender?.Invoke();
+    }
+
+    private void OnBarometerChanged(MobileBarometerSample sample)
+    {
+        BarometerReadoutText.Value = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{sample.PressureHectopascals:F2} hPa · Relative Alt {sample.RelativeAltitudeMeters:+0.00;-0.00;0.00} m");
+        OnRequestRender?.Invoke();
+    }
+
+    private void OnShakeDetected(MobileShakeEvent shake)
+    {
+        _shakeCount++;
+        ShakeCount.Value = _shakeCount;
+        Haptics?.Trigger(MobileHapticFeedbackKind.Success);
+        var msg = string.Create(
+            CultureInfo.InvariantCulture,
+            $"SHAKE #{_shakeCount} detected! Peak {shake.PeakAccelerationG:F2}g");
+        ShakeReadoutText.Value = msg;
+        SensorTelemetryText.Value = msg;
+        OnRequestRender?.Invoke();
+    }
+
+    private void UpdateSensorReadout()
+    {
+        if (_sensorService is not { } s)
+        {
+            return;
+        }
+
+        var g = s.LatestGyroscope;
+        var acc = s.LatestAccelerometer;
+        var mag = s.LatestMagnetometer;
+        var a = s.LatestAttitude;
+
+        GyroReadoutText.Value = string.Create(
+            CultureInfo.InvariantCulture,
+            $"X {g.X:+0.00;-0.00;0.00} · Y {g.Y:+0.00;-0.00;0.00} · Z {g.Z:+0.00;-0.00;0.00} rad/s (|ω| {g.Magnitude:F2})");
+
+        var gForce = acc.Magnitude / MobileShakeDetector.StandardGravityMetersPerSecSq;
+        AccelReadoutText.Value = string.Create(
+            CultureInfo.InvariantCulture,
+            $"X {acc.X:+0.0;-0.0;0.0} · Y {acc.Y:+0.0;-0.0;0.0} · Z {acc.Z:+0.0;-0.0;0.0} m/s² ({gForce:F2}g)");
+
+        var cardinal = HeadingToCardinal(a.CompassHeadingDegrees);
+        MagCompassReadoutText.Value = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Heading {a.CompassHeadingDegrees:F0}° {cardinal} · ({mag.X:F0}, {mag.Y:F0}, {mag.Z:F0} μT)");
+
+        AttitudeReadoutText.Value = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Pitch {a.PitchDegrees:+0.0;-0.0;0.0}° · Roll {a.RollDegrees:+0.0;-0.0;0.0}° · Yaw {a.YawDegrees:+0.0;-0.0;0.0}°");
+
+        AttitudeRollBarPercent.Value = Math.Clamp(50f + (a.RollDegrees / 1.8f), 0f, 100f);
+        AttitudePitchBarPercent.Value = Math.Clamp(50f + (a.PitchDegrees / 1.8f), 0f, 100f);
+
+        SensorTelemetryText.Value = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Gyro ({g.X:F2}, {g.Y:F2}, {g.Z:F2}) · Pitch {a.PitchDegrees:F0}° Roll {a.RollDegrees:F0}° · {a.CompassHeadingDegrees:F0}° {cardinal}");
+    }
+
+    private void OnLocationChanged(MobileGeoCoordinate coord)
+        => PostToUi(() => RecordLocationFixOnUi(coord));
+
+    private void RecordLocationFixOnUi(MobileGeoCoordinate coord)
+    {
+        var origin = _firstGpsOrigin ??= coord;
+        var movedMeters = origin.DistanceToMeters(in coord);
+        GpsFixCount.Value = GpsFixCount.Value + 1;
+
+        GpsStatusText.Value = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{coord.Latitude:F6}, {coord.Longitude:F6} (±{coord.HorizontalAccuracyMeters:F1}m)");
+
+        var altStr = coord.AltitudeMeters.HasValue
+            ? string.Create(CultureInfo.InvariantCulture, $"{coord.AltitudeMeters.Value:F1}m")
+            : "--";
+        var spdStr = coord.SpeedMetersPerSecond.HasValue
+            ? string.Create(CultureInfo.InvariantCulture, $"{coord.SpeedMetersPerSecond.Value * 3.6f:F1}km/h")
+            : "--";
+        var brgStr = coord.BearingDegrees.HasValue
+            ? string.Create(CultureInfo.InvariantCulture, $"{coord.BearingDegrees.Value:F0}°")
+            : "--";
+
+        GpsKinematicsLine.Value = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Alt {altStr} · Speed {spdStr} · Bearing {brgStr} · Moved {movedMeters:F1}m");
+    }
+
+    private static MobileSensorSampleRate ResolveSampleRate(string key) => key switch
+    {
+        "normal" => MobileSensorSampleRate.Normal,
+        "game" => MobileSensorSampleRate.Game,
+        _ => MobileSensorSampleRate.Ui
+    };
+
+    private static MobileLocationAccuracy ResolveLocationAccuracy(string key) => key switch
+    {
+        "coarse" => MobileLocationAccuracy.Approximate,
+        "balanced" => MobileLocationAccuracy.Balanced,
+        "nav" => MobileLocationAccuracy.Navigation,
+        _ => MobileLocationAccuracy.Best
+    };
+
+    private static string HeadingToCardinal(float degrees)
+    {
+        string[] dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+        var idx = (int)MathF.Round(MobileAttitudeSample.NormalizeCompassDegrees(degrees) / 45f) & 7;
+        return dirs[idx];
+    }
+
+    private static int CountLines(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        var lines = 1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\n') lines++;
+        }
+        return lines;
+    }
+
+    private void OnLocationError(string error) => PostToUi(() => GpsStatusText.Value = error);
+
+    private void PostToUi(Action action)
+    {
+        if (_uiScheduler.CheckAccess())
+        {
+            action();
+            OnRequestRender?.Invoke();
+            return;
+        }
+
+        _uiScheduler.PostToFrame(() =>
+        {
+            action();
+            OnRequestRender?.Invoke();
+        });
+        OnRequestRender?.Invoke();
     }
 
     /// <summary>Refreshes background service, camera hardware, audio, and launcher icon signals.</summary>
@@ -649,6 +1423,11 @@ public partial class MobileShowcaseApp : IThemeableComponent
 
     private string NavBarTitle()
     {
+        if (IsLabRoute.Value)
+        {
+            return "Hardware & Island Lab";
+        }
+
         if (IsDetailRoute.Value)
         {
             return DetailTopic.Value.ToLowerInvariant() switch
@@ -681,6 +1460,7 @@ public partial class MobileShowcaseApp : IThemeableComponent
         ToastVisible.Value = false;
         IsDetailRoute.Value = false;
         IsImmersiveRoute.Value = false;
+        IsLabRoute.Value = false;
         ActiveTab.Value = key;
         CurrentRoutePath.Value = "/" + key;
         ResetScrollOffset();
@@ -696,6 +1476,8 @@ public partial class MobileShowcaseApp : IThemeableComponent
         var isPushTransition = !bothImmersive && (
             IsDetailPath(ctx.From.Location.Path)
             || IsDetailPath(ctx.To.Location.Path)
+            || IsLabPath(ctx.From.Location.Path)
+            || IsLabPath(ctx.To.Location.Path)
             || IsImmersivePath(ctx.From.Location.Path)
             || IsImmersivePath(ctx.To.Location.Path));
         var durationMs = isPushTransition ? 200f : 0f;
@@ -725,13 +1507,22 @@ public partial class MobileShowcaseApp : IThemeableComponent
         if (IsImmersivePath(path))
         {
             IsDetailRoute.Value = false;
+            IsLabRoute.Value = false;
             IsImmersiveRoute.Value = true;
+        }
+        else if (IsLabPath(path))
+        {
+            IsDetailRoute.Value = false;
+            IsImmersiveRoute.Value = false;
+            IsLabRoute.Value = true;
+            RefreshHardwareCapabilities();
         }
         else if (IsDetailPath(path))
         {
             var topic = match.Params.GetString("topic", "impeller");
             DetailTopic.Value = string.IsNullOrWhiteSpace(topic) ? "impeller" : topic;
             IsImmersiveRoute.Value = false;
+            IsLabRoute.Value = false;
             IsDetailRoute.Value = true;
         }
         else
@@ -739,6 +1530,7 @@ public partial class MobileShowcaseApp : IThemeableComponent
             var tabKey = MapPathToTabKey(path);
             IsDetailRoute.Value = false;
             IsImmersiveRoute.Value = false;
+            IsLabRoute.Value = false;
             ActiveTab.Value = tabKey;
             RefreshPageSignalsForTab(tabKey);
         }
@@ -779,6 +1571,10 @@ public partial class MobileShowcaseApp : IThemeableComponent
     private static bool IsImmersivePath(string path)
         => path.StartsWith("/immersive/", StringComparison.OrdinalIgnoreCase)
         || string.Equals(path, "/immersive", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLabPath(string path)
+        => path.StartsWith("/lab/", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(path, "/lab", StringComparison.OrdinalIgnoreCase);
 
     private static string MapPathToTabKey(string path) => path.ToLowerInvariant() switch
     {
@@ -895,6 +1691,7 @@ public partial class MobileShowcaseApp : IThemeableComponent
             {
                 DetachRouter();
                 DetachDeviceService();
+                DetachSensorAndLocationServices();
             }
             base.Dispose(disposing);
         }

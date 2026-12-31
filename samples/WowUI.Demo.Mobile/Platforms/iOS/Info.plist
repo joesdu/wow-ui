@@ -48,6 +48,12 @@
 	<string>WowUI Mobile Showcase demonstrates runtime location permission status and OS prompts.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>WowUI Mobile Showcase demonstrates media library permission status and photo access.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>WowUI Mobile Showcase demonstrates native Face ID biometric authentication.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>WowUI Mobile Showcase reads gyroscope, attitude, and barometer motion telemetry.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
