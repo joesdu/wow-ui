@@ -35,7 +35,7 @@ on:
       tag:
         description: 'Release tag to build and publish (e.g. v0.2.1 or v0.2.1-preview.1)'
         required: true
-        default: 'v0.2.1'
+        default: 'v0.2.2'
         type: string
       extension_version:
         description: 'Optional 3-part SemVer override for VS and VS Code extensions (defaults to manifest version)'

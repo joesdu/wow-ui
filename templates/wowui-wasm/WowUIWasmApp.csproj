@@ -27,8 +27,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WowUI.Browser" Version="0.2.1" />
-    <PackageReference Include="WowUI.AntDesign" Version="0.2.1" />
+    <PackageReference Include="WowUI.Browser" Version="0.2.2" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.2.2" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(EnableWasmTarget)' != 'true'">

@@ -3,7 +3,7 @@
 **简体中文** | [English](README.en.md)
 
 [![.NET 11](https://img.shields.io/badge/.NET-11%20%7C%20C%23%2015-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-[![Version](https://img.shields.io/badge/version-0.2.1-1677FF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.2-1677FF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
 [![Online Playground](https://img.shields.io/badge/Playground-WASM%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
@@ -104,7 +104,7 @@ code --install-extension wowui-vscode-win32-x64-0.4.2.vsix
 安装官方脚手架包 `WowUI.Templates`（内置 5 套标准 `<PackageReference>` 项目模板，可直接在 IDE NuGet 包管理器中一键升级版本）：
 
 ```powershell
-# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.2.1）
+# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.2.2）
 dotnet new install WowUI.Templates
 
 # 查看已安装的 WowUI 模板
@@ -148,15 +148,15 @@ WowUI 采用对标 **Avalonia** 的单包聚合与编译期资产自动传递设
 
   <ItemGroup>
     <!-- 默认内置轻量 WowUI.Rendering.Gpu（Win D3D11 / Mac Metal / Linux GLES3，零外部原生 DLL） -->
-    <PackageReference Include="WowUI.Desktop" Version="0.2.1" />
+    <PackageReference Include="WowUI.Desktop" Version="0.2.2" />
     <!-- 可选开发期 F12 工作台与热重载：无需写 Condition，Release 构建/发布自动 0 DLL 剥离 -->
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.2.1" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.2.2" />
     <!-- 按需选择 UI 组件库与可选能力 -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.2.1" />
-    <PackageReference Include="WowUI.Router" Version="0.2.1" />
-    <PackageReference Include="WowUI.Reactive.R3" Version="0.2.1" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.2.2" />
+    <PackageReference Include="WowUI.Router" Version="0.2.2" />
+    <PackageReference Include="WowUI.Reactive.R3" Version="0.2.2" />
     <!-- 可选：如需切换至 Flutter Impeller（Vulkan / Metal）后端，按需添加 WowUI.Rendering.Impeller -->
-    <!-- <PackageReference Include="WowUI.Rendering.Impeller" Version="0.2.1" /> -->
+    <!-- <PackageReference Include="WowUI.Rendering.Impeller" Version="0.2.2" /> -->
   </ItemGroup>
 </Project>
 ```
@@ -169,7 +169,7 @@ WowUI 采用对标 **Avalonia** 的单包聚合与编译期资产自动传递设
   </PropertyGroup>
   <ItemGroup>
     <!-- 仅需 1 个顶层包（若类库直接使用 ArcDesign / AntDesign，也可只引对应 UI 库 1 个包） -->
-    <PackageReference Include="WowUI" Version="0.2.1" />
+    <PackageReference Include="WowUI" Version="0.2.2" />
   </ItemGroup>
 </Project>
 ```
@@ -182,7 +182,7 @@ WowUI 采用对标 **Avalonia** 的单包聚合与编译期资产自动传递设
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="WowUI" Version="0.2.1" ExcludeAssets="runtime" />
+    <PackageReference Include="WowUI" Version="0.2.2" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>
 ```
