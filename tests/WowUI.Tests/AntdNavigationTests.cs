@@ -230,4 +230,68 @@ public sealed class AntdNavigationTests
         pager.Unmount(arena);
         steps.Unmount(arena);
     }
+
+    [Fact]
+    public void AntPagination_LargeTotalsAbove24BitMantissaAndIntMaxValue_ComputeExactTotalPagesWithoutOverflow()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var root = arena.CreateNode(ElementTag.Root, "root");
+
+        // 1. 2^24 + 1 (16,777,217) where 32-bit float loses integer precision (previously 16,777,216)
+        var exactMantissaPager = new AntPagination
+        {
+            Total = 16_777_217,
+            PageSize = 1,
+            DefaultCurrent = 16_777_217
+        };
+        exactMantissaPager.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.Equal(16_777_217, exactMantissaPager.TotalPages);
+        Assert.Equal(16_777_217, exactMantissaPager.ActiveCurrent);
+        exactMantissaPager.Unmount(arena);
+
+        // 2. int.MaxValue (2,147,483,647) with PageSize = 1 (previously overflowed (int)2147483648f -> int.MinValue -> 1)
+        (int Start, int End) observedRange = default;
+        (int Page, int Size) lastSizeChange = default;
+        var maxPager = new AntPagination
+        {
+            Total = int.MaxValue,
+            DefaultPageSize = 1,
+            DefaultCurrent = int.MaxValue,
+            ShowTotal = (t, r) =>
+            {
+                observedRange = r;
+                return $"{r.Start}-{r.End}/{t}";
+            },
+            OnShowSizeChange = (p, s) => lastSizeChange = (p, s)
+        };
+        maxPager.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.Equal(int.MaxValue, maxPager.TotalPages);
+        Assert.Equal(int.MaxValue, maxPager.ActiveCurrent);
+        Assert.Equal((int.MaxValue, int.MaxValue), observedRange);
+
+        // GoNext / JumpNext at int.MaxValue must stay at int.MaxValue without overflowing to negative -> 1
+        maxPager.GoNext();
+        maxPager.JumpNext();
+        Assert.Equal(int.MaxValue, maxPager.ActiveCurrent);
+
+        // ChangePageSize(10) on int.MaxValue -> ceil(2,147,483,647 / 10) = 214,748,365
+        maxPager.ChangePageSize(10);
+        scheduler.FlushFrame();
+        Assert.Equal(214_748_365, maxPager.TotalPages);
+        Assert.Equal(214_748_365, maxPager.ActiveCurrent);
+        Assert.Equal((214_748_365, 10), lastSizeChange);
+        Assert.Equal((2_147_483_641, int.MaxValue), observedRange);
+        maxPager.Unmount(arena);
+
+        // 3. Zero and negative totals still clamp cleanly to 1 page
+        var emptyPager = new AntPagination { Total = 0, PageSize = 20 };
+        Assert.Equal(1, emptyPager.TotalPages);
+        var negativePager = new AntPagination { Total = -10, PageSize = 20 };
+        Assert.Equal(1, negativePager.TotalPages);
+    }
 }

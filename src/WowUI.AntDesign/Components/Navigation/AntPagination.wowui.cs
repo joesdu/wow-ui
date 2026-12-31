@@ -38,7 +38,7 @@ public partial class AntPagination
     public int ActivePageSize => Math.Max(1, PageSize ?? _uncontrolledPageSize.Value);
 
     /// <summary>Total number of pages (>= 1).</summary>
-    public int TotalPages => Math.Max(1, (int)MathF.Ceiling(Math.Max(0, Total) / (float)ActivePageSize));
+    public int TotalPages => ComputeTotalPages(Total, ActivePageSize);
 
     /// <summary>Effective clamped current 1-based page number.</summary>
     public int ActiveCurrent => Math.Clamp(Current ?? _uncontrolledCurrent.Value, 1, TotalPages);
@@ -50,8 +50,13 @@ public partial class AntPagination
         get
         {
             if (ShowTotal is null) return null;
-            var start = Total == 0 ? 0 : ((ActiveCurrent - 1) * ActivePageSize) + 1;
-            var end = Math.Min(Total, ActiveCurrent * ActivePageSize);
+            var safeTotal = Math.Max(0, Total);
+            var start = safeTotal == 0
+                ? 0
+                : (int)Math.Min(safeTotal, (((long)ActiveCurrent - 1L) * ActivePageSize) + 1L);
+            var end = safeTotal == 0
+                ? 0
+                : (int)Math.Min(safeTotal, (long)ActiveCurrent * ActivePageSize);
             return ShowTotal(Total, (start, end));
         }
     }
@@ -75,15 +80,15 @@ public partial class AntPagination
 
             list.Add(new PagerToken("p-1", 1, false, false));
 
-            var left = Math.Max(2, cur - 2);
-            var right = Math.Min(total - 1, cur + 2);
-            if (cur <= 4) right = Math.Min(total - 1, 5);
+            var left = (int)Math.Max(2L, (long)cur - 2L);
+            var right = (int)Math.Min((long)total - 1L, (long)cur + 2L);
+            if (cur <= 4) right = (int)Math.Min((long)total - 1L, 5L);
             if (cur >= total - 3) left = Math.Max(2, total - 4);
 
             if (left > 2) list.Add(new PagerToken("jump-prev", 0, true, false));
-            for (var p = left; p <= right; p++)
+            for (var p = (long)left; p <= right; p++)
             {
-                list.Add(new PagerToken($"p-{p}", p, false, false));
+                list.Add(new PagerToken(string.Create(CultureInfo.InvariantCulture, $"p-{p}"), (int)p, false, false));
             }
             if (right < total - 1) list.Add(new PagerToken("jump-next", 0, false, true));
 
@@ -113,7 +118,7 @@ public partial class AntPagination
         {
             _uncontrolledPageSize.Value = nextPageSize;
         }
-        var nextTotal = Math.Max(1, (int)MathF.Ceiling(Math.Max(0, Total) / (float)nextPageSize));
+        var nextTotal = ComputeTotalPages(Total, nextPageSize);
         var nextPage = Math.Clamp(ActiveCurrent, 1, nextTotal);
         if (!Current.HasValue)
         {
@@ -123,10 +128,17 @@ public partial class AntPagination
         OnChange?.Invoke(nextPage, nextPageSize);
     }
 
-    public void GoPrev() => GoToPage(ActiveCurrent - 1);
-    public void GoNext() => GoToPage(ActiveCurrent + 1);
-    public void JumpPrev() => GoToPage(ActiveCurrent - 5);
-    public void JumpNext() => GoToPage(ActiveCurrent + 5);
+    public void GoPrev() => GoToPage((int)Math.Max(1L, (long)ActiveCurrent - 1L));
+    public void GoNext() => GoToPage((int)Math.Min(TotalPages, (long)ActiveCurrent + 1L));
+    public void JumpPrev() => GoToPage((int)Math.Max(1L, (long)ActiveCurrent - 5L));
+    public void JumpNext() => GoToPage((int)Math.Min(TotalPages, (long)ActiveCurrent + 5L));
+
+    private static int ComputeTotalPages(int total, int pageSize)
+    {
+        var safeTotal = (long)Math.Max(0, total);
+        var safeSize = (long)Math.Max(1, pageSize);
+        return (int)Math.Max(1L, (safeTotal + safeSize - 1L) / safeSize);
+    }
 
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
