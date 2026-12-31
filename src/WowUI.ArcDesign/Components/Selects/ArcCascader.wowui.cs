@@ -245,7 +245,7 @@ public partial class ArcCascader
             arena,
             rootNode,
             ref disposables,
-            isOpen: () => Open && !Disabled,
+            isOpen: () => Open,
             getPopupNode: () => _popupNode,
             getAnchorNode: () => TriggerNode,
             getViewportRect: () => ResolveViewportRect(ViewportRect),
@@ -264,7 +264,8 @@ public partial class ArcCascader
                     Open = false;
                     OnOpenChange?.Invoke(false);
                 }
-            });
+            },
+            isBlocked: () => Disabled || AmbientDisabled);
 
         disposables.Add(new ReactiveEffect(() =>
         {

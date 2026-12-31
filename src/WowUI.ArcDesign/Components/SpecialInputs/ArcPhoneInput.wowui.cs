@@ -153,7 +153,7 @@ public partial class ArcPhoneInput : IArcFormStatusTarget, IArcFormDisabledTarge
             arena,
             rootNode,
             ref disposables,
-            isOpen: () => IsDropdownOpen && !Disabled && !ReadOnly,
+            isOpen: () => IsDropdownOpen,
             getPopupNode: () => _popupNode,
             getAnchorNode: () => !_wrapperNode.IsNone ? _wrapperNode : rootNode,
             getViewportRect: () => ResolveViewportRect(ViewportRect),
@@ -165,7 +165,8 @@ public partial class ArcPhoneInput : IArcFormStatusTarget, IArcFormDisabledTarge
                 ApplyExtendedLayoutTree(a, popup, in token);
                 StyleResolver.ResolveTree(a, popup);
             },
-            onDismissed: CloseDropdown);
+            onDismissed: CloseDropdown,
+            isBlocked: () => Disabled || ReadOnly || AmbientDisabled);
 
         if (!inputNode.IsNone)
         {

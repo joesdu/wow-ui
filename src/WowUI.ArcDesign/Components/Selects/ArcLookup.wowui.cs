@@ -711,7 +711,7 @@ public partial class ArcLookup
             arena,
             rootNode,
             ref disposables,
-            isOpen: () => Open && !Disabled && !ReadOnly,
+            isOpen: () => Open,
             getPopupNode: () => _popupNode,
             getAnchorNode: () => TriggerNode,
             getViewportRect: () => ResolveViewportRect(ViewportRect),
@@ -724,7 +724,8 @@ public partial class ArcLookup
                     Open = false;
                     OnOpenChange?.Invoke(false);
                 }
-            });
+            },
+            isBlocked: () => Disabled || ReadOnly || AmbientDisabled);
 
         disposables.Add(new ReactiveEffect(() =>
         {

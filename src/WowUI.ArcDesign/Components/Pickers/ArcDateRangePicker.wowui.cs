@@ -198,7 +198,7 @@ public partial class ArcDateRangePicker
             arena,
             rootNode,
             ref disposables,
-            isOpen: () => Open && !Disabled,
+            isOpen: () => Open,
             getPopupNode: () => _popupNode,
             getAnchorNode: () => TriggerNode,
             getViewportRect: () => ResolveViewportRect(ViewportRect),
@@ -217,7 +217,8 @@ public partial class ArcDateRangePicker
                     Open = false;
                     OnOpenChange?.Invoke(false);
                 }
-            });
+            },
+            isBlocked: () => Disabled || AmbientDisabled);
 
         disposables.Add(new ReactiveEffect(() =>
         {

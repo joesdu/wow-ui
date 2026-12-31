@@ -162,7 +162,7 @@ public partial class ArcMorphSelect
             arena,
             rootNode,
             ref disposables,
-            isOpen: () => Expanded && !Disabled,
+            isOpen: () => Expanded,
             getPopupNode: () => _popupNode,
             getAnchorNode: () => TriggerNode,
             getViewportRect: () => ResolveViewportRect(ViewportRect),
@@ -181,7 +181,8 @@ public partial class ArcMorphSelect
                     Expanded = false;
                     OnExpandedChange?.Invoke(false);
                 }
-            });
+            },
+            isBlocked: () => Disabled || AmbientDisabled);
 
         disposables.Add(new ReactiveEffect(() =>
         {

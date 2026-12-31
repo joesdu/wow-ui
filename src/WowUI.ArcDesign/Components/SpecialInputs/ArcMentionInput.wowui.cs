@@ -194,7 +194,7 @@ public partial class ArcMentionInput : IArcFormStatusTarget, IArcFormDisabledTar
             arena,
             rootNode,
             ref disposables,
-            isOpen: () => IsPopupOpen,
+            isOpen: () => _triggerActive.Value && FilteredSuggestions.Count > 0,
             getPopupNode: () => _popupNode,
             getAnchorNode: () => !_wrapperNode.IsNone ? _wrapperNode : rootNode,
             getViewportRect: () => ResolveViewportRect(ViewportRect),
@@ -206,7 +206,8 @@ public partial class ArcMentionInput : IArcFormStatusTarget, IArcFormDisabledTar
                 ApplyExtendedLayoutTree(a, popup, in token);
                 StyleResolver.ResolveTree(a, popup);
             },
-            onDismissed: DismissPopup);
+            onDismissed: DismissPopup,
+            isBlocked: () => Disabled || ReadOnly || AmbientDisabled);
 
         if (!inputNode.IsNone)
         {

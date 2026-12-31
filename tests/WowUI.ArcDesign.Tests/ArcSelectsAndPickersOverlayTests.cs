@@ -449,6 +449,198 @@ public sealed class ArcSelectsAndPickersOverlayTests
         Assert.Equal(0, VectorPathTable.For(arena).Count);
     }
 
+    [Fact]
+    public void AllPopupComponents_DisablingWhileOpen_ResetsOpenFiresCallback_AndDoesNotReopenWhenReEnabled()
+    {
+        var builder = WowUIDesktopApplication.CreateSlimBuilder(["--headless"]);
+        builder.Window.Width = 1280;
+        builder.Window.Height = 920;
+        builder.UseArcDesign(o => o.Theme = ArcThemeConfig.LightDefault);
+
+        using var app = builder.Build();
+        var exitCode = app.Run(session =>
+        {
+            var arena = session.Arena;
+            var root = session.Context.Root;
+
+            var host = arena.CreateNode(ElementTag.Div, "DisabledToggleHost");
+            StyleResolver.SetInlineStyle(arena, host, new StyleDeclaration { Width = 680f, Padding = EdgeInsets.All(24f), Gap = 12f });
+            arena.AppendChild(root, host);
+            _ = session.RenderFrame(16.0);
+            var baselineNodes = arena.ActiveCount;
+
+            void VerifyDisabledDoesNotReopen(
+                string name,
+                ArcComponentBase control,
+                Action openControl,
+                Func<bool> isControlOpen,
+                Action<bool> setDisabled,
+                List<bool>? observedOpenEvents)
+            {
+                control.Mount(arena, host);
+                session.Context.InvalidateTheme();
+                _ = session.RenderFrame(16.0);
+
+                openControl();
+                _ = session.RenderFrame(16.0);
+                Assert.True(isControlOpen(), $"{name}: expected open state after opening.");
+                Assert.Equal(1, session.Context.Overlays.Count);
+
+                observedOpenEvents?.Clear();
+
+                // Disabling while open must dismiss the overlay, reset Open to false, and invoke OnOpenChange(false) once.
+                setDisabled(true);
+                _ = session.RenderFrame(16.0);
+                Assert.False(isControlOpen(), $"{name}: expected Open to reset to false when Disabled becomes true.");
+                Assert.Equal(0, session.Context.Overlays.Count);
+                if (observedOpenEvents is not null)
+                {
+                    Assert.Equal([false], observedOpenEvents);
+                }
+
+                // Re-enabling must NOT reopen the popup automatically.
+                setDisabled(false);
+                _ = session.RenderFrame(16.0);
+                Assert.False(isControlOpen(), $"{name}: unexpectedly reopened after Disabled returned to false.");
+                Assert.Equal(0, session.Context.Overlays.Count);
+                if (observedOpenEvents is not null)
+                {
+                    Assert.Equal([false], observedOpenEvents);
+                }
+
+                // Explicit user/programmatic open after re-enabling still works cleanly.
+                openControl();
+                _ = session.RenderFrame(16.0);
+                Assert.True(isControlOpen(), $"{name}: failed to open explicitly after re-enabling.");
+                Assert.Equal(1, session.Context.Overlays.Count);
+
+                control.Unmount(arena);
+                session.Scheduler.FlushFrame();
+                _ = session.RenderFrame(16.0);
+                Assert.Equal(0, session.Context.Overlays.Count);
+                Assert.Equal(baselineNodes, arena.ActiveCount);
+                Assert.Equal(0, VectorPathTable.For(arena).Count);
+            }
+
+            {
+                var events = new List<bool>();
+                var c = new ArcSelect<string>
+                {
+                    Options = [new("a", "Alpha"), new("b", "Beta")],
+                    OnOpenChange = events.Add
+                };
+                VerifyDisabledDoesNotReopen("ArcSelect", c, () => c.OpenDropdown(), () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcMultiSelect<string>
+                {
+                    Options = [new("a", "Alpha"), new("b", "Beta")],
+                    OnOpenChange = events.Add
+                };
+                VerifyDisabledDoesNotReopen("ArcMultiSelect", c, () => c.ToggleOpen(), () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcTreeSelect
+                {
+                    Nodes = [new("root", "Root", [new("leaf", "Leaf")])],
+                    OnOpenChange = events.Add
+                };
+                VerifyDisabledDoesNotReopen("ArcTreeSelect", c, () => c.Open = true, () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcCascader
+                {
+                    Options = [new("us", "US", [new("ca", "California")])],
+                    OnOpenChange = events.Add
+                };
+                VerifyDisabledDoesNotReopen("ArcCascader", c, () => c.ToggleOpen(), () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcCombobox
+                {
+                    Options = [new("wow", "WowUI")],
+                    OnOpenChange = events.Add
+                };
+                VerifyDisabledDoesNotReopen("ArcCombobox", c, () => c.Open = true, () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcLookup
+                {
+                    Items = [new ArcLookupItem("k1", "C-01", "Customer One")],
+                    OnOpenChange = events.Add
+                };
+                VerifyDisabledDoesNotReopen("ArcLookup", c, () => c.OpenLookup(), () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcMorphSelect
+                {
+                    Options = [new("fast", "Fast")],
+                    OnExpandedChange = events.Add
+                };
+                VerifyDisabledDoesNotReopen("ArcMorphSelect", c, () => c.Expand(), () => c.Expanded, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcDatePicker { OnOpenChange = events.Add };
+                VerifyDisabledDoesNotReopen("ArcDatePicker", c, () => c.ToggleOpen(), () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcDateRangePicker { OnOpenChange = events.Add };
+                VerifyDisabledDoesNotReopen("ArcDateRangePicker", c, () => c.ToggleOpen(), () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcDateTimePicker { OnOpenChange = events.Add };
+                VerifyDisabledDoesNotReopen("ArcDateTimePicker", c, () => c.ToggleOpen(), () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcTimePicker { OnOpenChange = events.Add };
+                VerifyDisabledDoesNotReopen("ArcTimePicker", c, () => c.ToggleOpen(), () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var events = new List<bool>();
+                var c = new ArcColorPicker { Value = ColorRgba.FromHex("#7747FF"), OnOpenChange = events.Add };
+                VerifyDisabledDoesNotReopen("ArcColorPicker", c, () => c.ToggleOpen(), () => c.Open, v => c.Disabled = v, events);
+            }
+            {
+                var c = new ArcPhoneInput { DialCode = "+1", Number = "555-0194" };
+                VerifyDisabledDoesNotReopen("ArcPhoneInput", c, () => c.ToggleDropdown(), () => c.IsDropdownOpen, v => c.Disabled = v, null);
+            }
+            {
+                var c = new ArcMentionInput
+                {
+                    Value = "Ping ",
+                    Suggestions = [new("ada", "Ada Lovelace", "Architecture")]
+                };
+                VerifyDisabledDoesNotReopen(
+                    "ArcMentionInput",
+                    c,
+                    () =>
+                    {
+                        _ = session.Context.Focus.Focus(c.InputNode);
+                        c.EditModel.SetText("Ping ");
+                        c.EditModel.SetCaret(5);
+                        _ = c.EditModel.HandleTextInput("@");
+                    },
+                    () => c.IsPopupOpen,
+                    v => c.Disabled = v,
+                    null);
+            }
+
+            return 0;
+        });
+
+        Assert.Equal(0, exitCode);
+    }
+
     private static bool IsDescendantOrSelf(NodeArena arena, NodeId candidate, NodeId ancestor)
     {
         if (candidate.IsNone || ancestor.IsNone || !arena.IsAlive(candidate) || !arena.IsAlive(ancestor))

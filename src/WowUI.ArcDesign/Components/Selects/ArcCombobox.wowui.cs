@@ -465,7 +465,7 @@ public partial class ArcCombobox
             arena,
             rootNode,
             ref disposables,
-            isOpen: () => Open && !Disabled,
+            isOpen: () => Open,
             getPopupNode: () => _popupNode,
             getAnchorNode: () => !_controlNode.IsNone ? _controlNode : rootNode,
             getViewportRect: () => ResolveViewportRect(ViewportRect),
@@ -487,7 +487,8 @@ public partial class ArcCombobox
                     Open = false;
                     OnOpenChange?.Invoke(false);
                 }
-            });
+            },
+            isBlocked: () => Disabled || AmbientDisabled);
 
         disposables.Add(new ReactiveEffect(() =>
         {

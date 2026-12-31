@@ -304,7 +304,7 @@ public partial class ArcMultiSelect<TValue>
             arena,
             rootNode,
             ref disposables,
-            isOpen: () => Open && !Disabled,
+            isOpen: () => Open,
             getPopupNode: () => _popupNode,
             getAnchorNode: () => TriggerNode,
             getViewportRect: () => ResolveViewportRect(ViewportRect),
@@ -324,7 +324,8 @@ public partial class ArcMultiSelect<TValue>
                     Open = false;
                     OnOpenChange?.Invoke(false);
                 }
-            });
+            },
+            isBlocked: () => Disabled || AmbientDisabled);
 
         disposables.Add(new ReactiveEffect(() =>
         {

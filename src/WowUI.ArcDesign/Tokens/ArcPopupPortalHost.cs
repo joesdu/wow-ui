@@ -24,6 +24,7 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
     private NodeId _hostedPopupNode = NodeId.None;
     private IDisposable? _themeScopeHandle;
     private Func<bool>? _isOpen;
+    private Func<bool>? _isBlocked;
     private Func<NodeId>? _getPopupNode;
     private Func<NodeId>? _getAnchorNode;
     private Func<LayoutRect>? _getViewportRect;
@@ -85,11 +86,13 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
         Func<NodeId> getAnchorNode,
         Func<LayoutRect> getViewportRect,
         Action<NodeArena, NodeId> refreshPopup,
-        Action onDismissed)
+        Action onDismissed,
+        Func<bool>? isBlocked = null)
     {
         _arena = arena;
         _componentRoot = componentRoot;
         _isOpen = isOpen;
+        _isBlocked = isBlocked;
         _getPopupNode = getPopupNode;
         _getAnchorNode = getAnchorNode;
         _getViewportRect = getViewportRect;
@@ -99,7 +102,9 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
         var scheduler = ReactiveScheduler.Current;
         disposables.Add(new ReactiveEffect(() =>
         {
-            var open = isOpen();
+            var requestedOpen = isOpen();
+            var blocked = isBlocked?.Invoke() ?? false;
+            var open = requestedOpen && !blocked;
             var popup = getPopupNode();
             if (!arena.IsAlive(componentRoot))
             {
@@ -108,7 +113,7 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
 
             _ = ReactiveScheduler.RunUntracked(() =>
             {
-                SyncCore(arena, open, popup, getAnchorNode(), getViewportRect(), refreshPopup, onDismissed);
+                SyncCore(arena, open, requestedOpen && blocked, popup, getAnchorNode(), getViewportRect(), refreshPopup, onDismissed);
                 return 0;
             });
         }, scheduler));
@@ -133,11 +138,18 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
             return;
         }
 
-        SyncCore(arena, _isOpen(), _getPopupNode(), _getAnchorNode(), _getViewportRect(), _refreshPopup, _onDismissed);
+        var requestedOpen = _isOpen();
+        var blocked = _isBlocked?.Invoke() ?? false;
+        SyncCore(arena, requestedOpen && !blocked, requestedOpen && blocked, _getPopupNode(), _getAnchorNode(), _getViewportRect(), _refreshPopup, _onDismissed);
     }
 
     public void RefreshTheme(NodeArena arena, Action<NodeArena, NodeId> applyPopupTheme)
     {
+        if (_isOpen is not null && _isBlocked is not null && _isOpen() && _isBlocked())
+        {
+            SyncNow();
+            return;
+        }
         if (!_hostedPopupNode.IsNone && arena.IsAlive(_hostedPopupNode))
         {
             applyPopupTheme(arena, _hostedPopupNode);
@@ -174,6 +186,7 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
     private void SyncCore(
         NodeArena arena,
         bool open,
+        bool forceDismiss,
         NodeId popupNode,
         NodeId anchorNode,
         LayoutRect viewportRect,
@@ -183,6 +196,10 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
         if (!open || popupNode.IsNone || !arena.IsAlive(popupNode))
         {
             CloseOverlayProgrammatically();
+            if (forceDismiss)
+            {
+                onDismissed();
+            }
             return;
         }
 
@@ -405,6 +422,7 @@ internal sealed class ArcPopupPortalHost(string debugName) : IDisposable
         _arena = null;
         _componentRoot = NodeId.None;
         _isOpen = null;
+        _isBlocked = null;
         _getPopupNode = null;
         _getAnchorNode = null;
         _getViewportRect = null;
