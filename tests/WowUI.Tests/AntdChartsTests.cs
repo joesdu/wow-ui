@@ -1924,6 +1924,156 @@ public sealed class AntdChartsTests
         DrainScheduler(scheduler);
     }
 
+    [Fact]
+    public void ScatterChart_ShowQuadrantLines_DrawsThroughVisibleDataCentroidInsteadOfBoundingBoxMidpoint()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var styleCache = new StyleSheetCache();
+        var root = CreateRootNode(arena, 520f, 360f);
+
+        // 1. Skewed dataset with outlier (0, 0), (1, 1), (100, 1) plus non-finite noise points:
+        //    True visible finite centroid = (101 / 3, 2 / 3) ≈ (33.667, 0.667)
+        //    Bounding-box midpoint        = (50.0, 0.5)
+        ChartScatterPoint[] skewedPoints =
+        [
+            new(0.0, 0.0, 6.0, "Cluster", "P0"),
+            new(1.0, 1.0, 6.0, "Cluster", "P1"),
+            new(100.0, 1.0, 6.0, "Outlier", "P2"),
+            new(double.NaN, 50.0, 6.0, "Cluster", "NaNPoint"),
+            new(25.0, double.PositiveInfinity, 6.0, "Outlier", "InfPoint")
+        ];
+
+        using var scatter = new ScatterChart
+        {
+            Width = 480f,
+            Height = 300f,
+            ShowQuadrantLines = true,
+            Data = skewedPoints
+        };
+        scatter.Mount(arena, root);
+        scatter.ApplyTheme(arena, in LightTheme, styleCache);
+        DrainScheduler(scheduler);
+
+        Assert.Equal(3, scatter.HitRegions.Count);
+        Assert.NotNull(scatter.LastQuadrantCentroid);
+        Assert.Equal(101.0 / 3.0, scatter.LastQuadrantCentroid!.Value.X, precision: 9);
+        Assert.Equal(2.0 / 3.0, scatter.LastQuadrantCentroid!.Value.Y, precision: 9);
+
+        // Because LinearScale.Map is affine linear inside the domain, the screen-space crosshair
+        // coordinates must equal the arithmetic mean of the 3 visible point centers, NOT the
+        // bounding-box midpoint (min + max) / 2.
+        var expectedScreenX = (scatter.HitRegions[0].Tooltip.AnchorX
+            + scatter.HitRegions[1].Tooltip.AnchorX
+            + scatter.HitRegions[2].Tooltip.AnchorX) / 3f;
+        var expectedScreenY = (scatter.HitRegions[0].Tooltip.AnchorY
+            + scatter.HitRegions[1].Tooltip.AnchorY
+            + scatter.HitRegions[2].Tooltip.AnchorY) / 3f;
+        var bboxMidScreenX = (MathF.Min(scatter.HitRegions[0].Tooltip.AnchorX, scatter.HitRegions[2].Tooltip.AnchorX)
+            + MathF.Max(scatter.HitRegions[0].Tooltip.AnchorX, scatter.HitRegions[2].Tooltip.AnchorX)) * 0.5f;
+        var bboxMidScreenY = (MathF.Min(scatter.HitRegions[0].Tooltip.AnchorY, scatter.HitRegions[1].Tooltip.AnchorY)
+            + MathF.Max(scatter.HitRegions[0].Tooltip.AnchorY, scatter.HitRegions[1].Tooltip.AnchorY)) * 0.5f;
+
+        Assert.True(MathF.Abs(expectedScreenX - bboxMidScreenX) > 40f, "Outlier should separate centroid X from bounding-box midpoint X by > 40px.");
+        Assert.True(MathF.Abs(expectedScreenY - bboxMidScreenY) > 10f, "Outlier should separate centroid Y from bounding-box midpoint Y by > 10px.");
+
+        // In ScatterChart paint order, the 2 dashed quadrant layers sit immediately before the 3 visible circle layers.
+        var layers = scatter.LastRenderedLayers;
+        var verticalQuadLayer = layers[layers.Count - 3 - 2];
+        var horizontalQuadLayer = layers[layers.Count - 3 - 1];
+        AssertConstantCoordinateDashedLine(verticalQuadLayer.Path!, isVertical: true, expectedCoordinate: expectedScreenX);
+        AssertConstantCoordinateDashedLine(horizontalQuadLayer.Path!, isVertical: false, expectedCoordinate: expectedScreenY);
+
+        // 2. Hide "Outlier" series -> centroid updates to remaining visible points (0, 0) and (1, 1) => (0.5, 0.5)
+        Assert.True(scatter.ToggleSeries("Outlier"));
+        DrainScheduler(scheduler);
+        Assert.Equal(2, scatter.HitRegions.Count);
+        Assert.NotNull(scatter.LastQuadrantCentroid);
+        Assert.Equal(0.5, scatter.LastQuadrantCentroid!.Value.X, precision: 9);
+        Assert.Equal(0.5, scatter.LastQuadrantCentroid!.Value.Y, precision: 9);
+        var clusterMeanX = (scatter.HitRegions[0].Tooltip.AnchorX + scatter.HitRegions[1].Tooltip.AnchorX) * 0.5f;
+        var clusterMeanY = (scatter.HitRegions[0].Tooltip.AnchorY + scatter.HitRegions[1].Tooltip.AnchorY) * 0.5f;
+        AssertConstantCoordinateDashedLine(scatter.LastRenderedLayers[^4].Path!, isVertical: true, expectedCoordinate: clusterMeanX);
+        AssertConstantCoordinateDashedLine(scatter.LastRenderedLayers[^3].Path!, isVertical: false, expectedCoordinate: clusterMeanY);
+
+        // 3. Hide all series -> zero visible points, no centroid, no NaN/crash
+        Assert.True(scatter.ToggleSeries("Cluster"));
+        DrainScheduler(scheduler);
+        Assert.Empty(scatter.HitRegions);
+        Assert.Null(scatter.LastQuadrantCentroid);
+        AssertAllLayerPointsFinite(scatter.LastRenderedLayers);
+
+        // 4. Single visible point -> crosshairs intersect directly at that point
+        scatter.ClearHiddenSeries();
+        scatter.Data = [new ChartScatterPoint(42.0, -7.5, 8.0, "Solo", "Only")];
+        DrainScheduler(scheduler);
+        Assert.Single(scatter.HitRegions);
+        Assert.NotNull(scatter.LastQuadrantCentroid);
+        Assert.Equal(42.0, scatter.LastQuadrantCentroid!.Value.X, precision: 9);
+        Assert.Equal(-7.5, scatter.LastQuadrantCentroid!.Value.Y, precision: 9);
+        AssertConstantCoordinateDashedLine(scatter.LastRenderedLayers[^3].Path!, isVertical: true, expectedCoordinate: scatter.HitRegions[0].Tooltip.AnchorX);
+        AssertConstantCoordinateDashedLine(scatter.LastRenderedLayers[^2].Path!, isVertical: false, expectedCoordinate: scatter.HitRegions[0].Tooltip.AnchorY);
+
+        // 5. Disabling ShowQuadrantLines removes the 2 dashed layers and clears LastQuadrantCentroid
+        var countWithQuadrants = scatter.LastRenderedLayers.Count;
+        scatter.ShowQuadrantLines = false;
+        DrainScheduler(scheduler);
+        Assert.Null(scatter.LastQuadrantCentroid);
+        Assert.Equal(countWithQuadrants - 2, scatter.LastRenderedLayers.Count);
+
+        // 6. Non-finite-only dataset with ShowQuadrantLines = true exits cleanly without NaN geometry
+        scatter.ShowQuadrantLines = true;
+        scatter.Data =
+        [
+            new ChartScatterPoint(double.NaN, 1.0),
+            new ChartScatterPoint(2.0, double.NegativeInfinity),
+            new ChartScatterPoint(double.PositiveInfinity, double.NaN)
+        ];
+        DrainScheduler(scheduler);
+        Assert.Empty(scatter.HitRegions);
+        Assert.Null(scatter.LastQuadrantCentroid);
+        AssertAllLayerPointsFinite(scatter.LastRenderedLayers);
+
+        scatter.Unmount(arena);
+        DrainScheduler(scheduler);
+    }
+
+    private static void AssertConstantCoordinateDashedLine(VectorPath path, bool isVertical, float expectedCoordinate)
+    {
+        var verbs = path.Verbs;
+        var points = path.Points;
+        Assert.True(verbs.Length >= 4, "Expected dashed quadrant line to contain multiple MoveTo/LineTo dash segments.");
+        for (var i = 0; i < verbs.Length; i++)
+        {
+            Assert.True(verbs[i] is VectorPathVerb.MoveTo or VectorPathVerb.LineTo);
+        }
+
+        for (var p = 0; p < points.Length; p += 2)
+        {
+            var coord = isVertical ? points[p] : points[p + 1];
+            Assert.Equal(expectedCoordinate, coord, precision: 2);
+        }
+    }
+
+    private static void AssertAllLayerPointsFinite(IReadOnlyList<VectorPathLayer> layers)
+    {
+        for (var i = 0; i < layers.Count; i++)
+        {
+            var path = layers[i].Path;
+            if (path is null)
+            {
+                continue;
+            }
+
+            var pts = path.Points;
+            for (var j = 0; j < pts.Length; j++)
+            {
+                Assert.True(float.IsFinite(pts[j]), $"Non-finite coordinate at layer {i}, point index {j}.");
+            }
+        }
+    }
+
     private sealed class ChartCardHost(
         ChartCanvasBase chart,
         string title,

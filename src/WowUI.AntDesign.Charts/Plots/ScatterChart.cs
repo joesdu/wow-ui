@@ -49,6 +49,13 @@ public sealed class ScatterChart : ChartCanvasBase
         set => _showQuadrantLinesSig.Value = value;
     }
 
+    /// <summary>
+    /// Arithmetic mean <c>(X, Y)</c> in data coordinates of the visible finite points through which
+    /// quadrant crosshairs were drawn on the most recent render, or <see langword="null"/> when
+    /// <see cref="ShowQuadrantLines"/> is <see langword="false"/> or no visible finite points exist.
+    /// </summary>
+    public (double X, double Y)? LastQuadrantCentroid { get; private set; }
+
     /// <inheritdoc />
     protected override ChartHoverSnapMode HoverSnapMode => ChartHoverSnapMode.NearestPointInPlot;
 
@@ -61,6 +68,7 @@ public sealed class ScatterChart : ChartCanvasBase
         var maxR = MathF.Max(minR, MaxRadius);
         var opacity = FillOpacity;
         var showQuadrants = ShowQuadrantLines;
+        LastQuadrantCentroid = null;
 
         ChartPathBuilder.AppendCartesianChrome(context, horizontalGridLines: 4, verticalGridLines: 4);
         if (data.Count == 0)
@@ -75,6 +83,9 @@ public sealed class ScatterChart : ChartCanvasBase
         var yMax = double.NegativeInfinity;
         var sizeMin = double.PositiveInfinity;
         var sizeMax = double.NegativeInfinity;
+        var sumX = 0.0;
+        var sumY = 0.0;
+        var visibleCount = 0;
 
         for (var i = 0; i < data.Count; i++)
         {
@@ -96,13 +107,16 @@ public sealed class ScatterChart : ChartCanvasBase
             if (p.X > xMax) xMax = p.X;
             if (p.Y < yMin) yMin = p.Y;
             if (p.Y > yMax) yMax = p.Y;
+            sumX += p.X;
+            sumY += p.Y;
+            visibleCount++;
 
             var sz = double.IsFinite(p.Size) ? Math.Max(0.1, p.Size) : 4.0;
             if (sz < sizeMin) sizeMin = sz;
             if (sz > sizeMax) sizeMax = sz;
         }
 
-        if (!double.IsFinite(xMin) || !double.IsFinite(yMin))
+        if (visibleCount == 0 || !double.IsFinite(xMin) || !double.IsFinite(yMin))
         {
             return;
         }
@@ -128,8 +142,29 @@ public sealed class ScatterChart : ChartCanvasBase
 
         if (showQuadrants)
         {
-            var midX = xScale.Map((xMin + xMax) * 0.5);
-            var midY = yScale.Map((yMin + yMax) * 0.5);
+            var centroidX = sumX / visibleCount;
+            var centroidY = sumY / visibleCount;
+            if (!double.IsFinite(centroidX) || !double.IsFinite(centroidY))
+            {
+                centroidX = 0.0;
+                centroidY = 0.0;
+                for (var i = 0; i < data.Count; i++)
+                {
+                    var p = data[i];
+                    var series = string.IsNullOrEmpty(p.Series) ? "Points" : p.Series!;
+                    if (!context.IsSeriesVisible(series) || !double.IsFinite(p.X) || !double.IsFinite(p.Y))
+                    {
+                        continue;
+                    }
+
+                    centroidX += p.X / visibleCount;
+                    centroidY += p.Y / visibleCount;
+                }
+            }
+
+            LastQuadrantCentroid = (centroidX, centroidY);
+            var midX = xScale.Map(centroidX);
+            var midY = yScale.Map(centroidY);
             context.AddLayer(ChartPathBuilder.CreateDashedLineLayer(midX, plot.Top, midX, plot.Bottom, vw, vh, context.Token.AxisLineColor));
             context.AddLayer(ChartPathBuilder.CreateDashedLineLayer(plot.Left, midY, plot.Right, midY, vw, vh, context.Token.AxisLineColor));
         }
