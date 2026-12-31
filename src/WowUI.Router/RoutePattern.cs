@@ -232,10 +232,10 @@ public sealed class RoutePattern
                 case RouteSegmentKind.CatchAll:
                     if (parameters is not null && parameters.TryGetValue(seg.LiteralOrName, out var rest) && !string.IsNullOrEmpty(rest))
                     {
-                        var trimmedRest = rest.TrimStart('/');
-                        if (trimmedRest.Length > 0)
+                        var segments = rest.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                        for (var s = 0; s < segments.Length; s++)
                         {
-                            sb.Append('/').Append(trimmedRest);
+                            sb.Append('/').Append(Uri.EscapeDataString(segments[s]));
                         }
                     }
                     break;

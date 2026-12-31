@@ -503,6 +503,54 @@ public sealed class RouterTests
     }
 
     [Fact]
+    public async Task RoutePattern_TryFormat_CatchAllAndNamedNavigation_RoundTripSpecialCharactersAndMultiSegments()
+    {
+        var pattern = RoutePattern.Parse("/files/*path");
+
+        // 1. Single segment with '#', space, '?', '%'
+        Assert.True(pattern.TryFormat(new Dictionary<string, string> { ["path"] = "a#b c?d 100%" }, out var formattedSingle));
+        Assert.Equal("/files/a%23b%20c%3Fd%20100%25", formattedSingle);
+
+        var table = new RouteTableBuilder()
+            .Map("/files/*path", ctx => new LeafPage(ctx.Params.GetString("path")), r => r.Name("file-view"))
+            .Map("/docs/:category/*slug", ctx => new LeafPage($"{ctx.Params["category"]}:{ctx.Params["slug"]}"), r => r.Name("doc-view"))
+            .Build();
+
+        var matchSingle = table.Match(formattedSingle);
+        Assert.False(matchSingle.IsNotFound);
+        Assert.Equal("a#b c?d 100%", matchSingle.Params["path"]);
+        Assert.Equal(string.Empty, matchSingle.Location.QueryString);
+        Assert.Equal(string.Empty, matchSingle.Location.Hash);
+
+        // 2. Multi-segment hierarchy with '?', '#', '%', '+', Unicode, and leading/duplicate slashes
+        const string multiSegment = "/dir 1/sub?v=2&x=3/报告#终稿 50%+50%.pdf";
+        Assert.True(pattern.TryFormat(new Dictionary<string, string> { ["path"] = multiSegment }, out var formattedMulti));
+        var matchMulti = table.Match(formattedMulti);
+        Assert.False(matchMulti.IsNotFound);
+        Assert.Equal("dir 1/sub?v=2&x=3/报告#终稿 50%+50%.pdf", matchMulti.Params["path"]);
+
+        // 3. End-to-end NavigateByNameAsync combining normal param + catch-all with '?/#' + real route query parameters
+        var scheduler = new ReactiveScheduler();
+        using var router = new WowRouter(table, initialPath: "/files/readme.md", scheduler: scheduler);
+        var navRes = await router.NavigateByNameAsync(
+            "doc-view",
+            parameters: new Dictionary<string, string>
+            {
+                ["category"] = "C# & AOT?",
+                ["slug"] = "guide/faq?q=1/sec#2"
+            },
+            query: new Dictionary<string, string>
+            {
+                ["mode"] = "preview"
+            });
+
+        Assert.Equal(NavigationStatus.Succeeded, navRes.Status);
+        Assert.Equal("C# & AOT?", router.CurrentMatch.Value.Params["category"]);
+        Assert.Equal("guide/faq?q=1/sec#2", router.CurrentMatch.Value.Params["slug"]);
+        Assert.Equal("preview", router.CurrentLocation.Value.Query["mode"]);
+    }
+
+    [Fact]
     public async Task RouterLink_TracksActiveClassAndNavigatesOnClick_ZeroLeaks()
     {
         var scheduler = new ReactiveScheduler();
