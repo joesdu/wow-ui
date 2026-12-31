@@ -433,9 +433,9 @@ public sealed partial class AntTabs : IAntdThemedComponent
             keySelector: static item => item.Key,
             mountItem: (item, _, ref ictx, parent, insertBefore, ref idisp) =>
             {
-                var itemSignal = new Signal<AntTabItem>(item, scheduler);
                 var tabKey = item.Key;
-                _tabItemSignals[tabKey] = itemSignal;
+                var itemSignal = ResolveTabItemSignal(item, scheduler);
+                itemSignal.Value = item;
 
                 var tab = ictx.CreateElement(ElementTag.Div, $"AntTab:{tabKey}");
                 StyleResolver.SetNodeScope(arena, tab, scopeId);
@@ -562,7 +562,8 @@ public sealed partial class AntTabs : IAntdThemedComponent
                             }
 
                             var item = list[idx];
-                            var pane = MountTabPaneCore(arena, scopeId, item, ref bctx, bparent, bbefore, ref bdisp);
+                            var itemSignal = ResolveTabItemSignal(item, scheduler);
+                            var pane = MountTabPaneCore(arena, scopeId, itemSignal, scheduler, ref bctx, bparent, bbefore, ref bdisp);
                             arena.ToggleClass(pane, TabsStyles.ClassTabPaneActive, true);
                             _paneNodes[item.Key] = pane;
 
@@ -678,13 +679,14 @@ public sealed partial class AntTabs : IAntdThemedComponent
                             if (activeItem is not null)
                             {
                                 using var scope = scheduler.EnterScope();
+                                var itemSignal = ResolveTabItemSignal(activeItem, scheduler);
                                 var mountCtx = new ComponentMountContext(arena);
                                 var paneBag = default(DisposableBag);
                                 NodeId pane;
                                 var succeeded = false;
                                 try
                                 {
-                                    pane = MountTabPaneCore(arena, scopeId, activeItem, ref mountCtx, holder, insertBefore, ref paneBag);
+                                    pane = MountTabPaneCore(arena, scopeId, itemSignal, scheduler, ref mountCtx, holder, insertBefore, ref paneBag);
                                     succeeded = true;
                                 }
                                 finally
@@ -842,45 +844,97 @@ public sealed partial class AntTabs : IAntdThemedComponent
         base.OnUnmounting();
     }
 
+    private Signal<AntTabItem> ResolveTabItemSignal(AntTabItem item, ReactiveScheduler scheduler)
+    {
+        if (!_tabItemSignals.TryGetValue(item.Key, out var sig))
+        {
+            sig = new Signal<AntTabItem>(item, scheduler);
+            _tabItemSignals[item.Key] = sig;
+        }
+        return sig;
+    }
+
     private static NodeId MountTabPaneCore(
         NodeArena arena,
         ushort scopeId,
-        AntTabItem item,
+        Signal<AntTabItem> itemSignal,
+        ReactiveScheduler scheduler,
         ref ComponentMountContext ctx,
         NodeId parent,
         NodeId insertBefore,
         ref DisposableBag disposables)
     {
-        var pane = ctx.CreateElement(ElementTag.Div, $"AntTabPane:{item.Key}");
+        var initialItem = itemSignal.Peek();
+        var pane = ctx.CreateElement(ElementTag.Div, $"AntTabPane:{initialItem.Key}");
         StyleResolver.SetNodeScope(arena, pane, scopeId);
         arena.ToggleClass(pane, TabsStyles.ClassTabPane, true);
         ctx.AttachChild(parent, pane, insertBefore);
 
-        if (item.Content is not null)
+        var anchor = new AnchorSlot(arena, pane);
+        disposables.Add(anchor);
+
+        WowSlot? mountedContent = null;
+        var textNode = NodeId.None;
+
+        disposables.Add(new ReactiveEffect(() =>
         {
-            var anchor = new AnchorSlot(arena, pane);
-            var mounted = false;
-            try
+            if (!arena.IsAlive(pane))
             {
-                anchor.Mount(item.Content);
-                mounted = true;
+                return;
             }
-            finally
+
+            var currentItem = itemSignal.Value;
+            if (currentItem.Content is not null)
             {
-                if (!mounted)
+                if (!textNode.IsNone)
                 {
-                    anchor.Dispose();
+                    if (arena.IsAlive(textNode))
+                    {
+                        arena.DestroySubtree(textNode);
+                    }
+                    textNode = NodeId.None;
+                }
+
+                if (!ReferenceEquals(mountedContent, currentItem.Content))
+                {
+                    mountedContent = currentItem.Content;
+                    _ = ReactiveScheduler.RunUntracked(() =>
+                    {
+                        anchor.Mount(currentItem.Content);
+                        return 0;
+                    });
                 }
             }
-            disposables.Add(anchor);
-        }
-        else if (!string.IsNullOrEmpty(item.ContentText))
-        {
-            var textNode = ctx.CreateElement(ElementTag.Text, $"AntTabPaneText:{item.Key}");
-            StyleResolver.SetNodeScope(arena, textNode, scopeId);
-            arena.SetText(textNode, item.ContentText);
-            ctx.AttachChild(pane, textNode);
-        }
+            else
+            {
+                if (mountedContent is not null)
+                {
+                    mountedContent = null;
+                    anchor.Clear();
+                }
+
+                var nextText = currentItem.ContentText;
+                if (!string.IsNullOrEmpty(nextText))
+                {
+                    if (textNode.IsNone || !arena.IsAlive(textNode))
+                    {
+                        textNode = arena.CreateNode(ElementTag.Text, $"AntTabPaneText:{currentItem.Key}");
+                        StyleResolver.SetNodeScope(arena, textNode, scopeId);
+                        arena.AppendChild(pane, textNode);
+                        StyleResolver.ResolveNode(arena, textNode);
+                    }
+                    arena.SetText(textNode, nextText);
+                }
+                else if (!textNode.IsNone)
+                {
+                    if (arena.IsAlive(textNode))
+                    {
+                        arena.DestroySubtree(textNode);
+                    }
+                    textNode = NodeId.None;
+                }
+            }
+        }, scheduler));
 
         return pane;
     }

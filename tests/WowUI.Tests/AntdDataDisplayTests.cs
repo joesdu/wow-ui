@@ -535,6 +535,107 @@ public sealed class AntdDataDisplayTests
     }
 
     [Fact]
+    public void AntTabs_SameKeyContentTextAndContentUpdates_RefreshMountedPanesInKeepAliveAndDestroyModes()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var host = arena.CreateNode(ElementTag.Root, "Host");
+        var baseline = arena.ActiveCount;
+
+        string ReadPaneText(NodeId paneNode)
+        {
+            var child = arena.GetTopology(paneNode).FirstChild;
+            return child.IsNone ? string.Empty : (arena.GetText(child) ?? string.Empty);
+        }
+
+        // 1. Default keep-alive mode (DestroyInactiveTabPane = false)
+        var customSlotMounts = 0;
+        WowSlot preservedSlot = (ref ComponentMountContext ctx, NodeId parent, NodeId before, ref DisposableBag _) =>
+        {
+            customSlotMounts++;
+            var t = ctx.CreateElement(ElementTag.Text, "SlotPane");
+            arena.SetText(t, $"Slot#{customSlotMounts}");
+            ctx.AttachChild(parent, t, before);
+        };
+
+        var tabs = new AntTabs
+        {
+            ActiveKey = "t1",
+            DestroyInactiveTabPane = false,
+            Items =
+            [
+                new AntTabItem { Key = "t1", Label = "First", ContentText = "A" },
+                new AntTabItem { Key = "t2", Label = "Second", Content = preservedSlot }
+            ]
+        };
+        tabs.Mount(arena, host);
+        scheduler.FlushFrame();
+
+        var pane1 = tabs.GetTabPaneNode("t1");
+        Assert.Equal("A", ReadPaneText(pane1));
+
+        // Visit t2 so both t1 and t2 are mounted in keep-alive mode, then return to t1
+        tabs.ActiveKey = "t2";
+        scheduler.FlushFrame();
+        var pane2 = tabs.GetTabPaneNode("t2");
+        Assert.Equal(1, customSlotMounts);
+        Assert.Equal("Slot#1", ReadPaneText(pane2));
+
+        // Replace Items with same keys: t1 ContentText "A" -> "B" (while inactive!), t2 keeps same Content delegate
+        tabs.Items =
+        [
+            new AntTabItem { Key = "t1", Label = "First Updated", ContentText = "B" },
+            new AntTabItem { Key = "t2", Label = "Second Updated", Content = preservedSlot }
+        ];
+        scheduler.FlushFrame();
+
+        // Pane nodes stay preserved (keep-alive), t2 slot was NOT remounted, and t1 text updated to "B"
+        Assert.Equal(pane1, tabs.GetTabPaneNode("t1"));
+        Assert.Equal(pane2, tabs.GetTabPaneNode("t2"));
+        Assert.Equal(1, customSlotMounts);
+        Assert.Equal("B", ReadPaneText(pane1));
+
+        tabs.ActiveKey = "t1";
+        scheduler.FlushFrame();
+        Assert.Equal("B", ReadPaneText(tabs.GetTabPaneNode("t1")));
+
+        // Active pane update ("B" -> "C") and empty -> non-empty transition
+        tabs.Items =
+        [
+            new AntTabItem { Key = "t1", Label = "First V3", ContentText = "" },
+            new AntTabItem { Key = "t2", Label = "Second Updated", Content = preservedSlot }
+        ];
+        scheduler.FlushFrame();
+        Assert.Equal(string.Empty, ReadPaneText(pane1));
+
+        tabs.Items =
+        [
+            new AntTabItem { Key = "t1", Label = "First V4", ContentText = "C" },
+            new AntTabItem { Key = "t2", Label = "Second Updated", Content = preservedSlot }
+        ];
+        scheduler.FlushFrame();
+        Assert.Equal("C", ReadPaneText(pane1));
+
+        // 2. DestroyInactiveTabPane = true mode: replacing Items at same index & same key also updates ContentText
+        tabs.DestroyInactiveTabPane = true;
+        scheduler.FlushFrame();
+        Assert.Equal("C", ReadPaneText(tabs.GetTabPaneNode("t1")));
+
+        tabs.Items =
+        [
+            new AntTabItem { Key = "t1", Label = "First DestroyMode", ContentText = "D" },
+            new AntTabItem { Key = "t2", Label = "Second Updated", Content = preservedSlot }
+        ];
+        scheduler.FlushFrame();
+        Assert.Equal("D", ReadPaneText(tabs.GetTabPaneNode("t1")));
+
+        tabs.Unmount(arena);
+        tabs.Dispose();
+        Assert.Equal(baseline, arena.ActiveCount);
+    }
+
+    [Fact]
     public void AntList_SlotsBorderedSplitSizesEmptyStateAndObservableKeyedUpdates_WorkAcrossThemes()
     {
         var scheduler = new ReactiveScheduler();
