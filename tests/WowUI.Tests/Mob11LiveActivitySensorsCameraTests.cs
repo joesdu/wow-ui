@@ -470,6 +470,296 @@ public sealed class Mob11LiveActivitySensorsCameraTests
         Assert.False(host.App.IsLabRoute.Value);
     }
 
+    [Fact]
+    public void AdmDynamicIsland_RetainedDom_PolishedButtons_SpringAnimation_FloatingOverlay_AndCleanWowUiRegionFiltering()
+    {
+        Assert.True(typeof(IThemeableComponent).IsAssignableFrom(typeof(DeliveryLiveIsland)));
+
+        using var host = new MobileShowcaseHost(
+            TargetPlatformKind.Android,
+            new SafeAreaInsets(Top: 32f, Right: 0f, Bottom: 24f, Left: 0f),
+            useGpuRenderer: true);
+        var clock = new ManualIslandTimeProvider();
+        host.Pipeline.AnimationClock = clock;
+
+        host.PlatformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        host.PlatformHost.OnSurfaceCreated(0xD151, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+        _ = host.RenderFrame(forceRender: true);
+
+        Assert.True(host.Session.HandleDeepLink("wowui://lab"));
+        _ = host.RenderFrame(forceRender: true);
+
+        // 1. Verify zero raw "&amp;" HTML entity leakage anywhere in mounted text nodes
+        Assert.False(ContainsSubtreeText(host.Arena, host.RootNode, "&amp;"));
+        Assert.False(FindNodeByText(host.Arena, host.RootNode, "1. Dynamic Island & Live Updates (.wowui)").IsNone);
+
+        // 2. Launch Dynamic Island and verify zero-destroy retained DOM across telemetry steps & expand/collapse
+        host.App.StartOrAdvanceLiveIsland();
+        _ = host.RenderFrame(forceRender: true);
+        Assert.True(host.App.LiveIslandActive.Value);
+        Assert.False(host.App.LiveIslandExpanded.Value);
+
+        var scrollContainer = FindNodeWithClass(host.Arena, host.RootNode, "mobile-scroll");
+        Assert.False(scrollContainer.IsNone);
+        var compactScrollBox = host.Arena.GetBoxModel(scrollContainer).BorderBox;
+
+        var destroyedCount = 0;
+        void OnDestroyed(NodeId _) => destroyedCount++;
+        host.Arena.NodeDestroyed += OnDestroyed;
+        try
+        {
+            // Four consecutive +25% live updates in compact & expanded states must destroy 0 nodes
+            for (var step = 0; step < 4; step++)
+            {
+                host.App.StartOrAdvanceLiveIsland();
+                clock.AdvanceMs(20);
+                _ = host.Session.RenderFrame(forceRender: false, deltaMs: 20.0);
+            }
+            Assert.Equal(0, destroyedCount);
+
+            // Expand pill via real touch hit-test on compact capsule
+            var compactPill = FindNodeWithClass(host.Arena, host.RootNode, "adm-island-compact");
+            Assert.False(compactPill.IsNone);
+            var pillBox = host.Arena.GetBoxModel(compactPill).BorderBox;
+            Assert.True(pillBox.Width > pillBox.Height * 2.5f, $"Compact pill should be horizontal capsule, got {pillBox.Width}x{pillBox.Height}");
+
+            TapCenter(host, pointerId: 10, pillBox, startMs: 100.0);
+            _ = host.Session.RenderFrame(forceRender: true, deltaMs: 16.0);
+            Assert.True(host.App.LiveIslandExpanded.Value);
+            Assert.Equal(0, destroyedCount);
+
+            // 3. Floating overlay isolation: expanding the Dynamic Island must NOT shift or resize .mobile-scroll
+            var expandedScrollBox = host.Arena.GetBoxModel(scrollContainer).BorderBox;
+            Assert.Equal(compactScrollBox.Y, expandedScrollBox.Y, precision: 2);
+            Assert.Equal(compactScrollBox.Height, expandedScrollBox.Height, precision: 2);
+
+            // 4. Verify 120Hz compositor spring animation starts on expand and settles to 0% idle frames after 300ms
+            Assert.True(host.Pipeline.HasActiveAnimations);
+            clock.AdvanceMs(320);
+            _ = host.Session.RenderFrame(forceRender: false, deltaMs: 320.0);
+            Assert.False(host.Pipeline.HasActiveAnimations);
+            Assert.False(host.Session.NeedsContinuousFrames);
+
+            // 5. Verify Collapse / Open / Dismiss buttons have horizontal pill padding (never squished circles!)
+            var collapseBtn = FindAncestorTag(host.Arena, FindNodeByText(host.Arena, host.RootNode, "Collapse"), ElementTag.Button);
+            var openBtn = FindAncestorTag(host.Arena, FindNodeByText(host.Arena, host.RootNode, "Open"), ElementTag.Button);
+            var dismissBtn = FindAncestorTag(host.Arena, FindNodeByText(host.Arena, host.RootNode, "Dismiss"), ElementTag.Button);
+            Assert.False(collapseBtn.IsNone);
+            Assert.False(openBtn.IsNone);
+            Assert.False(dismissBtn.IsNone);
+
+            foreach (var btn in new[] { collapseBtn, openBtn, dismissBtn })
+            {
+                var box = host.Arena.GetBoxModel(btn).BorderBox;
+                Assert.True(box.Height >= 32f, $"Expected button height >= 32px, got {box.Height}");
+                Assert.True(box.Width > box.Height * 2.0f, $"Expected horizontal pill button width > 2x height, got {box.Width}x{box.Height}");
+            }
+
+            // Also verify trailing ETA badge ("8 min" / "5 min" / etc.) is a horizontal pill, not a squished circle
+            var expTrailing = FindVisibleNodeWithClass(host.Arena, host.RootNode, "adm-island-trailing");
+            Assert.False(expTrailing.IsNone);
+            var trailBox = host.Arena.GetBoxModel(expTrailing).BorderBox;
+            Assert.True(trailBox.Width > trailBox.Height * 1.4f, $"Expected horizontal ETA pill badge, got {trailBox.Width}x{trailBox.Height}");
+
+            // Tap Collapse button via touch hit-test -> collapses with 0 destroyed nodes!
+            TapCenter(host, pointerId: 11, host.Arena.GetBoxModel(collapseBtn).BorderBox, startMs: 500.0);
+            _ = host.Session.RenderFrame(forceRender: true, deltaMs: 16.0);
+            Assert.False(host.App.LiveIslandExpanded.Value);
+            Assert.Equal(0, destroyedCount);
+        }
+        finally
+        {
+            host.Arena.NodeDestroyed -= OnDestroyed;
+        }
+
+        // 6. Enable .wowui subtree mount mode in expanded card: verify builtin duplicate header is hidden,
+        // compact/minimal data-island-region nodes are hidden, and DeliveryLiveIsland scoped CSS is applied!
+        host.App.ToggleLiveIslandExpanded();
+        host.App.SetIslandMountWowUiSubtree(true);
+        clock.AdvanceMs(300);
+        _ = host.Session.RenderFrame(forceRender: true, deltaMs: 300.0);
+
+        var builtinBody = FindNodeWithClass(host.Arena, host.RootNode, "adm-island-builtin-body");
+        Assert.False(builtinBody.IsNone);
+        Assert.Equal(LayoutDisplayMode.None, LayoutStyleTable.GetStyle(host.Arena, builtinBody).Display);
+
+        var compactRow = FindNodeWithClass(host.Arena, host.RootNode, "island-compact-row");
+        Assert.False(compactRow.IsNone);
+        Assert.Equal(LayoutDisplayMode.None, LayoutStyleTable.GetStyle(host.Arena, compactRow).Display);
+
+        var regionExpanded = FindNodeWithClass(host.Arena, host.RootNode, "region-expanded");
+        Assert.False(regionExpanded.IsNone);
+        Assert.Equal(LayoutDisplayMode.Flex, LayoutStyleTable.GetStyle(host.Arena, regionExpanded).Display);
+        Assert.NotEqual(0u, host.Arena.GetVisualStyle(regionExpanded).BackgroundRgba);
+    }
+
+    [Fact]
+    public void MobileSensors_HighFrequencyBurst_ThrottlesUiReadouts_AndStopButtonRemainsImmediatelyClickable()
+    {
+        using var host = new MobileShowcaseHost(
+            TargetPlatformKind.Android,
+            new SafeAreaInsets(Top: 32f, Right: 0f, Bottom: 24f, Left: 0f),
+            useGpuRenderer: true);
+
+        host.PlatformHost.OnAppLifecycleChanged(MobileAppLifecycleState.Resumed);
+        host.PlatformHost.OnSurfaceCreated(0xD152, physicalWidth: 1179, physicalHeight: 2556, scaleFactor: 3f);
+        _ = host.RenderFrame(forceRender: true);
+
+        Assert.True(host.Session.HandleDeepLink("wowui://lab"));
+        host.App.LabSectionKey.Value = "sensors";
+        _ = host.RenderFrame(forceRender: true);
+
+        // Scroll the sensors card bottom action row into the visible mobile viewport
+        var scrollNode = FindNodeWithClass(host.Arena, host.RootNode, "mobile-scroll");
+        Assert.False(scrollNode.IsNone);
+        var maxScrollY = LayoutStyleTable.GetScrollState(host.Arena, scrollNode).MaxScrollY;
+        if (maxScrollY > 0f)
+        {
+            _ = LayoutStyleTable.SetScrollOffset(host.Arena, scrollNode, 0f, maxScrollY);
+            _ = host.RenderFrame(forceRender: true);
+        }
+        var scrollOffsetY = LayoutStyleTable.GetScrollState(host.Arena, scrollNode).ScrollOffsetY;
+
+        // 1. Tap "Start IMU & Barometer" via real touch hit-testing
+        var startBtn = FindAncestorTag(host.Arena, FindNodeByText(host.Arena, host.RootNode, "Start IMU & Barometer"), ElementTag.Button);
+        Assert.False(startBtn.IsNone);
+        var startBox = host.Arena.GetBoxModel(startBtn).BorderBox;
+        TapCenter(host, pointerId: 21, new LayoutRect(startBox.X, startBox.Y - scrollOffsetY, startBox.Width, startBox.Height), startMs: 100.0);
+        _ = host.RenderFrame(forceRender: true);
+        Assert.True(host.App.SensorsActive.Value);
+
+        // 2. Flood 500 hardware sensor samples across 4 channels (simulating 120Hz multi-sensor burst)
+        var headlessSensors = Assert.IsType<HeadlessMobileSensorService>(host.Session.Platform.Sensors);
+        for (var i = 1; i <= 125; i++)
+        {
+            var t = 1000L + (i * 8L);
+            _ = headlessSensors.PushGyroscope(0.1f * (i & 7), -0.2f, 0.4f, t);
+            _ = headlessSensors.PushAccelerometer(0.2f, 0.3f, 9.81f, t);
+            _ = headlessSensors.PushMagnetometer(22f, -8f, 41f, t);
+            _ = headlessSensors.PushAttitudeQuaternion(0.05f, -0.04f, 0.1f, 0.99f, compassHeadingDegrees: (i * 3) % 360, timestampMillis: t);
+        }
+
+        _ = host.Session.RenderFrame(forceRender: false, deltaMs: 16.0);
+        Assert.Contains("rad/s", host.App.GyroReadoutText.Value, StringComparison.Ordinal);
+
+        // 3. Tap "Stop All Sensors" via real touch hit-testing -> must respond immediately on the first tap!
+        scrollOffsetY = LayoutStyleTable.GetScrollState(host.Arena, scrollNode).ScrollOffsetY;
+        var stopBtn = FindAncestorTag(host.Arena, FindNodeByText(host.Arena, host.RootNode, "Stop All Sensors"), ElementTag.Button);
+        Assert.False(stopBtn.IsNone);
+        var stopBox = host.Arena.GetBoxModel(stopBtn).BorderBox;
+        TapCenter(host, pointerId: 22, new LayoutRect(stopBox.X, stopBox.Y - scrollOffsetY, stopBox.Width, stopBox.Height), startMs: 800.0);
+        _ = host.RenderFrame(forceRender: true);
+
+        Assert.False(host.App.SensorsActive.Value);
+        Assert.Equal(MobileSensorMask.None, host.Session.Platform.Sensors.ActiveSensors);
+    }
+
+    private static void TapCenter(MobileShowcaseHost host, int pointerId, LayoutRect box, double startMs)
+    {
+        var cx = box.X + (box.Width * 0.5f);
+        var cy = box.Y + (box.Height * 0.5f);
+        host.DispatchTouch(new TouchPoint(pointerId, cx, cy, 1f, TouchPhase.Began), timestampMs: startMs);
+        host.DispatchTouch(new TouchPoint(pointerId, cx, cy, 1f, TouchPhase.Ended), timestampMs: startMs + 24.0);
+    }
+
+    private static bool ContainsSubtreeText(NodeArena arena, NodeId node, string needle)
+    {
+        if (node.IsNone || !arena.IsAlive(node)) return false;
+        var text = arena.GetText(node);
+        if (!string.IsNullOrEmpty(text) && text.Contains(needle, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            if (ContainsSubtreeText(arena, child, needle)) return true;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return false;
+    }
+
+    private static NodeId FindNodeByText(NodeArena arena, NodeId node, string exactText)
+    {
+        if (node.IsNone || !arena.IsAlive(node)) return NodeId.None;
+        if (string.Equals(arena.GetText(node), exactText, StringComparison.Ordinal))
+        {
+            return node;
+        }
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindNodeByText(arena, child, exactText);
+            if (!found.IsNone) return found;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
+    }
+
+    private static NodeId FindNodeWithClass(NodeArena arena, NodeId node, string className)
+    {
+        if (node.IsNone || !arena.IsAlive(node)) return NodeId.None;
+        if (CssAtomRegistry.TryGetId(className, out var atom) && arena.HasClassAtom(node, atom))
+        {
+            return node;
+        }
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindNodeWithClass(arena, child, className);
+            if (!found.IsNone) return found;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
+    }
+
+    private static NodeId FindVisibleNodeWithClass(NodeArena arena, NodeId node, string className)
+    {
+        if (node.IsNone || !arena.IsAlive(node)) return NodeId.None;
+        if (LayoutStyleTable.GetStyle(arena, node).Display == LayoutDisplayMode.None)
+        {
+            return NodeId.None;
+        }
+        if (CssAtomRegistry.TryGetId(className, out var atom) && arena.HasClassAtom(node, atom))
+        {
+            return node;
+        }
+
+        var child = arena.GetTopology(node).FirstChild;
+        while (!child.IsNone)
+        {
+            var found = FindVisibleNodeWithClass(arena, child, className);
+            if (!found.IsNone) return found;
+            child = arena.GetTopology(child).NextSibling;
+        }
+        return NodeId.None;
+    }
+
+    private static NodeId FindAncestorTag(NodeArena arena, NodeId node, ElementTag tag)
+    {
+        var cur = node;
+        while (!cur.IsNone && arena.IsAlive(cur))
+        {
+            if (arena.GetTag(cur) == tag) return cur;
+            cur = arena.GetTopology(cur).Parent;
+        }
+        return NodeId.None;
+    }
+
+    private sealed class ManualIslandTimeProvider : TimeProvider
+    {
+        private long _ticks = 1_000_000L;
+
+        public override long TimestampFrequency => 1_000L;
+
+        public override long GetTimestamp() => _ticks;
+
+        public void AdvanceMs(long ms) => _ticks += ms;
+    }
+
     private sealed class FakeIosLiveActivityDriver(string appGroupPath) : IIosLiveActivityNativeDriver
     {
         public int UpsertCallCount { get; private set; }

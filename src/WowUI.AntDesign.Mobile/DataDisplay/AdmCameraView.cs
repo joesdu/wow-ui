@@ -236,11 +236,12 @@ public sealed class AdmCameraView : AdmComponentBase
            .FlexRow()
            .AlignCenter()
            .Gap(6f)
-           .Padding(10f, 5f)
+           .Padding(5f, 10f)
            .BorderRadius(999f)
            .Background(new ColorRgba(15, 23, 42, 168))
            .Color(token.ColorWhite)
-           .FontSize(token.FontSizeXS);
+           .FontSize(token.FontSizeXS)
+           .WhiteSpaceNoWrap();
 
         css.Rule(".adm-camera-dot-live")
            .Width(8f)
@@ -279,26 +280,39 @@ public sealed class AdmCameraView : AdmComponentBase
            .FlexRow()
            .JustifyCenter()
            .AlignCenter()
-           .Height(32f)
-           .Padding(12f, 0f)
-           .BorderRadius(16f)
+           .Height(34f)
+           .Padding(0f, 14f)
+           .BorderRadius(17f)
            .BorderWidth(1f)
            .BorderColor(new ColorRgba(255, 255, 255, 56))
-           .Background(new ColorRgba(15, 23, 42, 178))
+           .Background(new ColorRgba(15, 23, 42, 186))
            .Color(token.ColorWhite)
-           .FontSize(token.FontSizeXS);
+           .FontSize(token.FontSizeXS)
+           .FontWeight(600)
+           .WhiteSpaceNoWrap();
+
+        css.Rule(".adm-camera-btn:active")
+           .Scale(0.96f)
+           .Background(new ColorRgba(30, 41, 59, 224));
 
         css.Rule(".adm-camera-shutter")
            .FlexRow()
            .JustifyCenter()
            .AlignCenter()
-           .Height(34f)
-           .Padding(16f, 0f)
-           .BorderRadius(17f)
-           .BorderWidth(0f)
+           .Height(36f)
+           .Padding(0f, 18f)
+           .BorderRadius(18f)
+           .BorderWidth(1f)
+           .BorderColor(new ColorRgba(255, 255, 255, 64))
            .Background(token.ColorPrimary)
            .Color(token.ColorWhite)
-           .FontSize(token.FontSizeXS);
+           .FontSize(token.FontSizeXS)
+           .FontWeight(700)
+           .WhiteSpaceNoWrap();
+
+        css.Rule(".adm-camera-shutter:active")
+           .Scale(0.96f)
+           .Opacity(0.88f);
     }
 
     /// <inheritdoc />

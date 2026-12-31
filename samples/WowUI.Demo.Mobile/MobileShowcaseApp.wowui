@@ -13,11 +13,13 @@
         />
         @if (LiveIslandActive.Value) {
           <div class="island-bar-slot">
-            <AdmDynamicIsland
-              IsExpanded={LiveIslandExpanded.Value}
-              OnExpandedChange={HandleIslandExpandedChange}
-              OnDeepLinkActivated={HandleIslandDeepLink}
-            />
+            <div class="island-bar-float">
+              <AdmDynamicIsland
+                IsExpanded={LiveIslandExpanded.Value}
+                OnExpandedChange={HandleIslandExpandedChange}
+                OnDeepLinkActivated={HandleIslandDeepLink}
+              />
+            </div>
           </div>
         }
       }
@@ -51,6 +53,7 @@
 
 <style scoped lang="css" token="AdmThemeToken">
 .mobile-shell {
+  position: relative;
   flex-direction: column;
   flex-grow: 1;
   width: 100%;
@@ -59,10 +62,23 @@
 }
 
 .island-bar-slot {
+  position: relative;
+  width: 100%;
+  height: 46px;
+  flex-shrink: 0;
+  z-index: 1100;
+  visibility: hidden;
+}
+
+.island-bar-float {
+  position: absolute;
+  top: 4px;
+  left: 12px;
+  right: 12px;
   flex-direction: column;
   align-items: center;
-  width: 100%;
-  padding: 4px 12px 0px 12px;
+  z-index: 1100;
+  visibility: hidden;
 }
 
 .mobile-scroll {

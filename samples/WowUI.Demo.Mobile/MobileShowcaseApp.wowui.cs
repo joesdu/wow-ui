@@ -480,7 +480,7 @@ public partial class MobileShowcaseApp : IThemeableComponent
                 MinimalText = minimal,
                 Progress = progress,
                 CountdownSeconds = sec,
-                IsExpress = false
+                IsExpress = true
             }
             : null;
 
@@ -666,10 +666,14 @@ public partial class MobileShowcaseApp : IThemeableComponent
         {
             sensors.Stop();
             SensorsActive.Value = false;
+            _lastSensorReadoutFormatTickMs = 0L;
+            _sensorReadoutDeferred = false;
             SensorTelemetryText.Value = "Sensors stopped (0 mW idle)";
         }
         else
         {
+            _lastSensorReadoutFormatTickMs = 0L;
+            _sensorReadoutDeferred = false;
             var active = sensors.Start(MobileSensorMask.All, ResolveSampleRate(SensorRateKey.Value));
             SensorsActive.Value = active != MobileSensorMask.None;
             UpdateSensorReadout();
@@ -813,31 +817,62 @@ public partial class MobileShowcaseApp : IThemeableComponent
         }
     }
 
+    private long _lastSensorReadoutFormatTickMs;
+    private bool _sensorReadoutDeferred;
+
     private void OnGyroscopeChanged(MobileVector3Sample sample)
     {
         _ = sample;
-        UpdateSensorReadout();
-        OnRequestRender?.Invoke();
+        RequestThrottledSensorReadoutUpdate();
     }
 
     private void OnAccelerometerChanged(MobileVector3Sample sample)
     {
         _ = sample;
-        UpdateSensorReadout();
-        OnRequestRender?.Invoke();
+        RequestThrottledSensorReadoutUpdate();
     }
 
     private void OnMagnetometerChanged(MobileVector3Sample sample)
     {
         _ = sample;
-        UpdateSensorReadout();
-        OnRequestRender?.Invoke();
+        RequestThrottledSensorReadoutUpdate();
     }
 
     private void OnAttitudeChanged(MobileAttitudeSample sample)
     {
         _ = sample;
-        UpdateSensorReadout();
+        RequestThrottledSensorReadoutUpdate();
+    }
+
+    private void RequestThrottledSensorReadoutUpdate()
+    {
+        var now = Environment.TickCount64;
+        if (_lastSensorReadoutFormatTickMs == 0L || now - _lastSensorReadoutFormatTickMs >= 32L)
+        {
+            _lastSensorReadoutFormatTickMs = now;
+            _sensorReadoutDeferred = false;
+            UpdateSensorReadout();
+            OnRequestRender?.Invoke();
+            return;
+        }
+
+        if (_sensorReadoutDeferred)
+        {
+            return;
+        }
+
+        _sensorReadoutDeferred = true;
+        _uiScheduler.PostToFrame(() =>
+        {
+            _sensorReadoutDeferred = false;
+            if (!SensorsActive.Value)
+            {
+                return;
+            }
+            _lastSensorReadoutFormatTickMs = Environment.TickCount64;
+            UpdateSensorReadout();
+            OnRequestRender?.Invoke();
+        });
         OnRequestRender?.Invoke();
     }
 

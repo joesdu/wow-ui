@@ -20,7 +20,7 @@
       />
 
       @if (ShowIslandSection()) {
-        <AdmCard Title="1. Dynamic Island &amp; Live Updates (.wowui)">
+        <AdmCard Title="1. Dynamic Island & Live Updates (.wowui)">
           <div class="card-stack">
             <div class="row-between">
               <text class="control-label">Scenario Preset</text>
@@ -295,7 +295,7 @@
           </div>
         </AdmCard>
 
-        <AdmCard Title="5. GNSS / GPS Geolocation &amp; Live Tracking">
+        <AdmCard Title="5. GNSS / GPS Geolocation & Live Tracking">
           <div class="card-stack">
             <div class="row-between">
               <text class="control-label">Accuracy Profile</text>

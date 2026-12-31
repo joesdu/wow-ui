@@ -268,7 +268,7 @@
       <AdmCard Title="Dynamic Island / Live Activity (.wowui)">
         <div class="card-stack">
           <AdmButton
-            Text="Open Full Hardware &amp; Island Lab ›"
+            Text="Open Full Hardware & Island Lab ›"
             Color={AdmButtonColor.Success}
             Fill={AdmButtonFill.Solid}
             Size={AdmButtonSize.Middle}
@@ -353,7 +353,7 @@
         </div>
       </AdmCard>
 
-      <AdmCard Title="Biometrics &amp; GPS Geolocation">
+      <AdmCard Title="Biometrics & GPS Geolocation">
         <div class="card-stack">
           <text class="telemetry-text">{Host.BiometricStatusText.Value}</text>
           <text class="telemetry-text">{Host.GpsStatusText.Value}</text>

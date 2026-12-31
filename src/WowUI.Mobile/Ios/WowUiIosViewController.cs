@@ -355,7 +355,7 @@ public sealed class WowUiIosViewController : UIViewController
         NSRunLoop.Main.BeginInvokeOnMainThread(() =>
         {
             Volatile.Write(ref _renderPending, 0);
-            if (IsForegroundActive)
+            if (IsForegroundActive && !ScheduleDisplayLinkFrameIfAvailable())
             {
                 _ = RenderAndFlush(reason, forceRender: false);
             }
@@ -945,6 +945,11 @@ public sealed class WowUiIosViewController : UIViewController
     private void OnSessionRenderRequested()
     {
         if (_disposed || _suppressRenderRequests || !IsForegroundActive || !_renderGate.OnRenderRequested())
+        {
+            return;
+        }
+
+        if (NSThread.IsMain && ScheduleDisplayLinkFrameIfAvailable())
         {
             return;
         }

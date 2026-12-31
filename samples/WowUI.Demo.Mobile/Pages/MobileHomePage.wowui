@@ -77,7 +77,7 @@
                 OnClick={HandleOpenImmersive}
               />
               <AdmButton
-                Text="Dynamic Island &amp; Hardware Lab ›"
+                Text="Dynamic Island & Hardware Lab ›"
                 Color={AdmButtonColor.Success}
                 Fill={AdmButtonFill.Solid}
                 Size={AdmButtonSize.Middle}

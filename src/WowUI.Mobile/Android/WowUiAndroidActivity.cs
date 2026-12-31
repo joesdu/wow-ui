@@ -967,9 +967,26 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         }
 
         Volatile.Write(ref _coalescedRenderReason, reason);
+
+        // Pace non-forced render requests onto AChoreographer VSync when already on MainLooper.
+        // Never invoke Activity.RunOnUiThread inline on MainLooper: it executes synchronously and
+        // starves Android InputEventReceiver MotionEvent touch delivery under high-frequency updates.
+        var isMainThread = Looper.MyLooper() == Looper.MainLooper;
+        if (isMainThread && !forceRender && Volatile.Read(ref _coalescedRenderForce) == 0 && ScheduleVsyncFrameIfAvailable())
+        {
+            return;
+        }
+
         if (Interlocked.CompareExchange(ref _coalescedRenderPending, 1, 0) == 0)
         {
-            RunOnUiThread(_coalescedRenderAction);
+            if (_mainHandler is { } handler)
+            {
+                _ = handler.Post(_coalescedRenderAction);
+            }
+            else if (!isMainThread)
+            {
+                RunOnUiThread(_coalescedRenderAction);
+            }
         }
     }
 
@@ -979,6 +996,11 @@ public abstract class WowUiAndroidActivity : Activity, ISurfaceHolderCallback, V
         var force = Interlocked.Exchange(ref _coalescedRenderForce, 0) != 0;
         var reason = Interlocked.Exchange(ref _coalescedRenderReason, null) ?? "RenderRequested";
         if (_destroying || !IsSurfaceAttached)
+        {
+            return;
+        }
+
+        if (!force && ScheduleVsyncFrameIfAvailable())
         {
             return;
         }
