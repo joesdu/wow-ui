@@ -157,10 +157,11 @@ public sealed class MarkdownStreamingParser
             return;
         }
 
+        var prevCommittedLineCount = _lines.Count;
         var changeStart = _source.Length;
         _source.Append(chunk);
         AppendLinesIncremental(chunk, changeStart);
-        Publish(new MarkdownSourceSpan(changeStart, chunk.Length), allowPrefixReuse: true, knownFullSource);
+        Publish(new MarkdownSourceSpan(changeStart, chunk.Length), allowPrefixReuse: true, knownFullSource, prevCommittedLineCount);
     }
 
     /// <summary>
@@ -169,7 +170,7 @@ public sealed class MarkdownStreamingParser
     /// </summary>
     public void Complete()
     {
-        Publish(new MarkdownSourceSpan(_source.Length, 0), allowPrefixReuse: true, knownFullSource: null);
+        Publish(new MarkdownSourceSpan(_source.Length, 0), allowPrefixReuse: true, knownFullSource: null, prevCommittedLineCount: _lines.Count);
     }
 
     /// <summary>Resets the parser state and optionally parses <paramref name="source"/> from scratch.</summary>
@@ -332,7 +333,7 @@ public sealed class MarkdownStreamingParser
         _lineOffsets.Add(startOffset);
     }
 
-    private void Publish(MarkdownSourceSpan changeSpan, bool allowPrefixReuse, string? knownFullSource)
+    private void Publish(MarkdownSourceSpan changeSpan, bool allowPrefixReuse, string? knownFullSource, int prevCommittedLineCount = 0)
     {
         if (_partial.Length > 0)
         {
@@ -411,19 +412,23 @@ public sealed class MarkdownStreamingParser
 
         if (allowPrefixReuse && !definitionsChanged && _cachedBlocks.Count > 0 && totalLineCount > 0)
         {
+            var committedLineCount = _lines.Count;
             for (var c = 0; c < _cachedBlocks.Count; c++)
             {
                 var entry = _cachedBlocks[c];
-                if (entry.EndLineExclusive >= totalLineCount)
+                if (entry.EndLineExclusive > prevCommittedLineCount || entry.EndLineExclusive >= totalLineCount)
                 {
                     break;
                 }
 
-                var hasFollowingSeparator = entry.EndLineExclusive < totalLineCount
-                    && (string.IsNullOrWhiteSpace(_linesView[entry.EndLineExclusive].Text)
-                        || (c + 1 < _cachedBlocks.Count && _cachedBlocks[c + 1].EndLineExclusive < totalLineCount));
+                var hasConfirmedFollowingBlock = c + 1 < _cachedBlocks.Count
+                    && _cachedBlocks[c + 1].EndLineExclusive <= prevCommittedLineCount
+                    && _cachedBlocks[c + 1].EndLineExclusive < totalLineCount;
+                var hasCommittedBlankSeparator = !CanContinueAcrossBlankLines(entry.Block)
+                    && entry.EndLineExclusive < committedLineCount
+                    && string.IsNullOrWhiteSpace(_linesView[entry.EndLineExclusive].Text);
 
-                if (!hasFollowingSeparator || IsUnclosedBlock(entry.Block))
+                if ((!hasConfirmedFollowingBlock && !hasCommittedBlankSeparator) || IsUnclosedBlock(entry.Block))
                 {
                     break;
                 }
@@ -564,6 +569,14 @@ public sealed class MarkdownStreamingParser
         MarkdownCodeBlock cb => !cb.IsClosed,
         MarkdownMermaidBlock mb => !mb.IsClosed,
         MarkdownMathBlock math => !math.IsClosed,
+        _ => false
+    };
+
+    private static bool CanContinueAcrossBlankLines(MarkdownBlock block) => block switch
+    {
+        MarkdownList => true,
+        MarkdownFootnoteDefinition => true,
+        MarkdownCodeBlock { IsFenced: false } => true,
         _ => false
     };
 

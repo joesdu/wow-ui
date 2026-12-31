@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using WowUI.LiveMarkdown;
 using Xunit;
@@ -102,6 +103,100 @@ public sealed class MarkdownEditorTests
         editor.Text.SetText("# after");
         Assert.IsType<MarkdownHeading>(Assert.Single(editor.Document.Blocks));
         Assert.Equal("# after", editor.Text.Text);
+    }
+
+    [Fact]
+    public void StreamingParser_LooseListsFootnotesAndIndentedCodeAcrossBlankLines_MatchFullResetUnderAllChunkBoundaries()
+    {
+        // 1. Direct Issue #71 reproduction: AppendChunk("- a\n\n") followed by AppendChunk("- b\n")
+        var issueParser = new MarkdownStreamingParser();
+        issueParser.AppendChunk("- a\n\n");
+        issueParser.AppendChunk("- b\n");
+
+        var fullIssueParser = new MarkdownStreamingParser();
+        fullIssueParser.Reset("- a\n\n- b\n");
+
+        var streamList = Assert.IsType<MarkdownList>(Assert.Single(issueParser.Document.Blocks));
+        var fullList = Assert.IsType<MarkdownList>(Assert.Single(fullIssueParser.Document.Blocks));
+        Assert.True(streamList.IsLoose);
+        Assert.Equal(fullList.IsLoose, streamList.IsLoose);
+        Assert.Equal(2, streamList.Items.Count);
+        Assert.Equal(fullList.Items.Count, streamList.Items.Count);
+
+        // 2. Comprehensive multi-block Markdown with loose lists, multi-paragraph list items, footnotes, and indented code across blank lines
+        const string sample =
+            "# Heading\n\n" +
+            "- item 1\n\n" +
+            "- item 2\n\n" +
+            "  item 2 second paragraph\n\n" +
+            "Normal paragraph.\n\n" +
+            "    code line 1\n\n" +
+            "    code line 2\n\n" +
+            "1. ordered one\n\n" +
+            "2. ordered two\n\n" +
+            "[^note]: first footnote line\n\n" +
+            "  second footnote line\n\n" +
+            "Trailing paragraph.\n";
+
+        var expectedParser = new MarkdownStreamingParser();
+        expectedParser.Reset(sample);
+        var expectedSummary = SummarizeBlocks(expectedParser.Document);
+
+        // Test 1-char, 3-char, and line-boundary chunking against full single-pass Reset
+        foreach (var step in new[] { 1, 2, 3, 7, 13 })
+        {
+            var streaming = new MarkdownStreamingParser();
+            for (var pos = 0; pos < sample.Length; pos += step)
+            {
+                var len = Math.Min(step, sample.Length - pos);
+                streaming.AppendChunk(sample.AsSpan(pos, len));
+            }
+            streaming.Complete();
+            Assert.Equal(expectedSummary, SummarizeBlocks(streaming.Document));
+        }
+
+        static string SummarizeBlocks(MarkdownDocument doc)
+        {
+            var sb = new StringBuilder();
+            AppendBlocksSummary(sb, doc.Blocks, depth: 0);
+            return sb.ToString();
+        }
+
+        static void AppendBlocksSummary(StringBuilder sb, IReadOnlyList<MarkdownBlock> blocks, int depth)
+        {
+            var pad = new string(' ', depth * 2);
+            for (var i = 0; i < blocks.Count; i++)
+            {
+                var b = blocks[i];
+                switch (b)
+                {
+                    case MarkdownHeading h:
+                        sb.AppendLine(CultureInfo.InvariantCulture, $"{pad}H{h.Level}:{h.Span.Start}..{h.Span.End}");
+                        break;
+                    case MarkdownParagraph p:
+                        sb.AppendLine(CultureInfo.InvariantCulture, $"{pad}P({p.Inlines.Count}):{p.Span.Start}..{p.Span.End}");
+                        break;
+                    case MarkdownList l:
+                        sb.AppendLine(CultureInfo.InvariantCulture, $"{pad}List(ord={l.Ordered},loose={l.IsLoose},items={l.Items.Count}):{l.Span.Start}..{l.Span.End}");
+                        for (var k = 0; k < l.Items.Count; k++)
+                        {
+                            sb.AppendLine(CultureInfo.InvariantCulture, $"{pad}  Item[{k}]:{l.Items[k].Span.Start}..{l.Items[k].Span.End}");
+                            AppendBlocksSummary(sb, l.Items[k].Blocks, depth + 2);
+                        }
+                        break;
+                    case MarkdownCodeBlock cb:
+                        sb.AppendLine(CultureInfo.InvariantCulture, $"{pad}Code(fenced={cb.IsFenced},closed={cb.IsClosed},code={cb.Code.Replace("\n", "\\n", StringComparison.Ordinal)}):{cb.Span.Start}..{cb.Span.End}");
+                        break;
+                    case MarkdownFootnoteDefinition fn:
+                        sb.AppendLine(CultureInfo.InvariantCulture, $"{pad}Footnote({fn.Label},#{fn.Index}):{fn.Span.Start}..{fn.Span.End}");
+                        AppendBlocksSummary(sb, fn.Blocks, depth + 1);
+                        break;
+                    default:
+                        sb.AppendLine(CultureInfo.InvariantCulture, $"{pad}{b.GetType().Name}:{b.Span.Start}..{b.Span.End}");
+                        break;
+                }
+            }
+        }
     }
 
     private sealed class OneByteReadStream(byte[] data) : Stream
