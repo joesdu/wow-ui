@@ -1,24 +1,24 @@
 # WowUI 版本策略、包分层与 Native AOT 兼容性保证（Versioning & Packaging）
 
-本文档定义 WowUI 的 **SemVer 2.0** 版本规范、**38 个 NuGet 包**的分层依赖拓扑、对标 Avalonia 的单包开箱编译与编译期/开发期程序集零残留隔离机制、Native AOT / 裁剪兼容性承诺、6 端 CI 验证状态与发布检查清单。完整版本变更见根目录 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)。
+本文档定义 WowUI 的 **SemVer 2.0** 版本规范、**39 个 NuGet 包**的分层依赖拓扑、对标 Avalonia 的单包开箱编译与编译期/开发期程序集零残留隔离机制、Native AOT / 裁剪兼容性承诺、6 端 CI 验证状态与发布检查清单。完整版本变更见根目录 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)。
 
 ---
 
 ## 1. SemVer 2.0 版本策略
 
-WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号在根目录 `Directory.Build.props` 的 `<Version>` 统一维护（所有 38 个 NuGet 包与 5 套 `dotnet new` 模板清单采用 **锁步版本（Lockstep Versioning）** 同步发布）：
+WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号在根目录 `Directory.Build.props` 的 `<Version>` 统一维护（所有 39 个 NuGet 包与 5 套 `dotnet new` 模板清单采用 **锁步版本（Lockstep Versioning）** 同步发布）：
 
 | 阶段 | 版本格式 | 兼容性承诺 |
 | :--- | :--- | :--- |
 | **Alpha 预发布（已完成）** | `0.1.0-alpha.1` ~ `0.1.0-alpha.2` | 早期架构奠基、全系组件库实机验证与宿主生态探索阶段（已在 BaGetter 测试源验证） |
-| **0.x 公开迭代（当前）** | `0.2.x`（当前为 **`0.2.1`**） | 稳定核心运行时（`WowUI` / `Core` / `Reactive` / `Style` / `Layout` / `Hosting` / `Router`）与 `.wowui` 语法，聚焦生产体验、跨端一致与社区反馈；任何调整均记录于 [CHANGELOG.md](../CHANGELOG.md) |
+| **0.x 公开迭代（当前）** | `0.2.x`（当前为 **`0.2.2`**） | 稳定核心运行时（`WowUI` / `Core` / `Reactive` / `Style` / `Layout` / `Hosting` / `Router`）与 `.wowui` 语法，聚焦生产体验、跨端一致与社区反馈；任何调整均记录于 [CHANGELOG.md](../CHANGELOG.md) |
 | **RC 预发布** | `1.0.0-rc.N` | 冻结全部公共 API 签名，仅修复阻断级缺陷与性能回归 |
 | **稳定版 `1.0.0+`** | `MAJOR.MINOR.PATCH` | `PATCH` 仅含向后兼容缺陷修复；`MINOR` 仅增向后兼容功能；`MAJOR` 方可引入破坏性 API 变更（并至少提前一个 `MINOR` 标注 `[Obsolete]`） |
 
 所有可打包项目统一采用：
 - **许可证**：`MIT`（`<PackageLicenseExpression>MIT</PackageLicenseExpression>`，根目录附完整 [LICENSE](../LICENSE)）
 - **仓库与项目元数据**：统一声明 `<RepositoryType>git</RepositoryType>`、`<RepositoryUrl>https://github.com/joesdu/wow-ui</RepositoryUrl>`、`<PackageProjectUrl>https://joesdu.github.io/wow-ui/</PackageProjectUrl>` 与 `<PackageReleaseNotes>`
-- **符号包**：所有 **35 个运行时库**同步产出 `.snupkg`（`<IncludeSymbols>true</IncludeSymbols>`、`<SymbolPackageFormat>snupkg</SymbolPackageFormat>`）；仅纯聚合元包 `WowUI`、纯分析器包 `WowUI.Compiler` 与纯模板包 `WowUI.Templates` 关闭 `.snupkg`
+- **符号包**：所有 **36 个运行时库**同步产出 `.snupkg`（`<IncludeSymbols>true</IncludeSymbols>`、`<SymbolPackageFormat>snupkg</SymbolPackageFormat>`）；仅纯聚合元包 `WowUI`、纯分析器包 `WowUI.Compiler` 与纯模板包 `WowUI.Templates` 关闭 `.snupkg`
 - **确定性构建**：`<Deterministic>true</Deterministic>`，CI 环境下自动开启 `<ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>`
 - **包内文档**：所有 `.nupkg` 均内置根 `README.md`（`<PackageReadmeFile>README.md</PackageReadmeFile>`）
 
@@ -26,7 +26,7 @@ WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号�
 
 ## 2. NuGet 包分层与依赖图
 
-WowUI 将全部 **38 个可打包项目**划分为 8 个清晰层次（`samples/*`、`tests/*`、`benchmarks/*`、`tooling/*` 与独立 AOT CLI `WowUI.LanguageServer` 均通过 `Directory.Build.props` 设为 `<IsPackable>false</IsPackable>`）：
+WowUI 将全部 **39 个可打包项目**划分为 8 个清晰层次（`samples/*`、`tests/*`、`benchmarks/*`、`tooling/*` 与独立 AOT CLI `WowUI.LanguageServer` 均通过 `Directory.Build.props` 设为 `<IsPackable>false</IsPackable>`）：
 
 ```mermaid
 flowchart BT
@@ -108,7 +108,7 @@ flowchart BT
     TPL["WowUI.Templates (dotnet new Template Pack)"]
 ```
 
-### 2.1 全量 38 个 NuGet 包清单
+### 2.1 全量 39 个 NuGet 包清单
 
 | 分层 | Package ID | TFM | `.snupkg` | 关键第三方依赖 | 职责 |
 | :--- | :--- | :--- | :-: | :--- | :--- |
@@ -133,7 +133,8 @@ flowchart BT
 | | `WowUI.Mobile` | `net11.0`（条件 `android`/`ios`） | 是 | `Microsoft.Extensions.Hosting`（传递 `WowUI.Compiler`） | **移动端一站式应用宿主**：统一 `IWowUIBuilder`、DI、`MobilePlatformHost`、Impeller 后端、触控路由、安全区与软键盘同步、Surface 重建保护 |
 | | `WowUI.Browser` | `net11.0` | 是 | `Microsoft.Extensions.Hosting`（传递 `WowUI.Compiler`） | **浏览器 Skwasm 一站式应用宿主**：统一 `IWowUIBuilder`、DI、`BrowserPlatformHost`、`SkiaWasmRenderBackend`、合并 `rAF` 渲染循环、ARIA 镜像、文件选择与外部拖放 |
 | | `WowUI.Router` | `net11.0` | 是 | 无（传递 `WowUI.Hosting`） | **独立零反射声明式路由（`D-12`）**：强类型静态路由表、路径与查询参数提取、嵌套 `<RouterOutlet />`、`<RouterLink />`、同步/异步导航守卫、`UseRouter()` |
-| **控件与组件库（9）** | `WowUI.Controls` | `net11.0` | 是 | 无 | `ScrollView`、`VirtualListHost`、`OverlayPositioner`、`PortalOverlayManager`、`TextEditModel`、`DeclarativeUi` |
+| **控件与组件库（10）** | `WowUI.Controls` | `net11.0` | 是 | 无 | `ScrollView`、`VirtualListHost`、`OverlayPositioner`、`PortalOverlayManager`、`TextEditModel`、`DeclarativeUi`、打印导出（`PdfExporter`/`XlsxExporter`/`HtmlExporter`/`CsvExporter`/`PngPageExporter`）与一维/Data Matrix 条码编码核心 |
+| | `WowUI.Reporting` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | 独立零反射带区报表运行时引擎（`ReportDocumentEngine`/`ReportViewer`）、多格式一致导出打印与三栏可视化报表设计器（`ReportDesigner`） |
 | | `WowUI.LiveMarkdown` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | 原生 GPU 流式 Markdown 渲染器与编辑器（17 语言代码高亮、纯 C# LaTeX、原生矢量 Mermaid、文本搜索与异步图片加载） |
 | | `WowUI.AntDesign` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`） | Ant Design v5/v6 完整 70 组件（102 组 `.wowui` + `.wowui.cs`）、57 组组件 Token、86 内置图标、`.UseAntDesign()` 与全套 `SemanticsTree` |
 | | `WowUI.AntDesign.Mobile` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`，零桌面 AntD 依赖） | Ant Design Mobile v5 移动端 69 组件、`AdmThemeToken`、30 矢量图标、`.UseAntDesignMobile()` 与 `SemanticsTree` |
@@ -155,9 +156,9 @@ flowchart BT
 
 ### 2.2 推荐消费者安装组合（类 Avalonia 标准 NuGet 模式）
 
-- **脚手架一键起步（推荐）**：`dotnet new install WowUI.Templates::0.2.1`（生成标准 `<PackageReference>` 项目，可直接在 Visual Studio / Rider NuGet 包管理器一键升级）
+- **脚手架一键起步（推荐）**：`dotnet new install WowUI.Templates::0.2.2`（生成标准 `<PackageReference>` 项目，可直接在 Visual Studio / Rider NuGet 包管理器一键升级）
 - **跨平台共享 UI / Views / ViewModels 类库**：仅需 **1 个包** **`WowUI`**（或者仅装 1 个设计系统包 `WowUI.ArcDesign` / `WowUI.AntDesign`，已自动包含核心框架与 `.wowui` / `[DesignToken]` / MVVM 源生成器，**无需**单独安装 `WowUI.Compiler` 或 `WowUI.Mvvm`）
-- **动态加载插件类库（`EnableDynamicLoading=true`）**：仅需 **1 个包** `<PackageReference Include="WowUI" Version="0.2.1" ExcludeAssets="runtime" />`（或对 `WowUI.ArcDesign` 设 `ExcludeAssets="runtime"`），正常编译 `.wowui` 且输出目录与 `deps.json` **0 个 WowUI 运行时 DLL**
+- **动态加载插件类库（`EnableDynamicLoading=true`）**：仅需 **1 个包** `<PackageReference Include="WowUI" Version="0.2.2" ExcludeAssets="runtime" />`（或对 `WowUI.ArcDesign` 设 `ExcludeAssets="runtime"`），正常编译 `.wowui` 且输出目录与 `deps.json` **0 个 WowUI 运行时 DLL**
 - **原生桌面应用（Windows / macOS / Linux，`D-05` / `D-11`）**：`WowUI.Desktop` + 可选开发期 `WowUI.Desktop.DevTools`（无需写 `Condition`，Release 自动 0 DLL 剥离）+ 按需添加 `WowUI.ArcDesign` 或 `WowUI.AntDesign` + 可选 `WowUI.Router`
 - **移动端应用（Android / iOS）**：`WowUI.Mobile` + 可选 `WowUI.Mobile.DevTools` + `WowUI.AntDesign.Mobile`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
 - **WebAssembly 浏览器应用（Skwasm / Skia WASM，`D-01`）**：`WowUI.Browser` + `WowUI.AntDesign`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
@@ -250,6 +251,6 @@ WowUI.Compiler.<version>.nupkg
    ```powershell
    .\build\pack.ps1
    ```
-   确认全部 **38 个 `.nupkg`** 与 **35 个 `.snupkg`** 产物完整、`WowUI` 顶层聚合包与 `WowUI.Core` 自动传递 `WowUI.Compiler`、`WowUI.Desktop.DevTools` 在 `Release` 发布下 0 开发期/编译期 DLL 残留，且仓库外单包消费者、桌面消费者与 5 模板隔离蜂巢全部通过 `[NuGetSmoke] PASS` / `[DesktopNuGetSmoke] PASS` / `[TemplatesSmoke] PASS`。
+   确认全部 **39 个 `.nupkg`** 与 **36 个 `.snupkg`** 产物完整、`WowUI` 顶层聚合包与 `WowUI.Core` 自动传递 `WowUI.Compiler`、`WowUI.Desktop.DevTools` 在 `Release` 发布下 0 开发期/编译期 DLL 残留，且仓库外单包消费者、桌面消费者与 5 模板隔离蜂巢全部通过 `[NuGetSmoke] PASS` / `[DesktopNuGetSmoke] PASS` / `[TemplatesSmoke] PASS`。
 5. **CI 多平台矩阵通过**：确认 `.github/workflows/ci.yml` 全部 8 个作业（含 6 端构建、视觉回归门禁与 VS Code 扩展测试）全绿。
 6. **发布与推送**：经仓库维护者明确批准后，通过 `build/push.ps1`（BaGetter 测试源）或推送 SemVer 标签触发 `.github/workflows/release.yml` 发布 NuGet 包、VS Code Marketplace 与 Visual Studio Marketplace 扩展，并确认 `.github/workflows/pages.yml` 刷新在线 Skwasm Playground。

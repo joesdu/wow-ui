@@ -25,7 +25,7 @@ WowUI 天生面向 **确定性编译期检查 + 零反射 Native AOT + 无头自
 ## 3. 快速提示词模板
 
 ```text
-请使用 WowUI（.NET 11 / C# 15 / Native AOT 零反射，v0.2.1）创建一个名为 SettingsView.wowui 的设置页组件：
+请使用 WowUI（.NET 11 / C# 15 / Native AOT 零反射，v0.2.2）创建一个名为 SettingsView.wowui 的设置页组件：
 - 采用 C+D @component 语法与 <style scoped lang="less" token="AliasToken">
 - 使用 WowUI.AntDesign（AntCard、AntSwitch、AntSelect、AntButton）与 WowUI.Reactive.Signal<T>
 - 所有颜色与间距使用 {token.*}，支持 Light / Dark / Compact 零分配换肤

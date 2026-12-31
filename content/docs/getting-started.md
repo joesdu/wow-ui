@@ -32,8 +32,8 @@ WowUI 按清晰的分层锁步发布 **38 个 NuGet 包**（版本 **`0.2.1`**�
 安装官方 `dotnet new` 模板包 `WowUI.Templates`（内置 `wowui-desktop`、`wowui-antd`、`wowui-arc`、`wowui-mobile`、`wowui-wasm` 五套模板，生成的项目均为标准 `<PackageReference>`，可直接在 IDE NuGet 管理器一键升级）：
 
 ```powershell
-# 安装 0.2.1 官方模板包（支持 NuGet 源、BaGetter 源或本地 artifacts/nupkgs/WowUI.Templates.0.2.1.nupkg）
-dotnet new install WowUI.Templates::0.2.1
+# 安装 0.2.1 官方模板包（支持 NuGet 源、BaGetter 源或本地 artifacts/nupkgs/WowUI.Templates.0.2.2.nupkg）
+dotnet new install WowUI.Templates::0.2.2
 
 # 创建最小桌面应用（支持 --fps vsync|60|120|144|uncapped）
 dotnet new wowui-desktop -n MyWowApp
@@ -62,13 +62,13 @@ dotnet new wowui-wasm -n MyWasmApp
 
   <ItemGroup>
     <!-- 通用主机（DI / 配置 / 日志）+ 原生窗口 + Impeller 渲染 + 输入/拖放路由 + 渲染循环 + .wowui 源生成器 -->
-    <PackageReference Include="WowUI.Desktop" Version="0.2.1" />
+    <PackageReference Include="WowUI.Desktop" Version="0.2.2" />
     <!-- 可选开发期工具：无需写 Condition，Release 构建/发布自动从 bin/、publish/ 与 deps.json 完全剥离 -->
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.2.1" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.2.2" />
     <!-- 可选 UI 库：通过 builder.UseAntDesign() 接入；Arc Design 为 WowUI.ArcDesign + UseArcDesign() -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.2.1" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.2.2" />
     <!-- 可选零反射声明式路由：通过 builder.UseRouter(...) 接入 -->
-    <PackageReference Include="WowUI.Router" Version="0.2.1" />
+    <PackageReference Include="WowUI.Router" Version="0.2.2" />
   </ItemGroup>
 </Project>
 ```
@@ -106,7 +106,7 @@ dotnet new wowui-wasm -n MyWasmApp
   - 移动端（Android Vulkan/GLES / iOS Metal 静态 `impeller.framework`）：`WowUI.Mobile`（底层 `WowUI.Platform.Mobile`）
   - 浏览器 WebAssembly（Skwasm / Skia WASM `SkiaWasmRenderBackend`）：`WowUI.Browser`（底层 `WowUI.Platform.Browser`）
 - **声明式路由（`D-12`）**：`WowUI.Router`（零反射静态路由表、嵌套 `<RouterOutlet />` 与导航守卫）
-- **官方脚手架模板**：`WowUI.Templates`（`dotnet new install WowUI.Templates::0.2.1`）
+- **官方脚手架模板**：`WowUI.Templates`（`dotnet new install WowUI.Templates::0.2.2`）
 - **Debug 热重载与 F12 调试器**：桌面端直接安装 `WowUI.Desktop.DevTools`（移动端安装 `WowUI.Mobile.DevTools`）并调用一行 `builder.UseDeveloperTools()`，Debug 自动激活，Release 构建与发布自动物理剥离至 0 个开发期/编译期 DLL
 
 ### 本地打包与离线验证（仓库内开发）

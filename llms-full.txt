@@ -1,6 +1,6 @@
-# WowUI - Full Documentation Context (v0.2.1)
+# WowUI - Full Documentation Context (v0.2.2)
 
-> Generated on 2026-12-30 from https://github.com/joesdu/wow-ui (39 lockstep NuGet packages, VS/VS Code extensions v0.4.2).
+> Generated on 2027-01-01 from https://github.com/joesdu/wow-ui (39 lockstep NuGet packages, VS/VS Code extensions v0.4.2).
 
 ================================================================================
 # DOC: 项目总览与核心特性 (README.md)
@@ -10,7 +10,7 @@
 **简体中文** | [English](README.en.md)
 
 [![.NET 11](https://img.shields.io/badge/.NET-11%20%7C%20C%23%2015-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-[![Version](https://img.shields.io/badge/version-0.2.1-1677FF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.2-1677FF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
 [![Online Playground](https://img.shields.io/badge/Playground-WASM%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
@@ -111,7 +111,7 @@ code --install-extension wowui-vscode-win32-x64-0.4.2.vsix
 安装官方脚手架包 `WowUI.Templates`（内置 5 套标准 `<PackageReference>` 项目模板，可直接在 IDE NuGet 包管理器中一键升级版本）：
 
 ```powershell
-# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.2.1）
+# 安装最新版本官方模板包（或指定版本：dotnet new install WowUI.Templates::0.2.2）
 dotnet new install WowUI.Templates
 
 # 查看已安装的 WowUI 模板
@@ -155,15 +155,15 @@ WowUI 采用对标 **Avalonia** 的单包聚合与编译期资产自动传递设
 
   <ItemGroup>
     <!-- 默认内置轻量 WowUI.Rendering.Gpu（Win D3D11 / Mac Metal / Linux GLES3，零外部原生 DLL） -->
-    <PackageReference Include="WowUI.Desktop" Version="0.2.1" />
+    <PackageReference Include="WowUI.Desktop" Version="0.2.2" />
     <!-- 可选开发期 F12 工作台与热重载：无需写 Condition，Release 构建/发布自动 0 DLL 剥离 -->
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.2.1" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.2.2" />
     <!-- 按需选择 UI 组件库与可选能力 -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.2.1" />
-    <PackageReference Include="WowUI.Router" Version="0.2.1" />
-    <PackageReference Include="WowUI.Reactive.R3" Version="0.2.1" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.2.2" />
+    <PackageReference Include="WowUI.Router" Version="0.2.2" />
+    <PackageReference Include="WowUI.Reactive.R3" Version="0.2.2" />
     <!-- 可选：如需切换至 Flutter Impeller（Vulkan / Metal）后端，按需添加 WowUI.Rendering.Impeller -->
-    <!-- <PackageReference Include="WowUI.Rendering.Impeller" Version="0.2.1" /> -->
+    <!-- <PackageReference Include="WowUI.Rendering.Impeller" Version="0.2.2" /> -->
   </ItemGroup>
 </Project>
 ```
@@ -176,7 +176,7 @@ WowUI 采用对标 **Avalonia** 的单包聚合与编译期资产自动传递设
   </PropertyGroup>
   <ItemGroup>
     <!-- 仅需 1 个顶层包（若类库直接使用 ArcDesign / AntDesign，也可只引对应 UI 库 1 个包） -->
-    <PackageReference Include="WowUI" Version="0.2.1" />
+    <PackageReference Include="WowUI" Version="0.2.2" />
   </ItemGroup>
 </Project>
 ```
@@ -189,7 +189,7 @@ WowUI 采用对标 **Avalonia** 的单包聚合与编译期资产自动传递设
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="WowUI" Version="0.2.1" ExcludeAssets="runtime" />
+    <PackageReference Include="WowUI" Version="0.2.2" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>
 ```
@@ -680,8 +680,8 @@ WowUI 按清晰的分层锁步发布 **38 个 NuGet 包**（版本 **`0.2.1`**�
 安装官方 `dotnet new` 模板包 `WowUI.Templates`（内置 `wowui-desktop`、`wowui-antd`、`wowui-arc`、`wowui-mobile`、`wowui-wasm` 五套模板，生成的项目均为标准 `<PackageReference>`，可直接在 IDE NuGet 管理器一键升级）：
 
 ```powershell
-# 安装 0.2.1 官方模板包（支持 NuGet 源、BaGetter 源或本地 artifacts/nupkgs/WowUI.Templates.0.2.1.nupkg）
-dotnet new install WowUI.Templates::0.2.1
+# 安装 0.2.1 官方模板包（支持 NuGet 源、BaGetter 源或本地 artifacts/nupkgs/WowUI.Templates.0.2.2.nupkg）
+dotnet new install WowUI.Templates::0.2.2
 
 # 创建最小桌面应用（支持 --fps vsync|60|120|144|uncapped）
 dotnet new wowui-desktop -n MyWowApp
@@ -710,13 +710,13 @@ dotnet new wowui-wasm -n MyWasmApp
 
   <ItemGroup>
     <!-- 通用主机（DI / 配置 / 日志）+ 原生窗口 + Impeller 渲染 + 输入/拖放路由 + 渲染循环 + .wowui 源生成器 -->
-    <PackageReference Include="WowUI.Desktop" Version="0.2.1" />
+    <PackageReference Include="WowUI.Desktop" Version="0.2.2" />
     <!-- 可选开发期工具：无需写 Condition，Release 构建/发布自动从 bin/、publish/ 与 deps.json 完全剥离 -->
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.2.1" />
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.2.2" />
     <!-- 可选 UI 库：通过 builder.UseAntDesign() 接入；Arc Design 为 WowUI.ArcDesign + UseArcDesign() -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.2.1" />
+    <PackageReference Include="WowUI.AntDesign" Version="0.2.2" />
     <!-- 可选零反射声明式路由：通过 builder.UseRouter(...) 接入 -->
-    <PackageReference Include="WowUI.Router" Version="0.2.1" />
+    <PackageReference Include="WowUI.Router" Version="0.2.2" />
   </ItemGroup>
 </Project>
 ```
@@ -754,7 +754,7 @@ dotnet new wowui-wasm -n MyWasmApp
   - 移动端（Android Vulkan/GLES / iOS Metal 静态 `impeller.framework`）：`WowUI.Mobile`（底层 `WowUI.Platform.Mobile`）
   - 浏览器 WebAssembly（Skwasm / Skia WASM `SkiaWasmRenderBackend`）：`WowUI.Browser`（底层 `WowUI.Platform.Browser`）
 - **声明式路由（`D-12`）**：`WowUI.Router`（零反射静态路由表、嵌套 `<RouterOutlet />` 与导航守卫）
-- **官方脚手架模板**：`WowUI.Templates`（`dotnet new install WowUI.Templates::0.2.1`）
+- **官方脚手架模板**：`WowUI.Templates`（`dotnet new install WowUI.Templates::0.2.2`）
 - **Debug 热重载与 F12 调试器**：桌面端直接安装 `WowUI.Desktop.DevTools`（移动端安装 `WowUI.Mobile.DevTools`）并调用一行 `builder.UseDeveloperTools()`，Debug 自动激活，Release 构建与发布自动物理剥离至 0 个开发期/编译期 DLL
 
 ### 本地打包与离线验证（仓库内开发）
@@ -1115,7 +1115,7 @@ WowUI 天生面向 **确定性编译期检查 + 零反射 Native AOT + 无头自
 ## 3. 快速提示词模板
 
 ```text
-请使用 WowUI（.NET 11 / C# 15 / Native AOT 零反射，v0.2.1）创建一个名为 SettingsView.wowui 的设置页组件：
+请使用 WowUI（.NET 11 / C# 15 / Native AOT 零反射，v0.2.2）创建一个名为 SettingsView.wowui 的设置页组件：
 - 采用 C+D @component 语法与 <style scoped lang="less" token="AliasToken">
 - 使用 WowUI.AntDesign（AntCard、AntSwitch、AntSelect、AntButton）与 WowUI.Reactive.Signal<T>
 - 所有颜色与间距使用 {token.*}，支持 Light / Dark / Compact 零分配换肤
@@ -2960,25 +2960,25 @@ Swapchain=24.9ms | FontRead=1.5ms (3.3MB) | FontReg=8.0ms | MountTheme=7.4ms | F
 
 # WowUI 版本策略、包分层与 Native AOT 兼容性保证（Versioning & Packaging）
 
-本文档定义 WowUI 的 **SemVer 2.0** 版本规范、**38 个 NuGet 包**的分层依赖拓扑、对标 Avalonia 的单包开箱编译与编译期/开发期程序集零残留隔离机制、Native AOT / 裁剪兼容性承诺、6 端 CI 验证状态与发布检查清单。完整版本变更见根目录 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)。
+本文档定义 WowUI 的 **SemVer 2.0** 版本规范、**39 个 NuGet 包**的分层依赖拓扑、对标 Avalonia 的单包开箱编译与编译期/开发期程序集零残留隔离机制、Native AOT / 裁剪兼容性承诺、6 端 CI 验证状态与发布检查清单。完整版本变更见根目录 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)。
 
 ---
 
 ## 1. SemVer 2.0 版本策略
 
-WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号在根目录 `Directory.Build.props` 的 `<Version>` 统一维护（所有 38 个 NuGet 包与 5 套 `dotnet new` 模板清单采用 **锁步版本（Lockstep Versioning）** 同步发布）：
+WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号在根目录 `Directory.Build.props` 的 `<Version>` 统一维护（所有 39 个 NuGet 包与 5 套 `dotnet new` 模板清单采用 **锁步版本（Lockstep Versioning）** 同步发布）：
 
 | 阶段 | 版本格式 | 兼容性承诺 |
 | :--- | :--- | :--- |
 | **Alpha 预发布（已完成）** | `0.1.0-alpha.1` ~ `0.1.0-alpha.2` | 早期架构奠基、全系组件库实机验证与宿主生态探索阶段（已在 BaGetter 测试源验证） |
-| **0.x 公开迭代（当前）** | `0.2.x`（当前为 **`0.2.1`**） | 稳定核心运行时（`WowUI` / `Core` / `Reactive` / `Style` / `Layout` / `Hosting` / `Router`）与 `.wowui` 语法，聚焦生产体验、跨端一致与社区反馈；任何调整均记录于 [CHANGELOG.md](../CHANGELOG.md) |
+| **0.x 公开迭代（当前）** | `0.2.x`（当前为 **`0.2.2`**） | 稳定核心运行时（`WowUI` / `Core` / `Reactive` / `Style` / `Layout` / `Hosting` / `Router`）与 `.wowui` 语法，聚焦生产体验、跨端一致与社区反馈；任何调整均记录于 [CHANGELOG.md](../CHANGELOG.md) |
 | **RC 预发布** | `1.0.0-rc.N` | 冻结全部公共 API 签名，仅修复阻断级缺陷与性能回归 |
 | **稳定版 `1.0.0+`** | `MAJOR.MINOR.PATCH` | `PATCH` 仅含向后兼容缺陷修复；`MINOR` 仅增向后兼容功能；`MAJOR` 方可引入破坏性 API 变更（并至少提前一个 `MINOR` 标注 `[Obsolete]`） |
 
 所有可打包项目统一采用：
 - **许可证**：`MIT`（`<PackageLicenseExpression>MIT</PackageLicenseExpression>`，根目录附完整 [LICENSE](../LICENSE)）
 - **仓库与项目元数据**：统一声明 `<RepositoryType>git</RepositoryType>`、`<RepositoryUrl>https://github.com/joesdu/wow-ui</RepositoryUrl>`、`<PackageProjectUrl>https://joesdu.github.io/wow-ui/</PackageProjectUrl>` 与 `<PackageReleaseNotes>`
-- **符号包**：所有 **35 个运行时库**同步产出 `.snupkg`（`<IncludeSymbols>true</IncludeSymbols>`、`<SymbolPackageFormat>snupkg</SymbolPackageFormat>`）；仅纯聚合元包 `WowUI`、纯分析器包 `WowUI.Compiler` 与纯模板包 `WowUI.Templates` 关闭 `.snupkg`
+- **符号包**：所有 **36 个运行时库**同步产出 `.snupkg`（`<IncludeSymbols>true</IncludeSymbols>`、`<SymbolPackageFormat>snupkg</SymbolPackageFormat>`）；仅纯聚合元包 `WowUI`、纯分析器包 `WowUI.Compiler` 与纯模板包 `WowUI.Templates` 关闭 `.snupkg`
 - **确定性构建**：`<Deterministic>true</Deterministic>`，CI 环境下自动开启 `<ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>`
 - **包内文档**：所有 `.nupkg` 均内置根 `README.md`（`<PackageReadmeFile>README.md</PackageReadmeFile>`）
 
@@ -2986,7 +2986,7 @@ WowUI 严格遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本号�
 
 ## 2. NuGet 包分层与依赖图
 
-WowUI 将全部 **38 个可打包项目**划分为 8 个清晰层次（`samples/*`、`tests/*`、`benchmarks/*`、`tooling/*` 与独立 AOT CLI `WowUI.LanguageServer` 均通过 `Directory.Build.props` 设为 `<IsPackable>false</IsPackable>`）：
+WowUI 将全部 **39 个可打包项目**划分为 8 个清晰层次（`samples/*`、`tests/*`、`benchmarks/*`、`tooling/*` 与独立 AOT CLI `WowUI.LanguageServer` 均通过 `Directory.Build.props` 设为 `<IsPackable>false</IsPackable>`）：
 
 ```mermaid
 flowchart BT
@@ -3068,7 +3068,7 @@ flowchart BT
     TPL["WowUI.Templates (dotnet new Template Pack)"]
 ```
 
-### 2.1 全量 38 个 NuGet 包清单
+### 2.1 全量 39 个 NuGet 包清单
 
 | 分层 | Package ID | TFM | `.snupkg` | 关键第三方依赖 | 职责 |
 | :--- | :--- | :--- | :-: | :--- | :--- |
@@ -3093,7 +3093,8 @@ flowchart BT
 | | `WowUI.Mobile` | `net11.0`（条件 `android`/`ios`） | 是 | `Microsoft.Extensions.Hosting`（传递 `WowUI.Compiler`） | **移动端一站式应用宿主**：统一 `IWowUIBuilder`、DI、`MobilePlatformHost`、Impeller 后端、触控路由、安全区与软键盘同步、Surface 重建保护 |
 | | `WowUI.Browser` | `net11.0` | 是 | `Microsoft.Extensions.Hosting`（传递 `WowUI.Compiler`） | **浏览器 Skwasm 一站式应用宿主**：统一 `IWowUIBuilder`、DI、`BrowserPlatformHost`、`SkiaWasmRenderBackend`、合并 `rAF` 渲染循环、ARIA 镜像、文件选择与外部拖放 |
 | | `WowUI.Router` | `net11.0` | 是 | 无（传递 `WowUI.Hosting`） | **独立零反射声明式路由（`D-12`）**：强类型静态路由表、路径与查询参数提取、嵌套 `<RouterOutlet />`、`<RouterLink />`、同步/异步导航守卫、`UseRouter()` |
-| **控件与组件库（9）** | `WowUI.Controls` | `net11.0` | 是 | 无 | `ScrollView`、`VirtualListHost`、`OverlayPositioner`、`PortalOverlayManager`、`TextEditModel`、`DeclarativeUi` |
+| **控件与组件库（10）** | `WowUI.Controls` | `net11.0` | 是 | 无 | `ScrollView`、`VirtualListHost`、`OverlayPositioner`、`PortalOverlayManager`、`TextEditModel`、`DeclarativeUi`、打印导出（`PdfExporter`/`XlsxExporter`/`HtmlExporter`/`CsvExporter`/`PngPageExporter`）与一维/Data Matrix 条码编码核心 |
+| | `WowUI.Reporting` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | 独立零反射带区报表运行时引擎（`ReportDocumentEngine`/`ReportViewer`）、多格式一致导出打印与三栏可视化报表设计器（`ReportDesigner`） |
 | | `WowUI.LiveMarkdown` | `net11.0` | 是 | 无（传递 `WowUI.Controls`） | 原生 GPU 流式 Markdown 渲染器与编辑器（17 语言代码高亮、纯 C# LaTeX、原生矢量 Mermaid、文本搜索与异步图片加载） |
 | | `WowUI.AntDesign` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`） | Ant Design v5/v6 完整 70 组件（102 组 `.wowui` + `.wowui.cs`）、57 组组件 Token、86 内置图标、`.UseAntDesign()` 与全套 `SemanticsTree` |
 | | `WowUI.AntDesign.Mobile` | `net11.0` | 是 | 无（传递 `WowUI.Controls` / `Hosting`，零桌面 AntD 依赖） | Ant Design Mobile v5 移动端 69 组件、`AdmThemeToken`、30 矢量图标、`.UseAntDesignMobile()` 与 `SemanticsTree` |
@@ -3115,9 +3116,9 @@ flowchart BT
 
 ### 2.2 推荐消费者安装组合（类 Avalonia 标准 NuGet 模式）
 
-- **脚手架一键起步（推荐）**：`dotnet new install WowUI.Templates::0.2.1`（生成标准 `<PackageReference>` 项目，可直接在 Visual Studio / Rider NuGet 包管理器一键升级）
+- **脚手架一键起步（推荐）**：`dotnet new install WowUI.Templates::0.2.2`（生成标准 `<PackageReference>` 项目，可直接在 Visual Studio / Rider NuGet 包管理器一键升级）
 - **跨平台共享 UI / Views / ViewModels 类库**：仅需 **1 个包** **`WowUI`**（或者仅装 1 个设计系统包 `WowUI.ArcDesign` / `WowUI.AntDesign`，已自动包含核心框架与 `.wowui` / `[DesignToken]` / MVVM 源生成器，**无需**单独安装 `WowUI.Compiler` 或 `WowUI.Mvvm`）
-- **动态加载插件类库（`EnableDynamicLoading=true`）**：仅需 **1 个包** `<PackageReference Include="WowUI" Version="0.2.1" ExcludeAssets="runtime" />`（或对 `WowUI.ArcDesign` 设 `ExcludeAssets="runtime"`），正常编译 `.wowui` 且输出目录与 `deps.json` **0 个 WowUI 运行时 DLL**
+- **动态加载插件类库（`EnableDynamicLoading=true`）**：仅需 **1 个包** `<PackageReference Include="WowUI" Version="0.2.2" ExcludeAssets="runtime" />`（或对 `WowUI.ArcDesign` 设 `ExcludeAssets="runtime"`），正常编译 `.wowui` 且输出目录与 `deps.json` **0 个 WowUI 运行时 DLL**
 - **原生桌面应用（Windows / macOS / Linux，`D-05` / `D-11`）**：`WowUI.Desktop` + 可选开发期 `WowUI.Desktop.DevTools`（无需写 `Condition`，Release 自动 0 DLL 剥离）+ 按需添加 `WowUI.ArcDesign` 或 `WowUI.AntDesign` + 可选 `WowUI.Router`
 - **移动端应用（Android / iOS）**：`WowUI.Mobile` + 可选 `WowUI.Mobile.DevTools` + `WowUI.AntDesign.Mobile`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
 - **WebAssembly 浏览器应用（Skwasm / Skia WASM，`D-01`）**：`WowUI.Browser` + `WowUI.AntDesign`（见 [CROSS_PLATFORM.md](CROSS_PLATFORM.md)）
@@ -3210,7 +3211,7 @@ WowUI.Compiler.<version>.nupkg
    ```powershell
    .\build\pack.ps1
    ```
-   确认全部 **38 个 `.nupkg`** 与 **35 个 `.snupkg`** 产物完整、`WowUI` 顶层聚合包与 `WowUI.Core` 自动传递 `WowUI.Compiler`、`WowUI.Desktop.DevTools` 在 `Release` 发布下 0 开发期/编译期 DLL 残留，且仓库外单包消费者、桌面消费者与 5 模板隔离蜂巢全部通过 `[NuGetSmoke] PASS` / `[DesktopNuGetSmoke] PASS` / `[TemplatesSmoke] PASS`。
+   确认全部 **39 个 `.nupkg`** 与 **36 个 `.snupkg`** 产物完整、`WowUI` 顶层聚合包与 `WowUI.Core` 自动传递 `WowUI.Compiler`、`WowUI.Desktop.DevTools` 在 `Release` 发布下 0 开发期/编译期 DLL 残留，且仓库外单包消费者、桌面消费者与 5 模板隔离蜂巢全部通过 `[NuGetSmoke] PASS` / `[DesktopNuGetSmoke] PASS` / `[TemplatesSmoke] PASS`。
 5. **CI 多平台矩阵通过**：确认 `.github/workflows/ci.yml` 全部 8 个作业（含 6 端构建、视觉回归门禁与 VS Code 扩展测试）全绿。
 6. **发布与推送**：经仓库维护者明确批准后，通过 `build/push.ps1`（BaGetter 测试源）或推送 SemVer 标签触发 `.github/workflows/release.yml` 发布 NuGet 包、VS Code Marketplace 与 Visual Studio Marketplace 扩展，并确认 `.github/workflows/pages.yml` 刷新在线 Skwasm Playground。
 
@@ -3225,6 +3226,26 @@ All notable changes to **WowUI** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/).
+
+## [0.2.2] - 2027-01-01
+
+Enterprise reporting, 1D/Data Matrix barcodes & scanners, cross-platform OS secure credential storage, printing/WebView/schema-form capabilities, mobile `.wowui` `@liveActivity` Dynamic Island + hardware sensors/zero-GC camera pipeline, and 20+ community bug & pre-release audit fixes.
+
+### Added
+
+- **Banded report engine, runtime `ReportViewer` & visual `ReportDesigner` (`WowUI.Reporting`, `FEAT-53`, #53)** — added standalone Native-AOT-ready `WowUI.Reporting` package with source-generated JSON `ReportDefinition` (7 band kinds and 9 element kinds including scannable 1D/2D `Barcode`, `Table`, `Image`, and cyclic-safe multi-page `Subreport`), zero-reflection `DictionaryReportDataSource` and `TypedReportDataSource<TItem>`, recursive-descent `ReportExpressionEvaluator` (`[Field]`, `@Param`, `[PageNumber]`, `[TotalPages]`, `[GroupKey]`, `[GroupCount]`, `IIf`, `Format`, `Sum`/`Avg`/`Count`/`Min`/`Max`/`Custom`), two-pass `ReportDocumentEngine`, read-only `ReportViewer` (`PDF`/`XLSX`/`HTML`/`CSV`/`PNG` export + `PrintAmbient` OS printing), and 3-column `ReportDesigner` (toolbox, grid-snapped move/resize/align, 64-step Undo/Redo, and Live Preview).
+- **Cross-platform encrypted credential storage `ISecureStorage` (`FEAT-54`, #54)** — added `ISecureStorage` across Windows DPAPI (`[LibraryImport("crypt32.dll")]` with SHA-256 envelope & atomic file swap), macOS Keychain (`Security.framework`), and Linux Secret Service (`libsecret` stdin/stdout pipe with zero `argv` leakage), plus authenticated AES-256 + HMAC-SHA256 `AdditionalEntropy` binding and strict refusal of plaintext fallbacks.
+- **Pure-managed 1D & Data Matrix ECC 200 barcodes and scanner inputs (`FEAT-55`, #55)** — added zero-dependency `LinearBarcodeEncoder` (`Code 128` Auto A/B/C, `Code 39`, `EAN-13`, `EAN-8`, `UPC-A`, `ITF`, `Codabar`), `DataMatrixEncoder` (ISO/IEC 16022 ECC 200 `10×10`–`44×44` with Latin-1 and UTF-8 ECI `000026`), `BarcodeEncoder` (`VectorPath`, crisp `SVG`, and RFC 2083 `PNG` export), `BarcodeWedgeScannerController` + `IBarcodeCameraProvider`, and `ArcBarcode` / `AntBarcode` / `ArcBarcodeScannerInput` / `AntBarcodeScannerInput`.
+- **Enterprise printing, form schema designer, `ArcDataGrid` transactions, `ArcLookup` & `IWebViewService` (`FEAT-48`–`FEAT-52`, #48–#52)** — added `IPrintService` (`Win32PrintService` GDI + `PdfExporter`/`XlsxExporter`/`HtmlExporter`/`CsvExporter`/`PngPageExporter` + `ArcPrintPreview`), JSON-driven `ArcFormSchemaRenderer` & `ArcFormDesigner`, `ArcDataGrid` dirty-row transactions / batch edit / remote pagination / master-detail, multi-column `ArcLookup`, and `Win32WebView2Service` / `ArcWebView` / `AntWebView`.
+- **Mobile `.wowui` `@liveActivity` Dynamic Island compiler, hardware sensors, biometrics, GPS & zero-GC camera stream (`MOB-11`)** — added `IMobileSensorService`, `IMobileBiometricService`, `IMobileLocationService`, triple-buffered `VideoFrameBuffer` + `<AdmCameraView />` (`0 B / 0 GC` steady-state GPU texture updates), and dual C# / Swift 5.9+ ActivityKit `@liveActivity` source generation with `<AdmDynamicIsland />` and Android 16+ promoted live capsules.
+- **Single-source GitHub Pages documentation & catalog generator (`WEB-04`)** — added `site/` and pure-ASCII `build/build-pages.ps1` dynamically synchronizing all packable NuGet packages, 24 documentation pages, search index, and `llms.txt` / `llms-full.txt`.
+
+### Fixed
+
+- **Popup, picker, form, table, router, scroll, Win32 OLE, Markdown, lexer, pagination & chart issues (`FIX-56`–`FIX-75`, #56–#75)**:
+  - Reset `Open`/`Expanded` without auto-reopening on re-enable across all 14 `ArcPopupPortalHost` components (#56), tracked explicit selection state for non-nullable value types in `ArcSelect<TValue>` (#57), enforced `MinDate`/`MaxDate`/`DisabledDate` across `ArcDateRangePicker` (#58) and `ArcDateTimePicker` (#59), migrated mounted `ArcFormItem` fields on runtime `ArcForm.Controller` replacement (#60), and resolved inward precision grid bounds across `ArcNumberField`, `ArcMoneyInput`, and `AdmStepper` (#61).
+  - Stepped `AntInputNumber` from uncommitted typed text (#62), reactively refreshed same-`Key` `AntTabs` `ContentText`/`Content` panes (#63) and `ArcTable` column headers (#64), deduplicated duplicate/empty CSV headers in `ArcDataGrid.ImportDelimitedText` (#65), preserved browser `popstate` shadow history index in `BrowserHistoryBridgeAdapter` (#66), added optional-parameter route backtracking (#67) and catch-all URL segment escaping (#68), preserved post-growth animated `VirtualListHost.ScrollToIndex` targets (#69), revoked Win32 `DropTarget` in `WM_DESTROY` before `HWND` destruction (#70), unified `MarkdownStreamingParser` cross-blank-line list/footnote/code reuse (#71), supported `$@"..."` / `$$@"..."` verbatim interpolated strings across `WowUiLexer`/emitter/LSP (#72), subtracted nested scroll offsets in `ScrollView.ScrollIntoView` (#73), upgraded `AntPagination` to 64-bit ceiling arithmetic (#74), and drew `ScatterChart.ShowQuadrantLines` through the visible data centroid (#75).
+- **Pre-release full-codebase deep audit (`AUDIT-02`)** — hardened `WowUI.Reporting` (strictly transitive `ReportValue.CompareTo`, preserved row/group context & `FormatString` in two-pass `[TotalPages]`, real scannable `BarcodeEncoder` integration, `VisibleExpression` filtering in XLSX/CSV, WinAnsi PDF typography & inline images, 5×7 bitmap PNG text & 64-bit overflow guards, group-band designer targeting, and cached `ReportViewer` rendering); added 64-bit overflow guards in `ArcPagination`/`ArcDataGrid`/`ArcLookup`/`ArcRulerSlider`/`AdmSlider`/`HistogramChart`; added value-type selection tracking to `ArcRadioGroup<TValue>`/`ArcRadioCards<TValue>`, runtime `Controller` migration to `AntFormItem<TValue>`, inward rounding bounds to `ArcScrubInput`/`AntInputNumber`, untracked dynamic slot mounting in `ArcTabs`/`ArcDock*`/`AntList`/`XBubbleList`, `NaN`/`Infinity` vector guards across 9 chart plots/graphs, `ColorRgba` PNG channel & ECI `000026` Data Matrix fixes in `Barcodes`, length-prefixed `InMemorySecureStorage` keys & macOS `kSecMatchLimitAll`, unified `position: sticky` `HitTest`/`OverlayPositioner` coordinates, strict IID filtering & `ICoreWebView2_3` `QueryInterface` in `Win32WebView2Service`, nested `'/'` child route combination & external history sync in `WowRouter`, nested link-definition prefix reuse in `MarkdownStreamingParser`, and raw/verbatim interpolated string handling across `WowUiCodeEmitter`, `WowUiFormatter`, and `PreviewExpressionEvaluator` (upstream `TD-10` re-checked: `Avalonia.NImpeller 3.50.0.7` remains latest).
 
 ## [0.2.1] - 2026-12-30
 

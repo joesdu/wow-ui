@@ -1,6 +1,6 @@
 {
-  "version": "0.2.1",
-  "updatedAt": "2026-12-30",
+  "version": "0.2.2",
+  "updatedAt": "2027-01-01",
   "repo": "https://github.com/joesdu/wow-ui",
   "categories": [
     {
@@ -55,7 +55,7 @@
       "titleEn": "Overview & Core Highlights",
       "summary": "WowUI 框架定位、核心亮点、快速入门流程、六端可插拔 GPU 渲染架构图与 39 包生态总览。",
       "summaryEn": "Framework positioning, core highlights, quick start, pluggable 6-platform GPU rendering architecture, and 39-package ecosystem.",
-      "badge": "v0.2.1",
+      "badge": "v0.2.2",
       "status": "稳定",
       "github": "README.md",
       "file": "content/docs/overview.md",
@@ -1607,7 +1607,7 @@
       "status": "稳定",
       "github": "docs/VERSIONING.md",
       "file": "content/docs/versioning.md",
-      "readMin": 22,
+      "readMin": 23,
       "headings": [
         {
           "text": "1. SemVer 2.0 版本策略",
@@ -1618,7 +1618,7 @@
           "level": 2
         },
         {
-          "text": "2.1 全量 38 个 NuGet 包清单",
+          "text": "2.1 全量 39 个 NuGet 包清单",
           "level": 3
         },
         {
@@ -1657,14 +1657,26 @@
       "channel": "arch",
       "title": "版本更新日志（Changelog）",
       "titleEn": "Changelog",
-      "summary": "v0.2.1 至早期里程碑的完整功能新增、缺陷修复与实测工程演进记录。",
-      "summaryEn": "Complete release notes from v0.2.1 back through early beta and alpha milestones.",
-      "badge": "v0.2.1",
+      "summary": "v0.2.2 至早期里程碑的完整功能新增、缺陷修复与实测工程演进记录。",
+      "summaryEn": "Complete release notes from v0.2.2 back through early beta and alpha milestones.",
+      "badge": "v0.2.2",
       "status": "最新",
       "github": "CHANGELOG.md",
       "file": "content/docs/changelog.md",
-      "readMin": 124,
+      "readMin": 131,
       "headings": [
+        {
+          "text": "[0.2.2] - 2027-01-01",
+          "level": 2
+        },
+        {
+          "text": "Added",
+          "level": 3
+        },
+        {
+          "text": "Fixed",
+          "level": 3
+        },
         {
           "text": "[0.2.1] - 2026-12-30",
           "level": 2

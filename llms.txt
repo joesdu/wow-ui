@@ -2,8 +2,8 @@
 
 > Native GPU declarative UI framework for .NET 11 / C# 15 with compile-time .wowui SFCs, zero Virtual DOM diffing, zero-reflection Native AOT, unified 6-platform hardware GPU rendering (WowUI.Rendering.Gpu default D3D11/Metal/GLES3/WebGL2 + pluggable Avalonia.NImpeller & Skwasm), and Ant Design / Arc Design ecosystems.
 
-- Version: v0.2.1 (39 lockstep NuGet packages, VS & VS Code extensions v0.4.2, MIT License)
-- Updated: 2026-12-30
+- Version: v0.2.2 (39 lockstep NuGet packages, VS & VS Code extensions v0.4.2, MIT License)
+- Updated: 2027-01-01
 - Website: https://joesdu.github.io/wow-ui/
 - Live Skwasm Playground: https://joesdu.github.io/wow-ui/playground/
 - Repository: https://github.com/joesdu/wow-ui
@@ -12,7 +12,7 @@
 ## Quick Commands
 
 ```powershell
-dotnet new install WowUI.Templates::0.2.1
+dotnet new install WowUI.Templates::0.2.2
 dotnet new wowui-antd -n MyWowApp --fps 120
 cd MyWowApp
 dotnet run
@@ -54,7 +54,7 @@ dotnet run
 - [六端跨平台实现与诚实验证矩阵 (Six-Platform Architecture Guide)](https://joesdu.github.io/wow-ui/docs.html#/cross-platform): Windows、macOS、Linux、Android、iOS、WebAssembly 窗口/图形后端、条件构建与实测验证边界。
 - [性能微基准、零分配与 Native AOT 预算 (Benchmarks & Native AOT Budgets)](https://joesdu.github.io/wow-ui/docs.html#/benchmarks-aot): BenchmarkDotNet 实测数据、稳态 0 B / 0 GC 门禁与 4 大 Native AOT 目标体积与冷启动预算。
 - [版本策略与 39 个 NuGet 包拓扑 (Versioning & 39 NuGet Packages)](https://joesdu.github.io/wow-ui/docs.html#/versioning): SemVer 2.0 承诺、分层依赖关系图、单包源生成器自动传递、开发工具零残留剥离与发布检查清单。
-- [版本更新日志（Changelog） (Changelog)](https://joesdu.github.io/wow-ui/docs.html#/changelog): v0.2.1 至早期里程碑的完整功能新增、缺陷修复与实测工程演进记录。
+- [版本更新日志（Changelog） (Changelog)](https://joesdu.github.io/wow-ui/docs.html#/changelog): v0.2.2 至早期里程碑的完整功能新增、缺陷修复与实测工程演进记录。
 
 ## Interactive & Catalog Pages
 

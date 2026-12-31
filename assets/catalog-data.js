@@ -1,10 +1,10 @@
 /* ==========================================================================
-   WowUI Structured Catalog Data (Auto-stamped from repository v0.2.1)
+   WowUI Structured Catalog Data (Auto-stamped from repository v0.2.2)
    Powers components.html, samples.html, ecosystem.html, tour.html & ⌘K search
    ========================================================================== */
 
 window.WOWUI_CATALOG = {
-  version: '0.2.1',
+  version: '0.2.2',
   packageCount: 39,
 
   stacks: [
@@ -494,7 +494,7 @@ window.WOWUI_CATALOG = {
     { id: 'WowUI.HotReload', tier: 'tooling', desc: 'Debug 双路径热重载核心（亚 100ms 样式快路径 + MetadataUpdateHandler 状态包）', descEn: 'Debug dual-path Hot Reload engine (sub-100ms style fast-path + MetadataUpdateHandler state bag)' },
     { id: 'WowUI.DevTools.Protocol', tier: 'tooling', desc: 'F12 调试器源生成 JSON 协议与 WebSocket 远程检查器契约', descEn: 'Source-generated Native AOT JSON DTOs & WebSocket protocol contracts for F12 DevTools' },
     { id: 'WowUI.DevTools', tier: 'tooling', desc: 'F12 DevTools v2 工作台（停靠/独立窗口/远程浏览器、@param & Signal 实时编辑与 AI Changes 导出）', descEn: 'F12 DevTools v2 workbench (docked/windowed/remote, live @param & Signal editing, AI Changes Markdown export)' },
-    { id: 'WowUI.Templates', tier: 'tooling', desc: '5 套官方 dotnet new 项目脚手架模板（desktop / antd / arc / mobile / wasm，锁步版本 v0.2.1）', descEn: '5 official dotnet new project templates (desktop / antd / arc / mobile / wasm) locked to v0.2.1' },
+    { id: 'WowUI.Templates', tier: 'tooling', desc: '5 套官方 dotnet new 项目脚手架模板（desktop / antd / arc / mobile / wasm，锁步版本 v0.2.2）', descEn: '5 official dotnet new project templates (desktop / antd / arc / mobile / wasm) locked to v0.2.2' },
     { id: 'WowUI.Reporting', tier: 'ui', desc: 'Standalone Native-AOT banded reporting engine, zero-reflection expression evaluator, multi-format PDF/XLSX/HTML/CSV/PNG exporter, ReportViewer, and visual ReportDesigner for WowUI.', descEn: 'Standalone Native-AOT banded reporting engine, zero-reflection expression evaluator, multi-format PDF/XLSX/HTML/CSV/PNG exporter, ReportViewer, and visual ReportDesigner for WowUI.' }
   ],
 

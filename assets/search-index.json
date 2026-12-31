@@ -4,8 +4,8 @@
     "type": "experience",
     "group": "在线体验",
     "groupEn": "Interactive",
-    "title": "Skwasm 在线 Playground (v0.2.1)",
-    "titleEn": "Skwasm Live Playground (v0.2.1)",
+    "title": "Skwasm 在线 Playground (v0.2.2)",
+    "titleEn": "Skwasm Live Playground (v0.2.2)",
     "desc": "浏览器零安装运行真实 .NET 11 + SkiaSharp WASM 三端响应式画布",
     "descEn": "Run real .NET 11 + SkiaSharp WASM responsive workspace live in browser",
     "keywords": "playground skwasm wasm canvas demo live 体验"
@@ -48,8 +48,8 @@
     "type": "page",
     "group": "站点导航",
     "groupEn": "Pages",
-    "title": "生态与 IDE 工具链 (v0.2.1 · 39 包)",
-    "titleEn": "Ecosystem & IDE Toolchain (v0.2.1 · 39 Packages)",
+    "title": "生态与 IDE 工具链 (v0.2.2 · 39 包)",
+    "titleEn": "Ecosystem & IDE Toolchain (v0.2.2 · 39 Packages)",
     "desc": "Visual Studio / VS Code VSIX (v0.4.2)、wowui-lsp、进程内 Roslyn 实时设计器、5 套模板与 39 个 NuGet 包",
     "descEn": "Visual Studio & VS Code extensions (v0.4.2), wowui-lsp, Roslyn Live Designer, 5 templates, and 39 NuGet packages",
     "keywords": "ecosystem ide vsix vscode visual studio lsp previewhost devtools hotreload nuget templates"
@@ -59,10 +59,10 @@
     "type": "ai",
     "group": "AI 资源",
     "groupEn": "AI Context",
-    "title": "llms.txt (AI 文档索引 · v0.2.1)",
-    "titleEn": "llms.txt (AI Index · v0.2.1)",
-    "desc": "供编程助手快速索引的 WowUI v0.2.1 结构化摘要与文档导航",
-    "descEn": "Structured lightweight WowUI v0.2.1 index for coding agents",
+    "title": "llms.txt (AI 文档索引 · v0.2.2)",
+    "titleEn": "llms.txt (AI Index · v0.2.2)",
+    "desc": "供编程助手快速索引的 WowUI v0.2.2 结构化摘要与文档导航",
+    "descEn": "Structured lightweight WowUI v0.2.2 index for coding agents",
     "keywords": "llms.txt ai agent context prompt 索引"
   },
   {
@@ -70,10 +70,10 @@
     "type": "ai",
     "group": "AI 资源",
     "groupEn": "AI Context",
-    "title": "llms-full.txt (全量文档包 · v0.2.1)",
-    "titleEn": "llms-full.txt (Full Context · v0.2.1)",
+    "title": "llms-full.txt (全量文档包 · v0.2.2)",
+    "titleEn": "llms-full.txt (Full Context · v0.2.2)",
     "desc": "单文件汇总核心规范、语法、组件、跨平台与更新日志，便于完整上下文注入",
-    "descEn": "Consolidated single-file WowUI v0.2.1 documentation bundle for LLMs",
+    "descEn": "Consolidated single-file WowUI v0.2.2 documentation bundle for LLMs",
     "keywords": "llms-full.txt ai full context 全量文档"
   },
   {
@@ -327,7 +327,7 @@
     "desc": "SemVer 2.0 承诺、分层依赖关系图、单包源生成器自动传递、开发工具零残留剥离与发布检查清单。",
     "descEn": "SemVer 2.0 policy, layered dependency graph, automatic analyzer flow, Release DevTools stripping & release checklist.",
     "url": "docs.html#/versioning",
-    "keywords": "versioning 版本策略与 39 个 NuGet 包拓扑 Versioning & 39 NuGet Packages SemVer 2.0 承诺、分层依赖关系图、单包源生成器自动传递、开发工具零残留剥离与发布检查清单。 1. SemVer 2.0 版本策略 - 2. NuGet 包分层与依赖图 - 2.1 全量 38 个 NuGet 包清单 - 2.2 推荐消费者安装组合（类 Avalonia 标准 NuGet 模式） - 3. WowUI.Compiler 全包链自动传递与开发期程序集零残留机制 - 4. Native AOT 兼容性保证、6 端 CI 状态与 Beta 就绪标准 - 4.1 Native AOT 与全量裁剪兼容性保证 - 4.2 六端 CI 矩阵与诚实验证状态 - 4.3 0.2.0-beta.1 Beta 就绪标准（已达成） - 5. 发布检查清单（Release Checklist）"
+    "keywords": "versioning 版本策略与 39 个 NuGet 包拓扑 Versioning & 39 NuGet Packages SemVer 2.0 承诺、分层依赖关系图、单包源生成器自动传递、开发工具零残留剥离与发布检查清单。 1. SemVer 2.0 版本策略 - 2. NuGet 包分层与依赖图 - 2.1 全量 39 个 NuGet 包清单 - 2.2 推荐消费者安装组合（类 Avalonia 标准 NuGet 模式） - 3. WowUI.Compiler 全包链自动传递与开发期程序集零残留机制 - 4. Native AOT 兼容性保证、6 端 CI 状态与 Beta 就绪标准 - 4.1 Native AOT 与全量裁剪兼容性保证 - 4.2 六端 CI 矩阵与诚实验证状态 - 4.3 0.2.0-beta.1 Beta 就绪标准（已达成） - 5. 发布检查清单（Release Checklist）"
   },
   {
     "type": "doc",
@@ -335,9 +335,9 @@
     "groupEn": "Docs",
     "title": "版本更新日志（Changelog）",
     "titleEn": "Changelog",
-    "desc": "v0.2.1 至早期里程碑的完整功能新增、缺陷修复与实测工程演进记录。",
-    "descEn": "Complete release notes from v0.2.1 back through early beta and alpha milestones.",
+    "desc": "v0.2.2 至早期里程碑的完整功能新增、缺陷修复与实测工程演进记录。",
+    "descEn": "Complete release notes from v0.2.2 back through early beta and alpha milestones.",
     "url": "docs.html#/changelog",
-    "keywords": "changelog 版本更新日志（Changelog） Changelog v0.2.1 至早期里程碑的完整功能新增、缺陷修复与实测工程演进记录。 [0.2.1] - 2026-12-30 - Added - Fixed - [0.2.0] - 2026-12-30 - Added - Fixed - Validation - [0.1.23] - 2026-12-29 - Fixed - Validation - [0.1.22] - 2026-12-29 - Fixed - Validation - [0.1.21] - 2026-12-28 - Added - Changed - Fixed - [0.1.20] - 2026-12-28 - Added - Changed - Fixed - [0.1.19] - 2026-12-27 - Added - Removed - [0.1.18] - 2026-12-27 - Fixed - [0.1.17] - 2026-12-27 - Added - Changed - Fixed - [0.1.16] - 2026-12-26 - Added - Fixed - [0.1.15] - 2026-12-26 - Added - Changed - [0.1.14] - 2026-12-26 - Added - Fixed - [0.1.13] - 2026-12-26 - Added - Fixed - [0.1.12] - 2026-12-25 - Added - Fixed - [0.1.11] - 2026-12-25 - Added - Fixed - [0.1.10] - 2026-12-25 - Changed - [0.1.9] - 2026-12-25 - Changed - [0.1.8] - 2026-12-24 - Added - Fixed - Changed - [0.1.7] - 2026-12-24 - Added - Fixed - Changed - [0.1.6] - 2026-12-24 - Added - Fixed - Changed - [0.1.5] - 2026-12-24 - Added - Fixed - Changed - [0.1.4] - 2026-12-24 - Added - Fixed - Changed - [0.1.3] - 2026-12-22 - Added - Fixed - Changed - [0.1.2] - 2026-12-21 - Added - Changed - Fixed - Performance - [0.1.1] - 2026-12-21 - Added - Fixed - Changed - [0.1.0] - 2026-12-20 - Added - Changed - [0.2.0-beta.7] - 2026-12-20 - Added - Fixed - Changed - [0.2.0-beta.6] - 2026-12-20 - Changed - [0.2.0-beta.5] - 2026-12-20 - Fixed - Changed - [0.2.0-beta.4] - 2026-12-20 - Added - Fixed - Changed - [0.2.0-beta.3] - 2026-12-20 - Added - Fixed - Changed - [0.2.0-beta.2] - 2026-12-20 - Fixed - Changed - [0.2.0-beta.1] - 2026-12-20 - Added - Changed - Governance & Known Upstream Limitations - [0.1.0-alpha.2] - 2026-12-19 - Added - Changed - Fixed - [0.1.0-alpha.1] - 2026-12-19 - Added"
+    "keywords": "changelog 版本更新日志（Changelog） Changelog v0.2.2 至早期里程碑的完整功能新增、缺陷修复与实测工程演进记录。 [0.2.2] - 2027-01-01 - Added - Fixed - [0.2.1] - 2026-12-30 - Added - Fixed - [0.2.0] - 2026-12-30 - Added - Fixed - Validation - [0.1.23] - 2026-12-29 - Fixed - Validation - [0.1.22] - 2026-12-29 - Fixed - Validation - [0.1.21] - 2026-12-28 - Added - Changed - Fixed - [0.1.20] - 2026-12-28 - Added - Changed - Fixed - [0.1.19] - 2026-12-27 - Added - Removed - [0.1.18] - 2026-12-27 - Fixed - [0.1.17] - 2026-12-27 - Added - Changed - Fixed - [0.1.16] - 2026-12-26 - Added - Fixed - [0.1.15] - 2026-12-26 - Added - Changed - [0.1.14] - 2026-12-26 - Added - Fixed - [0.1.13] - 2026-12-26 - Added - Fixed - [0.1.12] - 2026-12-25 - Added - Fixed - [0.1.11] - 2026-12-25 - Added - Fixed - [0.1.10] - 2026-12-25 - Changed - [0.1.9] - 2026-12-25 - Changed - [0.1.8] - 2026-12-24 - Added - Fixed - Changed - [0.1.7] - 2026-12-24 - Added - Fixed - Changed - [0.1.6] - 2026-12-24 - Added - Fixed - Changed - [0.1.5] - 2026-12-24 - Added - Fixed - Changed - [0.1.4] - 2026-12-24 - Added - Fixed - Changed - [0.1.3] - 2026-12-22 - Added - Fixed - Changed - [0.1.2] - 2026-12-21 - Added - Changed - Fixed - Performance - [0.1.1] - 2026-12-21 - Added - Fixed - Changed - [0.1.0] - 2026-12-20 - Added - Changed - [0.2.0-beta.7] - 2026-12-20 - Added - Fixed - Changed - [0.2.0-beta.6] - 2026-12-20 - Changed - [0.2.0-beta.5] - 2026-12-20 - Fixed - Changed - [0.2.0-beta.4] - 2026-12-20 - Added - Fixed - Changed - [0.2.0-beta.3] - 2026-12-20 - Added - Fixed - Changed - [0.2.0-beta.2] - 2026-12-20 - Fixed - Changed - [0.2.0-beta.1] - 2026-12-20 - Added - Changed - Governance & Known Upstream Limitations - [0.1.0-alpha.2] - 2026-12-19 - Added - Changed - Fixed - [0.1.0-alpha.1] - 2026-12-19 - Added"
   }
 ]
