@@ -55,10 +55,16 @@
                        OnSelect={HandleDatePick} />
           <div class="arc-date-range-footer">
             <div class="arc-date-range-presets">
-              <button class="arc-date-range-preset-btn" tabindex="0" onClick={SelectLast7Days}>
+              <button class="arc-date-range-preset-btn"
+                      state:disabled={!CanSelectLast7Days}
+                      tabindex={CanSelectLast7Days ? 0 : -1}
+                      onClick={SelectLast7Days}>
                 <text class="arc-date-range-preset-text">Last 7d</text>
               </button>
-              <button class="arc-date-range-preset-btn" tabindex="0" onClick={SelectThisMonth}>
+              <button class="arc-date-range-preset-btn"
+                      state:disabled={!CanSelectThisMonth}
+                      tabindex={CanSelectThisMonth ? 0 : -1}
+                      onClick={SelectThisMonth}>
                 <text class="arc-date-range-preset-text">This Month</text>
               </button>
             </div>
@@ -211,6 +217,10 @@
 
   &:hover {
     background: {token.CellHoverBg};
+  }
+
+  &:disabled {
+    opacity: 0.45;
   }
 }
 

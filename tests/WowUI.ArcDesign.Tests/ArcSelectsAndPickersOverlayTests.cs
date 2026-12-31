@@ -800,6 +800,106 @@ public sealed class ArcSelectsAndPickersOverlayTests
         stringSelect.Unmount(arena);
     }
 
+    [Fact]
+    public void ArcDateRangePicker_PresetsAndSetRange_HonorMinDateMaxDateAndDisabledDate()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var fixedNow = new DateTimeOffset(2026, 5, 15, 10, 30, 0, TimeSpan.Zero);
+        var today = new DateOnly(2026, 5, 15);
+        var timeProvider = new FixedLocalTimeProvider(fixedNow);
+
+        // 1. MaxDate = Today - 1: Last 7d clamps to [Today - 6, Today - 1]; This Month clamps to [2026-05-01, Today - 1]
+        var observedRanges = new List<(DateOnly? Start, DateOnly? End)>();
+        var picker = new ArcDateRangePicker
+        {
+            TimeProvider = timeProvider,
+            MaxDate = today.AddDays(-1),
+            OnRangeChange = (s, e) => observedRanges.Add((s, e))
+        };
+        picker.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.True(picker.CanSelectLast7Days);
+        Assert.True(picker.CanSelectThisMonth);
+
+        picker.Open = true;
+        picker.SelectLast7Days();
+        scheduler.FlushFrame();
+        Assert.Equal(today.AddDays(-6), picker.StartDate);
+        Assert.Equal(today.AddDays(-1), picker.EndDate);
+        Assert.False(picker.Open);
+        Assert.Single(observedRanges);
+        Assert.Equal((today.AddDays(-6), today.AddDays(-1)), observedRanges[0]);
+
+        picker.Open = true;
+        picker.SelectThisMonth();
+        scheduler.FlushFrame();
+        Assert.Equal(new DateOnly(2026, 5, 1), picker.StartDate);
+        Assert.Equal(today.AddDays(-1), picker.EndDate);
+
+        // SetRange rejects out-of-range endpoints without mutating StartDate/EndDate or firing OnRangeChange
+        var countBeforeInvalid = observedRanges.Count;
+        picker.SetRange(new DateOnly(2026, 5, 10), today);
+        Assert.Equal(countBeforeInvalid, observedRanges.Count);
+        Assert.Equal(new DateOnly(2026, 5, 1), picker.StartDate);
+        Assert.Equal(today.AddDays(-1), picker.EndDate);
+        picker.Unmount(arena);
+
+        // 2. MinDate completely after preset windows: presets disabled & rejected without writing invalid dates
+        observedRanges.Clear();
+        var futurePicker = new ArcDateRangePicker
+        {
+            TimeProvider = timeProvider,
+            MinDate = new DateOnly(2026, 6, 1),
+            Open = true,
+            OnRangeChange = (s, e) => observedRanges.Add((s, e))
+        };
+        futurePicker.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.False(futurePicker.CanSelectLast7Days);
+        Assert.False(futurePicker.CanSelectThisMonth);
+        futurePicker.SelectLast7Days();
+        futurePicker.SelectThisMonth();
+        Assert.Null(futurePicker.StartDate);
+        Assert.Null(futurePicker.EndDate);
+        Assert.Empty(observedRanges);
+        futurePicker.Unmount(arena);
+
+        // 3. DisabledDate filtering endpoints (Today and 2026-05-09 disabled)
+        observedRanges.Clear();
+        var filteredPicker = new ArcDateRangePicker
+        {
+            TimeProvider = timeProvider,
+            DisabledDate = d => d == today || d == today.AddDays(-6),
+            Open = true,
+            OnRangeChange = (s, e) => observedRanges.Add((s, e))
+        };
+        filteredPicker.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.True(filteredPicker.CanSelectLast7Days);
+        filteredPicker.SelectLast7Days();
+        Assert.Equal(today.AddDays(-5), filteredPicker.StartDate);
+        Assert.Equal(today.AddDays(-1), filteredPicker.EndDate);
+        Assert.Single(observedRanges);
+
+        // SetRange rejects disabled endpoint
+        filteredPicker.SetRange(today.AddDays(-3), today);
+        Assert.Single(observedRanges);
+        Assert.Equal(today.AddDays(-1), filteredPicker.EndDate);
+        filteredPicker.Unmount(arena);
+    }
+
+    private sealed class FixedLocalTimeProvider(DateTimeOffset fixedUtcAndLocal) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => fixedUtcAndLocal;
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
+
     private static bool IsDescendantOrSelf(NodeArena arena, NodeId candidate, NodeId ancestor)
     {
         if (candidate.IsNone || ancestor.IsNone || !arena.IsAlive(candidate) || !arena.IsAlive(ancestor))
