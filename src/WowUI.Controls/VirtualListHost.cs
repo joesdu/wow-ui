@@ -69,9 +69,12 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
     private IReadOnlyList<TItem>? _items;
     private INotifyCollectionChanged? _notifySource;
     private NotifyCollectionChangedEventHandler? _collectionChangedHandler;
+    private readonly record struct PendingAnimatedScroll(int Index, ScrollAlignment Alignment);
+
     private int _pendingDeferredRefresh;
     private float _explicitViewportHeight;
     private float? _pendingScrollOffsetY;
+    private PendingAnimatedScroll? _pendingAnimatedScroll;
     private bool _hasMountedOnce;
     private bool _disposed;
 
@@ -177,6 +180,7 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
         _reconcileUntracked = ReconcileWindowUntracked;
 
         ScrollController.Scrolled += OnScrolled;
+        ScrollController.BoundsChanged += OnScrollBoundsChanged;
     }
 
     /// <summary>Arena owning the virtualized list nodes.</summary>
@@ -246,6 +250,8 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
 
         DetachCollectionChanged();
         _items = items;
+        _pendingScrollOffsetY = null;
+        _pendingAnimatedScroll = null;
 
         if (_variableHeights is not null)
         {
@@ -307,17 +313,46 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
             return;
         }
 
-        if (_pendingScrollOffsetY is { } pendingY)
+        FlushPendingScrollTargets();
+        RefreshWindow(forceReconcile: false);
+    }
+
+    private void OnScrollBoundsChanged(ScrollBounds _)
+    {
+        if (_disposed || !Arena.IsAlive(ScrollContainerNode))
         {
-            var state = LayoutStyleTable.GetScrollState(Arena, ScrollContainerNode);
-            if (state.HasComputedBounds)
+            return;
+        }
+
+        FlushPendingScrollTargets();
+        RefreshWindow(forceReconcile: false);
+    }
+
+    private void FlushPendingScrollTargets()
+    {
+        var state = LayoutStyleTable.GetScrollState(Arena, ScrollContainerNode);
+        if (!state.HasComputedBounds)
+        {
+            return;
+        }
+
+        if (_pendingAnimatedScroll is { } pendingAnim)
+        {
+            _pendingAnimatedScroll = null;
+            var count = ItemCount;
+            if (count > 0)
             {
-                _pendingScrollOffsetY = null;
-                _ = ScrollController.ScrollTo(ScrollController.ScrollOffsetX, pendingY, animated: false);
+                var clampedIdx = Math.Clamp(pendingAnim.Index, 0, count - 1);
+                var targetY = ComputeAlignedTargetY(clampedIdx, pendingAnim.Alignment);
+                _ = ScrollController.ScrollTo(ScrollController.ScrollOffsetX, targetY, animated: true);
             }
         }
 
-        RefreshWindow(forceReconcile: false);
+        if (_pendingScrollOffsetY is { } pendingY)
+        {
+            _pendingScrollOffsetY = null;
+            _ = ScrollController.ScrollTo(ScrollController.ScrollOffsetX, pendingY, animated: false);
+        }
     }
 
     /// <summary>Re-evaluates the visible window and optionally forces item reconciliation.</summary>
@@ -437,6 +472,47 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
         }
 
         var clampedIndex = Math.Clamp(index, 0, count - 1);
+        var viewportHeight = ResolveViewportHeight();
+        var totalHeight = TotalContentHeight;
+        var maxScrollY = MathF.Max(0f, totalHeight - viewportHeight);
+        var targetY = ComputeAlignedTargetY(clampedIndex, alignment);
+
+        _pendingScrollOffsetY = null;
+        _pendingAnimatedScroll = null;
+
+        if (animated)
+        {
+            var state = LayoutStyleTable.GetScrollState(Arena, ScrollContainerNode);
+            if (!state.HasComputedBounds || MathF.Abs(state.MaxScrollY - maxScrollY) > 0.5f)
+            {
+                if (MathF.Abs(targetY - state.ScrollOffsetY) <= 0.5f)
+                {
+                    return false;
+                }
+                _pendingAnimatedScroll = new PendingAnimatedScroll(clampedIndex, alignment);
+                return ScrollController.SchedulePendingAnimatedTargetY(targetY);
+            }
+        }
+
+        var moved = ScrollController.ScrollTo(ScrollController.ScrollOffsetX, targetY, animated);
+        if (!animated)
+        {
+            var actualY = ScrollController.ScrollOffsetY;
+            if (MathF.Abs(actualY - targetY) > 0.5f)
+            {
+                // Layout has not yet recomputed expanded MaxScrollY after data growth; materialize window at targetY immediately
+                // and apply the scroll offset once SyncWithLayout() / OnScrollBoundsChanged runs after the next FlexLayoutEngine pass.
+                _pendingScrollOffsetY = targetY;
+                RefreshWindow(forceReconcile: false);
+                return true;
+            }
+        }
+
+        return moved;
+    }
+
+    private float ComputeAlignedTargetY(int clampedIndex, ScrollAlignment alignment)
+    {
         var itemTop = GetItemOffset(clampedIndex);
         var itemHeight = GetItemHeight(clampedIndex);
         var viewportHeight = ResolveViewportHeight();
@@ -472,24 +548,7 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
                 break;
         }
 
-        var targetY = Math.Clamp(desiredY, 0f, maxScrollY);
-        _pendingScrollOffsetY = null;
-
-        var moved = ScrollController.ScrollTo(ScrollController.ScrollOffsetX, targetY, animated);
-        if (!animated)
-        {
-            var actualY = ScrollController.ScrollOffsetY;
-            if (MathF.Abs(actualY - targetY) > 0.5f)
-            {
-                // Layout has not yet recomputed expanded MaxScrollY after data growth; materialize window at targetY immediately
-                // and apply the scroll offset once SyncWithLayout() runs after the next FlexLayoutEngine pass.
-                _pendingScrollOffsetY = targetY;
-                RefreshWindow(forceReconcile: false);
-                return true;
-            }
-        }
-
-        return moved;
+        return Math.Clamp(desiredY, 0f, maxScrollY);
     }
 
     /// <inheritdoc />
@@ -502,6 +561,7 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
         _disposed = true;
 
         ScrollController.Scrolled -= OnScrolled;
+        ScrollController.BoundsChanged -= OnScrollBoundsChanged;
         DetachCollectionChanged();
 
         try
@@ -516,6 +576,7 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
             _items = null;
             CurrentRange = default;
             _pendingScrollOffsetY = null;
+            _pendingAnimatedScroll = null;
 
             if (_ownsScrollController)
             {
@@ -537,6 +598,10 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
         }
 
         _pendingScrollOffsetY = null;
+        if (!ScrollController.IsAnimating)
+        {
+            _pendingAnimatedScroll = null;
+        }
         RefreshWindow(forceReconcile: false);
     }
 

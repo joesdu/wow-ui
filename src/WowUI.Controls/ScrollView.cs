@@ -212,6 +212,7 @@ public sealed class ScrollViewController : IDisposable
 
     private bool _hasTargetX;
     private bool _hasTargetY;
+    private bool _deferBoundsClampY;
     private float _targetX;
     private float _targetY;
     private float _lastPointerX;
@@ -422,6 +423,7 @@ public sealed class ScrollViewController : IDisposable
             if (canMoveY)
             {
                 _hasTargetY = false;
+                _deferBoundsClampY = false;
                 _velocityY += dy * decay;
                 accepted = true;
             }
@@ -447,6 +449,7 @@ public sealed class ScrollViewController : IDisposable
         _velocityY = 0f;
         _hasTargetX = false;
         _hasTargetY = false;
+        _deferBoundsClampY = false;
 
         _lastPointerX = float.IsFinite(pointerX) ? pointerX : 0f;
         _lastPointerY = float.IsFinite(pointerY) ? pointerY : 0f;
@@ -658,6 +661,7 @@ public sealed class ScrollViewController : IDisposable
         _velocityY = 0f;
         _hasTargetX = false;
         _hasTargetY = false;
+        _deferBoundsClampY = false;
         if (_overscrollX != 0f || _overscrollY != 0f)
         {
             _overscrollX = 0f;
@@ -707,6 +711,9 @@ public sealed class ScrollViewController : IDisposable
             ref _hasTargetX,
             ref _targetX);
 
+        var preserveDeferredY = _deferBoundsClampY && _hasTargetY && state.HasComputedBounds && state.MaxScrollY < _targetY;
+        var deferredTargetY = _targetY;
+
         var activeY = StepAxis(
             dt,
             ext.IsScrollableY,
@@ -718,6 +725,13 @@ public sealed class ScrollViewController : IDisposable
             ref _velocityY,
             ref _hasTargetY,
             ref _targetY);
+
+        if (preserveDeferredY)
+        {
+            _hasTargetY = true;
+            _targetY = deferredTargetY;
+            activeY = true;
+        }
 
         var offsetChanged = LayoutStyleTable.SetScrollOffset(Arena, ScrollNode, nextX, nextY);
         var overscrollChanged = MathF.Abs(_overscrollX - prevOverscrollX) > OffsetEpsilon
@@ -751,6 +765,7 @@ public sealed class ScrollViewController : IDisposable
             return false;
         }
 
+        _deferBoundsClampY = false;
         var ext = LayoutStyleTable.GetStyle(Arena, ScrollNode);
         var state = LayoutStyleTable.GetScrollState(Arena, ScrollNode);
 
@@ -808,6 +823,35 @@ public sealed class ScrollViewController : IDisposable
         return needX || needY;
     }
 
+    internal bool SchedulePendingAnimatedTargetY(float targetY)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!Arena.IsAlive(ScrollNode))
+        {
+            return false;
+        }
+
+        var ext = LayoutStyleTable.GetStyle(Arena, ScrollNode);
+        if (!ext.IsScrollableY)
+        {
+            return false;
+        }
+
+        var safeTargetY = float.IsFinite(targetY) ? MathF.Max(0f, targetY) : 0f;
+        var state = LayoutStyleTable.GetScrollState(Arena, ScrollNode);
+        if (MathF.Abs(safeTargetY - state.ScrollOffsetY) <= OffsetEpsilon)
+        {
+            return false;
+        }
+
+        _overscrollY = 0f;
+        ApplyOverscrollVisualOffset();
+        _hasTargetY = true;
+        _targetY = safeTargetY;
+        _deferBoundsClampY = true;
+        return true;
+    }
+
     /// <summary>
     /// Adjusts the clamped scroll offset immediately by (<paramref name="deltaX"/>, <paramref name="deltaY"/>)
     /// using <see cref="LayoutStyleTable.ScrollBy"/>.
@@ -825,6 +869,7 @@ public sealed class ScrollViewController : IDisposable
         _velocityY = 0f;
         _hasTargetX = false;
         _hasTargetY = false;
+        _deferBoundsClampY = false;
         if (_overscrollX != 0f || _overscrollY != 0f)
         {
             _overscrollX = 0f;
@@ -1043,6 +1088,7 @@ public sealed class ScrollViewController : IDisposable
             return;
         }
 
+        _deferBoundsClampY = false;
         var overscrollCleared = false;
         if (bounds.MaxScrollX <= OffsetEpsilon)
         {

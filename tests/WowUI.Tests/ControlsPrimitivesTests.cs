@@ -1539,5 +1539,87 @@ public sealed class ControlsPrimitivesZeroAllocTests(ITestOutputHelper output)
             $"Expected the steady scroll window to stay below 1,800 B/step after warmup, got {allocated / (double)iterations:F1} B/step ({allocated} B total).");
     }
 
+    [Fact]
+    public void VirtualListHost_AnimatedScrollToIndex_AfterEmptyOrSmallListGrowthBeforeLayout_AnimatesToTargetItem()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var layout = new FlexLayoutEngine();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        ref var rootSpec = ref arena.GetLayoutSpec(root);
+        rootSpec.Width = 400f;
+        rootSpec.Height = 200f;
+        rootSpec.HasExplicitWidth = true;
+        rootSpec.HasExplicitHeight = true;
+
+        var scrollNode = arena.CreateNode(ElementTag.ScrollView, "VirtualScroll");
+        ref var scrollSpec = ref arena.GetLayoutSpec(scrollNode);
+        scrollSpec.Width = 400f;
+        scrollSpec.Height = 200f;
+        scrollSpec.HasExplicitWidth = true;
+        scrollSpec.HasExplicitHeight = true;
+        arena.AppendChild(root, scrollNode);
+
+        using var host = new VirtualListHost<ScrollItem, int>(
+            arena,
+            scrollNode,
+            static item => item.Id,
+            mountItem: static (item, _, ref ctx, parent, insertBefore, ref _) =>
+            {
+                var row = ctx.CreateElement(ElementTag.Div, $"Row-{item.Id}");
+                ref var spec = ref ctx.Arena.GetLayoutSpec(row);
+                spec.Height = 40f;
+                spec.HasExplicitHeight = true;
+                spec.FlexShrink = 0f;
+                ctx.AttachChild(parent, row, insertBefore);
+                ctx.CreateText(row, item.Title);
+            },
+            options: new VirtualListOptions { FixedItemHeight = 40f, Overscan = 2 },
+            scheduler: scheduler);
+
+        // 1. Mount empty list and run first layout pass so HasComputedBounds == true and MaxScrollY == 0
+        host.SetItems([]);
+        _ = layout.ComputeLayout(arena, root, 400f, 200f);
+        Assert.True(host.ScrollController.Bounds.MaxScrollY <= 0.001f);
+
+        // 2. Grow to 1,000 items (40,000px total, MaxScrollY will become 39,800px) and immediately call animated ScrollToIndex(999) BEFORE next layout
+        var largeItems = new ScrollItem[1000];
+        for (var i = 0; i < largeItems.Length; i++)
+        {
+            largeItems[i] = new ScrollItem(i, $"Item {i}");
+        }
+        host.SetItems(largeItems);
+        Assert.True(host.ScrollToIndex(999, ScrollAlignment.Start, animated: true));
+        Assert.True(host.ScrollController.IsAnimating);
+
+        // Even if Advance runs once before layout updates bounds, the deferred animated target is preserved
+        Assert.True(host.ScrollController.Advance(16.0));
+        Assert.True(host.ScrollController.IsAnimating);
+
+        // 3. Simulate frame ticks (layout + physics Advance) until animation settles
+        var sawIntermediateMotion = false;
+        for (var frame = 0; frame < 180; frame++)
+        {
+            _ = layout.ComputeLayout(arena, root, 400f, 200f);
+            var active = host.ScrollController.Advance(16.0);
+            if (host.ScrollController.ScrollOffsetY > 100f && host.ScrollController.ScrollOffsetY < 39_000f)
+            {
+                sawIntermediateMotion = true;
+            }
+            if (!active)
+            {
+                break;
+            }
+        }
+
+        _ = layout.ComputeLayout(arena, root, 400f, 200f);
+        Assert.True(sawIntermediateMotion, "Expected smooth intermediate animated scroll positions rather than instant jump or stuck at 0.");
+        Assert.False(host.ScrollController.IsAnimating);
+        Assert.Equal(39_800f, host.ScrollController.ScrollOffsetY, precision: 0);
+        Assert.True(host.TryGetMountedItemNode(999, out var lastItemNode));
+        Assert.True(arena.IsAlive(lastItemNode));
+    }
+
     private readonly record struct ScrollItem(int Id, string Title);
 }
