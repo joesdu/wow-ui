@@ -920,7 +920,8 @@ public sealed class ScrollViewController : IDisposable
 
     /// <summary>
     /// Scrolls so that <paramref name="descendantNode"/>'s computed layout <see cref="NodeBoxModel.BorderBox"/>
-    /// becomes visible inside this scroll container.
+    /// (adjusted for any intermediate nested scroll container offsets and visual translations) becomes visible
+    /// inside this scroll container.
     /// </summary>
     public bool ScrollIntoView(
         NodeId descendantNode,
@@ -929,19 +930,64 @@ public sealed class ScrollViewController : IDisposable
         bool animated = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!Arena.IsAlive(ScrollNode) || !Arena.IsAlive(descendantNode))
+        if (!Arena.IsAlive(ScrollNode) || !Arena.IsAlive(descendantNode) || descendantNode == ScrollNode)
+        {
+            return false;
+        }
+
+        LayoutStyleTable.TryGetTable(Arena, out var extTable);
+        if (extTable is not null
+            && extTable.TryGetOverflowAndScroll(descendantNode, out _, out _, out _, out _, out var selfPos)
+            && selfPos == PositionType.Fixed)
+        {
+            return false;
+        }
+
+        ref var targetBox = ref Arena.GetBoxModel(descendantNode);
+        ref var targetVis = ref Arena.GetVisualStyle(descendantNode);
+        var x = targetBox.BorderBox.X + targetVis.TranslateX;
+        var y = targetBox.BorderBox.Y + targetVis.TranslateY;
+
+        var foundContainer = false;
+        var parent = Arena.GetTopology(descendantNode).Parent;
+        while (!parent.IsNone && Arena.IsAlive(parent))
+        {
+            if (parent == ScrollNode)
+            {
+                foundContainer = true;
+                break;
+            }
+
+            ref var parentVis = ref Arena.GetVisualStyle(parent);
+            x += parentVis.TranslateX;
+            y += parentVis.TranslateY;
+
+            if (extTable is not null
+                && extTable.TryGetOverflowAndScroll(parent, out _, out _, out var ancScrollX, out var ancScrollY, out var ancPos))
+            {
+                x -= ancScrollX;
+                y -= ancScrollY;
+                if (ancPos == PositionType.Fixed)
+                {
+                    return false;
+                }
+            }
+
+            parent = Arena.GetTopology(parent).Parent;
+        }
+
+        if (!foundContainer)
         {
             return false;
         }
 
         ref var containerBox = ref Arena.GetBoxModel(ScrollNode);
-        ref var targetBox = ref Arena.GetBoxModel(descendantNode);
         var padOriginX = containerBox.BorderBox.X + containerBox.Border.Left;
         var padOriginY = containerBox.BorderBox.Y + containerBox.Border.Top;
 
         var contentRect = new LayoutRect(
-            targetBox.BorderBox.X - padOriginX,
-            targetBox.BorderBox.Y - padOriginY,
+            x - padOriginX,
+            y - padOriginY,
             targetBox.BorderBox.Width,
             targetBox.BorderBox.Height);
 

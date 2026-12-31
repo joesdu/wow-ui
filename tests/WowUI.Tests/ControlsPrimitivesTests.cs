@@ -295,6 +295,104 @@ public sealed class ControlsPrimitivesTests
         Assert.Equal(baselineCount, arena.ActiveCount);
     }
 
+    [Fact]
+    public void ScrollView_ScrollIntoView_SubtractsNestedScrollContainerOffsets_MatchingHitTestAcrossAllAlignments()
+    {
+        var arena = new NodeArena();
+        var layout = new FlexLayoutEngine();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        ref var rootSpec = ref arena.GetLayoutSpec(root);
+        rootSpec.Width = 300f;
+        rootSpec.Height = 200f;
+        rootSpec.HasExplicitWidth = true;
+        rootSpec.HasExplicitHeight = true;
+
+        // Outer scroll container A: 300x200 viewport
+        var outerNode = arena.CreateNode(ElementTag.ScrollView, "OuterScrollA");
+        ref var outerSpec = ref arena.GetLayoutSpec(outerNode);
+        outerSpec.Width = 300f;
+        outerSpec.Height = 200f;
+        outerSpec.HasExplicitWidth = true;
+        outerSpec.HasExplicitHeight = true;
+        arena.AppendChild(root, outerNode);
+        using var outerCtrl = new ScrollViewController(arena, outerNode, overflowX: OverflowMode.Scroll, overflowY: OverflowMode.Scroll);
+
+        // Top spacer in A (250px tall) so inner scroll container B sits at Y = 250..400 in A's content
+        var topFiller = arena.CreateNode(ElementTag.Div, "TopFiller");
+        ref var topSpec = ref arena.GetLayoutSpec(topFiller);
+        topSpec.Height = 250f;
+        topSpec.HasExplicitHeight = true;
+        topSpec.FlexShrink = 0f;
+        arena.AppendChild(outerNode, topFiller);
+
+        // Inner scroll container B: 300x150 viewport at Y = 250..400 in A
+        var innerNode = arena.CreateNode(ElementTag.ScrollView, "InnerScrollB");
+        ref var innerSpec = ref arena.GetLayoutSpec(innerNode);
+        innerSpec.Width = 300f;
+        innerSpec.Height = 150f;
+        innerSpec.HasExplicitWidth = true;
+        innerSpec.HasExplicitHeight = true;
+        innerSpec.FlexShrink = 0f;
+        arena.AppendChild(outerNode, innerNode);
+        using var innerCtrl = new ScrollViewController(arena, innerNode, overflowX: OverflowMode.Scroll, overflowY: OverflowMode.Scroll);
+
+        // Bottom filler in A (500px tall) so A has plenty of scrollable range (total height = 900px, MaxScrollY = 700px)
+        var bottomFiller = arena.CreateNode(ElementTag.Div, "BottomFiller");
+        ref var botSpec = ref arena.GetLayoutSpec(bottomFiller);
+        botSpec.Height = 500f;
+        botSpec.HasExplicitHeight = true;
+        botSpec.FlexShrink = 0f;
+        arena.AppendChild(outerNode, bottomFiller);
+
+        // Inside B: 230px lead spacer + 40px target C + 300px tail spacer (C is at 230..270 in B, so unscrolled layout Y = 480..520)
+        var innerLead = arena.CreateNode(ElementTag.Div, "InnerLead");
+        ref var leadSpec = ref arena.GetLayoutSpec(innerLead);
+        leadSpec.Height = 230f;
+        leadSpec.HasExplicitHeight = true;
+        leadSpec.FlexShrink = 0f;
+        arena.AppendChild(innerNode, innerLead);
+
+        var targetC = arena.CreateNode(ElementTag.Button, "TargetC");
+        ref var cSpec = ref arena.GetLayoutSpec(targetC);
+        cSpec.Width = 260f;
+        cSpec.Height = 40f;
+        cSpec.HasExplicitWidth = true;
+        cSpec.HasExplicitHeight = true;
+        cSpec.FlexShrink = 0f;
+        arena.AppendChild(innerNode, targetC);
+
+        var innerTail = arena.CreateNode(ElementTag.Div, "InnerTail");
+        ref var tailSpec = ref arena.GetLayoutSpec(innerTail);
+        tailSpec.Height = 300f;
+        tailSpec.HasExplicitHeight = true;
+        tailSpec.FlexShrink = 0f;
+        arena.AppendChild(innerNode, innerTail);
+
+        _ = layout.ComputeLayout(arena, root, 300f, 200f);
+
+        // Scroll inner container B down by 200px: C (layout Y=480..520) is now visibly at Y = 280..320 in A's content space!
+        Assert.True(innerCtrl.ScrollTo(0f, 200f));
+
+        // 1. Start: A must scroll to 280 (NOT 480!), placing C at Y = 0..40 in viewport where HitTest(100, 10) hits C
+        Assert.True(outerCtrl.ScrollIntoView(targetC, ScrollAlignment.Start));
+        Assert.Equal(280f, outerCtrl.ScrollOffsetY, 0.01f);
+        Assert.Equal(targetC, layout.HitTest(arena, root, 100f, 10f));
+
+        // 2. Nearest: C is already visible at Y = 0..40 inside A's [0..200] viewport -> must return false (no-op)
+        Assert.False(outerCtrl.ScrollIntoView(targetC, ScrollAlignment.Nearest));
+        Assert.Equal(280f, outerCtrl.ScrollOffsetY, 0.01f);
+
+        // 3. Center: 280 + (40 - 200) * 0.5 = 200 -> C sits at Y = 80..120 in viewport; HitTest(100, 100) hits C
+        Assert.True(outerCtrl.ScrollIntoView(targetC, ScrollAlignment.Center));
+        Assert.Equal(200f, outerCtrl.ScrollOffsetY, 0.01f);
+        Assert.Equal(targetC, layout.HitTest(arena, root, 100f, 100f));
+
+        // 4. End: 280 + 40 - 200 = 120 -> C sits at Y = 160..200 in viewport; HitTest(100, 180) hits C
+        Assert.True(outerCtrl.ScrollIntoView(targetC, ScrollAlignment.End));
+        Assert.Equal(120f, outerCtrl.ScrollOffsetY, 0.01f);
+        Assert.Equal(targetC, layout.HitTest(arena, root, 100f, 180f));
+    }
+
     // -------------------------------------------------------------------------
     // 2. VirtualListHost<TItem, TKey> (100,000 items, ObservableCollection, Variable Heights)
     // -------------------------------------------------------------------------
