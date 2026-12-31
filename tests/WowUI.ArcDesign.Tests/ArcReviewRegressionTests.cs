@@ -2,6 +2,7 @@ using WowUI.ArcDesign;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Desktop;
+using WowUI.Layout;
 using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
@@ -324,6 +325,101 @@ public sealed class ArcReviewRegressionTests
         Assert.Equal("$1", money.FormattedAmount);
         Assert.False(money.CanDecrement);
         money.Unmount(arena);
+    }
+
+    [Fact]
+    public void ArcTable_ReplacingColumnsWithSameKey_RefreshesHeaderTitleWidthAlignAndSortability()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var layout = new FlexLayoutEngine();
+        var cache = new StyleSheetCache();
+        var light = ThemeEngine.Resolve();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        StyleResolver.SetInlineStyle(arena, root, new StyleDeclaration { Width = 600f, Height = 320f });
+
+        var table = new ArcTable<(string Id, string Name), string>
+        {
+            KeySelector = static r => r.Id,
+            Columns =
+            [
+                new ArcTableColumn<(string Id, string Name)>
+                {
+                    Key = "name",
+                    Title = "Old",
+                    Width = 120f,
+                    AlignRight = false,
+                    ValueSelector = static r => r.Name
+                }
+            ],
+            Rows = [("2", "Beta"), ("1", "Alpha")]
+        };
+        table.Mount(arena, root);
+        table.ApplyTheme(arena, in light, cache);
+        scheduler.FlushFrame();
+        StyleResolver.ResolveTree(arena, root);
+        layout.ComputeLayout(arena, root, 600f, 320f);
+
+        var th = table.GetHeaderCellNode("name");
+        Assert.False(th.IsNone);
+        Assert.Equal("Old", arena.GetText(th));
+        Assert.Equal(120f, arena.GetBoxModel(th).BorderBox.Width, precision: 1);
+        Assert.False(arena.HasClassAtom(th, CssAtomRegistry.Intern("arc-table-th-right")));
+        Assert.False(arena.HasClassAtom(th, CssAtomRegistry.Intern("arc-table-th-sortable")));
+
+        // Clicking non-sortable header does nothing
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.Click, th));
+        scheduler.FlushFrame();
+        Assert.Equal("Beta", table.ProcessedRows[0].Name);
+
+        // Replace Columns with the SAME Key ("name") but updated Title, Width, AlignRight, and Comparer (sortable)
+        table.Columns =
+        [
+            new ArcTableColumn<(string Id, string Name)>
+            {
+                Key = "name",
+                Title = "New",
+                Width = 240f,
+                AlignRight = true,
+                Comparer = Comparer<(string Id, string Name)>.Create(static (a, b) => string.CompareOrdinal(a.Name, b.Name)),
+                ValueSelector = static r => r.Name.ToUpperInvariant()
+            }
+        ];
+        scheduler.FlushFrame();
+        StyleResolver.ResolveDirtyTree(arena, root);
+        layout.ComputeLayout(arena, root, 600f, 320f);
+
+        Assert.Equal(th, table.GetHeaderCellNode("name"));
+        Assert.Equal("New ⇅", arena.GetText(th));
+        Assert.Equal(240f, arena.GetBoxModel(th).BorderBox.Width, precision: 1);
+        Assert.True(arena.HasClassAtom(th, CssAtomRegistry.Intern("arc-table-th-right")));
+        Assert.True(arena.HasClassAtom(th, CssAtomRegistry.Intern("arc-table-th-sortable")));
+
+        // Clicking the header now triggers sorting
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.Click, th));
+        scheduler.FlushFrame();
+        Assert.Equal("New ▲", arena.GetText(th));
+        Assert.Equal("Alpha", table.ProcessedRows[0].Name);
+
+        // Switching Width back to 0f (flex-grow) releases fixed width cleanly
+        table.Columns =
+        [
+            new ArcTableColumn<(string Id, string Name)>
+            {
+                Key = "name",
+                Title = "Flex",
+                Width = 0f,
+                ValueSelector = static r => r.Name
+            }
+        ];
+        scheduler.FlushFrame();
+        StyleResolver.ResolveDirtyTree(arena, root);
+        layout.ComputeLayout(arena, root, 600f, 320f);
+        Assert.Equal("Flex", arena.GetText(th));
+        Assert.True(arena.GetBoxModel(th).BorderBox.Width > 500f);
+
+        table.Unmount(arena);
     }
 
     [Fact]

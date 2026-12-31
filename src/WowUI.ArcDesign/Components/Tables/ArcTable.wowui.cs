@@ -364,6 +364,9 @@ public partial class ArcTable<TRow, TKey>
         ctx.AttachChild(rootNode, headNode);
         HeaderRowNode = headNode;
 
+        var headerColumnSignals = new Dictionary<string, Signal<ArcTableColumn<TRow>>>(8, StringComparer.Ordinal);
+        disposables.Add(new ActionDisposable(() => headerColumnSignals.Clear()));
+
         _ = ReactiveSlotBindings.BindKeyedList<ArcTableColumn<TRow>, string>(
             arena,
             headNode,
@@ -373,50 +376,56 @@ public partial class ArcTable<TRow, TKey>
             mountItem: (col, _, ref hctx, parent, insertBefore, ref hdisp) =>
             {
                 var colKey = col.Key;
+                var colSignal = new Signal<ArcTableColumn<TRow>>(col, scheduler);
+                headerColumnSignals[colKey] = colSignal;
+
                 var th = hctx.CreateElement(col.IsSortable ? ElementTag.Button : ElementTag.Div, $"ArcTableTh:{colKey}");
                 StyleResolver.SetNodeScope(arena, th, scopeId);
                 arena.ToggleClass(th, ClassTh, true);
-                arena.ToggleClass(th, ClassThSortable, col.IsSortable);
-                arena.ToggleClass(th, ClassThRight, col.AlignRight);
-                if (col.IsSortable)
-                {
-                    arena.SetTabIndex(th, 0);
-                }
 
-                ApplyColumnLayout(arena, th, col.Width);
                 hctx.AttachChild(parent, th, insertBefore);
                 _headerCellNodes[colKey] = th;
 
                 hdisp.Add(new ReactiveEffect(() =>
                 {
                     if (!arena.IsAlive(th)) return;
+                    var currentCol = colSignal.Value;
                     var activeKey = _sortColumnKey.Value;
                     var activeDir = _sortDirection.Value;
-                    var isSorted = col.IsSortable
+                    var isSorted = currentCol.IsSortable
                         && activeDir != ArcTableSortDirection.None
                         && string.Equals(activeKey, colKey, StringComparison.Ordinal);
 
+                    arena.ToggleClass(th, ClassThSortable, currentCol.IsSortable);
+                    arena.ToggleClass(th, ClassThRight, currentCol.AlignRight);
                     arena.ToggleClass(th, ClassThSorted, isSorted);
-                    var indicator = !col.IsSortable
+                    arena.SetTabIndex(th, currentCol.IsSortable ? 0 : null);
+                    ApplyColumnLayout(arena, th, currentCol.Width);
+
+                    var indicator = !currentCol.IsSortable
                         ? string.Empty
                         : isSorted
                             ? (activeDir == ArcTableSortDirection.Ascending ? " ▲" : " ▼")
                             : " ⇅";
-                    arena.SetText(th, col.Title + indicator);
+                    arena.SetText(th, currentCol.Title + indicator);
                 }, scheduler));
 
-                if (col.IsSortable)
+                arena.AddEventListener(th, EventKind.Click, _ =>
                 {
-                    arena.AddEventListener(th, EventKind.Click, _ => ToggleSort(colKey));
-                    arena.AddEventListener(th, EventKind.KeyDown, evt =>
+                    if (colSignal.Peek().IsSortable)
                     {
-                        if (evt.KeyCode is ((ushort)VirtualKey.Enter) or ((ushort)VirtualKey.Space))
-                        {
-                            evt.PreventDefault();
-                            ToggleSort(colKey);
-                        }
-                    });
-                }
+                        ToggleSort(colKey);
+                    }
+                });
+                arena.AddEventListener(th, EventKind.KeyDown, evt =>
+                {
+                    if (colSignal.Peek().IsSortable
+                        && evt.KeyCode is ((ushort)VirtualKey.Enter) or ((ushort)VirtualKey.Space))
+                    {
+                        evt.PreventDefault();
+                        ToggleSort(colKey);
+                    }
+                });
 
                 hdisp.Add(new ActionDisposable(() =>
                 {
@@ -424,7 +433,18 @@ public partial class ArcTable<TRow, TKey>
                     {
                         _headerCellNodes.Remove(colKey);
                     }
+                    if (headerColumnSignals.TryGetValue(colKey, out var curSig) && ReferenceEquals(curSig, colSignal))
+                    {
+                        headerColumnSignals.Remove(colKey);
+                    }
                 }));
+            },
+            updateItem: (updatedCol, _, _) =>
+            {
+                if (headerColumnSignals.TryGetValue(updatedCol.Key, out var sig))
+                {
+                    sig.Value = updatedCol;
+                }
             },
             keyComparer: StringComparer.Ordinal,
             scheduler: scheduler);
@@ -809,6 +829,11 @@ public partial class ArcTable<TRow, TKey>
         else
         {
             arena.ToggleClass(node, ClassColFlex, true);
+            ref var ext = ref LayoutStyleTable.Edit(arena, node);
+            ext.Width = LayoutLength.Auto;
+            ext.HasFlexShrink = false;
+            ext.FlexShrink = 1f;
         }
+        arena.MarkDirty(node, DirtyFlags.Style | DirtyFlags.Layout | DirtyFlags.Paint);
     }
 }
