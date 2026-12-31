@@ -13,13 +13,15 @@ var accentArg = GetOption(args, "--accent") ?? "neutral";
 var cornersArg = GetOption(args, "--corners") ?? "antd";
 var singleThreadMode = args.Contains("--single-thread", StringComparer.OrdinalIgnoreCase);
 var clickSmoke = args.Contains("--click-smoke", StringComparer.OrdinalIgnoreCase);
+var reportingDemo = args.Contains("--reporting-demo", StringComparer.OrdinalIgnoreCase);
 var screenshotPath = GetOption(args, "--screenshot");
 var initialConfig = BuildConfig(themeArg, accentArg, cornersArg);
 var initialPage = ArcGalleryShowcase.ParsePage(GetOption(args, "--page") ?? "overview");
 
 var hostArgs = args.Where(a =>
     !string.Equals(a, "--single-thread", StringComparison.OrdinalIgnoreCase)
-    && !string.Equals(a, "--click-smoke", StringComparison.OrdinalIgnoreCase)).ToArray();
+    && !string.Equals(a, "--click-smoke", StringComparison.OrdinalIgnoreCase)
+    && !string.Equals(a, "--reporting-demo", StringComparison.OrdinalIgnoreCase)).ToArray();
 
 var builder = WowUIDesktopApplication.CreateSlimBuilder(hostArgs);
 builder.Window.Title = "WowUI.ArcDesign Gallery (276 / 276 Components · Hover Chart Tooltips · Vulkan Impeller)";
@@ -50,6 +52,22 @@ builder.Services.AddSingleton(sp => new ArcGalleryShowcase
 });
 
 using var app = builder.Build();
+if (reportingDemo)
+{
+    return app.Run(session =>
+    {
+        var designer = ReportingDemoFactory.CreateDemoDesigner();
+        session.Mount(designer);
+        if (app.Options.Headless)
+        {
+            _ = session.RenderFrame(16.0);
+            designer.IsPreviewMode = true;
+            _ = session.RenderFrame(16.0);
+            return 0;
+        }
+        return session.Run();
+    });
+}
 return app.Run(app.Options.Headless ? RunHeadless : RunWindow);
 
 int RunWindow(WowUIDesktopSession session)

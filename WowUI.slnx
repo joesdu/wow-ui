@@ -97,6 +97,7 @@
     <Project Path="src/WowUI.AntDesign.Web3/WowUI.AntDesign.Web3.csproj" />
     <Project Path="src/WowUI.Lucide.Icons/WowUI.Lucide.Icons.csproj" />
     <Project Path="src/WowUI.ArcDesign/WowUI.ArcDesign.csproj" />
+    <Project Path="src/WowUI.Reporting/WowUI.Reporting.csproj" />
   </Folder>
   <Folder Name="/src/Compiler/">
     <Project Path="src/WowUI.Compiler.Core/WowUI.Compiler.Core.csproj" />

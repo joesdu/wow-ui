@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>WowUI.Reporting</RootNamespace>
+    <Description>Standalone Native-AOT banded reporting engine, zero-reflection expression evaluator, multi-format PDF/XLSX/HTML/CSV/PNG exporter, ReportViewer, and visual ReportDesigner for WowUI.</Description>
+    <PackageTags>wowui;reporting;report-designer;report-viewer;erp;bands;pdf;xlsx;aot;dotnet</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WowUI.Controls\WowUI.Controls.csproj" />
+  </ItemGroup>
+</Project>

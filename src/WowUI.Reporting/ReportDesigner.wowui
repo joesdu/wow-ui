@@ -1,0 +1,315 @@
+@namespace WowUI.Reporting;
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ReportDesigner(
+  ReportDefinition? InitialDefinition = null,
+  IReportDataSource? DataSource = null,
+  IReadOnlyDictionary<string, ReportValue>? Parameters = null,
+  ReportDocumentEngine? Engine = null,
+  bool SnapToGrid = true,
+  float GridSizeMm = 2f,
+  int CanvasZoomPercent = 100,
+  Action<ReportDefinition>? OnDefinitionChanged = null
+) {
+  return (
+    <div class="wow-rpt-designer">
+      <div class="wow-rpt-d-header">
+        <div class="wow-rpt-d-tabs">
+          <button class="wow-rpt-d-tab" class:wow-rpt-d-tab-active={!IsPreviewMode} tabindex="0" onClick={HandleSwitchDesignClick}>
+            <text class="wow-rpt-d-tab-text">Design</text>
+          </button>
+          <button class="wow-rpt-d-tab" class:wow-rpt-d-tab-active={IsPreviewMode} tabindex="0" onClick={HandleSwitchPreviewClick}>
+            <text class="wow-rpt-d-tab-text">Live Preview</text>
+          </button>
+        </div>
+
+        <div class="wow-rpt-d-actions">
+          <button class="wow-rpt-d-btn" state:disabled={!CanUndo} tabindex={CanUndo ? 0 : -1} onClick={HandleUndoClick}>
+            <text class="wow-rpt-d-btn-text">Undo</text>
+          </button>
+          <button class="wow-rpt-d-btn" state:disabled={!CanRedo} tabindex={CanRedo ? 0 : -1} onClick={HandleRedoClick}>
+            <text class="wow-rpt-d-btn-text">Redo</text>
+          </button>
+          <button class="wow-rpt-d-btn" tabindex="0" onClick={HandleAlignLeftClick}>
+            <text class="wow-rpt-d-btn-text">Align Left</text>
+          </button>
+          <button class="wow-rpt-d-btn" state:disabled={SelectedElement is null} tabindex={SelectedElement is not null ? 0 : -1} onClick={HandleDeleteSelectedClick}>
+            <text class="wow-rpt-d-btn-text">Delete</text>
+          </button>
+          <text class="wow-rpt-d-meta">{DesignerSummaryText}</text>
+        </div>
+      </div>
+
+      @if (IsPreviewMode) {
+        <ReportViewer Definition={ActiveDefinition}
+                      DataSource={DataSource}
+                      Parameters={Parameters}
+                      Engine={Engine} />
+      } @else {
+        <div class="wow-rpt-d-body">
+          <div class="wow-rpt-d-sidebar">
+            <text class="wow-rpt-d-heading">Toolbox</text>
+            @for (var tool in ToolboxItems; key: tool.Key) {
+              <button class="wow-rpt-d-tool" tabindex="0" onClick={() => HandleToolboxAdd(tool.Kind)}>
+                <text class="wow-rpt-d-tool-text">+ {tool.Label}</text>
+              </button>
+            }
+
+            <text class="wow-rpt-d-heading">Data Fields</text>
+            @for (var fld in AvailableFieldNames; key: fld) {
+              <button class="wow-rpt-d-tool" tabindex="0" onClick={() => AddBoundFieldElement(fld)}>
+                <text class="wow-rpt-d-tool-text">[{fld}]</text>
+              </button>
+            }
+          </div>
+
+          <div class="wow-rpt-d-canvas">
+            @for (var band in BandViews; key: band.Key) {
+              <div class="wow-rpt-d-band"
+                   class:wow-rpt-d-band-active={band.IsSelected}
+                   onClick={() => SelectBand(band.Kind)}>
+                <div class="wow-rpt-d-band-bar">
+                  <text class="wow-rpt-d-band-title">{band.Title}</text>
+                </div>
+                <div class="wow-rpt-d-band-surface">
+                  @for (var item in band.Elements; key: item.Id) {
+                    <button class="wow-rpt-d-el"
+                            class:wow-rpt-d-el-selected={item.IsSelected}
+                            tabindex="0"
+                            onClick={() => SelectElement(item.Id)}>
+                      <text class="wow-rpt-d-el-text">{item.SummaryLabel}</text>
+                    </button>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+
+          <div class="wow-rpt-d-props">
+            <text class="wow-rpt-d-heading">Inspector</text>
+            @if (SelectedElement is null) {
+              <text class="wow-rpt-d-prop-empty">Select an element on canvas</text>
+            } @else {
+              <text class="wow-rpt-d-prop-line">ID: {SelectedElementIdText}</text>
+              <text class="wow-rpt-d-prop-line">Kind: {SelectedElementKindText}</text>
+              <text class="wow-rpt-d-prop-line">Bounds: {SelectedElementBoundsText}</text>
+              <text class="wow-rpt-d-prop-line">Expr: {SelectedElementExprText}</text>
+              <div class="wow-rpt-d-nudge-row">
+                <button class="wow-rpt-d-btn" tabindex="0" onClick={HandleNudgeRightClick}><text class="wow-rpt-d-btn-text">X+</text></button>
+                <button class="wow-rpt-d-btn" tabindex="0" onClick={HandleNudgeDownClick}><text class="wow-rpt-d-btn-text">Y+</text></button>
+                <button class="wow-rpt-d-btn" tabindex="0" onClick={HandleGrowWidthClick}><text class="wow-rpt-d-btn-text">W+</text></button>
+                <button class="wow-rpt-d-btn" tabindex="0" onClick={HandleToggleBoldClick}><text class="wow-rpt-d-btn-text">Bold</text></button>
+              </div>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped token="AliasToken">
+.wow-rpt-designer {
+  display: flex;
+  flex-direction: column;
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: {token.ColorBorder};
+  border-radius: {token.BorderRadiusLG};
+  overflow: hidden;
+}
+
+.wow-rpt-d-header {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: {token.ColorFillQuaternary};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.ColorBorderSecondary};
+}
+
+.wow-rpt-d-tabs,
+.wow-rpt-d-actions,
+.wow-rpt-d-nudge-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.wow-rpt-d-tab,
+.wow-rpt-d-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0px 10px;
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: {token.ColorBorder};
+  border-radius: {token.BorderRadiusSM};
+
+  &:hover {
+    border-color: {token.ColorPrimary};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.wow-rpt-d-tab.wow-rpt-d-tab-active {
+  background: {token.ColorPrimaryBg};
+  border-color: {token.ColorPrimary};
+}
+
+.wow-rpt-d-tab-text,
+.wow-rpt-d-btn-text {
+  font-size: 12px;
+  color: {token.ColorText};
+}
+
+.wow-rpt-d-meta {
+  font-size: 12px;
+  color: {token.ColorTextSecondary};
+}
+
+.wow-rpt-d-body {
+  display: flex;
+  flex-direction: row;
+  min-height: 280px;
+}
+
+.wow-rpt-d-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 156px;
+  padding: 8px;
+  gap: 4px;
+  background: {token.ColorFillQuaternary};
+  border-width: 0px 1px 0px 0px;
+  border-color: {token.ColorBorderSecondary};
+  flex-shrink: 0;
+}
+
+.wow-rpt-d-props {
+  display: flex;
+  flex-direction: column;
+  width: 196px;
+  padding: 8px;
+  gap: 6px;
+  background: {token.ColorFillQuaternary};
+  border-width: 0px 0px 0px 1px;
+  border-color: {token.ColorBorderSecondary};
+  flex-shrink: 0;
+}
+
+.wow-rpt-d-heading {
+  font-size: 11px;
+  font-weight: 600;
+  color: {token.ColorTextTertiary};
+  padding: 2px 0px;
+}
+
+.wow-rpt-d-tool {
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: {token.ColorBorderSecondary};
+  border-radius: {token.BorderRadiusSM};
+
+  &:hover {
+    border-color: {token.ColorPrimary};
+  }
+}
+
+.wow-rpt-d-tool-text {
+  font-size: 12px;
+  color: {token.ColorText};
+}
+
+.wow-rpt-d-canvas {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: 10px;
+  gap: 8px;
+  background: {token.ColorBgLayout};
+  overflow-y: scroll;
+}
+
+.wow-rpt-d-band {
+  display: flex;
+  flex-direction: column;
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: {token.ColorBorder};
+  border-radius: {token.BorderRadiusSM};
+  overflow: hidden;
+
+  &.wow-rpt-d-band-active {
+    border-color: {token.ColorPrimary};
+  }
+}
+
+.wow-rpt-d-band-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 3px 8px;
+  background: {token.ColorFillQuaternary};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.ColorBorderSecondary};
+}
+
+.wow-rpt-d-band-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: {token.ColorTextSecondary};
+}
+
+.wow-rpt-d-band-surface {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  padding: 6px;
+  gap: 6px;
+  min-height: 30px;
+}
+
+.wow-rpt-d-el {
+  display: flex;
+  align-items: center;
+  padding: 3px 8px;
+  background: {token.ColorFillQuaternary};
+  border-width: 1px;
+  border-color: {token.ColorBorder};
+  border-radius: {token.BorderRadiusXS};
+
+  &.wow-rpt-d-el-selected {
+    background: {token.ColorPrimaryBg};
+    border-color: {token.ColorPrimary};
+  }
+}
+
+.wow-rpt-d-el-text {
+  font-size: 11px;
+  color: {token.ColorText};
+}
+
+.wow-rpt-d-prop-line,
+.wow-rpt-d-prop-empty {
+  font-size: 11px;
+  color: {token.ColorTextSecondary};
+}
+</style>

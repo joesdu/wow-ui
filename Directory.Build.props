@@ -37,7 +37,8 @@
                                             or '$(MSBuildProjectName)' == 'WowUI.AntDesign.Charts'
                                             or '$(MSBuildProjectName)' == 'WowUI.AntDesign.Web3'
                                             or '$(MSBuildProjectName)' == 'WowUI.AntDesign.X'
-                                            or '$(MSBuildProjectName)' == 'WowUI.ArcDesign')">true</_WowUiIsSrcUiComponentLibrary>
+                                            or '$(MSBuildProjectName)' == 'WowUI.ArcDesign'
+                                            or '$(MSBuildProjectName)' == 'WowUI.Reporting')">true</_WowUiIsSrcUiComponentLibrary>
     <_WowUiUsesSourceGenerator>false</_WowUiUsesSourceGenerator>
     <_WowUiUsesSourceGenerator Condition="'$(_WowUiIsSrcUiComponentLibrary)' == 'true'
                                       or '$(MSBuildProjectName)' == 'WowUI.Style'

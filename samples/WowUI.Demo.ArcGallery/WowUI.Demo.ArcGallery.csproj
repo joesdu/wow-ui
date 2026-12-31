@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\WowUI.ArcDesign\WowUI.ArcDesign.csproj" />
+    <ProjectReference Include="..\..\src\WowUI.Reporting\WowUI.Reporting.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Desktop\WowUI.Desktop.csproj" />
     <ProjectReference Include="..\..\src\WowUI.Desktop.DevTools\WowUI.Desktop.DevTools.csproj" />
   </ItemGroup>

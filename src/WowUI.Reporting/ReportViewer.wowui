@@ -1,0 +1,188 @@
+@namespace WowUI.Reporting;
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Core;
+@using WowUI.Platform.Abstractions;
+@using WowUI.Style;
+
+@component ReportViewer(
+  ReportDefinition? Definition = null,
+  IReportDataSource? DataSource = null,
+  IReadOnlyDictionary<string, ReportValue>? Parameters = null,
+  ReportDocumentEngine? Engine = null,
+  IPrintService? PrintService = null,
+  int CurrentPage = 1,
+  int ZoomPercent = 100,
+  Action<string, byte[]>? OnExported = null,
+  Action<PrintJobResult>? OnPrintCompleted = null
+) {
+  return (
+    <div class="wow-rpt-viewer" tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="wow-rpt-toolbar">
+        <text class="wow-rpt-title">{DisplayTitle}</text>
+
+        <div class="wow-rpt-actions">
+          <button class="wow-rpt-btn" state:disabled={!CanPrevPage} tabindex={CanPrevPage ? 0 : -1} onClick={HandlePrevClick}>
+            <text class="wow-rpt-btn-text">Prev</text>
+          </button>
+          <text class="wow-rpt-indicator">{PageIndicatorText}</text>
+          <button class="wow-rpt-btn" state:disabled={!CanNextPage} tabindex={CanNextPage ? 0 : -1} onClick={HandleNextClick}>
+            <text class="wow-rpt-btn-text">Next</text>
+          </button>
+
+          <button class="wow-rpt-btn" state:disabled={!CanZoomOut} tabindex={CanZoomOut ? 0 : -1} onClick={HandleZoomOutClick}>
+            <text class="wow-rpt-btn-text">-</text>
+          </button>
+          <button class="wow-rpt-btn" tabindex="0" onClick={HandleResetZoomClick}>
+            <text class="wow-rpt-btn-text">{ZoomLabelText}</text>
+          </button>
+          <button class="wow-rpt-btn" state:disabled={!CanZoomIn} tabindex={CanZoomIn ? 0 : -1} onClick={HandleZoomInClick}>
+            <text class="wow-rpt-btn-text">+</text>
+          </button>
+
+          <button class="wow-rpt-btn" tabindex="0" onClick={HandleExportPdfClick}><text class="wow-rpt-btn-text">PDF</text></button>
+          <button class="wow-rpt-btn" tabindex="0" onClick={HandleExportXlsxClick}><text class="wow-rpt-btn-text">XLSX</text></button>
+          <button class="wow-rpt-btn" tabindex="0" onClick={HandleExportHtmlClick}><text class="wow-rpt-btn-text">HTML</text></button>
+          <button class="wow-rpt-btn" tabindex="0" onClick={HandleExportCsvClick}><text class="wow-rpt-btn-text">CSV</text></button>
+          <button class="wow-rpt-btn" tabindex="0" onClick={HandleExportPngClick}><text class="wow-rpt-btn-text">PNG</text></button>
+          <button class="wow-rpt-primary" tabindex="0" onClick={HandlePrintClick}><text class="wow-rpt-primary-text">Print</text></button>
+        </div>
+      </div>
+
+      <div class="wow-rpt-canvas">
+        <div class="wow-rpt-sheet"
+             style:width={SheetWidthPx}
+             style:minHeight={SheetHeightPx}>
+          @for (var row in ActivePageLines; key: row.Index) {
+            <div class="wow-rpt-row" class:wow-rpt-row-bold={row.IsBold}>
+              <text class="wow-rpt-row-text">{row.Text}</text>
+            </div>
+          }
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped token="AliasToken">
+.wow-rpt-viewer {
+  display: flex;
+  flex-direction: column;
+  background: {token.ColorBgLayout};
+  border-width: 1px;
+  border-color: {token.ColorBorder};
+  border-radius: {token.BorderRadiusLG};
+  overflow: hidden;
+}
+
+.wow-rpt-toolbar {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: {token.ColorBgContainer};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.ColorBorderSecondary};
+}
+
+.wow-rpt-title {
+  font-size: {token.FontSize};
+  font-weight: 600;
+  color: {token.ColorText};
+}
+
+.wow-rpt-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.wow-rpt-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0px 8px;
+  background: {token.ColorFillQuaternary};
+  border-width: 1px;
+  border-color: {token.ColorBorder};
+  border-radius: {token.BorderRadiusSM};
+
+  &:hover {
+    border-color: {token.ColorPrimary};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.wow-rpt-btn-text {
+  font-size: 12px;
+  color: {token.ColorText};
+}
+
+.wow-rpt-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0px 10px;
+  background: {token.ColorPrimary};
+  border-radius: {token.BorderRadiusSM};
+}
+
+.wow-rpt-primary-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: {token.ColorWhite};
+}
+
+.wow-rpt-indicator {
+  min-width: 48px;
+  font-size: 12px;
+  color: {token.ColorTextSecondary};
+}
+
+.wow-rpt-canvas {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px;
+  max-height: 360px;
+  overflow-x: scroll;
+  overflow-y: scroll;
+}
+
+.wow-rpt-sheet {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  gap: 4px;
+  background: {token.ColorBgContainer};
+  border-width: 1px;
+  border-color: {token.ColorBorder};
+  border-radius: {token.BorderRadiusSM};
+}
+
+.wow-rpt-row {
+  display: flex;
+  flex-direction: row;
+  padding: 1px 0px;
+}
+
+.wow-rpt-row-text {
+  font-size: 12px;
+  color: {token.ColorTextSecondary};
+}
+
+.wow-rpt-row.wow-rpt-row-bold .wow-rpt-row-text {
+  font-weight: 600;
+  color: {token.ColorText};
+}
+</style>
