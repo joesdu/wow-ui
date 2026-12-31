@@ -641,6 +641,165 @@ public sealed class ArcSelectsAndPickersOverlayTests
         Assert.Equal(0, exitCode);
     }
 
+    [Fact]
+    public void ArcSelect_NonNullableValueTypesAndNullableTypes_RepresentUnselectedPlaceholderAndClearCleanly()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+
+        string ReadTriggerText(NodeId triggerNode)
+        {
+            var textNode = arena.GetTopology(triggerNode).FirstChild;
+            return arena.GetText(textNode) ?? string.Empty;
+        }
+
+        // 1. int without 0 in options: uninitialized -> placeholder, select -> label, Clear() -> placeholder (even with controlled write-back)
+        var lastIntChanged = -1;
+        var intSelect = new ArcSelect<int>
+        {
+            Placeholder = "Pick number...",
+            Options = [new(1, "One"), new(2, "Two")],
+            AllowClear = true
+        };
+        intSelect.OnChange = v =>
+        {
+            lastIntChanged = v;
+            intSelect.Value = v;
+        };
+        intSelect.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.False(intSelect.HasSelection);
+        Assert.Null(intSelect.SelectedLabel);
+        Assert.Equal("Pick number...", ReadTriggerText(intSelect.TriggerNode));
+
+        intSelect.Value = 2;
+        scheduler.FlushFrame();
+        Assert.True(intSelect.HasSelection);
+        Assert.Equal("Two", intSelect.SelectedLabel);
+        Assert.Equal("Two", ReadTriggerText(intSelect.TriggerNode));
+
+        intSelect.Clear();
+        scheduler.FlushFrame();
+        Assert.Equal(0, lastIntChanged);
+        Assert.False(intSelect.HasSelection);
+        Assert.Null(intSelect.SelectedLabel);
+        Assert.Equal("Pick number...", ReadTriggerText(intSelect.TriggerNode));
+        intSelect.Unmount(arena);
+
+        // 2. int WITH 0 in options: uninitialized still shows placeholder; explicit Value = 0 selects "Zero"; Clear() returns to placeholder
+        var zeroSelect = new ArcSelect<int>
+        {
+            Placeholder = "Choose index...",
+            Options = [new(0, "Zero"), new(1, "One")],
+            AllowClear = true
+        };
+        zeroSelect.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.False(zeroSelect.HasSelection);
+        Assert.Equal("Choose index...", ReadTriggerText(zeroSelect.TriggerNode));
+
+        zeroSelect.Value = 0;
+        scheduler.FlushFrame();
+        Assert.True(zeroSelect.HasSelection);
+        Assert.Equal("Zero", zeroSelect.SelectedLabel);
+        Assert.Equal("Zero", ReadTriggerText(zeroSelect.TriggerNode));
+
+        zeroSelect.Clear();
+        scheduler.FlushFrame();
+        Assert.False(zeroSelect.HasSelection);
+        Assert.Equal("Choose index...", ReadTriggerText(zeroSelect.TriggerNode));
+        zeroSelect.Unmount(arena);
+
+        // 3. Enum (DayOfWeek where default == DayOfWeek.Sunday == 0) and struct (DateTime)
+        var enumSelect = new ArcSelect<DayOfWeek>
+        {
+            Placeholder = "Pick day...",
+            Options = [new(DayOfWeek.Sunday, "Sunday"), new(DayOfWeek.Monday, "Monday")],
+            AllowClear = true
+        };
+        enumSelect.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.False(enumSelect.HasSelection);
+        Assert.Equal("Pick day...", ReadTriggerText(enumSelect.TriggerNode));
+
+        enumSelect.SelectValue(DayOfWeek.Sunday);
+        scheduler.FlushFrame();
+        Assert.True(enumSelect.HasSelection);
+        Assert.Equal("Sunday", ReadTriggerText(enumSelect.TriggerNode));
+
+        enumSelect.Clear();
+        scheduler.FlushFrame();
+        Assert.False(enumSelect.HasSelection);
+        Assert.Equal("Pick day...", ReadTriggerText(enumSelect.TriggerNode));
+        enumSelect.Unmount(arena);
+
+        var targetDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+        var dateSelect = new ArcSelect<DateTime>
+        {
+            Placeholder = "Pick date...",
+            Options = [new(targetDate, "2026-12-31")],
+            AllowClear = true
+        };
+        dateSelect.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.False(dateSelect.HasSelection);
+        Assert.Equal("Pick date...", ReadTriggerText(dateSelect.TriggerNode));
+
+        dateSelect.Value = targetDate;
+        scheduler.FlushFrame();
+        Assert.True(dateSelect.HasSelection);
+        Assert.Equal("2026-12-31", ReadTriggerText(dateSelect.TriggerNode));
+
+        dateSelect.Clear();
+        scheduler.FlushFrame();
+        Assert.False(dateSelect.HasSelection);
+        Assert.Equal("Pick date...", ReadTriggerText(dateSelect.TriggerNode));
+        dateSelect.Unmount(arena);
+
+        // 4. Nullable int? and string?
+        var nullableIntSelect = new ArcSelect<int?>
+        {
+            Placeholder = "Optional number...",
+            Options = [new(0, "Zero"), new(5, "Five")],
+            AllowClear = true
+        };
+        nullableIntSelect.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.False(nullableIntSelect.HasSelection);
+        nullableIntSelect.Value = 0;
+        scheduler.FlushFrame();
+        Assert.True(nullableIntSelect.HasSelection);
+        Assert.Equal("Zero", ReadTriggerText(nullableIntSelect.TriggerNode));
+        nullableIntSelect.Value = null;
+        scheduler.FlushFrame();
+        Assert.False(nullableIntSelect.HasSelection);
+        Assert.Equal("Optional number...", ReadTriggerText(nullableIntSelect.TriggerNode));
+        nullableIntSelect.Unmount(arena);
+
+        var stringSelect = new ArcSelect<string?>
+        {
+            Placeholder = "Pick string...",
+            Options = [new("a", "Alpha"), new("b", "Beta")],
+            AllowClear = true
+        };
+        stringSelect.Mount(arena, root);
+        scheduler.FlushFrame();
+        Assert.False(stringSelect.HasSelection);
+        Assert.Equal("Pick string...", ReadTriggerText(stringSelect.TriggerNode));
+        stringSelect.Value = "a";
+        scheduler.FlushFrame();
+        Assert.True(stringSelect.HasSelection);
+        Assert.Equal("Alpha", ReadTriggerText(stringSelect.TriggerNode));
+        stringSelect.Clear();
+        scheduler.FlushFrame();
+        Assert.False(stringSelect.HasSelection);
+        Assert.Equal("Pick string...", ReadTriggerText(stringSelect.TriggerNode));
+        stringSelect.Unmount(arena);
+    }
+
     private static bool IsDescendantOrSelf(NodeArena arena, NodeId candidate, NodeId ancestor)
     {
         if (candidate.IsNone || ancestor.IsNone || !arena.IsAlive(candidate) || !arena.IsAlive(ancestor))

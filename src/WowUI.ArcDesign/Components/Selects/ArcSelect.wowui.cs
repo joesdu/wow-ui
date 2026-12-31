@@ -28,9 +28,10 @@ public partial class ArcSelect<TValue>
         bool IsSelected,
         bool IsHighlighted);
 
+    private readonly ArcScopedState<TValue?> _value = new(default);
+    private readonly ArcScopedState<bool> _hasValueAssigned = new(false);
     private readonly ArcScopedState<string> _searchQuery = new(string.Empty);
     private readonly ArcScopedState<int> _highlightedIndex = new(-1);
-    private readonly ArcScopedState<bool> _cleared = new(false);
     private readonly ArcPopupPortalHost _popupHost = new("ArcSelectPopup")
     {
         MatchAnchorWidth = true,
@@ -40,8 +41,17 @@ public partial class ArcSelect<TValue>
     };
     private NodeId _popupNode = NodeId.None;
     private NodeId _searchInputNode = NodeId.None;
-    private TValue? _lastObservedValue;
-    private bool _hasObservedValue;
+
+    /// <summary>Currently selected value (or <c>default</c> when unselected).</summary>
+    public TValue? Value
+    {
+        get => _value.Value;
+        set
+        {
+            _value.Value = value;
+            _hasValueAssigned.Value = true;
+        }
+    }
 
     /// <summary>Equality comparer used to match <see cref="Value"/> against <see cref="Options"/>.</summary>
     public IEqualityComparer<TValue> Comparer { get; set; } = EqualityComparer<TValue>.Default;
@@ -88,15 +98,25 @@ public partial class ArcSelect<TValue>
         }
     }
 
-    /// <summary>True when a valid selection matches an option or a non-null value is set.</summary>
+    /// <summary>True when a valid selection matches an option or an explicit value is set.</summary>
     public bool HasSelection
     {
         get
         {
-            if (_cleared.Value) return false;
-            var current = Value;
-            if (TryFindOptionIndex(current, out _)) return true;
-            return current is not null;
+            if (!_hasValueAssigned.Value)
+            {
+                return false;
+            }
+
+            var current = _value.Value;
+            if (TryFindOptionIndex(current, out _))
+            {
+                return true;
+            }
+
+            return default(TValue) is null
+                ? current is not null
+                : !Comparer.Equals(current!, default!);
         }
     }
 
@@ -158,8 +178,11 @@ public partial class ArcSelect<TValue>
     public void SelectValue(TValue? value)
     {
         if (Disabled) return;
-        _cleared.Value = value is null && !TryFindOptionIndex(value, out _);
         Value = value;
+        if (default(TValue) is null && value is null && !TryFindOptionIndex(value, out _))
+        {
+            _hasValueAssigned.Value = false;
+        }
         CloseDropdown();
         OnChange?.Invoke(value);
     }
@@ -168,8 +191,8 @@ public partial class ArcSelect<TValue>
     public void Clear()
     {
         if (Disabled || !HasSelection) return;
-        _cleared.Value = true;
-        Value = default;
+        _value.Value = default;
+        _hasValueAssigned.Value = false;
         OnChange?.Invoke(default);
     }
 
@@ -210,7 +233,6 @@ public partial class ArcSelect<TValue>
         if (filteredIndex < 0 || filteredIndex >= rows.Count) return;
         var opt = rows[filteredIndex].Option;
         if (opt.Disabled) return;
-        _cleared.Value = false;
         Value = opt.Value;
         CloseDropdown();
         OnChange?.Invoke(opt.Value);
@@ -385,26 +407,16 @@ public partial class ArcSelect<TValue>
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _value.Attach(ref disposables);
+        _hasValueAssigned.Attach(ref disposables);
         _searchQuery.Attach(ref disposables);
         _highlightedIndex.Attach(ref disposables);
-        _cleared.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
     {
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
-
-        disposables.Add(new ReactiveEffect(() =>
-        {
-            var currentVal = Value;
-            if (_hasObservedValue && !Comparer.Equals(currentVal!, _lastObservedValue!))
-            {
-                _cleared.Value = false;
-            }
-            _lastObservedValue = currentVal;
-            _hasObservedValue = true;
-        }, scheduler));
 
         disposables.Add(new ReactiveEffect(() =>
         {

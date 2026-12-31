@@ -8,7 +8,6 @@
 
 @component ArcSelect<TValue>(
   IReadOnlyList<ArcSelectOption<TValue>>? Options = null,
-  TValue? Value = default,
   string Placeholder = "Select...",
   bool AllowClear = false,
   bool Searchable = false,
