@@ -51,7 +51,13 @@ public readonly record struct ArcDataGridToken(
     int WeightRegular,
     int WeightMedium,
     int WeightSemibold,
-    BoxShadowToken ShadowResting) : IComponentToken<ArcDataGridToken>
+    BoxShadowToken ShadowResting,
+    ColorRgba Success = default,
+    ColorRgba Warning = default,
+    ColorRgba Danger = default,
+    ColorRgba SuccessSubtle = default,
+    ColorRgba WarningSubtle = default,
+    ColorRgba DangerSubtle = default) : IComponentToken<ArcDataGridToken>
 {
     static ArcDataGridToken IComponentToken<ArcDataGridToken>.FromAlias(in AliasToken alias)
         => FromAlias(in alias, default);
@@ -119,7 +125,13 @@ public readonly record struct ArcDataGridToken(
             WeightRegular: g.WeightRegular,
             WeightMedium: g.WeightMedium,
             WeightSemibold: g.WeightSemibold,
-            ShadowResting: g.ShadowResting);
+            ShadowResting: g.ShadowResting,
+            Success: g.Success,
+            Warning: g.Warning,
+            Danger: g.Danger,
+            SuccessSubtle: g.SuccessSubtle,
+            WarningSubtle: g.WarningSubtle,
+            DangerSubtle: g.DangerSubtle);
 
         return patch.HasAnyOverride ? patch.ApplyTo(in defaults) : defaults;
     }

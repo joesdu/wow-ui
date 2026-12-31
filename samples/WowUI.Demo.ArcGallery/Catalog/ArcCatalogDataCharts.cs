@@ -284,23 +284,50 @@ public static partial class ArcComponentCatalog
         // 8. TABLES & DATAGRID (10 = 9 Tables + 1 DataGrid)
         // ═══════════════════════════════════════════════════════════════════════
         list.Add(new("ArcDataGrid", typeof(ArcDataGrid), ArcGalleryPage.Tables, "DataGrid",
-            "Spreadsheet grid: click range, double-click inline edit, sort & Fill Down.", true,
+            "Typed ERP grid: typed columns, validation, change tracking, clipboard & Undo/Redo.", true,
             ctx => new ArcDataGrid
             {
                 Compact = ctx.IsCompact,
                 Columns =
                 [
-                    new("pkg", "Module", 200f),
-                    new("count", "Count", 110f, Numeric: true, Align: ArcDataGridColumnAlign.Right),
-                    new("status", "Status", 160f),
-                    new("notes", "Notes", 220f)
+                    new("pkg", "Module", 176f) { ValidationRules = [ArcDataGridRules.Required()] },
+                    new("count", "Count", 92f, Numeric: true, Align: ArcDataGridColumnAlign.Right)
+                    {
+                        DataType = ArcDataGridColumnDataType.WholeNumber,
+                        DefaultValue = 1,
+                        ValidationRules = [ArcDataGridRules.NumberRange(0, 10000)]
+                    },
+                    new("budget", "Budget", 112f, Numeric: true, Align: ArcDataGridColumnAlign.Right)
+                    {
+                        DataType = ArcDataGridColumnDataType.Currency,
+                        CurrencySymbol = "$",
+                        DecimalPlaces = 2,
+                        DefaultValue = 0m
+                    },
+                    new("active", "Active", 88f)
+                    {
+                        DataType = ArcDataGridColumnDataType.Boolean,
+                        DefaultValue = true
+                    },
+                    new("status", "Status", 128f)
+                    {
+                        DataType = ArcDataGridColumnDataType.Enum,
+                        DefaultValue = "Verified",
+                        EnumOptions =
+                        [
+                            ArcDataGridEnumOption.Of("Verified"),
+                            ArcDataGridEnumOption.Of("Tooltips"),
+                            ArcDataGridEnumOption.Of("Draft")
+                        ]
+                    },
+                    new("notes", "Notes", 200f)
                 ],
                 Rows =
                 [
-                    new("r1", new Dictionary<string, string> { ["pkg"] = "Core Controls", ["count"] = "160", ["status"] = "Verified", ["notes"] = "Double-click any cell to edit" }),
-                    new("r2", new Dictionary<string, string> { ["pkg"] = "Charts + Advanced", ["count"] = "23", ["status"] = "Tooltips", ["notes"] = "Floating hover overlays live" }),
-                    new("r3", new Dictionary<string, string> { ["pkg"] = "Special + AI", ["count"] = "50", ["status"] = "Verified", ["notes"] = "Shift-click range + Fill Down" }),
-                    new("r4", new Dictionary<string, string> { ["pkg"] = "Blocks + Mobile", ["count"] = "32", ["status"] = "Verified", ["notes"] = "44px / 36px touch targets" })
+                    new("r1", new Dictionary<string, string> { ["pkg"] = "Core Controls", ["count"] = "160", ["budget"] = "12500", ["active"] = "true", ["status"] = "Verified", ["notes"] = "Double-click any cell to edit" }),
+                    new("r2", new Dictionary<string, string> { ["pkg"] = "Charts + Advanced", ["count"] = "23", ["budget"] = "4800.5", ["active"] = "true", ["status"] = "Tooltips", ["notes"] = "Ctrl+Z / Ctrl+Y Undo & Redo" }),
+                    new("r3", new Dictionary<string, string> { ["pkg"] = "Special + AI", ["count"] = "50", ["budget"] = "9200", ["active"] = "true", ["status"] = "Verified", ["notes"] = "Shift-click range + Fill Down" }),
+                    new("r4", new Dictionary<string, string> { ["pkg"] = "Blocks + Mobile", ["count"] = "32", ["budget"] = "3150", ["active"] = "false", ["status"] = "Draft", ["notes"] = "44px / 36px touch targets" })
                 ],
                 OnCellEdited = (r, c, v) => ctx.LogInteraction($"ArcDataGrid edit R{r + 1}C{c + 1}='{v}'")
             }));

@@ -29,11 +29,28 @@
       <div class="arc-datagrid-toolbar">
         <div class="arc-datagrid-status-group">
           <text class="arc-datagrid-coord">{SelectionBadgeText}</text>
-          @if (!string.IsNullOrEmpty(ActiveCellPreview)) {
+          @if (!string.IsNullOrEmpty(ActiveErrorBannerText)) {
+            <button class="arc-datagrid-error-badge" tabindex="0" onClick={HandleFocusFirstErrorClick}>
+              <text class="arc-datagrid-error-badge-text">{ActiveErrorBannerText}</text>
+            </button>
+          } @else if (!string.IsNullOrEmpty(ActiveCellPreview)) {
             <text class="arc-datagrid-preview">{ActiveCellPreview}</text>
+          }
+          @if (!string.IsNullOrEmpty(ChangesBadgeText)) {
+            <text class="arc-datagrid-changes-badge">{ChangesBadgeText}</text>
           }
         </div>
         <div class="arc-datagrid-actions">
+          @if (CanUndo) {
+            <button class="arc-datagrid-action-btn" tabindex="0" onClick={HandleUndoClick}>
+              <text class="arc-datagrid-action-label">Undo</text>
+            </button>
+          }
+          @if (CanRedo) {
+            <button class="arc-datagrid-action-btn" tabindex="0" onClick={HandleRedoClick}>
+              <text class="arc-datagrid-action-label">Redo</text>
+            </button>
+          }
           @if (CanFillDown) {
             <button class="arc-datagrid-action-btn" tabindex="0" onClick={() => FillDown()}>
               <ArcIcon Name={ArcIconName.ArrowDown} Size={12f} />
@@ -90,10 +107,14 @@
             } @else {
               <div class="arc-datagrid-row"
                    class:arc-datagrid-row-selected={vrow.IsRowSelected}
+                   class:arc-datagrid-row-added={vrow.RowState == ArcDataGridRowState.Added}
+                   class:arc-datagrid-row-modified={vrow.RowState == ArcDataGridRowState.Modified}
                    onDragOver={(RoutedEvent evt) => HandleRowDragOver(evt, vrow.DataRowIndex)}
                    onDrop={(RoutedEvent evt) => HandleRowDrop(evt, vrow.DataRowIndex)}>
                 @if (ShowRowNumbers) {
                   <div class="arc-datagrid-rownum-cell"
+                       class:arc-datagrid-rownum-added={vrow.RowState == ArcDataGridRowState.Added}
+                       class:arc-datagrid-rownum-modified={vrow.RowState == ArcDataGridRowState.Modified}
                        draggable={AllowRowReorder}
                        onDragStart={(RoutedEvent evt) => HandleRowDragStart(evt, vrow.DataRowIndex)}
                        onDragEnd={HandleGridDragEnd}>
@@ -105,22 +126,69 @@
                        class:arc-datagrid-cell-range={cell.IsInRange}
                        class:arc-datagrid-cell-active={cell.IsActive}
                        class:arc-datagrid-cell-editing={cell.IsEditing}
+                       class:arc-datagrid-cell-readonly={cell.IsReadOnly}
+                       class:arc-datagrid-cell-dirty={cell.IsDirty}
+                       class:arc-datagrid-cell-error={cell.HasError}
+                       class:arc-datagrid-cell-validating={cell.IsValidating}
+                       class:arc-datagrid-cell-multiline={cell.IsMultiline}
                        class:arc-datagrid-align-right={cell.AlignRight}
                        class:arc-datagrid-align-center={cell.AlignCenter}
                        style:width={cell.WidthPx}
                        onClick={(RoutedEvent evt) => HandleCellClick(evt, cell.RowIndex, cell.ColIndex)}
                        onDoubleClick={() => BeginEdit(cell.RowIndex, cell.ColIndex)}>
                     @if (cell.IsEditing) {
-                      <input ref={_editorInputNode}
-                             class="arc-datagrid-editor"
-                             tabindex="0"
-                             onPointerDown={HandleEditorPointerDown}
-                             onClick={HandleEditorClick}
-                             onBlur={HandleEditorBlur}
-                             onTextInput={HandleEditorTextInput}
-                             onKeyDown={HandleEditorKeyDown}>{EditDraft}</input>
+                      @if (cell.CustomEditorComponent is not null) {
+                        <ArcDynamicSlotHost Component={cell.CustomEditorComponent} />
+                      } @else if (cell.HasEnumOptions) {
+                        <div class="arc-datagrid-enum-editor">
+                          <input ref={_editorInputNode}
+                                 class="arc-datagrid-editor"
+                                 tabindex="0"
+                                 onPointerDown={HandleEditorPointerDown}
+                                 onClick={HandleEditorClick}
+                                 onBlur={HandleEditorBlur}
+                                 onTextInput={HandleEditorTextInput}
+                                 onKeyDown={HandleEditorKeyDown}>{EditDraft}</input>
+                          <button class="arc-datagrid-enum-cycle"
+                                  tabindex="-1"
+                                  onPointerDown={HandleEnumCyclePointerDown}
+                                  onClick={HandleEnumCycleClick}>
+                            <text class="arc-datagrid-enum-cycle-glyph">▾</text>
+                          </button>
+                        </div>
+                      } @else {
+                        <input ref={_editorInputNode}
+                               class="arc-datagrid-editor"
+                               class:arc-datagrid-editor-multiline={cell.IsMultiline}
+                               tabindex="0"
+                               onPointerDown={HandleEditorPointerDown}
+                               onClick={HandleEditorClick}
+                               onBlur={HandleEditorBlur}
+                               onTextInput={HandleEditorTextInput}
+                               onKeyDown={HandleEditorKeyDown}>{EditDraft}</input>
+                      }
+                    } @else if (cell.CustomCellComponent is not null) {
+                      <ArcDynamicSlotHost Component={cell.CustomCellComponent} />
+                    } @else if (cell.IsBoolean) {
+                      <button class="arc-datagrid-bool-toggle"
+                              class:arc-datagrid-bool-checked={cell.BooleanChecked}
+                              class:arc-datagrid-bool-readonly={cell.IsReadOnly}
+                              tabindex="-1"
+                              onClick={(RoutedEvent evt) => HandleBooleanToggleClick(evt, cell.RowIndex, cell.ColIndex)}>
+                        <div class="arc-datagrid-bool-box"
+                             class:arc-datagrid-bool-box-on={cell.BooleanChecked}>
+                          <text class="arc-datagrid-bool-glyph">{cell.BooleanChecked ? "✓" : ""}</text>
+                        </div>
+                        <text class="arc-datagrid-cell-text">{cell.Value}</text>
+                      </button>
                     } @else {
-                      <text class="arc-datagrid-cell-text">{cell.Value}</text>
+                      <text class="arc-datagrid-cell-text"
+                            class:arc-datagrid-cell-text-multiline={cell.IsMultiline}>{cell.Value}</text>
+                    }
+                    @if (cell.IsValidating) {
+                      <text class="arc-datagrid-cell-status-tag">…</text>
+                    } @else if (cell.HasError) {
+                      <text class="arc-datagrid-cell-error-dot">!</text>
                     }
                   </div>
                 }
@@ -200,6 +268,38 @@
   text-overflow: ellipsis;
   overflow: hidden;
   min-width: 0px;
+}
+
+.arc-datagrid-error-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 2px {token.Space2};
+  background: {token.DangerSubtle};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Danger};
+  border-radius: {token.RadiusXS};
+  min-width: 0px;
+  overflow: hidden;
+}
+
+.arc-datagrid-error-badge-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Danger};
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.arc-datagrid-changes-badge {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Warning};
+  padding: 2px {token.Space2};
+  background: {token.WarningSubtle};
+  border-radius: {token.RadiusXS};
+  white-space: nowrap;
 }
 
 .arc-datagrid-actions {
@@ -382,7 +482,7 @@
   display: flex;
   flex-direction: row;
   align-items: stretch;
-  height: {token.RowHeight};
+  min-height: {token.RowHeight};
   background: {token.Surface};
   flex-shrink: 0;
 
@@ -394,13 +494,17 @@
     background: {token.RowHoverBg};
   }
 
+  &.arc-datagrid-row-added {
+    background: {token.SuccessSubtle};
+  }
+
   &:drag-over {
     background: {token.SelectionRangeBg};
   }
 }
 
 .arc-datagrid-compact .arc-datagrid-row {
-  height: {token.RowHeightCompact};
+  min-height: {token.RowHeightCompact};
 }
 
 .arc-datagrid-rownum-cell {
@@ -412,6 +516,16 @@
   border-width: {token.EdgeWidth};
   border-color: {token.Border};
   flex-shrink: 0;
+
+  &.arc-datagrid-rownum-added {
+    border-left-width: 3px;
+    border-left-color: {token.Success};
+  }
+
+  &.arc-datagrid-rownum-modified {
+    border-left-width: 3px;
+    border-left-color: {token.Warning};
+  }
 }
 
 .arc-datagrid-rownum-text {
@@ -425,11 +539,22 @@
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
+  gap: {token.Space1};
   padding: 0px {token.Space2};
   border-width: {token.EdgeWidth};
   border-color: {token.BorderSubtle};
   flex-shrink: 0;
   overflow: hidden;
+
+  &.arc-datagrid-cell-readonly {
+    background: {token.SurfaceMuted};
+    color: {token.TextSecondary};
+  }
+
+  &.arc-datagrid-cell-dirty {
+    border-left-width: 2px;
+    border-left-color: {token.Warning};
+  }
 
   &.arc-datagrid-cell-range {
     background: {token.SelectionRangeBg};
@@ -446,6 +571,17 @@
     background: {token.Surface};
     border-width: 2px;
     border-color: {token.SelectionRingColor};
+  }
+
+  &.arc-datagrid-cell-validating {
+    border-width: 2px;
+    border-color: {token.Warning};
+  }
+
+  &.arc-datagrid-cell-error {
+    background: {token.DangerSubtle};
+    border-width: 2px;
+    border-color: {token.Danger};
   }
 }
 
@@ -467,8 +603,25 @@
   min-width: 0px;
 }
 
+.arc-datagrid-cell-text-multiline {
+  white-space: normal;
+}
+
 .arc-datagrid-compact .arc-datagrid-cell-text {
   font-size: {token.TypeXS};
+}
+
+.arc-datagrid-cell-error-dot {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Danger};
+  flex-shrink: 0;
+}
+
+.arc-datagrid-cell-status-tag {
+  font-size: {token.TypeXS};
+  color: {token.Warning};
+  flex-shrink: 0;
 }
 
 .arc-datagrid-editor {
@@ -484,7 +637,76 @@
   border-width: 0px;
 }
 
+.arc-datagrid-editor-multiline {
+  align-items: flex-start;
+  padding: {token.Space1};
+}
+
 .arc-datagrid-compact .arc-datagrid-editor {
   font-size: {token.TypeXS};
+}
+
+.arc-datagrid-enum-editor {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  height: 100%;
+  min-width: 0px;
+}
+
+.arc-datagrid-enum-cycle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 100%;
+  background: {token.HeaderBg};
+  color: {token.TextSecondary};
+  border-width: 0px;
+  flex-shrink: 0;
+
+  &:hover {
+    color: {token.AccentStrong};
+  }
+}
+
+.arc-datagrid-enum-cycle-glyph {
+  font-size: {token.TypeXS};
+}
+
+.arc-datagrid-bool-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: 0px;
+  background: transparent;
+  border-width: 0px;
+  min-width: 0px;
+}
+
+.arc-datagrid-bool-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderStrong};
+  border-radius: {token.RadiusXS};
+  background: {token.Surface};
+  flex-shrink: 0;
+
+  &.arc-datagrid-bool-box-on {
+    background: {token.Accent};
+    border-color: {token.Accent};
+  }
+}
+
+.arc-datagrid-bool-glyph {
+  font-size: 11px;
+  font-weight: {token.WeightSemibold};
+  color: {token.Surface};
 }
 </style>
