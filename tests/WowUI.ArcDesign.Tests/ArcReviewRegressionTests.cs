@@ -182,6 +182,75 @@ public sealed class ArcReviewRegressionTests
     }
 
     [Fact]
+    public void ArcForm_ReplacingControllerAfterMount_MigratesFieldsValidatesResetsAndUnmountsCleanly()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+
+        var currentValue = string.Empty;
+        var input = new ArcInput();
+        var item = new ArcFormItem<string>
+        {
+            Name = "username",
+            Label = "Username",
+            InitialValue = "initial_user",
+            Rules = [ArcFormRules.Required<string>("Required!")],
+            ValueGetter = () => currentValue,
+            ValueSetter = v =>
+            {
+                currentValue = v;
+                input.Value = v;
+            },
+            Control = input
+        };
+
+        var form = new ArcForm { Children = [item] };
+        var oldController = form.Controller;
+        form.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.Equal(1, oldController.FieldCount);
+        Assert.Same(oldController, item.Controller);
+
+        // Replace controller at runtime after mount
+        var newController = new ArcFormController();
+        form.Controller = newController;
+        scheduler.FlushFrame();
+
+        Assert.Equal(0, oldController.FieldCount);
+        Assert.Equal(1, newController.FieldCount);
+        Assert.Same(newController, item.Controller);
+
+        // New controller must validate mounted required field and fail when empty
+        Assert.False(form.Validate());
+        scheduler.FlushFrame();
+        Assert.True(newController.HasErrors);
+        Assert.False(oldController.HasErrors);
+        Assert.Equal("Required!", form.GetErrors()["username"]);
+        Assert.Equal("Required!", item.ErrorText);
+        Assert.Equal(ArcStatus.Danger, input.Status);
+
+        // Old controller must not still own the field
+        Assert.True(oldController.Validate());
+        Assert.Empty(oldController.GetErrors());
+
+        // ResetFields on form/newController restores InitialValue and clears validation errors
+        form.ResetFields();
+        scheduler.FlushFrame();
+        Assert.Equal("initial_user", currentValue);
+        Assert.False(newController.HasErrors);
+        Assert.Empty(form.GetErrors());
+        Assert.NotEqual(ArcStatus.Danger, input.Status);
+        Assert.True(form.Validate());
+
+        // Unmounting must unregister from newController cleanly
+        form.Unmount(arena);
+        Assert.Equal(0, newController.FieldCount);
+    }
+
+    [Fact]
     public void ArcDataGrid_BlurCommit_LeavesFocusOnTheNewControl()
         => RunHeadless(session =>
         {

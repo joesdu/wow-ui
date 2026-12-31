@@ -350,6 +350,7 @@ public partial class ArcForm(ArcFormController? controller)
         set
         {
             ArgumentNullException.ThrowIfNull(value);
+            if (ReferenceEquals(_controller, value)) return;
             _controller = value;
             SyncAttachedItems();
         }
@@ -377,6 +378,12 @@ public partial class ArcForm(ArcFormController? controller)
 
     /// <summary>Resets all registered fields to their initial values and clears validation messages.</summary>
     public void ResetFields() => _controller.ResetFields();
+
+    /// <summary>Clears validation state on <paramref name="fieldName"/>, or all fields when <see langword="null"/>.</summary>
+    public void ClearValidate(string? fieldName = null) => _controller.ClearValidate(fieldName);
+
+    /// <summary>Returns a snapshot dictionary mapping field names to active error messages.</summary>
+    public Dictionary<string, string> GetErrors() => _controller.GetErrors();
 
     internal static ArcForm? TryGetAmbientForm(NodeArena arena)
         => AmbientFormStacks.TryGetValue(arena, out var stack) && stack.Count > 0 ? stack.Peek() : null;

@@ -19,6 +19,10 @@ public partial class ArcFormItem<TValue> : IArcFormField, IArcFormItemHostTarget
     private readonly ArcScopedState<ArcFormLayout?> _explicitLayout = new(null);
     private NodeId _controlHostNode = NodeId.None;
     private Dictionary<IArcFormDisabledTarget, bool>? _ownDisabledValues;
+    private ArcFormController? _explicitController;
+    private ArcFormController? _inheritedController;
+    private ArcFormController? _registeredController;
+    private bool _isMountedForRegistration;
 
     /// <summary>Initial value restored when <see cref="Reset"/> or <see cref="ArcFormController.ResetFields"/> executes.</summary>
     public TValue InitialValue { get; set; } = default!;
@@ -30,7 +34,16 @@ public partial class ArcFormItem<TValue> : IArcFormField, IArcFormItemHostTarget
     public Action<TValue>? ValueSetter { get; set; }
 
     /// <summary>Owning form controller (auto-attached when mounted inside an <see cref="ArcForm"/>).</summary>
-    public ArcFormController? Controller { get; set; }
+    public ArcFormController? Controller
+    {
+        get => _explicitController ?? _inheritedController;
+        set
+        {
+            if (ReferenceEquals(_explicitController, value)) return;
+            _explicitController = value;
+            SyncControllerRegistration();
+        }
+    }
 
     /// <summary>Optional declarative child input control mounted inside this item.</summary>
     public WowComponent? Control { get; set; }
@@ -93,12 +106,26 @@ public partial class ArcFormItem<TValue> : IArcFormField, IArcFormItemHostTarget
         bool colon,
         float labelWidth)
     {
-        Controller ??= controller;
+        _inheritedController = controller;
         _inheritedLayout.Value = layout;
         _inheritedColon.Value = colon;
         _inheritedLabelWidth.Value = labelWidth;
         _inheritedDisabled.Value = disabled;
+        SyncControllerRegistration();
         SyncControlTargets();
+    }
+
+    private void SyncControllerRegistration()
+    {
+        var target = _isMountedForRegistration ? (_explicitController ?? _inheritedController) : null;
+        if (ReferenceEquals(_registeredController, target))
+        {
+            return;
+        }
+
+        _registeredController?.UnregisterField(this);
+        _registeredController = target;
+        _registeredController?.RegisterField(this);
     }
 
     /// <summary>Evaluates all <see cref="Rules"/> against the live value, updating <see cref="Status"/>, <see cref="ErrorText"/>, and child input status.</summary>
@@ -166,11 +193,14 @@ public partial class ArcFormItem<TValue> : IArcFormField, IArcFormItemHostTarget
             MountDeclarativeChildren([Control], ref childCtx, _controlHostNode, ref disposables);
         }
 
-        if (Controller is { } ctrl)
+        _isMountedForRegistration = true;
+        SyncControllerRegistration();
+        disposables.Add(new ActionDisposable(() =>
         {
-            ctrl.RegisterField(this);
-            disposables.Add(new ActionDisposable(() => ctrl.UnregisterField(this)));
-        }
+            _isMountedForRegistration = false;
+            _inheritedController = null;
+            SyncControllerRegistration();
+        }));
 
         disposables.Add(new ReactiveEffect(() =>
         {
