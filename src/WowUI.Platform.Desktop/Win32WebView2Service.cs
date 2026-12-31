@@ -24,7 +24,23 @@ public sealed unsafe partial class Win32WebView2Service(nint parentWindowHwnd) :
     private const uint SwpNoActivate = 0x0010u;
 
     private static readonly Guid IidIUnknown = new("00000000-0000-0000-C000-000000000046");
+    private static readonly Guid IidIAgileObject = new("94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90");
+    private static readonly Guid IidICoreWebView2_3 = new("A0D6DF20-3B92-416D-AA0C-437A9C727857");
     private static readonly Guid IidICoreWebView2Settings2 = new("EE9A0F68-F46C-4E32-AC23-EF8CAC224D2A");
+
+    // Exact WebView2.idl single-method callback handler interface IIDs
+    private static readonly Guid IidEnvCompletedHandler = new("4E8A3389-C9D8-4BD2-B6B5-124FEE6CC14D");
+    private static readonly Guid IidControllerCompletedHandler = new("6C4819F3-C9B7-4260-8127-C9F5BDE7F68C");
+    private static readonly Guid IidExecuteScriptCompletedHandler = new("49511172-CC67-4BCA-9923-137112F4C4CC");
+    private static readonly Guid IidAddScriptCompletedHandler = new("B99369F3-9B11-47B5-BC6F-8E7895FCEA17");
+    private static readonly Guid IidNavigationStartingHandler = new("9ADBE429-F36D-432B-9DDC-F8881FBD76E3");
+    private static readonly Guid IidNavigationCompletedHandler = new("D33A35BF-1C49-4F98-93AB-006E0533FE1C");
+    private static readonly Guid IidSourceChangedHandler = new("3C067F9F-5388-4772-8B48-79F7EF1AB37C");
+    private static readonly Guid IidHistoryChangedHandler = new("C79A420C-EFD9-4058-9295-3E8B4BCAB645");
+    private static readonly Guid IidDocumentTitleChangedHandler = new("F5F2B923-953E-4042-9F95-F3A118E1AFD4");
+    private static readonly Guid IidWebMessageReceivedHandler = new("57213F19-00E6-49FA-8E07-898EA01ECBD2");
+    private static readonly Guid IidWebResourceRequestedHandler = new("AB00B74C-15F1-4646-80E8-E76341D25D71");
+    private static readonly Guid IidMoveFocusRequestedHandler = new("69035451-6DC7-4CB8-9BCE-B2BD70AD289F");
 
     private static nint s_embeddedDllHandle;
     private static string? s_detectedVersion;
@@ -237,12 +253,38 @@ public sealed unsafe partial class Win32WebView2Service(nint parentWindowHwnd) :
     private static int ComQueryInterface(ComCallbackHeader* self, Guid* riid, void** ppv)
     {
         if (ppv == null) return unchecked((int)0x80004003); // E_POINTER
-        // WebView2 completion and event handlers accept self when IUnknown or the exact single-method handler IID is queried.
-        *ppv = self;
-        _ = Interlocked.Increment(ref self->RefCount);
-        _ = riid;
-        return 0;
+        *ppv = null;
+        if (self == null || riid == null) return unchecked((int)0x80070057); // E_INVALIDARG
+
+        var requested = *riid;
+        if (requested == IidIUnknown
+            || requested == IidIAgileObject
+            || requested == GetExpectedCallbackIid((CallbackKindId)self->CallbackKind))
+        {
+            *ppv = self;
+            _ = Interlocked.Increment(ref self->RefCount);
+            return 0; // S_OK
+        }
+
+        return unchecked((int)0x80004002); // E_NOINTERFACE
     }
+
+    private static Guid GetExpectedCallbackIid(CallbackKindId kind) => kind switch
+    {
+        CallbackKindId.EnvCompleted => IidEnvCompletedHandler,
+        CallbackKindId.ControllerCompleted => IidControllerCompletedHandler,
+        CallbackKindId.ExecuteScriptCompleted => IidExecuteScriptCompletedHandler,
+        CallbackKindId.AddInitScriptCompleted => IidAddScriptCompletedHandler,
+        CallbackKindId.NavigationStarting => IidNavigationStartingHandler,
+        CallbackKindId.NavigationCompleted => IidNavigationCompletedHandler,
+        CallbackKindId.SourceChanged => IidSourceChangedHandler,
+        CallbackKindId.HistoryChanged => IidHistoryChangedHandler,
+        CallbackKindId.DocumentTitleChanged => IidDocumentTitleChangedHandler,
+        CallbackKindId.WebMessageReceived => IidWebMessageReceivedHandler,
+        CallbackKindId.WebResourceRequested => IidWebResourceRequestedHandler,
+        CallbackKindId.MoveFocusRequested => IidMoveFocusRequestedHandler,
+        _ => IidIUnknown
+    };
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static uint ComAddRef(ComCallbackHeader* self)
@@ -551,16 +593,30 @@ public sealed unsafe partial class Win32WebView2Service(nint parentWindowHwnd) :
 
             if (_options.VirtualHostMappings is { Count: > 0 } mappings)
             {
-                // ICoreWebView2_3::SetVirtualHostNameToFolderMapping is slot [71] (2 + 69)
-                for (var i = 0; i < mappings.Count; i++)
+                var iidWv3 = IidICoreWebView2_3;
+                void* webView3 = null;
+                var qiWv3 = (delegate* unmanaged[Stdcall]<void*, Guid*, void**, int>)wvVtbl[0];
+                if (qiWv3(_coreWebView, &iidWv3, &webView3) >= 0 && webView3 != null)
                 {
-                    var m = mappings[i];
-                    if (string.IsNullOrWhiteSpace(m.HostName) || string.IsNullOrWhiteSpace(m.FolderPath)) continue;
-                    var setMapping = (delegate* unmanaged[Stdcall]<void*, char*, char*, int, int>)wvVtbl[71];
-                    fixed (char* pHost = m.HostName)
-                    fixed (char* pFolder = m.FolderPath)
+                    try
                     {
-                        _ = setMapping(_coreWebView, pHost, pFolder, 1 /* COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW */);
+                        var wv3Vtbl = *(nint**)webView3;
+                        // ICoreWebView2_3::SetVirtualHostNameToFolderMapping is slot [71]
+                        var setMapping = (delegate* unmanaged[Stdcall]<void*, char*, char*, int, int>)wv3Vtbl[71];
+                        for (var i = 0; i < mappings.Count; i++)
+                        {
+                            var m = mappings[i];
+                            if (string.IsNullOrWhiteSpace(m.HostName) || string.IsNullOrWhiteSpace(m.FolderPath)) continue;
+                            fixed (char* pHost = m.HostName)
+                            fixed (char* pFolder = m.FolderPath)
+                            {
+                                _ = setMapping(webView3, pHost, pFolder, 1 /* COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW */);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        ReleaseComObject(webView3);
                     }
                 }
             }

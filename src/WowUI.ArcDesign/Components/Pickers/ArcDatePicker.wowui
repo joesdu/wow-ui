@@ -17,19 +17,19 @@
   return (
     <div class="arc-date-picker"
          class:arc-date-picker-open={Open}
-         class:arc-date-picker-disabled={Disabled}>
+         class:arc-date-picker-disabled={EffectiveDisabled}>
       <button ref={TriggerNode}
               class="arc-date-picker-trigger"
               class:arc-date-picker-sm={Size == ArcControlSize.Small}
               class:arc-date-picker-lg={Size == ArcControlSize.Large}
               class:arc-date-picker-open={Open}
-              state:disabled={Disabled}
-              tabindex={Disabled ? -1 : 0}
+              state:disabled={EffectiveDisabled}
+              tabindex={EffectiveDisabled ? -1 : 0}
               onClick={HandleTriggerClick}
               onKeyDown={HandleKeyDown}>
         <text class="arc-date-picker-text" class:arc-date-picker-placeholder={!Value.HasValue}>{DisplayText}</text>
         <div class="arc-date-picker-suffix">
-          @if (AllowClear && !Disabled && Value.HasValue) {
+          @if (AllowClear && !EffectiveDisabled && Value.HasValue) {
             <button class="arc-date-picker-clear" tabindex="-1" onClick={HandleClearClick}>
               <ArcIcon Name={ArcIconName.X} Size={13f} />
             </button>
@@ -41,7 +41,7 @@
       @if (Open) {
         <div ref={_popupNode} class="arc-date-picker-popup">
           <ArcCalendar SelectedDate={Value}
-                       DisplayMonth={Value ?? Today}
+                       DisplayMonth={InitialCalendarMonth}
                        MinDate={MinDate}
                        MaxDate={MaxDate}
                        DisabledDate={DisabledDate}
@@ -51,15 +51,15 @@
                        OnSelect={HandleCalendarSelect} />
           <div class="arc-date-picker-footer">
             <button class="arc-date-picker-footer-btn"
-                    state:disabled={Disabled}
-                    tabindex="0"
+                    state:disabled={!CanSelectToday}
+                    tabindex={CanSelectToday ? 0 : -1}
                     onClick={SelectToday}>
               <text class="arc-date-picker-footer-accent">{TodayLabel}</text>
             </button>
             @if (AllowClear && Value.HasValue) {
               <button class="arc-date-picker-footer-btn"
-                      state:disabled={Disabled}
-                      tabindex="0"
+                      state:disabled={EffectiveDisabled}
+                      tabindex={EffectiveDisabled ? -1 : 0}
                       onClick={Clear}>
                 <text class="arc-date-picker-footer-muted">{ClearLabel}</text>
               </button>

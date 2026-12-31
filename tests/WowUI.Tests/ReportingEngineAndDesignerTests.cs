@@ -291,6 +291,9 @@ public sealed class ReportingEngineAndDesignerTests
 
         var csv = viewer.ExportCsv();
         Assert.Contains("PO-036", csv, StringComparison.Ordinal);
+        // Conditional visibility must also be honored in CSV/XLSX (only 7 rows >= 3000 get VIP-HIGH-VALUE)
+        var csvVipHits = csv.Split('\n').Count(static line => line.Contains("VIP-HIGH-VALUE", StringComparison.Ordinal));
+        Assert.Equal(7, csvVipHits);
 
         var png = viewer.ExportCurrentPagePng(dpi: 72f);
         Assert.Equal(0x89, png[0]);
@@ -379,5 +382,266 @@ public sealed class ReportingEngineAndDesignerTests
         designer.Unmount(arena);
         scheduler.FlushFrame();
         Assert.Equal(1, arena.ActiveCount);
+    }
+
+    [Fact]
+    public async Task ReportingAuditRegressions_TransitiveSort_TwoPassContext_CyclicSubreport_Exporters_GroupBandDesigner_AndAmbientPrint_AllSucceed()
+    {
+        // 1. ReportValue transitive CompareTo ("10", "9", "2A", "001" vs "1"), leading-zero preservation, and Equals/GetHashCode contract
+        var mixedRows = new IReadOnlyDictionary<string, object?>[]
+        {
+            new Dictionary<string, object?> { ["Code"] = "10", ["Zip"] = "001", ["Amount"] = 500.0, ["Tag"] = "NaN" },
+            new Dictionary<string, object?> { ["Code"] = "2A", ["Zip"] = "1", ["Amount"] = 200.0, ["Tag"] = "Infinity" },
+            new Dictionary<string, object?> { ["Code"] = "9", ["Zip"] = "001", ["Amount"] = 100.0, ["Tag"] = "OK" }
+        };
+        var mixedDs = new DictionaryReportDataSource(mixedRows);
+
+        Assert.NotEqual(ReportValue.FromText("001"), ReportValue.FromText("1"));
+        Assert.Equal(ReportValue.FromText("east"), ReportValue.FromText("EAST"));
+        Assert.Equal(ReportValue.FromText("east").GetHashCode(), ReportValue.FromText("EAST").GetHashCode());
+        Assert.Equal(ReportValueKind.Text, ReportValue.ParseLiteralOrText("00123").Kind);
+        Assert.Equal(ReportValueKind.Text, ReportValue.ParseLiteralOrText("NaN").Kind);
+
+        // 2. Expression evaluator: unary +, chained equality, escaped quotes, bracketed commas, scientific notation, Null + Number, Format(), Count(*), Min(a,b)
+        var exprRec = new ReportRecord()
+            .Set("Amount", ReportValue.FromNumber(500))
+            .Set("Amount, USD", ReportValue.FromNumber(1234.5))
+            .Set("NullDiscount", ReportValue.Null);
+        var exprCtx = new ReportEvaluationContext
+        {
+            CurrentRecord = exprRec,
+            ScopeRecords = [exprRec]
+        };
+        Assert.Equal(ReportValue.FromNumber(20), ReportExpressionEvaluator.Evaluate("10 * +2", exprCtx));
+        Assert.Equal(ReportValue.FromBoolean(false), ReportExpressionEvaluator.Evaluate("[Amount] > 100 == false", exprCtx));
+        Assert.Equal("It's VIP", ReportExpressionEvaluator.Evaluate("IIf(true, 'It\\'s VIP', 'No')", exprCtx).ToFormattedString());
+        Assert.Equal(ReportValue.FromNumber(1234.5), ReportExpressionEvaluator.Evaluate("Sum([Amount, USD])", exprCtx));
+        Assert.Equal(ReportValue.FromNumber(1500), ReportExpressionEvaluator.Evaluate("1.5e3", exprCtx));
+        var sumWithNull = ReportExpressionEvaluator.Evaluate("[Amount] + [NullDiscount]", exprCtx);
+        Assert.Equal(ReportValueKind.Number, sumWithNull.Kind);
+        Assert.Equal(ReportValue.FromNumber(500), sumWithNull);
+        Assert.Equal("500.00", ReportExpressionEvaluator.Evaluate("Format([Amount], '0.00')", exprCtx).ToFormattedString());
+        Assert.Equal(ReportValue.FromNumber(1), ReportExpressionEvaluator.Evaluate("Count(*)", exprCtx));
+        Assert.Equal(ReportValue.FromNumber(12), ReportExpressionEvaluator.Evaluate("Min(42, 12)", exprCtx));
+        // Invalid single-letter standard format specifier ("Z") falls back gracefully without FormatException
+        Assert.Equal("500", ReportValue.FromNumber(500).ToFormattedString("Z"));
+
+        // 3. Two-pass [TotalPages] preserving [GroupKey]/[Code]/FormatString, [PageNumber]==[TotalPages] VisibleExpression,
+        //    cyclic Subreport guard, real Barcode (Code128 + DataMatrix), Image export in PDF/HTML/PNG, WinAnsi em-dash in Helvetica, and XML 1.0 illegal char stripping
+        var def = new ReportDefinition
+        {
+            Name = "History", // Excel reserved sheet name
+            Title = "Audit — Report \uFFFE",
+            PaperKind = PrintPaperKind.A5,
+            Parameters = new Dictionary<string, string> { ["orgKey"] = "0042" },
+            Sorts = [new ReportSortRule { FieldName = "Code", Direction = ReportSortDirection.Ascending }]
+        };
+
+        def.Groups.Add(new ReportGroupDefinition
+        {
+            GroupField = "Zip",
+            HeaderBand = new ReportBandDefinition
+            {
+                Kind = ReportBandKind.GroupHeader,
+                HeightMm = 7f,
+                Elements =
+                [
+                    new ReportElementDefinition
+                    {
+                        Kind = ReportElementKind.Field,
+                        XMm = 0f,
+                        YMm = 1f,
+                        WidthMm = 110f,
+                        HeightMm = 5f,
+                        Expression = "'ZIP=' + [GroupKey] + ' P' + [PageNumber] + '/' + [TotalPages]"
+                    }
+                ]
+            }
+        });
+
+        var cyclicSub = new ReportDefinition { Name = "CyclicSub" };
+        var cyclicEl = new ReportElementDefinition { Kind = ReportElementKind.Subreport, WidthMm = 60f, HeightMm = 5f };
+        cyclicEl.Subreport = cyclicSub;
+        cyclicSub.GetOrCreateBand(ReportBandKind.ReportHeader, 5f).Elements.Add(cyclicEl);
+
+        var detail = def.GetOrCreateBand(ReportBandKind.Detail, 72f); // Tall detail band to force multi-page layout across 3 rows on A5
+        detail.Elements.AddRange(
+        [
+            new ReportElementDefinition
+            {
+                Id = "c-code",
+                Name = "Code",
+                Kind = ReportElementKind.Field,
+                XMm = 0f,
+                YMm = 1f,
+                WidthMm = 80f,
+                HeightMm = 5f,
+                Expression = "[Code] + '@' + [GroupKey] + '#P' + [PageNumber] + '/' + [TotalPages] + ':' + @ORGKEY"
+            },
+            new ReportElementDefinition
+            {
+                Id = "c-last-only",
+                Name = "LastPageOnly",
+                Kind = ReportElementKind.Text,
+                XMm = 0f,
+                YMm = 7f,
+                WidthMm = 60f,
+                HeightMm = 5f,
+                Text = "FINAL-PAGE-MARKER",
+                VisibleExpression = "[PageNumber] == [TotalPages]"
+            },
+            new ReportElementDefinition
+            {
+                Id = "c-bar128",
+                Kind = ReportElementKind.Barcode,
+                BarcodeSymbology = "Code128",
+                Expression = "[Code]",
+                XMm = 0f,
+                YMm = 13f,
+                WidthMm = 50f,
+                HeightMm = 8f
+            },
+            new ReportElementDefinition
+            {
+                Id = "c-bardm",
+                Kind = ReportElementKind.Barcode,
+                BarcodeSymbology = "DataMatrix",
+                Expression = "[Code]",
+                XMm = 54f,
+                YMm = 13f,
+                WidthMm = 12f,
+                HeightMm = 12f
+            },
+            new ReportElementDefinition
+            {
+                Id = "c-img",
+                Kind = ReportElementKind.Image,
+                XMm = 70f,
+                YMm = 13f,
+                WidthMm = 8f,
+                HeightMm = 8f,
+                ImagePixelWidth = 2,
+                ImagePixelHeight = 2,
+                ImageRgba =
+                [
+                    255, 0, 0, 255,   0, 255, 0, 255,
+                    0, 0, 255, 255,   255, 255, 0, 128
+                ]
+            },
+            new ReportElementDefinition
+            {
+                Id = "c-sub-cycle",
+                Kind = ReportElementKind.Subreport,
+                Subreport = cyclicSub,
+                XMm = 0f,
+                YMm = 27f,
+                WidthMm = 60f,
+                HeightMm = 5f
+            }
+        ]);
+
+        def.GetOrCreateBand(ReportBandKind.ReportHeader, 7f).Elements.Add(new ReportElementDefinition
+        {
+            Kind = ReportElementKind.Text,
+            XMm = 0f,
+            YMm = 1f,
+            WidthMm = 110f,
+            HeightMm = 5f,
+            Text = "WowUI — Bold WinAnsi Header",
+            Style = new ReportElementStyle { Bold = true }
+        });
+
+        // Verify FromJson preserves case-insensitive Parameters lookup (@ORGKEY matches "orgKey")
+        var restoredDef = ReportDefinition.FromJson(def.ToJson());
+        var doc = new ReportDocumentEngine().Render(restoredDef, mixedDs);
+        Assert.True(doc.PageCount >= 2);
+
+        // Two groups ("001" and "1") must NOT be merged!
+        var fullTexts = doc.Pages.SelectMany(static p => p.Elements).Where(static e => e.Text is not null).Select(static e => e.Text!).ToList();
+        Assert.Contains(fullTexts, t => t.StartsWith("ZIP=001 P1/", StringComparison.Ordinal));
+        Assert.Contains(fullTexts, t => t.StartsWith("ZIP=1 P", StringComparison.Ordinal));
+        Assert.Contains(fullTexts, t => t.Contains("@001#P", StringComparison.Ordinal) && t.EndsWith($"/0{doc.PageCount}:0042"[^7..], StringComparison.Ordinal) || t.EndsWith($"/{doc.PageCount}:0042", StringComparison.Ordinal));
+
+        // FINAL-PAGE-MARKER must appear ONLY on the last page, never on page 1
+        Assert.DoesNotContain(doc.Pages[0].Elements, static e => e.Text == "FINAL-PAGE-MARKER");
+        Assert.Contains(doc.Pages[^1].Elements, static e => e.Text == "FINAL-PAGE-MARKER");
+
+        // PDF keeps "WowUI — Bold WinAnsi Header" on /F2 (Helvetica-Bold) with WinAnsi \227 em-dash and embeds inline image BI ... EI
+        var pdfText = Encoding.ASCII.GetString(doc.ExportPdf());
+        Assert.Contains("/F2 ", pdfText, StringComparison.Ordinal);
+        Assert.Contains("\\227", pdfText, StringComparison.Ordinal);
+        Assert.Contains("BI /W 2 /H 2", pdfText, StringComparison.Ordinal);
+
+        // HTML embeds data:image/png;base64 and @page CSS
+        var htmlOut = doc.ExportHtml();
+        Assert.Contains("@page", htmlOut, StringComparison.Ordinal);
+        Assert.Contains("data:image/png;base64,", htmlOut, StringComparison.Ordinal);
+
+        // XLSX strips 0xFFFE and renames reserved "History" sheet so XDocument.Parse succeeds
+        using (var zip = new ZipArchive(new MemoryStream(doc.ExportXlsx()), ZipArchiveMode.Read))
+        {
+            var wbXml = new StreamReader(zip.GetEntry("xl/workbook.xml")!.Open(), Encoding.UTF8).ReadToEnd();
+            _ = XDocument.Parse(wbXml);
+            Assert.Contains("History_Sheet", wbXml, StringComparison.Ordinal);
+        }
+
+        // PNG overflow check on EncodeRgbaToPng & page PNG export
+        Assert.Throws<ArgumentException>(() => PngPageExporter.EncodeRgbaToPng([], 30000, 30000));
+        var pngOut = doc.ExportPagePng(1, 96f);
+        Assert.True(pngOut.Length > 200);
+
+        // 4. Designer: empty DataSource SchemaFields safety, GroupHeader selection/add/align, NaN GridSizeMm safety, and Live Preview PrintAmbient pickup
+        var scheduler = new ReactiveScheduler();
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "AuditRoot");
+        var ambientPrint = new InMemoryPrintService();
+        PrintAmbient.Register(arena, ambientPrint);
+
+        PrintJobResult? completedPrint = null;
+        ReportViewer standaloneViewer;
+        ReportDesigner designer;
+        using (scheduler.EnterScope())
+        {
+            var emptyDs = new DictionaryReportDataSource(Array.Empty<IReadOnlyDictionary<string, object?>>());
+            designer = new ReportDesigner
+            {
+                InitialDefinition = restoredDef,
+                DataSource = emptyDs,
+                SnapToGrid = true,
+                GridSizeMm = float.NaN,
+                OnPrintCompleted = r => completedPrint = r
+            };
+            designer.Mount(arena, root);
+
+            // Select group header band "gh-0", add a Bound Field (even with empty SchemaFields!), add a Text at X=24, and Align Left
+            Assert.True(designer.SelectBandByKey("gh-0"));
+            Assert.Equal("gh-0", designer.SelectedBandKey);
+            var addedGroupField = designer.AddElement(ReportBandKind.GroupHeader, ReportElementKind.Field, xMm: 24f, yMm: 1f);
+            Assert.Contains(addedGroupField, designer.ActiveDefinition.Groups[0].HeaderBand!.Elements);
+            Assert.Null(designer.ActiveDefinition.FindBand(ReportBandKind.GroupHeader)); // No dead orphan GroupHeader in top-level Bands!
+            Assert.True(designer.AlignSelectedBandElementsLeft());
+            Assert.Equal(0f, addedGroupField.XMm);
+
+            // Standalone ReportViewer resolves PrintAmbient automatically via mounted arena without setting HostArena
+            standaloneViewer = new ReportViewer
+            {
+                Definition = designer.ActiveDefinition,
+                DataSource = mixedDs,
+                OnPrintCompleted = r => completedPrint = r
+            };
+            standaloneViewer.Mount(arena, root);
+        }
+
+        var printRes = await standaloneViewer.PrintAsync();
+        Assert.Equal(PrintJobStatus.Succeeded, printRes.Status);
+        scheduler.FlushFrame();
+        Assert.NotNull(completedPrint);
+        Assert.Single(ambientPrint.SubmittedJobs);
+
+        using (scheduler.EnterScope())
+        {
+            standaloneViewer.Unmount(arena);
+            designer.Unmount(arena);
+        }
     }
 }

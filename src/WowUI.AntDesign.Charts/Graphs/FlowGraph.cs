@@ -267,7 +267,8 @@ internal static class LayeredGraphRenderer
                 y1 = tc.Cy - (sign * (cardH * 0.5f));
             }
 
-            var edgeW = Math.Clamp(1.2f + ((float)Math.Log10(Math.Max(1.0, edge.Weight)) * 0.8f), 1.2f, 3.2f);
+            var safeEdgeWeight = double.IsFinite(edge.Weight) ? Math.Max(1.0, edge.Weight) : 1.0;
+            var edgeW = Math.Clamp(1.2f + ((float)Math.Log10(safeEdgeWeight) * 0.8f), 1.2f, 3.2f);
             var (line, arrow) = ChartPathBuilder.CreateDirectedArrowLayers(
                 x0,
                 y0,

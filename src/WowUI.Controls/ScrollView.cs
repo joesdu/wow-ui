@@ -945,8 +945,8 @@ public sealed class ScrollViewController : IDisposable
 
         ref var targetBox = ref Arena.GetBoxModel(descendantNode);
         ref var targetVis = ref Arena.GetVisualStyle(descendantNode);
-        var x = targetBox.BorderBox.X + targetVis.TranslateX;
-        var y = targetBox.BorderBox.Y + targetVis.TranslateY;
+        var x = targetBox.BorderBox.X + (descendantNode == _overscrollVisualNode ? targetVis.TranslateX + _overscrollX : targetVis.TranslateX);
+        var y = targetBox.BorderBox.Y + (descendantNode == _overscrollVisualNode ? targetVis.TranslateY + _overscrollY : targetVis.TranslateY);
 
         var foundContainer = false;
         var parent = Arena.GetTopology(descendantNode).Parent;
@@ -959,8 +959,8 @@ public sealed class ScrollViewController : IDisposable
             }
 
             ref var parentVis = ref Arena.GetVisualStyle(parent);
-            x += parentVis.TranslateX;
-            y += parentVis.TranslateY;
+            x += parent == _overscrollVisualNode ? parentVis.TranslateX + _overscrollX : parentVis.TranslateX;
+            y += parent == _overscrollVisualNode ? parentVis.TranslateY + _overscrollY : parentVis.TranslateY;
 
             if (extTable is not null
                 && extTable.TryGetOverflowAndScroll(parent, out _, out _, out var ancScrollX, out var ancScrollY, out var ancPos))

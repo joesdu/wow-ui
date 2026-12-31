@@ -738,14 +738,11 @@ public static class WowUiSemanticTokensProvider
                 continue;
             }
 
-            // Raw string """..."""
-            if ((c == '"' && i + 2 < end && source[i + 1] == '"' && source[i + 2] == '"') ||
-                (c == '$' && i + 3 < end && source[i + 1] == '"' && source[i + 2] == '"' && source[i + 3] == '"'))
+            // Raw string """...""" (including N-quote """"..."""" and interpolated $"""...""" / $$"""...""")
+            if (TryMatchRawStringStart(source, i, end, out var rawEnd))
             {
                 var sStart = i;
-                i += c == '$' ? 4 : 3;
-                while (i + 2 < end && !(source[i] == '"' && source[i + 1] == '"' && source[i + 2] == '"')) i++;
-                if (i + 2 < end) i += 3; else i = end;
+                i = rawEnd;
                 AddMultiLineToken(source, lineMap, tokens, sStart, i, TokString, 0);
                 prevWord = string.Empty;
                 prevWasDot = false;
@@ -1721,15 +1718,41 @@ public static class WowUiSemanticTokensProvider
         return p;
     }
 
+    private static bool TryMatchRawStringStart(string source, int start, int end, out int rawEnd)
+    {
+        rawEnd = start;
+        var scan = start;
+        while (scan < end && source[scan] == '$') scan++;
+        var qStart = scan;
+        while (scan < end && source[scan] == '"') scan++;
+        var quoteCount = scan - qStart;
+        if (quoteCount < 3)
+        {
+            return false;
+        }
+
+        var cursor = start;
+        if (WowUiLexer.TrySkipCSharpStringLiteral(source, ref cursor, end) && cursor > start)
+        {
+            rawEnd = cursor;
+            return true;
+        }
+        return false;
+    }
+
     private static int FindMatchingDelimiter(string s, int start, int end, char open, char close)
     {
         var depth = 1;
         var p = start;
         while (p < end && depth > 0)
         {
-            if (s[p] is '"' or '\'')
+            if (s[p] is '"' or '@' or '$' && WowUiLexer.TrySkipCSharpStringLiteral(s, ref p, end))
             {
-                p = SkipSimpleQuoted(s, p, end, s[p]);
+                continue;
+            }
+            if (s[p] == '\'')
+            {
+                WowUiLexer.SkipCSharpCharLiteral(s, ref p, end);
                 continue;
             }
             if (s[p] == open) depth++;

@@ -52,6 +52,7 @@ public partial class AntTimeRangePicker : IAntFormStatusTarget
 
     public void SetRange(TimeOnly? start, TimeOnly? end)
     {
+        if (Disabled) return;
         if (start.HasValue && end.HasValue && end.Value < start.Value)
         {
             (start, end) = (end, start);

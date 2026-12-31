@@ -65,16 +65,28 @@ public sealed class ViolinChart : ChartCanvasBase
         }
 
         var categories = new List<string>(groups.Count);
+        var catSet = new HashSet<string>(StringComparer.Ordinal);
+        var seriesIdxMap = new Dictionary<string, int>(StringComparer.Ordinal);
         var minVal = double.PositiveInfinity;
         var maxVal = double.NegativeInfinity;
 
         for (var i = 0; i < groups.Count; i++)
         {
             var g = groups[i];
-            categories.Add(g.Category);
-            context.AddXAxisLabel(g.Category);
-            context.RegisterLegendItem(g.Category, g.Category, context.Token.GetSeriesColor(i));
-            if (!context.IsSeriesVisible(g.Category))
+            if (catSet.Add(g.Category))
+            {
+                categories.Add(g.Category);
+                context.AddXAxisLabel(g.Category);
+            }
+
+            if (!seriesIdxMap.TryGetValue(g.Series, out var sIdx))
+            {
+                sIdx = seriesIdxMap.Count;
+                seriesIdxMap[g.Series] = sIdx;
+                context.RegisterLegendItem(g.Series, g.Series, context.Token.GetSeriesColor(sIdx));
+            }
+
+            if (!context.IsSeriesVisible(g.Series))
             {
                 continue;
             }
@@ -103,19 +115,32 @@ public sealed class ViolinChart : ChartCanvasBase
 
         var vw = context.CanvasWidth;
         var vh = context.CanvasHeight;
-        var maxHalfW = MathF.Max(8f, xScale.Bandwidth * 0.44f);
+        var visiblePerCat = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < groups.Count; i++)
+        {
+            if (!context.IsSeriesVisible(groups[i].Series) || groups[i].Sorted.Count == 0) continue;
+            visiblePerCat[groups[i].Category] = visiblePerCat.TryGetValue(groups[i].Category, out var c) ? c + 1 : 1;
+        }
+        var seenInCat = new Dictionary<string, int>(StringComparer.Ordinal);
         var profile = new (float Y, float HalfWidth)[steps + 1];
 
         for (var i = 0; i < groups.Count; i++)
         {
             var g = groups[i];
-            if (!context.IsSeriesVisible(g.Category) || g.Sorted.Count == 0)
+            if (!context.IsSeriesVisible(g.Series) || g.Sorted.Count == 0)
             {
                 continue;
             }
 
-            var cx = xScale.GetCenter(i);
-            var color = context.Token.GetSeriesColor(i);
+            var catCount = visiblePerCat.TryGetValue(g.Category, out var cc) ? Math.Max(1, cc) : 1;
+            var slotIdx = seenInCat.TryGetValue(g.Category, out var si) ? si : 0;
+            seenInCat[g.Category] = slotIdx + 1;
+
+            var bandLeft = xScale.GetCenter(xScale.IndexOf(g.Category)) - (xScale.Bandwidth * 0.5f);
+            var subSlotW = xScale.Bandwidth / catCount;
+            var cx = bandLeft + ((slotIdx + 0.5f) * subSlotW);
+            var maxHalfW = MathF.Max(6f, subSlotW * 0.44f);
+            var color = context.Token.GetSeriesColor(seriesIdxMap[g.Series]);
             var lo = g.Sorted[0];
             var hi = g.Sorted[^1];
             var bw = explicitBw ?? ComputeSilvermanBandwidth(g.Sorted);
@@ -172,7 +197,7 @@ public sealed class ViolinChart : ChartCanvasBase
             var botY = yScale.Map(lo - (span * 0.05));
             var formatted = $"Median {LinearScale.FormatValue(med)} (n={g.Sorted.Count})";
             var tip = new ChartTooltipInfo(g.Category, g.Series, formatted, cx, yMed);
-            context.AddHitRegion(new ChartHitRegion(cx - maxHalfW, MathF.Min(topY, botY), maxHalfW * 2f, MathF.Max(12f, MathF.Abs(botY - topY)), tip, g.Category));
+            context.AddHitRegion(new ChartHitRegion(cx - maxHalfW, MathF.Min(topY, botY), maxHalfW * 2f, MathF.Max(12f, MathF.Abs(botY - topY)), tip, g.Series));
         }
     }
 
@@ -246,23 +271,24 @@ public sealed class ViolinChart : ChartCanvasBase
         }
 
         var mean = 0.0;
-        for (var i = 0; i < n; i++) mean += sorted[i];
-        mean /= n;
+        for (var i = 0; i < n; i++) mean += sorted[i] / n;
 
         var variance = 0.0;
         for (var i = 0; i < n; i++)
         {
             var d = sorted[i] - mean;
-            variance += d * d;
+            variance += (d * d) / Math.Max(1, n - 1);
         }
 
-        var stdDev = Math.Sqrt(variance / Math.Max(1, n - 1));
-        if (stdDev <= 1e-9)
+        var stdDev = double.IsFinite(variance) ? Math.Sqrt(variance) : 0.0;
+        if (!double.IsFinite(stdDev) || stdDev <= 1e-9)
         {
-            return Math.Max(0.5, Math.Abs(mean) * 0.05);
+            var fallback = Math.Abs(mean) * 0.05;
+            return double.IsFinite(fallback) && fallback > 0.5 ? fallback : 0.5;
         }
 
-        return 1.06 * stdDev * Math.Pow(n, -0.2);
+        var bw = 1.06 * stdDev * Math.Pow(n, -0.2);
+        return double.IsFinite(bw) && bw > 1e-9 ? bw : 1.0;
     }
 
     private static double EvaluateGaussianKde(List<double> samples, double x, double bandwidth)

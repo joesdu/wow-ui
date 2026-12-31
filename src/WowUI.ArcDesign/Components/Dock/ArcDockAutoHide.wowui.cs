@@ -99,6 +99,7 @@ public partial class ArcDockAutoHide
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
 
+        WowSlot? mountedSlot = null;
         disposables.Add(new ReactiveEffect(() =>
         {
             var pane = ExpandedPane;
@@ -106,20 +107,32 @@ public partial class ArcDockAutoHide
 
             SyncSemantics(arena, rootNode);
 
+            var nextSlot = pane?.Content;
+            if (ReferenceEquals(mountedSlot, nextSlot))
+            {
+                return;
+            }
+
             _flyoutContentSlot?.Dispose();
             _flyoutContentSlot = null;
+            mountedSlot = nextSlot;
 
-            if (pane?.Content is { } slot && !_flyoutHostNode.IsNone && arena.IsAlive(_flyoutHostNode))
+            if (nextSlot is { } slot && !_flyoutHostNode.IsNone && arena.IsAlive(_flyoutHostNode))
             {
-                var anchor = new AnchorSlot(arena, _flyoutHostNode);
-                anchor.Mount(slot);
-                _flyoutContentSlot = anchor;
-                StyleResolver.ResolveTree(arena, _flyoutHostNode);
+                _ = ReactiveScheduler.RunUntracked(() =>
+                {
+                    var anchor = new AnchorSlot(arena, _flyoutHostNode);
+                    anchor.Mount(slot);
+                    _flyoutContentSlot = anchor;
+                    StyleResolver.ResolveTree(arena, _flyoutHostNode);
+                    return (byte)0;
+                });
             }
         }, scheduler));
 
         disposables.Add(new ActionDisposable(() =>
         {
+            mountedSlot = null;
             _flyoutContentSlot?.Dispose();
             _flyoutContentSlot = null;
         }));

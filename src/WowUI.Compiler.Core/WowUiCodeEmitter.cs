@@ -2439,9 +2439,37 @@ public static class WowUiCodeEmitter
         var len = script.Length;
         while (pos < len)
         {
-            var idx = script.IndexOf("Signal<", pos, StringComparison.Ordinal);
-            if (idx < 0) break;
+            var c = script[pos];
+            // Skip line comments, block comments, string literals, and char literals so commented examples never pollute DeclaredSignalNames.
+            if (c == '/' && pos + 1 < len && script[pos + 1] == '/')
+            {
+                pos += 2;
+                while (pos < len && script[pos] != '\r' && script[pos] != '\n') pos++;
+                continue;
+            }
+            if (c == '/' && pos + 1 < len && script[pos + 1] == '*')
+            {
+                var closeIdx = script.IndexOf("*/", pos + 2, StringComparison.Ordinal);
+                pos = closeIdx >= 0 ? closeIdx + 2 : len;
+                continue;
+            }
+            if (WowUiLexer.TrySkipCSharpStringLiteral(script, ref pos, len))
+            {
+                continue;
+            }
+            if (c == '\'')
+            {
+                WowUiLexer.SkipCSharpCharLiteral(script, ref pos, len);
+                continue;
+            }
 
+            if (c != 'S' || pos + 7 > len || string.Compare(script, pos, "Signal<", 0, 7, StringComparison.Ordinal) != 0)
+            {
+                pos++;
+                continue;
+            }
+
+            var idx = pos;
             // Ensure word boundary before "Signal<" (allow '.' for WowUI.Reactive.Signal<)
             if (idx > 0 && (char.IsLetterOrDigit(script[idx - 1]) || script[idx - 1] == '_'))
             {
@@ -2817,6 +2845,61 @@ public static class WowUiCodeEmitter
         _ => false
     };
 
+    private static bool TryScanInterpolatedStringStart(
+        string expr,
+        int pos,
+        int end,
+        out int dollarCount,
+        out bool isVerbatim,
+        out int quoteCount,
+        out int bodyStart)
+    {
+        dollarCount = 0;
+        isVerbatim = false;
+        quoteCount = 0;
+        bodyStart = pos;
+        if (pos >= end) return false;
+
+        var scan = pos;
+        if (expr[scan] == '@')
+        {
+            isVerbatim = true;
+            scan++;
+            var dStart = scan;
+            while (scan < end && expr[scan] == '$') scan++;
+            dollarCount = scan - dStart;
+        }
+        else if (expr[scan] == '$')
+        {
+            var dStart = scan;
+            while (scan < end && expr[scan] == '$') scan++;
+            dollarCount = scan - dStart;
+            if (scan < end && expr[scan] == '@')
+            {
+                isVerbatim = true;
+                scan++;
+            }
+        }
+
+        if (dollarCount <= 0 || scan >= end || expr[scan] != '"')
+        {
+            return false;
+        }
+
+        var qStart = scan;
+        while (scan < end && expr[scan] == '"') scan++;
+        quoteCount = scan - qStart;
+        if (isVerbatim || quoteCount < 3)
+        {
+            quoteCount = 1;
+            bodyStart = qStart + 1;
+            return true;
+        }
+
+        bodyStart = scan;
+        return true;
+    }
+
     private static List<InpcWatchChain> ExtractInpcWatchChains(string expr, EmitContext emitCtx)
     {
         var result = new List<InpcWatchChain>();
@@ -2867,16 +2950,25 @@ public static class WowUiCodeEmitter
                 continue;
             }
 
-            // Interpolated strings ($"...", @$"...", $@"...") — recursively scan {hole} expressions
-            if ((c == '$' && pos + 1 < end && (expr[pos + 1] == '"' || (expr[pos + 1] == '@' && pos + 2 < end && expr[pos + 2] == '"'))) ||
-                (c == '@' && pos + 1 < end && expr[pos + 1] == '$' && pos + 2 < end && expr[pos + 2] == '"'))
+            // Interpolated strings ($"...", @$"...", $@"...", $$"...", $"""...""", $$"""...""") — recursively scan {hole} expressions
+            if (TryScanInterpolatedStringStart(expr, pos, end, out var dollarCount, out var isVerbatim, out var quoteCount, out var bodyStart))
             {
-                var isVerbatim = expr[pos] == '@' || (pos + 1 < end && expr[pos + 1] == '@');
-                pos += isVerbatim ? 3 : 2;
+                pos = bodyStart;
+                var isRaw = !isVerbatim && quoteCount >= 3;
                 while (pos < end)
                 {
                     var sc = expr[pos];
-                    if (isVerbatim)
+                    if (isRaw)
+                    {
+                        if (sc == '"')
+                        {
+                            var qRun = 0;
+                            while (pos < end && expr[pos] == '"') { qRun++; pos++; }
+                            if (qRun >= quoteCount) break;
+                            continue;
+                        }
+                    }
+                    else if (isVerbatim)
                     {
                         if (sc == '"')
                         {
@@ -2893,15 +2985,50 @@ public static class WowUiCodeEmitter
 
                     if (sc == '{')
                     {
-                        if (pos + 1 < end && expr[pos + 1] == '{') { pos += 2; continue; }
-                        var holeStart = pos + 1;
-                        var bracePos = pos;
-                        if (WowUiLexer.TrySkipBalancedBraces(expr, ref bracePos, end))
+                        var braceRun = 0;
+                        while (pos + braceRun < end && expr[pos + braceRun] == '{') braceRun++;
+                        if (dollarCount == 1)
                         {
-                            // Stop before optional alignment ',' or format specifier ':' at top level
-                            var holeEnd = FindInterpolationHoleExpressionEnd(expr, holeStart, bracePos - 1);
-                            ExtractInpcWatchChainsCore(expr, holeStart, holeEnd, activeRoots, signalNames, result);
-                            pos = bracePos;
+                            var escapedPairs = braceRun / 2;
+                            pos += escapedPairs * 2;
+                            if ((braceRun & 1) == 0)
+                            {
+                                continue;
+                            }
+                            var holeStart = pos + 1;
+                            var bracePos = pos;
+                            if (WowUiLexer.TrySkipBalancedBraces(expr, ref bracePos, end))
+                            {
+                                var holeEnd = FindInterpolationHoleExpressionEnd(expr, holeStart, bracePos - 1);
+                                ExtractInpcWatchChainsCore(expr, holeStart, holeEnd, activeRoots, signalNames, result);
+                                pos = bracePos;
+                                continue;
+                            }
+                        }
+                        else if (braceRun >= dollarCount)
+                        {
+                            var extraLiteralBraces = braceRun - dollarCount;
+                            pos += extraLiteralBraces;
+                            var holeOpen = pos + dollarCount - 1;
+                            var holeStart = holeOpen + 1;
+                            var bracePos = holeOpen;
+                            if (WowUiLexer.TrySkipBalancedBraces(expr, ref bracePos, end))
+                            {
+                                var holeEnd = FindInterpolationHoleExpressionEnd(expr, holeStart, bracePos - 1);
+                                ExtractInpcWatchChainsCore(expr, holeStart, holeEnd, activeRoots, signalNames, result);
+                                pos = bracePos;
+                                var consumedClose = 1;
+                                while (consumedClose < dollarCount && pos < end && expr[pos] == '}')
+                                {
+                                    pos++;
+                                    consumedClose++;
+                                }
+                                continue;
+                            }
+                        }
+                        else
+                        {
+                            pos += braceRun;
                             continue;
                         }
                     }

@@ -63,11 +63,16 @@ public static class ChartPathBuilder
         float gapLength = 3f,
         float opacity = 1f)
     {
+        if (!float.IsFinite(x1) || !float.IsFinite(y1) || !float.IsFinite(x2) || !float.IsFinite(y2))
+        {
+            return MakeStrokedLayer(VectorPath.Empty, viewBoxWidth, viewBoxHeight, strokeColor, strokeWidth, opacity);
+        }
+
         var dx = x2 - x1;
         var dy = y2 - y1;
         var dist = MathF.Sqrt((dx * dx) + (dy * dy));
         var builder = new VectorPathBuilder(16);
-        if (dist <= 0.001f)
+        if (!float.IsFinite(dist) || dist <= 0.001f)
         {
             return MakeStrokedLayer(VectorPath.Empty, viewBoxWidth, viewBoxHeight, strokeColor, strokeWidth, opacity);
         }
@@ -76,7 +81,9 @@ public static class ChartPathBuilder
         var uy = dy / dist;
         var step = MathF.Max(1f, dashLength + gapLength);
         var dash = MathF.Max(0.5f, dashLength);
-        for (var pos = 0f; pos < dist; pos += step)
+        var maxSegments = 4096;
+        var segCount = 0;
+        for (var pos = 0f; pos < dist && segCount < maxSegments; pos += step, segCount++)
         {
             var end = MathF.Min(dist, pos + dash);
             builder.MoveTo(x1 + (ux * pos), y1 + (uy * pos));
@@ -154,6 +161,11 @@ public static class ChartPathBuilder
         float strokeWidth = 0f,
         float opacity = 1f)
     {
+        if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(width) || !float.IsFinite(height))
+        {
+            return MakeFilledLayer(VectorPath.Empty, viewBoxWidth, viewBoxHeight, fillColor, strokeColor, strokeWidth, opacity);
+        }
+
         var w = MathF.Max(0f, width);
         var h = MathF.Max(0f, height);
         if (w <= 0.001f || h <= 0.001f)
@@ -280,7 +292,14 @@ public static class ChartPathBuilder
         float strokeWidth = 0f,
         float opacity = 1f)
     {
-        if (outerRadius <= 0.1f || MathF.Abs(sweepAngleDeg) < 0.05f)
+        if (!float.IsFinite(cx)
+            || !float.IsFinite(cy)
+            || !float.IsFinite(innerRadius)
+            || !float.IsFinite(outerRadius)
+            || !float.IsFinite(startAngleDeg)
+            || !float.IsFinite(sweepAngleDeg)
+            || outerRadius <= 0.1f
+            || MathF.Abs(sweepAngleDeg) < 0.05f)
         {
             return MakeFilledLayer(VectorPath.Empty, viewBoxWidth, viewBoxHeight, fillColor, strokeColor, strokeWidth, opacity);
         }

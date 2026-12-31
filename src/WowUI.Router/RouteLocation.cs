@@ -462,15 +462,10 @@ public sealed record RouteLocation
     public static string CombinePatterns(string parentPattern, string childPattern)
     {
         var p = NormalizePath(parentPattern);
-        var c = childPattern?.Trim() ?? string.Empty;
-        if (c.Length == 0 || c == "/")
+        var c = (childPattern?.Trim() ?? string.Empty).Trim('/');
+        if (c.Length == 0)
         {
             return p;
-        }
-
-        if (c[0] == '/')
-        {
-            return NormalizePath(c);
         }
 
         return p == "/" ? NormalizePath("/" + c) : NormalizePath(p + "/" + c);

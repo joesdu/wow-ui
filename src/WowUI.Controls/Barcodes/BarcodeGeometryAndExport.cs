@@ -204,7 +204,19 @@ public sealed class BarcodeEncodeResult
         return sb.ToString();
     }
 
-    /// <summary>Exports this barcode as a crisp integer-scaled RFC 2083 <c>PNG</c> byte array (zero external dependencies).</summary>
+    /// <summary>Exports this barcode as a crisp integer-scaled RFC 2083 <c>PNG</c> byte array using <see cref="ColorRgba"/> colors.</summary>
+    public byte[] ToPng(
+        int quietZoneModules,
+        int scalePxPerModule,
+        ColorRgba foreground,
+        ColorRgba background)
+        => ToPng(
+            quietZoneModules,
+            scalePxPerModule,
+            ((uint)foreground.R << 24) | ((uint)foreground.G << 16) | ((uint)foreground.B << 8) | foreground.A,
+            ((uint)background.R << 24) | ((uint)background.G << 16) | ((uint)background.B << 8) | background.A);
+
+    /// <summary>Exports this barcode as a crisp integer-scaled RFC 2083 <c>PNG</c> byte array (zero external dependencies; colors in <c>0xRRGGBBAA</c> order).</summary>
     public byte[] ToPng(
         int quietZoneModules = 4,
         int scalePxPerModule = 3,
@@ -342,17 +354,23 @@ public static class BarcodeEncoder
                 {
                     return BarcodeEncodeResult.Failure(opts.Symbology, value, "QR Code payload cannot be empty.");
                 }
-                if (customQrProvider is not null)
+                if (customQrProvider is null)
                 {
-                    var (qrMods, qrSize) = customQrProvider(value);
-                    return BarcodeEncodeResult.Success(opts.Symbology, value, qrMods, qrSize, qrSize, is2D: true, opts.Orientation);
+                    return BarcodeEncodeResult.Failure(
+                        opts.Symbology,
+                        value,
+                        "QR Code encoding requires a customQrProvider delegate (use AntBarcode/ArcBarcode or pass a QR matrix encoder).");
                 }
-                // Fallback to 2D DataMatrix if no external QR matrix delegate is passed
-                if (!DataMatrixEncoder.TryEncode(value, out var fb, out var fbSize, out err))
+                var (qrMods, qrSize) = customQrProvider(value);
+                if (qrMods is null || qrSize <= 0 || qrMods.Length < (long)qrSize * qrSize)
                 {
-                    return BarcodeEncodeResult.Failure(opts.Symbology, value, err ?? "Invalid payload.");
+                    return BarcodeEncodeResult.Failure(opts.Symbology, value, "QR Code provider returned an invalid module matrix.");
                 }
-                return BarcodeEncodeResult.Success(opts.Symbology, value, fb, fbSize, fbSize, is2D: true, opts.Orientation);
+                if (opts.Orientation == BarcodeOrientation.Vertical)
+                {
+                    qrMods = RotateSquare90Clockwise(qrMods, qrSize);
+                }
+                return BarcodeEncodeResult.Success(opts.Symbology, value, qrMods, qrSize, qrSize, is2D: true, opts.Orientation);
 
             default:
                 return BarcodeEncodeResult.Failure(opts.Symbology, value, $"Unsupported symbology '{opts.Symbology}'.");

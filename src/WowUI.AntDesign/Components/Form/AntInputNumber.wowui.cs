@@ -209,7 +209,9 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
     /// <summary>Convenience <see cref="decimal"/> projection of <see cref="Value"/>.</summary>
     public decimal? DecimalValue
     {
-        get => _value.HasValue && double.IsFinite(_value.Value) ? (decimal)_value.Value : null;
+        get => _value.HasValue && double.IsFinite(_value.Value) && Math.Abs(_value.Value) <= (double)decimal.MaxValue
+            ? (decimal)_value.Value
+            : null;
         set => Value = value.HasValue ? (double)value.Value : null;
     }
 
@@ -673,14 +675,49 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
         return changed;
     }
 
+    private void ResolveEffectiveBounds(out double lo, out double hi)
+    {
+        var rawMin = Min <= Max ? Min : Max;
+        var rawMax = Min <= Max ? Max : Min;
+        if (Precision is int p)
+        {
+            var digits = Math.Clamp(p, 0, 15);
+            var gridLo = double.IsFinite(rawMin) ? RoundBoundInward(rawMin, digits, MidpointRounding.ToPositiveInfinity) : rawMin;
+            var gridHi = double.IsFinite(rawMax) ? RoundBoundInward(rawMax, digits, MidpointRounding.ToNegativeInfinity) : rawMax;
+            if (gridLo <= gridHi)
+            {
+                lo = gridLo;
+                hi = gridHi;
+                return;
+            }
+        }
+        lo = rawMin;
+        hi = rawMax;
+    }
+
+    private static double RoundBoundInward(double bound, int digits, MidpointRounding mode)
+    {
+        if (!double.IsFinite(bound) || Math.Abs(bound) > 1e27)
+        {
+            return bound;
+        }
+        var dec = (decimal)bound;
+        var nearestGrid = Math.Round(dec, digits, MidpointRounding.AwayFromZero);
+        if ((double)nearestGrid == bound)
+        {
+            return bound;
+        }
+        return (double)Math.Round(dec, digits, mode);
+    }
+
     private double ClampAndRound(double raw)
     {
-        var effectiveMin = Min <= Max ? Min : Max;
-        var effectiveMax = Min <= Max ? Max : Min;
+        ResolveEffectiveBounds(out var effectiveMin, out var effectiveMax);
         var clamped = Math.Clamp(raw, effectiveMin, effectiveMax);
         if (Precision is int p)
         {
-            clamped = Math.Round(clamped, Math.Min(p, 15), MidpointRounding.AwayFromZero);
+            var digits = Math.Clamp(p, 0, 15);
+            clamped = Math.Round(clamped, digits, MidpointRounding.AwayFromZero);
             clamped = Math.Clamp(clamped, effectiveMin, effectiveMax);
         }
         return clamped;
@@ -695,7 +732,8 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
 
         if (Precision is int p)
         {
-            return value.Value.ToString($"F{p}", CultureInfo.InvariantCulture);
+            var fmtDigits = Math.Clamp(p, 0, 28);
+            return value.Value.ToString($"F{fmtDigits}", CultureInfo.InvariantCulture);
         }
 
         return value.Value.ToString("G15", CultureInfo.InvariantCulture);
@@ -766,8 +804,9 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
 
     private void ApplyStepButtonStates(NodeArena arena)
     {
-        var upDisabled = Disabled || ReadOnly || (_value.HasValue && _value.Value >= Max);
-        var downDisabled = Disabled || ReadOnly || (_value.HasValue && _value.Value <= Min);
+        ResolveEffectiveBounds(out var effMin, out var effMax);
+        var upDisabled = Disabled || ReadOnly || (_value.HasValue && _value.Value >= effMax);
+        var downDisabled = Disabled || ReadOnly || (_value.HasValue && _value.Value <= effMin);
         if (!StepUpButtonNode.IsNone && arena.IsAlive(StepUpButtonNode))
         {
             arena.SetStateFlag(StepUpButtonNode, ElementStateFlags.Disabled, upDisabled);

@@ -184,26 +184,139 @@ public sealed class ReportDefinition
         return created;
     }
 
+    /// <summary>Normalizes collections, case-insensitive parameter lookup, unique element IDs, and finite coordinates after deserialization.</summary>
+    public ReportDefinition Normalize() => NormalizeCore(null);
+
+    private ReportDefinition NormalizeCore(HashSet<ReportDefinition>? visited)
+    {
+        visited ??= new HashSet<ReportDefinition>(ReferenceEqualityComparer.Instance);
+        if (!visited.Add(this))
+        {
+            return this;
+        }
+
+        Name = string.IsNullOrWhiteSpace(Name) ? "UntitledReport" : Name;
+        Title ??= string.Empty;
+        CustomPaperWidthMm = SanitizePositive(CustomPaperWidthMm, 210f, 20f);
+        CustomPaperHeightMm = SanitizePositive(CustomPaperHeightMm, 297f, 20f);
+        Margins = new PrintPageMargins(
+            SanitizeNonNegative(Margins.TopMm, 12f),
+            SanitizeNonNegative(Margins.RightMm, 12f),
+            SanitizeNonNegative(Margins.BottomMm, 12f),
+            SanitizeNonNegative(Margins.LeftMm, 12f));
+
+        // Ensure case-insensitive parameter dictionary even after System.Text.Json deserialization.
+        var normalizedParams = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (Parameters is not null)
+        {
+            foreach (var kv in Parameters)
+            {
+                if (!string.IsNullOrWhiteSpace(kv.Key))
+                {
+                    normalizedParams[kv.Key] = kv.Value ?? string.Empty;
+                }
+            }
+        }
+        Parameters = normalizedParams;
+
+        Sorts ??= [];
+        Sorts.RemoveAll(static s => s is null);
+        Groups ??= [];
+        Groups.RemoveAll(static g => g is null);
+        Bands ??= [];
+        Bands.RemoveAll(static b => b is null);
+
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < Bands.Count; i++)
+        {
+            NormalizeBand(Bands[i], seenIds, visited);
+        }
+
+        for (var g = 0; g < Groups.Count; g++)
+        {
+            Groups[g].GroupField ??= string.Empty;
+            if (Groups[g].HeaderBand is { } gh) NormalizeBand(gh, seenIds, visited);
+            if (Groups[g].FooterBand is { } gf) NormalizeBand(gf, seenIds, visited);
+        }
+
+        return this;
+    }
+
     /// <summary>Serializes this report definition to formatted UTF-8 JSON without reflection.</summary>
     public string ToJson()
-        => JsonSerializer.Serialize(this, ReportJsonContext.Default.ReportDefinition);
+    {
+        Normalize();
+        return JsonSerializer.Serialize(this, ReportJsonContext.Default.ReportDefinition);
+    }
 
     /// <summary>Deserializes a <see cref="ReportDefinition"/> from JSON without reflection.</summary>
     public static ReportDefinition FromJson(string json)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(json);
-        return JsonSerializer.Deserialize(json, ReportJsonContext.Default.ReportDefinition)
+        var parsed = JsonSerializer.Deserialize(json, ReportJsonContext.Default.ReportDefinition)
             ?? throw new JsonException("Deserialized ReportDefinition was null.");
+        return parsed.Normalize();
     }
 
     /// <summary>Creates a deep clone via source-generated JSON round-trip (used by designer Undo/Redo snapshots).</summary>
     public ReportDefinition DeepClone() => FromJson(ToJson());
+
+    private static void NormalizeBand(ReportBandDefinition band, HashSet<string> seenIds, HashSet<ReportDefinition> visited)
+    {
+        band.HeightMm = SanitizePositive(band.HeightMm, 8f, 1f);
+        band.Elements ??= [];
+        band.Elements.RemoveAll(static el => el is null);
+        for (var i = 0; i < band.Elements.Count; i++)
+        {
+            var el = band.Elements[i];
+            if (string.IsNullOrWhiteSpace(el.Id) || !seenIds.Add(el.Id))
+            {
+                string candidate;
+                do
+                {
+                    candidate = Guid.NewGuid().ToString("N")[..8];
+                }
+                while (!seenIds.Add(candidate));
+                el.Id = candidate;
+            }
+
+            el.Name ??= string.Empty;
+            el.XMm = SanitizeNonNegative(el.XMm, 0f);
+            el.YMm = SanitizeNonNegative(el.YMm, 0f);
+            el.WidthMm = SanitizePositive(el.WidthMm, 40f, 0.5f);
+            el.HeightMm = el.Kind == ReportElementKind.Line
+                ? SanitizeNonNegative(el.HeightMm, 0.4f)
+                : SanitizePositive(el.HeightMm, 6f, 0.5f);
+            el.Style ??= new ReportElementStyle();
+            el.Style.FontSizePt = SanitizePositive(el.Style.FontSizePt, 9.5f, 4f);
+            el.Style.BorderWidthMm = SanitizeNonNegative(el.Style.BorderWidthMm, 0.2f);
+            el.Style.ForegroundHex = string.IsNullOrWhiteSpace(el.Style.ForegroundHex) ? "#1E293B" : el.Style.ForegroundHex;
+            if (el.TableColumns is not null)
+            {
+                el.TableColumns.RemoveAll(static c => c is null);
+                for (var c = 0; c < el.TableColumns.Count; c++)
+                {
+                    el.TableColumns[c].Header ??= string.Empty;
+                    el.TableColumns[c].Expression ??= string.Empty;
+                    el.TableColumns[c].WidthMm = SanitizePositive(el.TableColumns[c].WidthMm, 30f, 4f);
+                }
+            }
+            el.Subreport?.NormalizeCore(visited);
+        }
+    }
+
+    private static float SanitizePositive(float value, float fallback, float min)
+        => float.IsFinite(value) && value >= min ? value : fallback;
+
+    private static float SanitizeNonNegative(float value, float fallback)
+        => float.IsFinite(value) && value >= 0f ? value : fallback;
 }
 
 [JsonSourceGenerationOptions(
     WriteIndented = true,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UseStringEnumConverter = true,
-    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    ReferenceHandler = JsonKnownReferenceHandler.IgnoreCycles)]
 [JsonSerializable(typeof(ReportDefinition))]
 public partial class ReportJsonContext : JsonSerializerContext;

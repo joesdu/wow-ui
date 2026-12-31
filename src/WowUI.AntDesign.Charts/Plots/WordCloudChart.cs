@@ -94,7 +94,7 @@ public sealed class WordCloudChart : ChartCanvasBase
             var weight = double.IsFinite(item.Weight) ? Math.Max(0.01, item.Weight) : 1.0;
             if (weight < minW) minW = weight;
             if (weight > maxW) maxW = weight;
-            items.Add((item, idx));
+            items.Add((item with { Weight = weight }, idx));
         }
 
         if (items.Count == 0)

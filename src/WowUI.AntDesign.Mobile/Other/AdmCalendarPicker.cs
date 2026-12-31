@@ -24,6 +24,7 @@ public sealed class AdmCalendarPickerView : AdmComponentBase
     private Signal<(DateOnly Start, DateOnly End)?>? _rangeValueSig;
 
     private DateOnly _displayMonth = new(2026, 1, 1);
+    private bool _displayMonthExplicit;
     private Signal<DateOnly>? _displayMonthSig;
 
     private DateOnly? _min;
@@ -54,6 +55,12 @@ public sealed class AdmCalendarPickerView : AdmComponentBase
         {
             if (_valueSig is not null) _valueSig.Value = value;
             _value = value;
+            if (!_displayMonthExplicit && value is { } d)
+            {
+                var norm = new DateOnly(d.Year, d.Month, 1);
+                if (_displayMonthSig is not null) _displayMonthSig.Value = norm;
+                _displayMonth = norm;
+            }
         }
     }
 
@@ -65,6 +72,12 @@ public sealed class AdmCalendarPickerView : AdmComponentBase
         {
             if (_rangeValueSig is not null) _rangeValueSig.Value = value;
             _rangeValue = value;
+            if (!_displayMonthExplicit && value is { } r)
+            {
+                var norm = new DateOnly(r.Start.Year, r.Start.Month, 1);
+                if (_displayMonthSig is not null) _displayMonthSig.Value = norm;
+                _displayMonth = norm;
+            }
         }
     }
 
@@ -75,6 +88,7 @@ public sealed class AdmCalendarPickerView : AdmComponentBase
         set
         {
             var norm = new DateOnly(value.Year, value.Month, 1);
+            _displayMonthExplicit = true;
             if (_displayMonthSig is not null) _displayMonthSig.Value = norm;
             _displayMonth = norm;
         }
@@ -136,7 +150,10 @@ public sealed class AdmCalendarPickerView : AdmComponentBase
                  cal.SelectionMode = SelectionMode;
                  cal.Value = Value;
                  cal.RangeValue = RangeValue;
-                 cal.DisplayMonth = DisplayMonth;
+                 if (_displayMonthExplicit || (Value is null && RangeValue is null))
+                 {
+                     cal.DisplayMonth = DisplayMonth;
+                 }
                  cal.Min = Min;
                  cal.Max = Max;
                  cal.OnChange = d =>
@@ -311,17 +328,31 @@ public sealed class AdmCalendarPicker : AdmComponentBase
     /// <summary>Raised when the sheet closes.</summary>
     public Action? OnClose { get; set; }
 
-    /// <summary>Commits the draft date/range, hides the picker, and raises the confirm callback.</summary>
+    /// <summary>Commits the draft date/range (honoring <see cref="Min"/>/<see cref="Max"/>), hides the picker, and raises the confirm callback.</summary>
     public void Confirm()
     {
         if (SelectionMode == AdmCalendarSelectionMode.Single)
         {
+            if (_draftValue is { } d && ((Min.HasValue && d < Min.Value) || (Max.HasValue && d > Max.Value)))
+            {
+                return;
+            }
             Value = _draftValue;
             Visible = false;
             OnConfirm?.Invoke(_draftValue);
         }
         else
         {
+            if (_draftRange is { } r)
+            {
+                var lo = r.Start <= r.End ? r.Start : r.End;
+                var hi = r.Start <= r.End ? r.End : r.Start;
+                if ((Min.HasValue && lo < Min.Value) || (Max.HasValue && hi > Max.Value))
+                {
+                    return;
+                }
+                _draftRange = (lo, hi);
+            }
             RangeValue = _draftRange;
             Visible = false;
             OnRangeConfirm?.Invoke(_draftRange);

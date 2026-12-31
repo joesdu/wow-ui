@@ -1304,6 +1304,7 @@ public sealed class PortalOverlayManager : IDisposable
                 {
                     ref var childBox = ref Arena.GetBoxModel(child);
                     if ((childBox.BorderBox.Width > 0f || childBox.BorderBox.Height > 0f)
+                        && HasNoVisualTransform(Arena, child)
                         && childBox.BorderBox.Contains(x, y))
                     {
                         return true;
@@ -1321,7 +1322,7 @@ public sealed class PortalOverlayManager : IDisposable
         ref var box = ref Arena.GetBoxModel(entry.ContentNode);
         if (box.BorderBox.Width > 0f || box.BorderBox.Height > 0f)
         {
-            if (box.BorderBox.Contains(x, y))
+            if (HasNoVisualTransform(Arena, entry.ContentNode) && box.BorderBox.Contains(x, y))
             {
                 return true;
             }
@@ -1329,6 +1330,20 @@ public sealed class PortalOverlayManager : IDisposable
         }
 
         return entry.AssignedRect is { } assigned && assigned.Contains(x, y);
+    }
+
+    private static bool HasNoVisualTransform(NodeArena arena, NodeId node)
+    {
+        ref var vis = ref arena.GetVisualStyle(node);
+        if (vis.TranslateX != 0f || vis.TranslateY != 0f)
+        {
+            return false;
+        }
+        if (StyleResolver.TryGetCompositorTransform(arena, node, out var tr) && !tr.IsIdentity)
+        {
+            return false;
+        }
+        return true;
     }
 
     private static bool IsDescendantOrSelf(NodeArena arena, NodeId candidate, NodeId ancestor)

@@ -246,13 +246,28 @@ public static class OverlayPositioner
         ref var selfVis = ref arena.GetVisualStyle(node);
         var x = rect.X + selfVis.TranslateX;
         var y = rect.Y + selfVis.TranslateY;
+        var w = rect.Width;
+        var h = rect.Height;
+
+        if (WowUI.Style.StyleResolver.TryGetCompositorTransform(arena, node, out var selfTr) && !selfTr.IsIdentity)
+        {
+            TransformRectAroundBoxOrigin(rect, in selfTr, ref x, ref y, ref w, ref h);
+        }
 
         LayoutStyleTable.TryGetTable(arena, out var extTable);
-        if (extTable is not null
-            && extTable.TryGetOverflowAndScroll(node, out _, out _, out _, out _, out var selfPos)
-            && selfPos == PositionType.Fixed)
+        if (extTable is not null)
         {
-            return new LayoutRect(x, y, rect.Width, rect.Height);
+            var selfExt = extTable.Get(arena, node);
+            if (selfExt.Position == PositionType.Sticky)
+            {
+                LayoutStacking.ComputeStickyOffset(arena, node, in selfExt, in rect, out var selfStickyDx, out var selfStickyDy);
+                x += selfStickyDx;
+                y += selfStickyDy;
+            }
+            if (selfExt.Position == PositionType.Fixed)
+            {
+                return new LayoutRect(x, y, w, h);
+            }
         }
 
         var parent = arena.GetTopology(node).Parent;
@@ -262,20 +277,71 @@ public static class OverlayPositioner
             x += parentVis.TranslateX;
             y += parentVis.TranslateY;
 
-            if (extTable is not null
-                && extTable.TryGetOverflowAndScroll(parent, out _, out _, out var scrollX, out var scrollY, out var parentPos))
+            if (extTable is not null)
             {
-                x -= scrollX;
-                y -= scrollY;
-                if (parentPos == PositionType.Fixed)
+                var pExt = extTable.Get(arena, parent);
+                if (pExt.Position == PositionType.Sticky)
                 {
-                    break;
+                    LayoutStacking.ComputeStickyOffset(arena, parent, in pExt, in arena.GetBoxModel(parent).BorderBox, out var pStickyDx, out var pStickyDy);
+                    x += pStickyDx;
+                    y += pStickyDy;
                 }
+
+                if (extTable.TryGetOverflowAndScroll(parent, out _, out _, out var scrollX, out var scrollY, out var parentPos))
+                {
+                    x -= scrollX;
+                    y -= scrollY;
+                    if (WowUI.Style.StyleResolver.TryGetCompositorTransform(arena, parent, out var ancTr) && !ancTr.IsIdentity)
+                    {
+                        TransformRectAroundBoxOrigin(arena.GetBoxModel(parent).BorderBox, in ancTr, ref x, ref y, ref w, ref h);
+                    }
+                    if (parentPos == PositionType.Fixed)
+                    {
+                        break;
+                    }
+                    parent = arena.GetTopology(parent).Parent;
+                    continue;
+                }
+            }
+
+            if (WowUI.Style.StyleResolver.TryGetCompositorTransform(arena, parent, out var parentTr) && !parentTr.IsIdentity)
+            {
+                TransformRectAroundBoxOrigin(arena.GetBoxModel(parent).BorderBox, in parentTr, ref x, ref y, ref w, ref h);
             }
             parent = arena.GetTopology(parent).Parent;
         }
 
-        return new LayoutRect(x, y, rect.Width, rect.Height);
+        return new LayoutRect(x, y, w, h);
+    }
+
+    private static void TransformRectAroundBoxOrigin(
+        in LayoutRect pivotBox,
+        in WowUI.Style.NodeCompositorTransform tr,
+        ref float x,
+        ref float y,
+        ref float w,
+        ref float h)
+    {
+        var pivotX = pivotBox.X + (pivotBox.Width * tr.OriginXRatio);
+        var pivotY = pivotBox.Y + (pivotBox.Height * tr.OriginYRatio);
+        var m = System.Numerics.Matrix3x2.CreateTranslation(-pivotX, -pivotY)
+            * tr.ToMatrix3x2()
+            * System.Numerics.Matrix3x2.CreateTranslation(pivotX, pivotY);
+
+        var p0 = System.Numerics.Vector2.Transform(new System.Numerics.Vector2(x, y), m);
+        var p1 = System.Numerics.Vector2.Transform(new System.Numerics.Vector2(x + w, y), m);
+        var p2 = System.Numerics.Vector2.Transform(new System.Numerics.Vector2(x, y + h), m);
+        var p3 = System.Numerics.Vector2.Transform(new System.Numerics.Vector2(x + w, y + h), m);
+
+        var minX = MathF.Min(MathF.Min(p0.X, p1.X), MathF.Min(p2.X, p3.X));
+        var minY = MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y));
+        var maxX = MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X));
+        var maxY = MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y));
+
+        x = minX;
+        y = minY;
+        w = MathF.Max(0f, maxX - minX);
+        h = MathF.Max(0f, maxY - minY);
     }
 
     private static void ComputeRawCoordinates(

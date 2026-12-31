@@ -208,7 +208,7 @@ public partial class ArcLookup
     }
 
     /// <summary>Total number of available pages (at least 1).</summary>
-    public int TotalPages => Math.Max(1, (TotalCount + EffectivePageSize - 1) / EffectivePageSize);
+    public int TotalPages => (int)Math.Max(1L, ((long)Math.Max(0, TotalCount) + EffectivePageSize - 1L) / EffectivePageSize);
 
     /// <summary>True when <see cref="CurrentPage"/> is greater than 1.</summary>
     public bool HasPreviousPage => CurrentPage > 1;

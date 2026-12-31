@@ -611,8 +611,22 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
     /// <summary>Ordered validation rules evaluated on <see cref="Validate"/>.</summary>
     public IReadOnlyList<FormRule<TValue>>? Rules { get; set; }
 
+    private AntFormController? _explicitController;
+    private AntFormController? _inheritedController;
+    private AntFormController? _registeredController;
+    private bool _isItemMounted;
+
     /// <summary>Owning form controller (auto-attached when mounted inside <see cref="AntForm"/>).</summary>
-    public AntFormController? Controller { get; set; }
+    public AntFormController? Controller
+    {
+        get => _explicitController ?? _inheritedController;
+        set
+        {
+            if (ReferenceEquals(_explicitController, value)) return;
+            _explicitController = value;
+            SyncControllerRegistration();
+        }
+    }
 
     /// <summary>Child form control mounted inside this item (auto-receives <see cref="Status"/> if implementing <see cref="IAntFormStatusTarget"/>).</summary>
     public WowComponent? Control { get; set; }
@@ -641,7 +655,8 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
 
     void IAntFormItemHostTarget.AttachFormContext(AntFormController controller, AntFormLayout layout, bool colon, float labelWidth)
     {
-        Controller ??= controller;
+        _inheritedController = controller;
+        SyncControllerRegistration();
         if (!_hasExplicitLayout)
         {
             _layout = layout;
@@ -649,6 +664,15 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
         _colon = colon;
         _labelWidth = labelWidth;
         SyncLayoutAndExplain();
+    }
+
+    private void SyncControllerRegistration()
+    {
+        var target = _isItemMounted ? (_explicitController ?? _inheritedController) : null;
+        if (ReferenceEquals(_registeredController, target)) return;
+        _registeredController?.UnregisterField(this);
+        _registeredController = target;
+        _registeredController?.RegisterField(this);
     }
 
     /// <summary>Evaluates all <see cref="Rules"/> against the live value, updating <see cref="Status"/>, <see cref="ErrorMessage"/>, and child control status.</summary>
@@ -708,13 +732,13 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
     protected override void OnMounted()
     {
         base.OnMounted();
-        if (Controller is null && _boundAmbientForm is null && MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        if (_explicitController is null && _inheritedController is null && _boundAmbientForm is null && MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
         {
             if (AntForm.TryGetAmbientForm(arena, RootNode) is { } ancestorForm)
             {
                 _boundAmbientForm = ancestorForm;
                 ancestorForm.RegisterAmbientItem(this);
-                Controller?.RegisterField(this);
+                SyncControllerRegistration();
             }
         }
     }
@@ -774,11 +798,13 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
         ApplyLayout(arena, itemNode);
         ApplyExplainText(arena);
 
-        if (Controller is { } ctrl)
+        _isItemMounted = true;
+        SyncControllerRegistration();
+        disposables.Add(new ActionDisposable(() =>
         {
-            ctrl.RegisterField(this);
-            disposables.Add(new ActionDisposable(() => ctrl.UnregisterField(this)));
-        }
+            _isItemMounted = false;
+            SyncControllerRegistration();
+        }));
 
         BindConfigThemeIfPresent(arena, itemNode, ref disposables);
     }
@@ -801,12 +827,14 @@ public sealed partial class AntFormItem<TValue> : IAntFormField, IAntFormItemHos
 
     protected override void OnUnmounting()
     {
+        _isItemMounted = false;
+        SyncControllerRegistration();
         if (_boundAmbientForm is { } form)
         {
-            form.Controller.UnregisterField(this);
             form.UnregisterAmbientItem(this);
             _boundAmbientForm = null;
         }
+        _inheritedController = null;
         _labelWrapNode = NodeId.None;
         RequiredMarkNode = NodeId.None;
         LabelTextNode = NodeId.None;

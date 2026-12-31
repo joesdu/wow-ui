@@ -35,7 +35,7 @@ public readonly struct ReportValue : IEquatable<ReportValue>, IComparable<Report
     public bool IsNull => Kind == ReportValueKind.Null;
 
     public static ReportValue FromText(string? value) => value is null ? Null : new(ReportValueKind.Text, text: value);
-    public static ReportValue FromNumber(double value) => double.IsFinite(value) ? new(ReportValueKind.Number, num: value) : new(ReportValueKind.Number, num: 0d);
+    public static ReportValue FromNumber(double value) => double.IsFinite(value) ? new(ReportValueKind.Number, num: value == 0d ? 0d : value) : new(ReportValueKind.Number, num: 0d);
     public static ReportValue FromNumber(decimal value) => new(ReportValueKind.Number, num: (double)value);
     public static ReportValue FromNumber(long value) => new(ReportValueKind.Number, num: value);
     public static ReportValue FromBoolean(bool value) => new(ReportValueKind.Boolean, b: value);
@@ -48,22 +48,42 @@ public readonly struct ReportValue : IEquatable<ReportValue>, IComparable<Report
         ReportValue rv => rv,
         string s => FromText(s),
         bool b => FromBoolean(b),
+        byte u8 => FromNumber(u8),
+        sbyte i8 => FromNumber(i8),
+        short i16 => FromNumber(i16),
+        ushort u16 => FromNumber(u16),
         int i => FromNumber(i),
+        uint u32 => FromNumber(u32),
         long l => FromNumber(l),
+        ulong u64 => FromNumber((double)u64),
         float f => FromNumber(f),
         double d => FromNumber(d),
         decimal m => FromNumber(m),
         DateTime dt => FromDateTime(dt),
+        DateTimeOffset dto => FromDateTime(dto.DateTime),
         DateOnly dOnly => FromDateTime(dOnly.ToDateTime(TimeOnly.MinValue)),
+        TimeOnly tOnly => FromText(tOnly.ToString("HH:mm:ss", CultureInfo.InvariantCulture)),
+        IFormattable formattable => FromText(formattable.ToString(null, CultureInfo.InvariantCulture)),
         _ => FromText(raw.ToString())
     };
 
-    /// <summary>Parses a parameter string into bool, number, or text.</summary>
+    /// <summary>Parses a parameter string into bool, finite number (preserving leading-zero identifier codes as text), or text.</summary>
     public static ReportValue ParseLiteralOrText(string? raw)
     {
         if (raw is null) return Null;
-        if (bool.TryParse(raw, out var b)) return FromBoolean(b);
-        if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) return FromNumber(d);
+        var trimmed = raw.AsSpan().Trim();
+        if (bool.TryParse(trimmed, out var b)) return FromBoolean(b);
+
+        // Preserve leading-zero codes (e.g. "00123", "-007") as text rather than stripping zeros.
+        var digitsSpan = trimmed.Length > 0 && trimmed[0] is '+' or '-' ? trimmed[1..] : trimmed;
+        var hasLeadingZeroCode = digitsSpan.Length > 1 && digitsSpan[0] == '0' && char.IsDigit(digitsSpan[1]);
+        if (!hasLeadingZeroCode
+            && double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
+            && double.IsFinite(d))
+        {
+            return FromNumber(d);
+        }
+
         return FromText(raw);
     }
 
@@ -74,12 +94,32 @@ public readonly struct ReportValue : IEquatable<ReportValue>, IComparable<Report
             number = _num;
             return true;
         }
-        if (Kind == ReportValueKind.Text && double.TryParse(_text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+        if (Kind == ReportValueKind.Text
+            && double.TryParse(_text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            && double.IsFinite(parsed))
         {
-            number = parsed;
+            number = parsed == 0d ? 0d : parsed;
             return true;
         }
         number = 0d;
+        return false;
+    }
+
+    public bool TryGetDateTime(out DateTime dateTime)
+    {
+        if (Kind == ReportValueKind.DateTime)
+        {
+            dateTime = _dt;
+            return true;
+        }
+        if (Kind == ReportValueKind.Text
+            && !string.IsNullOrWhiteSpace(_text)
+            && DateTime.TryParse(_text, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var parsed))
+        {
+            dateTime = parsed;
+            return true;
+        }
+        dateTime = default;
         return false;
     }
 
@@ -95,46 +135,71 @@ public readonly struct ReportValue : IEquatable<ReportValue>, IComparable<Report
     public string ToFormattedString(string? format = null)
     {
         var inv = CultureInfo.InvariantCulture;
-        return Kind switch
+        switch (Kind)
         {
-            ReportValueKind.Null => string.Empty,
-            ReportValueKind.Text => _text ?? string.Empty,
-            ReportValueKind.Boolean => _bool ? "True" : "False",
-            ReportValueKind.Number => string.IsNullOrWhiteSpace(format) ? _num.ToString("G", inv) : _num.ToString(format, inv),
-            ReportValueKind.DateTime => string.IsNullOrWhiteSpace(format) ? _dt.ToString("yyyy-MM-dd", inv) : _dt.ToString(format, inv),
-            _ => string.Empty
-        };
+            case ReportValueKind.Null:
+                return string.Empty;
+            case ReportValueKind.Text:
+                return _text ?? string.Empty;
+            case ReportValueKind.Boolean:
+                return _bool ? "True" : "False";
+            case ReportValueKind.Number:
+                if (string.IsNullOrWhiteSpace(format)) return _num.ToString("G", inv);
+                try { return _num.ToString(format, inv); }
+                catch (FormatException) { return _num.ToString("G", inv); }
+            case ReportValueKind.DateTime:
+            {
+                var defaultFmt = _dt.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss";
+                if (string.IsNullOrWhiteSpace(format)) return _dt.ToString(defaultFmt, inv);
+                try { return _dt.ToString(format, inv); }
+                catch (FormatException) { return _dt.ToString(defaultFmt, inv); }
+            }
+            default:
+                return string.Empty;
+        }
     }
 
     public override string ToString() => ToFormattedString();
 
     public int CompareTo(ReportValue other)
     {
-        if (IsNull && other.IsNull) return 0;
-        if (IsNull) return -1;
-        if (other.IsNull) return 1;
-
-        if (TryGetNumber(out var aNum) && other.TryGetNumber(out var bNum))
+        if (Kind != other.Kind)
         {
-            return aNum.CompareTo(bNum);
+            return GetKindSortRank(Kind).CompareTo(GetKindSortRank(other.Kind));
         }
 
-        if (Kind == ReportValueKind.DateTime && other.Kind == ReportValueKind.DateTime)
+        return Kind switch
         {
-            return _dt.CompareTo(other._dt);
-        }
-
-        if (Kind == ReportValueKind.Boolean && other.Kind == ReportValueKind.Boolean)
-        {
-            return _bool.CompareTo(other._bool);
-        }
-
-        return string.Compare(ToFormattedString(), other.ToFormattedString(), StringComparison.OrdinalIgnoreCase);
+            ReportValueKind.Null => 0,
+            ReportValueKind.Boolean => _bool.CompareTo(other._bool),
+            ReportValueKind.Number => _num.CompareTo(other._num),
+            ReportValueKind.DateTime => _dt.CompareTo(other._dt),
+            ReportValueKind.Text => StringComparer.OrdinalIgnoreCase.Compare(_text ?? string.Empty, other._text ?? string.Empty),
+            _ => 0
+        };
     }
+
+    private static int GetKindSortRank(ReportValueKind kind) => kind switch
+    {
+        ReportValueKind.Null => 0,
+        ReportValueKind.Boolean => 1,
+        ReportValueKind.Number => 2,
+        ReportValueKind.DateTime => 3,
+        ReportValueKind.Text => 4,
+        _ => 5
+    };
 
     public bool Equals(ReportValue other) => CompareTo(other) == 0;
     public override bool Equals(object? obj) => obj is ReportValue rv && Equals(rv);
-    public override int GetHashCode() => HashCode.Combine(Kind, ToFormattedString());
+    public override int GetHashCode() => Kind switch
+    {
+        ReportValueKind.Null => 0,
+        ReportValueKind.Boolean => HashCode.Combine(Kind, _bool),
+        ReportValueKind.Number => HashCode.Combine(Kind, _num == 0d ? 0d : _num),
+        ReportValueKind.DateTime => HashCode.Combine(Kind, _dt),
+        ReportValueKind.Text => HashCode.Combine(Kind, StringComparer.OrdinalIgnoreCase.GetHashCode(_text ?? string.Empty)),
+        _ => 0
+    };
     public static bool operator ==(ReportValue left, ReportValue right) => left.Equals(right);
     public static bool operator !=(ReportValue left, ReportValue right) => !left.Equals(right);
     public static bool operator <(ReportValue left, ReportValue right) => left.CompareTo(right) < 0;
@@ -355,7 +420,8 @@ public static class ReportExpressionEvaluator
     {
         ArgumentNullException.ThrowIfNull(context);
         var rows = context.ScopeRecords;
-        if (kind == ReportAggregateKind.Count && string.IsNullOrWhiteSpace(fieldOrExpression))
+        var trimmedExpr = fieldOrExpression?.Trim();
+        if (kind == ReportAggregateKind.Count && (string.IsNullOrEmpty(trimmedExpr) || trimmedExpr == "*"))
         {
             return ReportValue.FromNumber(rows.Count);
         }
@@ -374,9 +440,9 @@ public static class ReportExpressionEvaluator
                 RowIndex = i + 1,
                 GroupKey = context.GroupKey
             };
-            var v = string.IsNullOrWhiteSpace(fieldOrExpression)
+            var v = string.IsNullOrEmpty(trimmedExpr) || trimmedExpr == "*"
                 ? ReportValue.FromNumber(1)
-                : Evaluate(fieldOrExpression, rowCtx);
+                : Evaluate(trimmedExpr, rowCtx);
             if (!v.IsNull) values.Add(v);
         }
 
@@ -471,13 +537,13 @@ public static class ReportExpressionEvaluator
 
         private ReportValue ParseAnd()
         {
-            var left = ParseComparison();
+            var left = ParseEquality();
             while (true)
             {
                 SkipWs();
                 if (MatchLiteral("&&") || MatchKeyword("and"))
                 {
-                    var right = ParseComparison();
+                    var right = ParseEquality();
                     left = ReportValue.FromBoolean(left.AsBoolean() && right.AsBoolean());
                 }
                 else
@@ -488,23 +554,89 @@ public static class ReportExpressionEvaluator
             return left;
         }
 
-        private ReportValue ParseComparison()
+        private ReportValue ParseEquality()
+        {
+            var left = ParseRelational();
+            while (true)
+            {
+                SkipWs();
+                if (MatchLiteral("==") || MatchLiteral("="))
+                {
+                    left = ReportValue.FromBoolean(CompareValuesForExpression(left, ParseRelational()) == 0);
+                }
+                else if (MatchLiteral("!=") || MatchLiteral("<>"))
+                {
+                    left = ReportValue.FromBoolean(CompareValuesForExpression(left, ParseRelational()) != 0);
+                }
+                else
+                {
+                    break;
+                }
+            }
+            return left;
+        }
+
+        private ReportValue ParseRelational()
         {
             var left = ParseAdditive();
-            SkipWs();
-            if (MatchLiteral("==") || MatchLiteral("="))
-                return ReportValue.FromBoolean(left.CompareTo(ParseAdditive()) == 0);
-            if (MatchLiteral("!=") || MatchLiteral("<>"))
-                return ReportValue.FromBoolean(left.CompareTo(ParseAdditive()) != 0);
-            if (MatchLiteral("<="))
-                return ReportValue.FromBoolean(left.CompareTo(ParseAdditive()) <= 0);
-            if (MatchLiteral(">="))
-                return ReportValue.FromBoolean(left.CompareTo(ParseAdditive()) >= 0);
-            if (MatchLiteral("<"))
-                return ReportValue.FromBoolean(left.CompareTo(ParseAdditive()) < 0);
-            if (MatchLiteral(">"))
-                return ReportValue.FromBoolean(left.CompareTo(ParseAdditive()) > 0);
+            while (true)
+            {
+                SkipWs();
+                if (MatchLiteral("<="))
+                {
+                    left = ReportValue.FromBoolean(CompareValuesForExpression(left, ParseAdditive()) <= 0);
+                }
+                else if (MatchLiteral(">="))
+                {
+                    left = ReportValue.FromBoolean(CompareValuesForExpression(left, ParseAdditive()) >= 0);
+                }
+                else if (MatchLiteral("<"))
+                {
+                    left = ReportValue.FromBoolean(CompareValuesForExpression(left, ParseAdditive()) < 0);
+                }
+                else if (MatchLiteral(">"))
+                {
+                    left = ReportValue.FromBoolean(CompareValuesForExpression(left, ParseAdditive()) > 0);
+                }
+                else
+                {
+                    break;
+                }
+            }
             return left;
+        }
+
+        private static int CompareValuesForExpression(ReportValue left, ReportValue right)
+        {
+            if (left.IsNull || right.IsNull)
+            {
+                return left.CompareTo(right);
+            }
+
+            if (left.Kind != right.Kind)
+            {
+                if ((left.Kind == ReportValueKind.Number || right.Kind == ReportValueKind.Number)
+                    && left.TryGetNumber(out var ln)
+                    && right.TryGetNumber(out var rn))
+                {
+                    return ln.CompareTo(rn);
+                }
+
+                if ((left.Kind == ReportValueKind.DateTime || right.Kind == ReportValueKind.DateTime)
+                    && left.TryGetDateTime(out var ldt)
+                    && right.TryGetDateTime(out var rdt))
+                {
+                    return ldt.CompareTo(rdt);
+                }
+
+                if ((left.Kind == ReportValueKind.Boolean && right.Kind == ReportValueKind.Text && bool.TryParse(right.ToFormattedString(), out var rb))
+                    || (right.Kind == ReportValueKind.Boolean && left.Kind == ReportValueKind.Text && bool.TryParse(left.ToFormattedString(), out var lb) && (rb = right.AsBoolean() || !right.AsBoolean())))
+                {
+                    return left.AsBoolean().CompareTo(right.AsBoolean());
+                }
+            }
+
+            return left.CompareTo(right);
         }
 
         private ReportValue ParseAdditive()
@@ -520,6 +652,14 @@ public static class ReportExpressionEvaluator
                         && left.TryGetNumber(out var ln) && right.TryGetNumber(out var rn))
                     {
                         left = ReportValue.FromNumber(ln + rn);
+                    }
+                    else if (left.Kind == ReportValueKind.Number && right.IsNull)
+                    {
+                        // Preserve numeric kind when adding Null (e.g. [Amount] + [OptionalAdjustment])
+                    }
+                    else if (left.IsNull && right.Kind == ReportValueKind.Number)
+                    {
+                        left = right;
                     }
                     else
                     {
@@ -559,14 +699,14 @@ public static class ReportExpressionEvaluator
                     var right = ParseUnary();
                     left.TryGetNumber(out var ln);
                     right.TryGetNumber(out var rn);
-                    left = Math.Abs(rn) < 1e-12 ? ReportValue.FromNumber(0d) : ReportValue.FromNumber(ln / rn);
+                    left = rn == 0d ? ReportValue.FromNumber(0d) : ReportValue.FromNumber(ln / rn);
                 }
                 else if (MatchLiteral("%"))
                 {
                     var right = ParseUnary();
                     left.TryGetNumber(out var ln);
                     right.TryGetNumber(out var rn);
-                    left = Math.Abs(rn) < 1e-12 ? ReportValue.FromNumber(0d) : ReportValue.FromNumber(ln % rn);
+                    left = rn == 0d ? ReportValue.FromNumber(0d) : ReportValue.FromNumber(ln % rn);
                 }
                 else
                 {
@@ -579,6 +719,12 @@ public static class ReportExpressionEvaluator
         private ReportValue ParseUnary()
         {
             SkipWs();
+            if (MatchLiteral("+"))
+            {
+                var v = ParseUnary();
+                v.TryGetNumber(out var n);
+                return ReportValue.FromNumber(n);
+            }
             if (MatchLiteral("-"))
             {
                 var v = ParseUnary();
@@ -628,19 +774,23 @@ public static class ReportExpressionEvaluator
 
             if (ch is '\'' or '"')
             {
-                var quote = ch;
-                _pos++;
-                var start = _pos;
-                while (_pos < _src.Length && _src[_pos] != quote) _pos++;
-                var str = _src[start.._pos].ToString();
-                if (_pos < _src.Length && _src[_pos] == quote) _pos++;
-                return ReportValue.FromText(str);
+                return ParseStringLiteral();
             }
 
             if (char.IsDigit(ch) || (ch == '.' && _pos + 1 < _src.Length && char.IsDigit(_src[_pos + 1])))
             {
                 var start = _pos;
                 while (_pos < _src.Length && (char.IsDigit(_src[_pos]) || _src[_pos] == '.')) _pos++;
+                if (_pos < _src.Length && _src[_pos] is 'e' or 'E')
+                {
+                    var expPos = _pos + 1;
+                    if (expPos < _src.Length && _src[expPos] is '+' or '-') expPos++;
+                    if (expPos < _src.Length && char.IsDigit(_src[expPos]))
+                    {
+                        _pos = expPos + 1;
+                        while (_pos < _src.Length && char.IsDigit(_src[_pos])) _pos++;
+                    }
+                }
                 if (double.TryParse(_src[start.._pos], NumberStyles.Float, CultureInfo.InvariantCulture, out var num))
                 {
                     return ReportValue.FromNumber(num);
@@ -669,6 +819,48 @@ public static class ReportExpressionEvaluator
             return ReportValue.Null;
         }
 
+        private ReportValue ParseStringLiteral()
+        {
+            var quote = _src[_pos++];
+            var sb = new System.Text.StringBuilder(16);
+            while (_pos < _src.Length)
+            {
+                var c = _src[_pos++];
+                if (c == '\\' && _pos < _src.Length)
+                {
+                    var esc = _src[_pos++];
+                    sb.Append(esc switch
+                    {
+                        'n' => '\n',
+                        'r' => '\r',
+                        't' => '\t',
+                        '\\' => '\\',
+                        '\'' => '\'',
+                        '"' => '"',
+                        _ => esc
+                    });
+                }
+                else if (c == quote)
+                {
+                    // Support SQL-style doubled quotes ('It''s' or "A""B")
+                    if (_pos < _src.Length && _src[_pos] == quote)
+                    {
+                        sb.Append(quote);
+                        _pos++;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+            return ReportValue.FromText(sb.ToString());
+        }
+
         private ReportValue ParseFunctionCall(string funcName)
         {
             _pos++; // consume '('
@@ -683,16 +875,38 @@ public static class ReportExpressionEvaluator
                 var depth = 0;
                 var argStart = _pos;
                 var inQuote = '\0';
+                var inBracket = false;
                 while (_pos < _src.Length)
                 {
                     var c = _src[_pos];
                     if (inQuote != '\0')
                     {
-                        if (c == inQuote) inQuote = '\0';
+                        if (c == '\\' && _pos + 1 < _src.Length)
+                        {
+                            _pos += 2;
+                            continue;
+                        }
+                        if (c == inQuote)
+                        {
+                            if (_pos + 1 < _src.Length && _src[_pos + 1] == inQuote)
+                            {
+                                _pos += 2;
+                                continue;
+                            }
+                            inQuote = '\0';
+                        }
+                    }
+                    else if (inBracket)
+                    {
+                        if (c == ']') inBracket = false;
                     }
                     else if (c is '\'' or '"')
                     {
                         inQuote = c;
+                    }
+                    else if (c == '[')
+                    {
+                        inBracket = true;
                     }
                     else if (c == '(')
                     {
@@ -723,10 +937,34 @@ public static class ReportExpressionEvaluator
                 return ComputeAggregate(ReportAggregateKind.Average, rawArgs.Count > 0 ? rawArgs[0] : null, _ctx);
             if (funcName.Equals("Count", StringComparison.OrdinalIgnoreCase))
                 return ComputeAggregate(ReportAggregateKind.Count, rawArgs.Count > 0 ? rawArgs[0] : null, _ctx);
-            if (funcName.Equals("Min", StringComparison.OrdinalIgnoreCase) && rawArgs.Count == 1)
-                return ComputeAggregate(ReportAggregateKind.Min, rawArgs[0], _ctx);
-            if (funcName.Equals("Max", StringComparison.OrdinalIgnoreCase) && rawArgs.Count == 1)
-                return ComputeAggregate(ReportAggregateKind.Max, rawArgs[0], _ctx);
+            if (funcName.Equals("Min", StringComparison.OrdinalIgnoreCase))
+            {
+                if (rawArgs.Count == 1) return ComputeAggregate(ReportAggregateKind.Min, rawArgs[0], _ctx);
+                if (rawArgs.Count >= 2)
+                {
+                    var best = Evaluate(rawArgs[0], _ctx);
+                    for (var i = 1; i < rawArgs.Count; i++)
+                    {
+                        var cur = Evaluate(rawArgs[i], _ctx);
+                        if (!cur.IsNull && (best.IsNull || CompareValuesForExpression(cur, best) < 0)) best = cur;
+                    }
+                    return best;
+                }
+            }
+            if (funcName.Equals("Max", StringComparison.OrdinalIgnoreCase))
+            {
+                if (rawArgs.Count == 1) return ComputeAggregate(ReportAggregateKind.Max, rawArgs[0], _ctx);
+                if (rawArgs.Count >= 2)
+                {
+                    var best = Evaluate(rawArgs[0], _ctx);
+                    for (var i = 1; i < rawArgs.Count; i++)
+                    {
+                        var cur = Evaluate(rawArgs[i], _ctx);
+                        if (!cur.IsNull && (best.IsNull || CompareValuesForExpression(cur, best) > 0)) best = cur;
+                    }
+                    return best;
+                }
+            }
             if (funcName.Equals("Custom", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)
             {
                 var customName = Evaluate(rawArgs[0], _ctx).ToFormattedString();
@@ -738,6 +976,13 @@ public static class ReportExpressionEvaluator
             {
                 var cond = Evaluate(rawArgs[0], _ctx).AsBoolean();
                 return Evaluate(cond ? rawArgs[1] : rawArgs[2], _ctx);
+            }
+
+            if (funcName.Equals("Format", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)
+            {
+                var val = Evaluate(rawArgs[0], _ctx);
+                var fmt = rawArgs.Count > 1 ? Evaluate(rawArgs[1], _ctx).ToFormattedString() : null;
+                return ReportValue.FromText(val.ToFormattedString(fmt));
             }
 
             if (funcName.Equals("Round", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)

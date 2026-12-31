@@ -7,7 +7,6 @@
 
 @component ArcRadioCards<TValue>(
   IReadOnlyList<ArcRadioCardOption<TValue>>? Options = null,
-  TValue? Value = default,
   int Columns = 2,
   bool Disabled = false,
   Action<TValue>? OnChange = null

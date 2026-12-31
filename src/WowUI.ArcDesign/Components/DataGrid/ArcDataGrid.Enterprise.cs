@@ -233,7 +233,7 @@ public partial class ArcDataGrid
     public int RemoteTotalCount => _remoteTotalCount.Value;
 
     /// <summary>Total number of remote pages (at least 1).</summary>
-    public int RemoteTotalPages => Math.Max(1, (RemoteTotalCount + RemotePageSize - 1) / RemotePageSize);
+    public int RemoteTotalPages => (int)Math.Max(1L, ((long)Math.Max(0, RemoteTotalCount) + RemotePageSize - 1L) / RemotePageSize);
 
     /// <summary>True while a remote server request is in flight.</summary>
     public bool IsRemoteLoading => _isRemoteLoading.Value;

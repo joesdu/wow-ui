@@ -37,8 +37,8 @@
 
       @if (ShowDiagnostics && DiagnosticMessages.Length > 0) {
         <div class="arc-form-schema-diag-box">
-          @for (var d in DiagnosticMessages; key: d) {
-            <text class="arc-form-schema-diag-item">{d}</text>
+          @for (var d in DiagnosticMessages; key: d.Index) {
+            <text class="arc-form-schema-diag-item">{d.Message}</text>
           }
         </div>
       }

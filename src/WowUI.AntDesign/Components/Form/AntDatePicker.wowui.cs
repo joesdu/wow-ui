@@ -114,12 +114,14 @@ public partial class AntDatePicker : IAntFormStatusTarget
         OnDateTimeChange?.Invoke(date is { } d ? d.ToDateTime(_selectedTime.Peek()) : null, formatted);
     }
 
+    private bool IsDateDisabled(DateOnly date) => DisabledDate is not null && DisabledDate(date);
+
     /// <summary>Commits <paramref name="time"/> (defaulting the date to <see cref="Today"/> if unset) and notifies change callbacks.</summary>
     public void SelectTime(TimeOnly time)
     {
         if (Disabled) return;
         var effectiveDate = CurrentDate ?? Today;
-        if (DisabledDate is not null && DisabledDate(effectiveDate)) return;
+        if (IsDateDisabled(effectiveDate)) return;
         _selectedTime.Value = time;
         SyncTimeHeaderText();
         if (!Value.HasValue && !_uncontrolledDate.Peek().HasValue)
@@ -154,6 +156,7 @@ public partial class AntDatePicker : IAntFormStatusTarget
 
     public void SelectToday()
     {
+        if (Disabled || IsDateDisabled(Today)) return;
         SelectDate(Today);
         ClosePanel();
     }
@@ -161,6 +164,7 @@ public partial class AntDatePicker : IAntFormStatusTarget
     /// <summary>Selects the current local date and time from <see cref="TimeProvider"/> (used by the <c>Now</c> button in <see cref="ShowTime"/> mode).</summary>
     public void SelectNow()
     {
+        if (Disabled) return;
         if (!ShowTime)
         {
             SelectToday();
@@ -168,6 +172,8 @@ public partial class AntDatePicker : IAntFormStatusTarget
         }
 
         var now = TimeProvider.GetLocalNow();
+        var nowDate = new DateOnly(now.Year, now.Month, now.Day);
+        if (IsDateDisabled(nowDate)) return;
         SelectDateTime(new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second));
         ClosePanel();
     }
@@ -175,8 +181,10 @@ public partial class AntDatePicker : IAntFormStatusTarget
     /// <summary>Confirms the active date+time selection (defaulting to <see cref="Today"/> if unset) and closes the popup.</summary>
     public void ConfirmSelection()
     {
+        if (Disabled) return;
         if (!CurrentDate.HasValue)
         {
+            if (IsDateDisabled(Today)) return;
             SelectDate(Today);
         }
         ClosePanel();
@@ -243,12 +251,19 @@ public partial class AntDatePicker : IAntFormStatusTarget
                     for (var i = 0; i < Presets!.Count; i++)
                     {
                         var preset = Presets[i];
+                        var presetBlocked = IsDateDisabled(preset.Date);
                         var pBtn = new AntButton
                         {
                             Type = AntButtonType.Text,
                             Size = AntButtonSize.Small,
                             Text = preset.Label,
-                            OnClick = () => { SelectDate(preset.Date); ClosePanel(); }
+                            Disabled = presetBlocked,
+                            OnClick = () =>
+                            {
+                                if (IsDateDisabled(preset.Date)) return;
+                                SelectDate(preset.Date);
+                                ClosePanel();
+                            }
                         };
                         c.MountChild(pBtn, presetCol, ref d);
                         pBtn.ApplyTheme(arena, in theme, cache);
@@ -366,6 +381,7 @@ public partial class AntDatePicker : IAntFormStatusTarget
 
                             void Handler(RoutedEvent _)
                             {
+                                if (Disabled || IsDateDisabled(CurrentDate ?? Today)) return;
                                 for (var k = 0; k < colCells.Count; k++)
                                 {
                                     var item = colCells[k];
@@ -409,17 +425,18 @@ public partial class AntDatePicker : IAntFormStatusTarget
 
                 if (showTimePanel)
                 {
-                    var nowBtn = new AntButton { Type = AntButtonType.Link, Size = AntButtonSize.Small, Text = locale.NowText, OnClick = SelectNow };
+                    var todayBlocked = IsDateDisabled(Today);
+                    var nowBtn = new AntButton { Type = AntButtonType.Link, Size = AntButtonSize.Small, Text = locale.NowText, Disabled = todayBlocked, OnClick = SelectNow };
                     c.MountChild(nowBtn, footer, ref d);
                     nowBtn.ApplyTheme(arena, in theme, cache);
 
-                    var okBtn = new AntButton { Type = AntButtonType.Primary, Size = AntButtonSize.Small, Text = locale.OkText, OnClick = ConfirmSelection };
+                    var okBtn = new AntButton { Type = AntButtonType.Primary, Size = AntButtonSize.Small, Text = locale.OkText, Disabled = !CurrentDate.HasValue && todayBlocked, OnClick = ConfirmSelection };
                     c.MountChild(okBtn, footer, ref d);
                     okBtn.ApplyTheme(arena, in theme, cache);
                 }
                 else
                 {
-                    var todayBtn = new AntButton { Type = AntButtonType.Link, Size = AntButtonSize.Small, Text = locale.TodayText, OnClick = SelectToday };
+                    var todayBtn = new AntButton { Type = AntButtonType.Link, Size = AntButtonSize.Small, Text = locale.TodayText, Disabled = IsDateDisabled(Today), OnClick = SelectToday };
                     c.MountChild(todayBtn, footer, ref d);
                     todayBtn.ApplyTheme(arena, in theme, cache);
                 }
@@ -506,8 +523,8 @@ public partial class AntDatePicker : IAntFormStatusTarget
         arena.SetText(title, displayYear.ToString(CultureInfo.InvariantCulture));
         StyleResolver.SetInlineStyle(arena, title, new StyleDeclaration { Color = theme.Alias.ColorText, FontWeight = 600 });
 
-        var prevBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "«", OnClick = () => { displayYear--; if (arena.IsAlive(title)) arena.SetText(title, displayYear.ToString(CultureInfo.InvariantCulture)); } };
-        var nextBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "»", OnClick = () => { displayYear++; if (arena.IsAlive(title)) arena.SetText(title, displayYear.ToString(CultureInfo.InvariantCulture)); } };
+        var prevBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "«", OnClick = () => { displayYear = Math.Max(1, displayYear - 1); if (arena.IsAlive(title)) arena.SetText(title, displayYear.ToString(CultureInfo.InvariantCulture)); } };
+        var nextBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "»", OnClick = () => { displayYear = Math.Min(9999, displayYear + 1); if (arena.IsAlive(title)) arena.SetText(title, displayYear.ToString(CultureInfo.InvariantCulture)); } };
         c.MountChild(prevBtn, hdr, ref d);
         arena.AppendChild(hdr, title);
         c.MountChild(nextBtn, hdr, ref d);
@@ -523,14 +540,18 @@ public partial class AntDatePicker : IAntFormStatusTarget
         {
             var quarter = q;
             var isSelected = CurrentDate is { } cd && cd.Year == displayYear && (((cd.Month - 1) / 3) + 1) == quarter;
+            var qDate = new DateOnly(displayYear, ((quarter - 1) * 3) + 1, 1);
             var qBtn = new AntButton
             {
                 Type = isSelected ? AntButtonType.Primary : AntButtonType.Text,
                 Size = AntButtonSize.Small,
                 Text = $"Q{quarter}",
+                Disabled = IsDateDisabled(qDate),
                 OnClick = () =>
                 {
-                    SelectDate(new DateOnly(displayYear, ((quarter - 1) * 3) + 1, 1));
+                    var targetDate = new DateOnly(Math.Clamp(displayYear, 1, 9999), ((quarter - 1) * 3) + 1, 1);
+                    if (IsDateDisabled(targetDate)) return;
+                    SelectDate(targetDate);
                     ClosePanel();
                 }
             };
@@ -548,7 +569,7 @@ public partial class AntDatePicker : IAntFormStatusTarget
         in ResolvedTheme theme,
         StyleSheetCache cache)
     {
-        var decadeStart = (referenceDate.Year / 10) * 10;
+        var decadeStart = Math.Clamp((referenceDate.Year / 10) * 10, 0, 9990);
         var wrap = c.CreateElement(ElementTag.Div, "ant-date-year-panel");
         arena.GetLayoutSpec(wrap).Padding = EdgeInsets.All(8f);
         arena.GetLayoutSpec(wrap).Gap = 8f;
@@ -567,9 +588,11 @@ public partial class AntDatePicker : IAntFormStatusTarget
         var years = new int[12];
         void RefreshDecade()
         {
+            var rangeLo = Math.Max(1, decadeStart);
+            var rangeHi = Math.Min(9999, decadeStart + 9);
             if (arena.IsAlive(title))
             {
-                arena.SetText(title, $"{decadeStart}-{decadeStart + 9}");
+                arena.SetText(title, $"{rangeLo}-{rangeHi}");
             }
             for (var idx = 0; idx < 12; idx++)
             {
@@ -577,14 +600,16 @@ public partial class AntDatePicker : IAntFormStatusTarget
                 years[idx] = y;
                 if (buttons[idx] is { } b)
                 {
-                    b.Text = y.ToString(CultureInfo.InvariantCulture);
-                    b.Type = CurrentDate is { } cd && cd.Year == y ? AntButtonType.Primary : AntButtonType.Text;
+                    var inDomain = y is >= 1 and <= 9999;
+                    b.Text = inDomain ? y.ToString(CultureInfo.InvariantCulture) : string.Empty;
+                    b.Disabled = !inDomain || IsDateDisabled(new DateOnly(y, 1, 1));
+                    b.Type = inDomain && CurrentDate is { } cd && cd.Year == y ? AntButtonType.Primary : AntButtonType.Text;
                 }
             }
         }
 
-        var prevBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "«", OnClick = () => { decadeStart -= 10; RefreshDecade(); } };
-        var nextBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "»", OnClick = () => { decadeStart += 10; RefreshDecade(); } };
+        var prevBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "«", OnClick = () => { decadeStart = Math.Max(0, decadeStart - 10); RefreshDecade(); } };
+        var nextBtn = new AntButton { Type = AntButtonType.Text, Size = AntButtonSize.Small, Text = "»", OnClick = () => { decadeStart = Math.Min(9990, decadeStart + 10); RefreshDecade(); } };
         c.MountChild(prevBtn, hdr, ref d);
         arena.AppendChild(hdr, title);
         c.MountChild(nextBtn, hdr, ref d);
@@ -604,10 +629,14 @@ public partial class AntDatePicker : IAntFormStatusTarget
                 {
                     Type = AntButtonType.Text,
                     Size = AntButtonSize.Small,
-                    Text = (decadeStart - 1 + cellIdx).ToString(CultureInfo.InvariantCulture),
+                    Text = Math.Clamp(decadeStart - 1 + cellIdx, 1, 9999).ToString(CultureInfo.InvariantCulture),
                     OnClick = () =>
                     {
-                        SelectDate(new DateOnly(years[cellIdx], 1, 1));
+                        var yr = years[cellIdx];
+                        if (yr is < 1 or > 9999) return;
+                        var candidate = new DateOnly(yr, 1, 1);
+                        if (IsDateDisabled(candidate)) return;
+                        SelectDate(candidate);
                         ClosePanel();
                     }
                 };

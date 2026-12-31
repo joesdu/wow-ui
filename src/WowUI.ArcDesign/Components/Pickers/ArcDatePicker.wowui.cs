@@ -61,8 +61,16 @@ public partial class ArcDatePicker
     /// <summary>Trigger button node in <see cref="NodeArena"/>.</summary>
     public NodeId TriggerNode { get; private set; } = NodeId.None;
 
+    /// <summary>True when either <see cref="Disabled"/> or the ambient <see cref="ArcThemeProvider"/> is disabled.</summary>
+    public bool EffectiveDisabled => Disabled || AmbientDisabled;
+
     /// <summary>Today's local date from <see cref="TimeProvider"/>.</summary>
     public DateOnly Today => DateOnly.FromDateTime((TimeProvider ?? global::System.TimeProvider.System).GetLocalNow().DateTime);
+
+    /// <summary>True when <see cref="Today"/> satisfies <see cref="MinDate"/>, <see cref="MaxDate"/>, and <see cref="DisabledDate"/> and the picker is enabled.</summary>
+    public bool CanSelectToday => !EffectiveDisabled && IsDateAllowed(Today);
+
+    private DateOnly InitialCalendarMonth => Value ?? ClampToRange(Today);
 
     /// <summary>Formatted active date string, or empty when unset.</summary>
     public string FormattedValue => Value.HasValue
@@ -73,16 +81,27 @@ public partial class ArcDatePicker
     private string TodayLabel => AmbientLocale.TodayText;
     private string ClearLabel => AmbientLocale.ClearText;
 
+    private bool IsDateAllowed(DateOnly date)
+    {
+        if (MinDate.HasValue && date < MinDate.Value) return false;
+        if (MaxDate.HasValue && date > MaxDate.Value) return false;
+        if (DisabledDate is not null && DisabledDate(date)) return false;
+        return true;
+    }
+
+    private DateOnly ClampToRange(DateOnly candidate)
+    {
+        if (MinDate.HasValue && MaxDate.HasValue && MinDate.Value > MaxDate.Value) return candidate;
+        if (MinDate.HasValue && candidate < MinDate.Value) return MinDate.Value;
+        if (MaxDate.HasValue && candidate > MaxDate.Value) return MaxDate.Value;
+        return candidate;
+    }
+
     /// <summary>Selects <paramref name="date"/> (honoring constraints), closes the popup, and invokes <see cref="OnChange"/>.</summary>
     public void SelectDate(DateOnly? date)
     {
-        if (Disabled) return;
-        if (date.HasValue)
-        {
-            if (MinDate.HasValue && date.Value < MinDate.Value) return;
-            if (MaxDate.HasValue && date.Value > MaxDate.Value) return;
-            if (DisabledDate is not null && DisabledDate(date.Value)) return;
-        }
+        if (EffectiveDisabled) return;
+        if (date.HasValue && !IsDateAllowed(date.Value)) return;
         Value = date;
         Open = false;
         OnOpenChange?.Invoke(false);
@@ -98,7 +117,7 @@ public partial class ArcDatePicker
     /// <summary>Toggles the calendar popup open or closed.</summary>
     public void ToggleOpen()
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         var next = !Open;
         Open = next;
         OnOpenChange?.Invoke(next);
@@ -108,7 +127,7 @@ public partial class ArcDatePicker
 
     private void HandleTriggerClick(RoutedEvent evt)
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         evt.StopPropagation();
         ToggleOpen();
     }
@@ -121,7 +140,7 @@ public partial class ArcDatePicker
 
     private void HandleKeyDown(RoutedEvent evt)
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         if ((VirtualKey)evt.KeyCode == VirtualKey.Escape && Open)
         {
             Open = false;

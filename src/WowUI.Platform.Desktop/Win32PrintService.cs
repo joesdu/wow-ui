@@ -429,11 +429,17 @@ public sealed unsafe partial class Win32PrintService : IPrintService
                     {
                         case PrintableElementKind.Rectangle:
                         {
-                            var brush = el.FillRgba != 0 ? CreateSolidBrush(ToColorRef(el.FillRgba, options.ColorMode)) : nullBrush;
-                            var pen = CreatePen(
-                                PsSolid,
-                                Math.Max(1, (int)MathF.Round(el.StrokeWidthMm * mmToPxX)),
-                                ToColorRef(el.StrokeRgba != 0 ? el.StrokeRgba : el.FillRgba, options.ColorMode));
+                            var hasFill = (el.FillRgba & 0xFFu) > 0;
+                            var hasStroke = (el.StrokeRgba & 0xFFu) > 0 && el.StrokeWidthMm > 0f;
+                            if (!hasFill && !hasStroke) break;
+
+                            var brush = hasFill ? CreateSolidBrush(ToColorRef(el.FillRgba, options.ColorMode)) : nullBrush;
+                            var pen = hasStroke
+                                ? CreatePen(
+                                    PsSolid,
+                                    Math.Max(1, (int)MathF.Round(el.StrokeWidthMm * mmToPxX)),
+                                    ToColorRef(el.StrokeRgba, options.ColorMode))
+                                : CreatePen(PsSolid, 1, ToColorRef(el.FillRgba, options.ColorMode));
                             var oldBrush = SelectObject(hdc, brush);
                             var oldPen = SelectObject(hdc, pen);
                             _ = Rectangle(hdc, px, py, px + pw, py + ph);
@@ -449,10 +455,14 @@ public sealed unsafe partial class Win32PrintService : IPrintService
                             var pen = CreatePen(
                                 PsSolid,
                                 Math.Max(1, (int)MathF.Round(el.StrokeWidthMm * mmToPxX)),
-                                ToColorRef(el.StrokeRgba != 0 ? el.StrokeRgba : 0x64748BFFu, options.ColorMode));
+                                ToColorRef((el.StrokeRgba & 0xFFu) > 0 ? el.StrokeRgba : 0x64748BFFu, options.ColorMode));
                             var oldPen = SelectObject(hdc, pen);
+                            var isHorizontal = calH <= MathF.Max(1.0f, el.StrokeWidthMm * 2.5f) && calW > calH * 2f;
+                            var isVertical = calW <= MathF.Max(1.0f, el.StrokeWidthMm * 2.5f) && calH > calW * 2f;
+                            var endX = isVertical ? px : (px + (int)MathF.Round(calW * mmToPxX));
+                            var endY = isHorizontal ? py : (py + (int)MathF.Round(calH * mmToPxY));
                             _ = MoveToEx(hdc, px, py, null);
-                            _ = LineTo(hdc, px + (int)MathF.Round(calW * mmToPxX), py + (int)MathF.Round(calH * mmToPxY));
+                            _ = LineTo(hdc, endX, endY);
                             _ = SelectObject(hdc, oldPen);
                             _ = DeleteObject(pen);
                             break;

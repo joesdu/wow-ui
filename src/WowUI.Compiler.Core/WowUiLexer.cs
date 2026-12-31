@@ -920,11 +920,6 @@ public static class WowUiLexer
                 pos++;
                 while (pos < len && source[pos] != q)
                 {
-                    if (source[pos] == '\\' && pos + 1 < len && source[pos + 1] == q)
-                    {
-                        pos += 2;
-                        continue;
-                    }
                     pos++;
                 }
                 if (pos < len && source[pos] == q) pos++;
@@ -1446,7 +1441,6 @@ public static class WowUiLexer
                 pos++;
                 while (pos < len && source[pos] != q)
                 {
-                    if (source[pos] == '\\' && pos + 1 < len) { pos += 2; continue; }
                     pos++;
                 }
                 if (pos < len && source[pos] == q) pos++;
@@ -1947,7 +1941,6 @@ public static class WowUiLexer
                 var sStart = pos++;
                 while (pos < end && source[pos] != q)
                 {
-                    if (source[pos] == '\\' && pos + 1 < end) { pos += 2; continue; }
                     pos++;
                 }
                 if (pos < end && source[pos] == q) pos++;

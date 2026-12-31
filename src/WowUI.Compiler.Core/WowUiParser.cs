@@ -2834,11 +2834,6 @@ public static class WowUiParser
                     var valStart = _pos;
                     while (_pos < _end && _source[_pos] != quote)
                     {
-                        if (_source[_pos] == '\\' && _pos + 1 < _end && _source[_pos + 1] == quote)
-                        {
-                            _pos += 2;
-                            continue;
-                        }
                         _pos++;
                     }
                     var valEnd = _pos;
@@ -3678,19 +3673,32 @@ public static class WowUiParser
         private int FindTagClose(int start)
         {
             var inQuote = '\0';
-            var braceDepth = 0;
-            for (var i = start; i < _end; i++)
+            var i = start;
+            while (i < _end)
             {
                 var c = _source[i];
                 if (inQuote != '\0')
                 {
                     if (c == inQuote) inQuote = '\0';
+                    i++;
                     continue;
                 }
-                if (c is '"' or '\'') inQuote = c;
-                else if (c == '{') braceDepth++;
-                else if (c == '}' && braceDepth > 0) braceDepth--;
-                else if (c == '>' && braceDepth == 0) return i;
+                if (c is '"' or '\'')
+                {
+                    inQuote = c;
+                    i++;
+                    continue;
+                }
+                if (c == '{')
+                {
+                    if (!WowUiLexer.TrySkipBalancedBraces(_source, ref i, _end))
+                    {
+                        return -1;
+                    }
+                    continue;
+                }
+                if (c == '>') return i;
+                i++;
             }
             return -1;
         }
@@ -3737,19 +3745,22 @@ public static class WowUiParser
             var paren = 0;
             var brace = 0;
             var bracket = 0;
-            var quote = '\0';
             var start = 0;
-            for (var i = 0; i < text.Length; i++)
+            var len = text.Length;
+            var i = 0;
+            while (i < len)
             {
                 var c = text[i];
-                if (quote != '\0')
+                if (c is '"' or '@' or '$' && WowUiLexer.TrySkipCSharpStringLiteral(text, ref i, len))
                 {
-                    if (c == '\\' && i + 1 < text.Length) { i++; continue; }
-                    if (c == quote) quote = '\0';
                     continue;
                 }
-                if (c is '"' or '\'') quote = c;
-                else if (c == '(') paren++;
+                if (c == '\'')
+                {
+                    WowUiLexer.SkipCSharpCharLiteral(text, ref i, len);
+                    continue;
+                }
+                if (c == '(') paren++;
                 else if (c == ')' && paren > 0) paren--;
                 else if (c == '{') brace++;
                 else if (c == '}' && brace > 0) brace--;
@@ -3760,8 +3771,9 @@ public static class WowUiParser
                     ranges.Add((start, i - start));
                     start = i + 1;
                 }
+                i++;
             }
-            ranges.Add((start, text.Length - start));
+            ranges.Add((start, len - start));
             return ranges;
         }
 

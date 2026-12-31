@@ -119,6 +119,7 @@ public partial class ArcDockGroupView
             SemanticsTree.SetSemantics(arena, _tabStripNode, role: SemanticsRole.Tab, name: "Dock tabs");
         }
 
+        WowSlot? mountedSlot = null;
         disposables.Add(new ReactiveEffect(() =>
         {
             var active = ActivePane;
@@ -126,20 +127,32 @@ public partial class ArcDockGroupView
 
             SyncSemantics(arena, rootNode);
 
+            var nextSlot = active?.Content;
+            if (ReferenceEquals(mountedSlot, nextSlot))
+            {
+                return;
+            }
+
             _activeContentSlot?.Dispose();
             _activeContentSlot = null;
+            mountedSlot = nextSlot;
 
-            if (active?.Content is { } slot && !_bodyHostNode.IsNone && arena.IsAlive(_bodyHostNode))
+            if (nextSlot is { } slot && !_bodyHostNode.IsNone && arena.IsAlive(_bodyHostNode))
             {
-                var anchor = new AnchorSlot(arena, _bodyHostNode);
-                anchor.Mount(slot);
-                _activeContentSlot = anchor;
-                StyleResolver.ResolveTree(arena, _bodyHostNode);
+                _ = ReactiveScheduler.RunUntracked(() =>
+                {
+                    var anchor = new AnchorSlot(arena, _bodyHostNode);
+                    anchor.Mount(slot);
+                    _activeContentSlot = anchor;
+                    StyleResolver.ResolveTree(arena, _bodyHostNode);
+                    return (byte)0;
+                });
             }
         }, scheduler));
 
         disposables.Add(new ActionDisposable(() =>
         {
+            mountedSlot = null;
             _activeContentSlot?.Dispose();
             _activeContentSlot = null;
         }));

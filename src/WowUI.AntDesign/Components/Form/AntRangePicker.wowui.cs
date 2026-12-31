@@ -52,7 +52,10 @@ public partial class AntRangePicker : IAntFormStatusTarget
 
     public void SetRange(DateOnly? start, DateOnly? end)
     {
+        if (Disabled) return;
         if (start.HasValue && end.HasValue && end.Value < start.Value) (start, end) = (end, start);
+        if (start.HasValue && _startPicker?.DisabledDate is { } startDis && startDis(start.Value)) return;
+        if (end.HasValue && _endPicker?.DisabledDate is { } endDis && endDis(end.Value)) return;
         _start = start;
         _end = end;
         _syncingSwap = true;

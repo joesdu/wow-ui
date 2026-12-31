@@ -376,6 +376,13 @@ public static class LayoutStacking
                 if (extTable is not null)
                 {
                     var ancExt = extTable.GetUnchecked(ancestor);
+                    if (ancExt.Position == PositionType.Sticky)
+                    {
+                        ComputeStickyOffset(arena, ancestor, in ancExt, in arena.GetBoxModel(ancestor).BorderBox, out var ancStickyDx, out var ancStickyDy);
+                        localX -= ancStickyDx;
+                        localY -= ancStickyDy;
+                    }
+
                     if (ancExt.ClipsOverflow)
                     {
                         if (extTable.TryGetClipRectUnchecked(arena, ancestor, out var clipRect, out var innerRadius)
@@ -398,6 +405,16 @@ public static class LayoutStacking
             localX -= candVisual.TranslateX;
             localY -= candVisual.TranslateY;
             var candBox = arena.GetBoxModel(candidate).BorderBox;
+            if (extTable is not null)
+            {
+                var candExt = extTable.GetUnchecked(candidate);
+                if (candExt.Position == PositionType.Sticky)
+                {
+                    ComputeStickyOffset(arena, candidate, in candExt, in candBox, out var candStickyDx, out var candStickyDy);
+                    localX -= candStickyDx;
+                    localY -= candStickyDy;
+                }
+            }
             if (StyleResolver.TryGetCompositorTransform(arena, candidate, out var candTr) && !candTr.IsIdentity)
             {
                 if (!TryInverseTransformPoint(candBox, in candTr, ref localX, ref localY))
@@ -1052,6 +1069,12 @@ public static class LayoutStacking
         ref var childVis = ref arena.GetVisualStyle(child);
         var selfX = inX - childVis.TranslateX;
         var selfY = inY - childVis.TranslateY;
+        if (ext.Position == PositionType.Sticky)
+        {
+            ComputeStickyOffset(arena, child, in ext, in arena.GetBoxModel(child).BorderBox, out var stickyDx, out var stickyDy);
+            selfX -= stickyDx;
+            selfY -= stickyDy;
+        }
 
         var selfHit = !(hasVisibilityHidden && StyleResolver.IsVisibilityHidden(arena, child))
             && (!hasCompositorTransforms
@@ -1443,6 +1466,12 @@ public static class LayoutStacking
         ref var childVis = ref arena.GetVisualStyle(child);
         var selfX = inX - childVis.TranslateX;
         var selfY = inY - childVis.TranslateY;
+        if (ext.Position == PositionType.Sticky)
+        {
+            ComputeStickyOffset(arena, child, in ext, in arena.GetBoxModel(child).BorderBox, out var stickyDx, out var stickyDy);
+            selfX -= stickyDx;
+            selfY -= stickyDy;
+        }
 
         var selfHit = !(hasVisibilityHidden && StyleResolver.IsVisibilityHidden(arena, child))
             && (!hasCompositorTransforms
@@ -1493,5 +1522,66 @@ public static class LayoutStacking
             hasCompositorTransforms, hasVisibilityHidden,
             includeHitTestInvisible, excludedSubtreeRoot,
             ref seq, ref negativeContexts, ref normalFlowHits, ref positionedAndZero, ref positiveContexts);
+    }
+
+    /// <summary>
+    /// Computes the CSS <c>position: sticky</c> clamping offset <c>(dx, dy)</c> relative to the nearest scrolling ancestor
+    /// and immediate containing block so rendering, hit-testing, and anchored overlay positioning share identical coordinates.
+    /// </summary>
+    public static void ComputeStickyOffset(
+        NodeArena arena,
+        NodeId node,
+        in ExtendedLayoutStyle ext,
+        in LayoutRect nodeBorderBox,
+        out float dx,
+        out float dy)
+    {
+        dx = 0f;
+        dy = 0f;
+        if (ext.Position != PositionType.Sticky)
+        {
+            return;
+        }
+
+        var parent = arena.GetTopology(node).Parent;
+        if (parent.IsNone || !arena.IsAlive(parent))
+        {
+            return;
+        }
+
+        var scrollAnc = parent;
+        while (!scrollAnc.IsNone && arena.IsAlive(scrollAnc))
+        {
+            var ancExt = LayoutStyleTable.GetStyle(arena, scrollAnc);
+            if (ancExt.IsScrollContainer)
+            {
+                var scroll = LayoutStyleTable.GetScrollState(arena, scrollAnc);
+                var ancContent = arena.GetBoxModel(scrollAnc).ContentBox;
+                var containing = arena.GetBoxModel(parent).ContentBox;
+                var containBottom = parent == scrollAnc
+                    ? ancContent.Bottom + MathF.Max(0f, scroll.MaxScrollY)
+                    : containing.Bottom;
+                var containRight = parent == scrollAnc
+                    ? ancContent.Right + MathF.Max(0f, scroll.MaxScrollX)
+                    : containing.Right;
+
+                if (!ext.InsetTop.IsAuto && ext.InsetTop.TryResolve(ancContent.Height, out var topPx))
+                {
+                    var minY = ancContent.Y + scroll.ScrollOffsetY + topPx;
+                    var maxY = containBottom - nodeBorderBox.Height;
+                    var clampedY = MathF.Min(MathF.Max(nodeBorderBox.Y, minY), MathF.Max(nodeBorderBox.Y, maxY));
+                    dy = clampedY - nodeBorderBox.Y;
+                }
+                if (!ext.InsetLeft.IsAuto && ext.InsetLeft.TryResolve(ancContent.Width, out var leftPx))
+                {
+                    var minX = ancContent.X + scroll.ScrollOffsetX + leftPx;
+                    var maxX = containRight - nodeBorderBox.Width;
+                    var clampedX = MathF.Min(MathF.Max(nodeBorderBox.X, minX), MathF.Max(nodeBorderBox.X, maxX));
+                    dx = clampedX - nodeBorderBox.X;
+                }
+                return;
+            }
+            scrollAnc = arena.GetTopology(scrollAnc).Parent;
+        }
     }
 }

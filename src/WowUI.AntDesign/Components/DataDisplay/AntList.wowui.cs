@@ -589,8 +589,35 @@ public sealed partial class AntList<TItem, TKey> : IAntdThemedComponent
 
                 if (RenderItem is { } renderer)
                 {
-                    var childCtx = ictx.ForChildContainer();
-                    renderer(item, index, ref childCtx, row, ref idisp);
+                    AnchorSlot? customItemSlot = null;
+                    idisp.Add(new ReactiveEffect(() =>
+                    {
+                        var currentVal = valSig.Value;
+                        var currentIdx = idxSig.Value;
+                        if (!arena.IsAlive(row)) return;
+
+                        customItemSlot?.Dispose();
+                        customItemSlot = null;
+
+                        _ = ReactiveScheduler.RunUntracked(() =>
+                        {
+                            var anchor = new AnchorSlot(arena, row);
+                            anchor.Mount((ref ComponentMountContext slotCtx, NodeId slotParent, NodeId _, ref DisposableBag slotDisp) =>
+                            {
+                                var childCtx = slotCtx.ForChildContainer();
+                                renderer(currentVal, currentIdx, ref childCtx, slotParent, ref slotDisp);
+                            });
+                            customItemSlot = anchor;
+                            StyleResolver.ResolveTree(arena, row);
+                            return (byte)0;
+                        });
+                    }, scheduler));
+
+                    idisp.Add(new ActionDisposable(() =>
+                    {
+                        customItemSlot?.Dispose();
+                        customItemSlot = null;
+                    }));
                 }
                 else
                 {

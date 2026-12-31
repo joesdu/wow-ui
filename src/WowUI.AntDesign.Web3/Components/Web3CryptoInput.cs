@@ -149,7 +149,14 @@ public sealed class Web3CryptoInput : Web3DeclarativeComponentBase
             var unitPrice = _selectedToken.Value is { PriceUsd: > 0m } token
                 ? token.PriceUsd
                 : (_availableBalance.Value?.FiatUnitPriceUsd ?? 0m);
-            return Math.Round(amount * unitPrice, 2, MidpointRounding.AwayFromZero);
+            try
+            {
+                return Math.Round(amount * unitPrice, 2, MidpointRounding.AwayFromZero);
+            }
+            catch (OverflowException)
+            {
+                return decimal.MaxValue;
+            }
         }
     }
 

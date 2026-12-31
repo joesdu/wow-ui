@@ -3787,40 +3787,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         out float dx,
         out float dy)
     {
-        dx = 0f;
-        dy = 0f;
-        var parent = _arena.GetTopology(node).Parent;
-        if (parent.IsNone || !_arena.IsAlive(parent)) return;
-
-        // Locate nearest scrolling ancestor
-        var scrollAnc = parent;
-        while (!scrollAnc.IsNone && _arena.IsAlive(scrollAnc))
-        {
-            var ancExt = LayoutStyleTable.GetStyle(_arena, scrollAnc);
-            if (ancExt.IsScrollContainer)
-            {
-                var scroll = LayoutStyleTable.GetScrollState(_arena, scrollAnc);
-                var ancContent = _arena.GetBoxModel(scrollAnc).ContentBox;
-                var containing = _arena.GetBoxModel(parent).ContentBox;
-
-                if (!ext.InsetTop.IsAuto && ext.InsetTop.TryResolve(ancContent.Height, out var topPx))
-                {
-                    var minY = ancContent.Y + scroll.ScrollOffsetY + topPx;
-                    var maxY = containing.Bottom - nodeBorderBox.Height;
-                    var clampedY = MathF.Min(MathF.Max(nodeBorderBox.Y, minY), MathF.Max(nodeBorderBox.Y, maxY));
-                    dy = clampedY - nodeBorderBox.Y;
-                }
-                if (!ext.InsetLeft.IsAuto && ext.InsetLeft.TryResolve(ancContent.Width, out var leftPx))
-                {
-                    var minX = ancContent.X + scroll.ScrollOffsetX + leftPx;
-                    var maxX = containing.Right - nodeBorderBox.Width;
-                    var clampedX = MathF.Min(MathF.Max(nodeBorderBox.X, minX), MathF.Max(nodeBorderBox.X, maxX));
-                    dx = clampedX - nodeBorderBox.X;
-                }
-                return;
-            }
-            scrollAnc = _arena.GetTopology(scrollAnc).Parent;
-        }
+        LayoutStacking.ComputeStickyOffset(_arena, node, in ext, in nodeBorderBox, out dx, out dy);
     }
 
     private static string ApplyTextTransform(string text, CssTextTransform transform) => transform switch

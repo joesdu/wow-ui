@@ -161,13 +161,15 @@ public sealed class CirclePackingChart : ChartCanvasBase
             return;
         }
 
-        // Sort largest-first for deterministic tight packing
+        // Sort largest-first for deterministic tight packing (normalize by maxValue in double to prevent float overflow)
         visibleChildren.Sort(static (a, b) => b.Value.CompareTo(a.Value));
         var count = visibleChildren.Count;
+        var maxChildVal = Math.Max(1e-12, visibleChildren[0].Value);
         var unitRadii = new float[count];
         for (var i = 0; i < count; i++)
         {
-            unitRadii[i] = MathF.Max(0.25f, MathF.Sqrt((float)visibleChildren[i].Value));
+            var normVal = double.IsFinite(visibleChildren[i].Value) ? Math.Clamp(visibleChildren[i].Value / maxChildVal, 0.0, 1.0) : 0.0;
+            unitRadii[i] = MathF.Max(0.05f, (float)Math.Sqrt(normVal));
         }
 
         // Deterministic tangent ring / spiral packing in local coordinates

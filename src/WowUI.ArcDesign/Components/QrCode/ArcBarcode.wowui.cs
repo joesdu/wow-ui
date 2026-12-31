@@ -61,13 +61,15 @@ public partial class ArcBarcode
             Math.Clamp(QuietZoneModules, 0, 16),
             scalePxPerModule,
             ShowText,
-            TextPosition);
+            TextPosition,
+            foregroundHex: ForegroundColor?.ToHex() ?? "#000000",
+            backgroundHex: BackgroundColor?.ToHex() ?? "#FFFFFF");
 
     /// <summary>Exports the current barcode as an RFC 2083 <c>PNG</c> byte array.</summary>
     public byte[] ExportPng(int scalePxPerModule = 3)
     {
-        var fg = ForegroundColor?.Packed ?? 0x000000FFu;
-        var bg = BackgroundColor?.Packed ?? 0xFFFFFFFFu;
+        var fg = ForegroundColor ?? new ColorRgba(0, 0, 0, 255);
+        var bg = BackgroundColor ?? new ColorRgba(255, 255, 255, 255);
         return ComputeCurrentResult().ToPng(Math.Clamp(QuietZoneModules, 0, 16), scalePxPerModule, fg, bg);
     }
 

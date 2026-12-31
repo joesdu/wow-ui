@@ -74,6 +74,7 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
     private int _pendingDeferredRefresh;
     private float _explicitViewportHeight;
     private float? _pendingScrollOffsetY;
+    private PendingAnimatedScroll? _pendingInstantScroll;
     private PendingAnimatedScroll? _pendingAnimatedScroll;
     private bool _hasMountedOnce;
     private bool _disposed;
@@ -336,7 +337,10 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
             return;
         }
 
-        if (_pendingAnimatedScroll is { } pendingAnim)
+        var expectedMaxScrollY = MathF.Max(0f, TotalContentHeight - ResolveViewportHeight());
+        var layoutCaughtUp = state.MaxScrollY + 0.5f >= expectedMaxScrollY || MathF.Abs(state.MaxScrollY - expectedMaxScrollY) <= 0.5f;
+
+        if (_pendingAnimatedScroll is { } pendingAnim && layoutCaughtUp)
         {
             _pendingAnimatedScroll = null;
             var count = ItemCount;
@@ -348,7 +352,20 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
             }
         }
 
-        if (_pendingScrollOffsetY is { } pendingY)
+        if (_pendingInstantScroll is { } pendingInst)
+        {
+            var count = ItemCount;
+            var desiredY = count > 0
+                ? ComputeAlignedTargetY(Math.Clamp(pendingInst.Index, 0, count - 1), pendingInst.Alignment)
+                : (_pendingScrollOffsetY ?? 0f);
+            if (state.MaxScrollY + 0.5f >= desiredY || layoutCaughtUp)
+            {
+                _pendingInstantScroll = null;
+                _pendingScrollOffsetY = null;
+                _ = ScrollController.ScrollTo(ScrollController.ScrollOffsetX, desiredY, animated: false);
+            }
+        }
+        else if (_pendingScrollOffsetY is { } pendingY && (state.MaxScrollY + 0.5f >= pendingY || layoutCaughtUp))
         {
             _pendingScrollOffsetY = null;
             _ = ScrollController.ScrollTo(ScrollController.ScrollOffsetX, pendingY, animated: false);
@@ -478,11 +495,12 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
         var targetY = ComputeAlignedTargetY(clampedIndex, alignment);
 
         _pendingScrollOffsetY = null;
+        _pendingInstantScroll = null;
         _pendingAnimatedScroll = null;
 
+        var state = LayoutStyleTable.GetScrollState(Arena, ScrollContainerNode);
         if (animated)
         {
-            var state = LayoutStyleTable.GetScrollState(Arena, ScrollContainerNode);
             if (!state.HasComputedBounds || MathF.Abs(state.MaxScrollY - maxScrollY) > 0.5f)
             {
                 if (MathF.Abs(targetY - state.ScrollOffsetY) <= 0.5f)
@@ -491,6 +509,18 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
                 }
                 _pendingAnimatedScroll = new PendingAnimatedScroll(clampedIndex, alignment);
                 return ScrollController.SchedulePendingAnimatedTargetY(targetY);
+            }
+        }
+        else
+        {
+            var needsLayoutViewport = !state.HasComputedBounds && viewportHeight <= 0f && alignment != ScrollAlignment.Start;
+            var exceedsCurrentBounds = state.HasComputedBounds && targetY > state.MaxScrollY + 0.5f;
+            if (needsLayoutViewport || exceedsCurrentBounds)
+            {
+                _pendingScrollOffsetY = targetY;
+                _pendingInstantScroll = new PendingAnimatedScroll(clampedIndex, alignment);
+                RefreshWindow(forceReconcile: false);
+                return true;
             }
         }
 
@@ -503,6 +533,7 @@ public sealed class VirtualListHost<TItem, TKey> : IDisposable
                 // Layout has not yet recomputed expanded MaxScrollY after data growth; materialize window at targetY immediately
                 // and apply the scroll offset once SyncWithLayout() / OnScrollBoundsChanged runs after the next FlexLayoutEngine pass.
                 _pendingScrollOffsetY = targetY;
+                _pendingInstantScroll = new PendingAnimatedScroll(clampedIndex, alignment);
                 RefreshWindow(forceReconcile: false);
                 return true;
             }

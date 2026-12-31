@@ -60,6 +60,7 @@ public sealed class AdmSlider : AdmComponentBase
         {
             if (_minSig is not null) _minSig.Value = value;
             _min = value;
+            ReclampValues();
         }
     }
 
@@ -71,6 +72,7 @@ public sealed class AdmSlider : AdmComponentBase
         {
             if (_maxSig is not null) _maxSig.Value = value;
             _max = value;
+            ReclampValues();
         }
     }
 
@@ -83,6 +85,7 @@ public sealed class AdmSlider : AdmComponentBase
             var safe = float.IsFinite(value) && value > 0f ? value : 1f;
             if (_stepSig is not null) _stepSig.Value = safe;
             _step = safe;
+            ReclampValues();
         }
     }
 
@@ -274,8 +277,11 @@ public sealed class AdmSlider : AdmComponentBase
                 {
                     ticksRow.Dynamic(inner =>
                     {
-                        var span = Max - Min;
-                        var count = span > 0f && Step > 0f ? Math.Clamp((int)MathF.Floor(span / Step) + 1, 2, 21) : 2;
+                        var lo = MathF.Min(Min, Max);
+                        var hi = MathF.Max(Min, Max);
+                        var span = hi - lo;
+                        var rawTicks = span > 0f && Step > 0f ? MathF.Floor(span / Step) + 1f : 2f;
+                        var count = float.IsFinite(rawTicks) ? (int)Math.Clamp(rawTicks, 2f, 21f) : 2;
                         inner.Repeat(count, _ => Ui.Div("adm-slider-tick"));
                     });
                 }));
@@ -431,13 +437,28 @@ public sealed class AdmSlider : AdmComponentBase
         _capturedPointerId = -1;
     }
 
+    private void ReclampValues()
+    {
+        var snappedVal = Snap(_value);
+        _value = snappedVal;
+        if (_valueSig is not null) _valueSig.Value = snappedVal;
+
+        var a = Snap(_rangeValue.Start);
+        var b = Snap(_rangeValue.End);
+        var ordered = a <= b ? (a, b) : (b, a);
+        _rangeValue = ordered;
+        if (_rangeValueSig is not null) _rangeValueSig.Value = ordered;
+    }
+
     private float Snap(float raw)
     {
-        var min = Min;
-        var max = MathF.Max(min, Max);
+        var a = _minSig is not null ? _minSig.Peek() : _min;
+        var b = _maxSig is not null ? _maxSig.Peek() : _max;
+        var min = MathF.Min(a, b);
+        var max = MathF.Max(a, b);
         if (!float.IsFinite(raw)) return min;
         var clamped = Math.Clamp(raw, min, max);
-        var step = Step;
+        var step = _stepSig is not null ? _stepSig.Peek() : _step;
         if (step <= 0f) return clamped;
         var steps = MathF.Round((clamped - min) / step, MidpointRounding.AwayFromZero);
         return Math.Clamp(min + (steps * step), min, max);
@@ -445,8 +466,10 @@ public sealed class AdmSlider : AdmComponentBase
 
     private float NormalizePercent(float v)
     {
-        var span = Max - Min;
-        return span <= 0f ? 0f : Math.Clamp(((v - Min) / span) * 100f, 0f, 100f);
+        var lo = MathF.Min(Min, Max);
+        var hi = MathF.Max(Min, Max);
+        var span = hi - lo;
+        return span <= 0f ? 0f : Math.Clamp(((v - lo) / span) * 100f, 0f, 100f);
     }
 
     /// <inheritdoc />

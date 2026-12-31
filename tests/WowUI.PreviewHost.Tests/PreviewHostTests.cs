@@ -903,4 +903,38 @@ public sealed class PreviewHostTests
             try { if (File.Exists(tmpFile)) File.Delete(tmpFile); } catch { }
         }
     }
+
+    [Fact]
+    public async Task PreviewExpressionEvaluator_HandlesTernaryInsideInterpolatedStrings_AndRawStringLiterals()
+    {
+        var staticSrc = """"
+@component StaticInterpTernaryChip(bool IsDanger = true, string Label = """hello "raw" world""") {
+  return (
+    <button class="chip" data-variant={$"{(IsDanger ? "danger" : "default")}"}>
+      <text>{Label}</text>
+    </button>
+  );
+}
+<style scoped token="AliasToken">
+.chip { padding: 8px 16px; background: #E5E7EB; border-radius: 6px; }
+.chip[data-variant="danger"] { background: #FF4D4F; color: #FFFFFF; }
+</style>
+"""";
+        var tmpFile = Path.Combine(Path.GetTempPath(), "StaticInterpTernaryChip-" + Guid.NewGuid().ToString("N") + ".wowui");
+        try
+        {
+            using var manager = new PreviewSessionManager();
+            var frame = await manager.OpenAsync(
+                new PreviewOpenParams("t-interp-ternary", tmpFile, staticSrc, null, new PreviewOptions(Width: 400, Height: 220, Mode: "static")),
+                allowBackgroundBuild: false);
+            Assert.Equal("static-ast", frame.Mode);
+            Assert.Contains(frame.Props!, static p => p.Name == "Label" && p.Value == "hello \"raw\" world");
+            Assert.True(ContainsPixelMatching(frame.PngBase64, static (r, g, b) => r > 210 && g < 110 && b < 110),
+                "Expected interpolated ternary data-variant={$'{(IsDanger ? \"danger\" : \"default\")}'} to evaluate to 'danger' and match red background.");
+        }
+        finally
+        {
+            try { if (File.Exists(tmpFile)) File.Delete(tmpFile); } catch { }
+        }
+    }
 }

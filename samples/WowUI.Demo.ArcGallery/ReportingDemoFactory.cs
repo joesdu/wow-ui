@@ -93,19 +93,20 @@ public static class ReportingDemoFactory
                         YMm = 1f,
                         WidthMm = 86f,
                         HeightMm = 5f,
-                        Expression = "'Subtotal: $' + Sum([LineTotal])",
+                        Expression = "'Subtotal: $' + Format(Sum([LineTotal]), '0.00')",
                         Style = new ReportElementStyle { Bold = true, Align = PrintableTextAlign.Right }
                     }
                 ]
             }
         });
 
-        def.GetOrCreateBand(ReportBandKind.Detail, 7f).Elements.AddRange(
+        def.GetOrCreateBand(ReportBandKind.Detail, 7.5f).Elements.AddRange(
         [
-            new ReportElementDefinition { Id = "col-sku", Name = "SKU", Kind = ReportElementKind.Field, Expression = "[Sku]", XMm = 0f, YMm = 1f, WidthMm = 32f, HeightMm = 5f },
-            new ReportElementDefinition { Id = "col-prod", Name = "Product", Kind = ReportElementKind.Field, Expression = "[Product]", XMm = 34f, YMm = 1f, WidthMm = 72f, HeightMm = 5f },
-            new ReportElementDefinition { Id = "col-qty", Name = "Qty", Kind = ReportElementKind.Field, Expression = "[Qty]", XMm = 108f, YMm = 1f, WidthMm = 24f, HeightMm = 5f, Style = new ReportElementStyle { Align = PrintableTextAlign.Right } },
-            new ReportElementDefinition { Id = "col-amt", Name = "Amount", Kind = ReportElementKind.Field, Expression = "[LineTotal]", XMm = 136f, YMm = 1f, WidthMm = 40f, HeightMm = 5f, Style = new ReportElementStyle { Align = PrintableTextAlign.Right, FormatString = "0.00" } }
+            new ReportElementDefinition { Id = "col-sku", Name = "SKU", Kind = ReportElementKind.Field, Expression = "[Sku]", XMm = 0f, YMm = 1f, WidthMm = 28f, HeightMm = 5f },
+            new ReportElementDefinition { Id = "col-bar", Name = "Barcode", Kind = ReportElementKind.Barcode, BarcodeSymbology = "Code128", Expression = "[Sku]", XMm = 30f, YMm = 0.8f, WidthMm = 34f, HeightMm = 5.6f },
+            new ReportElementDefinition { Id = "col-prod", Name = "Product", Kind = ReportElementKind.Field, Expression = "[Product]", XMm = 66f, YMm = 1f, WidthMm = 54f, HeightMm = 5f },
+            new ReportElementDefinition { Id = "col-qty", Name = "Qty", Kind = ReportElementKind.Field, Expression = "[Qty]", XMm = 122f, YMm = 1f, WidthMm = 18f, HeightMm = 5f, Style = new ReportElementStyle { Align = PrintableTextAlign.Right } },
+            new ReportElementDefinition { Id = "col-amt", Name = "Amount", Kind = ReportElementKind.Field, Expression = "[LineTotal]", XMm = 142f, YMm = 1f, WidthMm = 34f, HeightMm = 5f, Style = new ReportElementStyle { Align = PrintableTextAlign.Right, FormatString = "0.00" } }
         ]);
 
         def.GetOrCreateBand(ReportBandKind.ReportFooter, 9f).Elements.Add(new ReportElementDefinition
@@ -115,7 +116,7 @@ public static class ReportingDemoFactory
             YMm = 1.5f,
             WidthMm = 96f,
             HeightMm = 6f,
-            Expression = "'Grand Total: $' + Sum([LineTotal])",
+            Expression = "'Grand Total: $' + Format(Sum([LineTotal]), '0.00')",
             Style = new ReportElementStyle { FontSizePt = 10.5f, Bold = true, Align = PrintableTextAlign.Right }
         });
 

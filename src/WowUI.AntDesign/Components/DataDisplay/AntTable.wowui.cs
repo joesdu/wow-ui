@@ -699,6 +699,7 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
                     var currentCol = colSig.Value;
                     ApplyColumnLayout(arena, th, currentCol.Width);
                     arena.ToggleClass(th, TableStyles.ClassThSortable, currentCol.IsSortable);
+                    arena.SetTabIndex(th, currentCol.IsSortable ? 0 : null);
 
                     var activeSortKey = _sortColumnSignal.Value;
                     var activeOrder = _sortOrderSignal.Value;
@@ -718,7 +719,8 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
                 arena.AddEventListener(th, EventKind.Click, _ => ToggleSort(colKey));
                 arena.AddEventListener(th, EventKind.KeyDown, e =>
                 {
-                    if (e.KeyCode is ((ushort)VirtualKey.Enter) or ((ushort)VirtualKey.Space))
+                    if (colSig.Peek().IsSortable
+                        && e.KeyCode is ((ushort)VirtualKey.Enter) or ((ushort)VirtualKey.Space))
                     {
                         e.PreventDefault();
                         ToggleSort(colKey);
@@ -879,11 +881,16 @@ public sealed partial class AntTable<TRow, TKey> : IAntdThemedComponent
             appliedColumns = cols;
 
             RebuildProcessedRows(source, cols, rowFilter, sortKey, sortOrder);
+            var preservedScrollY = columnsChanged ? virtualList.ScrollController.ScrollOffsetY : 0f;
             if (columnsChanged)
             {
                 virtualList.SetItems([]);
             }
             virtualList.SetItems(_processedRows);
+            if (columnsChanged && preservedScrollY > 0f)
+            {
+                virtualList.ScrollController.ScrollTo(0f, preservedScrollY, animated: false);
+            }
             emptyCountSignal.Value = _processedRows.Count == 0;
         }, scheduler));
 

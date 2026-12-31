@@ -116,6 +116,7 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
         SecureStorageOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (cancellationToken.IsCancellationRequested)
             return SecureStorageWriteResult.Fail(SecureStorageStatus.Cancelled, "Cancelled.");
         if (!IsSupported)
@@ -132,7 +133,16 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
         }
 
         var ns = SecureStorageDefaults.NormalizeNamespace(opts.ServiceNamespace);
-        var encoded = BinaryEnvelopePrefix + Convert.ToBase64String(value.Span);
+        var wrapped = SecureStorageDefaults.WrapWithOptionalEntropy(value.Span, opts.AdditionalEntropy, $"{_appId}:{ns}:{key}");
+        string encoded;
+        try
+        {
+            encoded = BinaryEnvelopePrefix + Convert.ToBase64String(wrapped);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(wrapped);
+        }
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -143,9 +153,17 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
             {
                 return SecureStorageWriteResult.Fail(SecureStorageStatus.Unsupported, "Failed to launch secret-tool.");
             }
-            await proc.StandardInput.WriteAsync(encoded.AsMemory(), cancellationToken).ConfigureAwait(false);
-            proc.StandardInput.Close();
-            await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await proc.StandardInput.WriteAsync(encoded.AsMemory(), cancellationToken).ConfigureAwait(false);
+                proc.StandardInput.Close();
+                await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                KillQuietly(proc);
+                throw;
+            }
             return proc.ExitCode == 0
                 ? SecureStorageWriteResult.Ok()
                 : SecureStorageWriteResult.Fail(SecureStorageStatus.AccessDenied, $"secret-tool exited with code {proc.ExitCode}.");
@@ -161,6 +179,7 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
         SecureStorageOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (cancellationToken.IsCancellationRequested)
             return SecureStorageReadResult.Fail<byte[]>(SecureStorageStatus.Cancelled);
         if (!IsSupported)
@@ -168,7 +187,8 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
         if (!SecureStorageDefaults.IsValidKey(key))
             return SecureStorageReadResult.Fail<byte[]>(SecureStorageStatus.InvalidKey);
 
-        var ns = SecureStorageDefaults.NormalizeNamespace((options ?? SecureStorageOptions.Default).ServiceNamespace);
+        var opts = options ?? SecureStorageOptions.Default;
+        var ns = SecureStorageDefaults.NormalizeNamespace(opts.ServiceNamespace);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -178,27 +198,59 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
             {
                 return SecureStorageReadResult.Fail<byte[]>(SecureStorageStatus.Unsupported);
             }
-            var output = await proc.StandardOutput.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
-            await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            string output;
+            try
+            {
+                output = await proc.StandardOutput.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+                await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                KillQuietly(proc);
+                throw;
+            }
             if (proc.ExitCode != 0 || string.IsNullOrEmpty(output))
             {
                 return SecureStorageReadResult.Fail<byte[]>(SecureStorageStatus.NotFound);
             }
 
             var trimmed = output.TrimEnd('\r', '\n');
+            byte[] rawBytes;
             if (!trimmed.StartsWith(BinaryEnvelopePrefix, StringComparison.Ordinal))
             {
-                return SecureStorageReadResult.Ok(SecureStorageDefaults.StrictUtf8.GetBytes(trimmed));
+                rawBytes = SecureStorageDefaults.StrictUtf8.GetBytes(trimmed);
+            }
+            else
+            {
+                try
+                {
+                    rawBytes = Convert.FromBase64String(trimmed[BinaryEnvelopePrefix.Length..]);
+                }
+                catch (FormatException)
+                {
+                    return SecureStorageReadResult.Fail<byte[]>(SecureStorageStatus.Corrupted, "Stored base64 envelope is corrupted.");
+                }
             }
 
             try
             {
-                var bytes = Convert.FromBase64String(trimmed[BinaryEnvelopePrefix.Length..]);
-                return SecureStorageReadResult.Ok(bytes);
+                if (!SecureStorageDefaults.TryUnwrapOptionalEntropy(
+                        rawBytes,
+                        opts.AdditionalEntropy,
+                        $"{_appId}:{ns}:{key}",
+                        out var plain,
+                        out var failStatus) || plain is null)
+                {
+                    return SecureStorageReadResult.Fail<byte[]>(failStatus, "AdditionalEntropy verification failed.");
+                }
+                return SecureStorageReadResult.Ok(plain);
             }
-            catch (FormatException)
+            finally
             {
-                return SecureStorageReadResult.Fail<byte[]>(SecureStorageStatus.Corrupted, "Stored base64 envelope is corrupted.");
+                if (opts.AdditionalEntropy is { Length: > 0 })
+                {
+                    CryptographicOperations.ZeroMemory(rawBytes);
+                }
             }
         }
         finally
@@ -212,6 +264,7 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
         SecureStorageOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (cancellationToken.IsCancellationRequested || !IsSupported || !SecureStorageDefaults.IsValidKey(key))
             return false;
 
@@ -225,7 +278,15 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
             var psi = CreateSecretToolStartInfo(["clear", "wowui_app", _appId, "wowui_ns", ns, "wowui_key", key]);
             using var proc = Process.Start(psi);
             if (proc is null) return false;
-            await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                KillQuietly(proc);
+                throw;
+            }
             return proc.ExitCode == 0;
         }
         finally
@@ -239,6 +300,7 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
         SecureStorageOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var res = await GetBytesAsync(key, options, cancellationToken).ConfigureAwait(false);
         if (res.Value is not null) CryptographicOperations.ZeroMemory(res.Value);
         return res.Succeeded;
@@ -248,6 +310,7 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
         SecureStorageOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (cancellationToken.IsCancellationRequested || !IsSupported) return 0;
         var ns = SecureStorageDefaults.NormalizeNamespace((options ?? SecureStorageOptions.Default).ServiceNamespace);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -256,7 +319,15 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
             var psi = CreateSecretToolStartInfo(["clear", "wowui_app", _appId, "wowui_ns", ns]);
             using var proc = Process.Start(psi);
             if (proc is null) return 0;
-            await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                KillQuietly(proc);
+                throw;
+            }
             return proc.ExitCode == 0 ? 1 : 0;
         }
         finally
@@ -272,6 +343,21 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
         _gate.Dispose();
     }
 
+    private static void KillQuietly(Process proc)
+    {
+        try
+        {
+            if (!proc.HasExited)
+            {
+                proc.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+            // Ignore race if process exited concurrently.
+        }
+    }
+
     private static ProcessStartInfo CreateSecretToolStartInfo(ReadOnlySpan<string> args)
     {
         var psi = new ProcessStartInfo
@@ -281,7 +367,7 @@ public sealed class LinuxSecretServiceSecureStorage : ISecureStorage, IDisposabl
             CreateNoWindow = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
-            RedirectStandardError = true
+            RedirectStandardError = false
         };
         for (var i = 0; i < args.Length; i++) psi.ArgumentList.Add(args[i]);
         return psi;

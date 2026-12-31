@@ -230,12 +230,12 @@ public sealed class SankeyChart : ChartCanvasBase
             var sr = nodeRect[src];
             var dr = nodeRect[dst];
 
-            var y0Top = sr.Y + srcOffset[src];
-            var y0Bot = MathF.Min(sr.Y + sr.H, y0Top + ribbonH);
+            var y0Top = MathF.Min(sr.Y + sr.H, sr.Y + srcOffset[src]);
+            var y0Bot = MathF.Max(y0Top, MathF.Min(sr.Y + sr.H, y0Top + ribbonH));
             srcOffset[src] += ribbonH;
 
-            var y1Top = dr.Y + dstOffset[dst];
-            var y1Bot = MathF.Min(dr.Y + dr.H, y1Top + ribbonH);
+            var y1Top = MathF.Min(dr.Y + dr.H, dr.Y + dstOffset[dst]);
+            var y1Bot = MathF.Max(y1Top, MathF.Min(dr.Y + dr.H, y1Top + ribbonH));
             dstOffset[dst] += ribbonH;
 
             var x0 = sr.X + nodeW;

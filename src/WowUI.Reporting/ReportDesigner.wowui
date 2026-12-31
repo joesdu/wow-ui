@@ -2,6 +2,7 @@
 @using System;
 @using System.Collections.Generic;
 @using WowUI.Core;
+@using WowUI.Platform.Abstractions;
 @using WowUI.Style;
 
 @component ReportDesigner(
@@ -9,10 +10,13 @@
   IReportDataSource? DataSource = null,
   IReadOnlyDictionary<string, ReportValue>? Parameters = null,
   ReportDocumentEngine? Engine = null,
+  IPrintService? PrintService = null,
   bool SnapToGrid = true,
   float GridSizeMm = 2f,
   int CanvasZoomPercent = 100,
-  Action<ReportDefinition>? OnDefinitionChanged = null
+  Action<ReportDefinition>? OnDefinitionChanged = null,
+  Action<string, byte[]>? OnExported = null,
+  Action<PrintJobResult>? OnPrintCompleted = null
 ) {
   return (
     <div class="wow-rpt-designer">
@@ -47,7 +51,11 @@
         <ReportViewer Definition={ActiveDefinition}
                       DataSource={DataSource}
                       Parameters={Parameters}
-                      Engine={Engine} />
+                      Engine={Engine}
+                      PrintService={PrintService}
+                      Revision={ActiveRevision}
+                      OnExported={OnExported}
+                      OnPrintCompleted={OnPrintCompleted} />
       } @else {
         <div class="wow-rpt-d-body">
           <div class="wow-rpt-d-sidebar">
@@ -70,7 +78,7 @@
             @for (var band in BandViews; key: band.Key) {
               <div class="wow-rpt-d-band"
                    class:wow-rpt-d-band-active={band.IsSelected}
-                   onClick={() => SelectBand(band.Kind)}>
+                   onClick={() => SelectBandByKey(band.Key)}>
                 <div class="wow-rpt-d-band-bar">
                   <text class="wow-rpt-d-band-title">{band.Title}</text>
                 </div>
@@ -79,7 +87,7 @@
                     <button class="wow-rpt-d-el"
                             class:wow-rpt-d-el-selected={item.IsSelected}
                             tabindex="0"
-                            onClick={() => SelectElement(item.Id)}>
+                            onClick={evt => HandleElementChipClick(evt, item.Id)}>
                       <text class="wow-rpt-d-el-text">{item.SummaryLabel}</text>
                     </button>
                   }

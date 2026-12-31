@@ -252,13 +252,18 @@ public sealed class MarkdownStreamingParser
         Complete();
     }
 
+    private bool _refScanInParagraph;
+    private readonly Dictionary<string, MarkdownLinkDefinition> _lastScannedLinkDefs = new(StringComparer.OrdinalIgnoreCase);
+
     private void ResetRefScanState()
     {
         _committedLinkDefs.Clear();
+        _lastScannedLinkDefs.Clear();
         _refScanLineCursor = 0;
         _refScanInFence = false;
         _refScanFenceChar = '\0';
         _refScanFenceLen = 0;
+        _refScanInParagraph = false;
     }
 
     private void AppendLinesIncremental(ReadOnlySpan<char> chunk, int chunkStartOffset)
@@ -358,11 +363,12 @@ public sealed class MarkdownStreamingParser
         // Incrementally scan only newly committed lines for reference link definitions
         AdvanceCommittedReferenceScan();
         MarkdownLinkDefinition? partialLinkDef = null;
-        if (_partial.Length > 0 && !_refScanInFence)
+        if (_partial.Length > 0 && !_refScanInFence && !_refScanInParagraph)
         {
             var tailLine = _linesView[totalLineCount - 1];
-            if (!TryFence(tailLine.Text, out _, out _, out _, out _)
-                && TryParseLinkDefinition(tailLine.Text, tailLine.StartOffset, out var pDef)
+            var strippedTail = StripContainerPrefixesForRefScan(tailLine.Text, out var strippedDelta);
+            if (!TryFence(strippedTail, out _, out _, out _, out _)
+                && TryParseLinkDefinition(strippedTail, tailLine.StartOffset + strippedDelta, out var pDef)
                 && !_committedLinkDefs.ContainsKey(pDef.Label))
             {
                 partialLinkDef = pDef;
@@ -370,12 +376,12 @@ public sealed class MarkdownStreamingParser
         }
 
         var effectiveLinkDefCount = _committedLinkDefs.Count + (partialLinkDef is not null ? 1 : 0);
-        var definitionsChanged = effectiveLinkDefCount != _linkDefs.Count;
+        var definitionsChanged = effectiveLinkDefCount != _lastScannedLinkDefs.Count;
         if (!definitionsChanged && effectiveLinkDefCount > 0)
         {
             foreach (var kv in _committedLinkDefs)
             {
-                if (!_linkDefs.TryGetValue(kv.Key, out var prev) || prev != kv.Value)
+                if (!_lastScannedLinkDefs.TryGetValue(kv.Key, out var prev) || prev != kv.Value)
                 {
                     definitionsChanged = true;
                     break;
@@ -383,21 +389,29 @@ public sealed class MarkdownStreamingParser
             }
             if (!definitionsChanged && partialLinkDef is not null)
             {
-                if (!_linkDefs.TryGetValue(partialLinkDef.Label, out var prev) || prev != partialLinkDef)
+                if (!_lastScannedLinkDefs.TryGetValue(partialLinkDef.Label, out var prev) || prev != partialLinkDef)
                 {
                     definitionsChanged = true;
                 }
             }
         }
 
-        Dictionary<string, MarkdownLinkDefinition> activeLinkDefs;
-        if (!definitionsChanged)
+        if (definitionsChanged)
         {
-            activeLinkDefs = _linkDefs;
+            _lastScannedLinkDefs.Clear();
+            foreach (var kv in _committedLinkDefs) _lastScannedLinkDefs[kv.Key] = kv.Value;
+            if (partialLinkDef is not null) _lastScannedLinkDefs.TryAdd(partialLinkDef.Label, partialLinkDef);
+        }
+
+        var activeLinkDefs = new Dictionary<string, MarkdownLinkDefinition>(
+            Math.Max(effectiveLinkDefCount, _linkDefs.Count),
+            StringComparer.OrdinalIgnoreCase);
+        if (!definitionsChanged && allowPrefixReuse)
+        {
+            foreach (var kv in _linkDefs) activeLinkDefs[kv.Key] = kv.Value;
         }
         else
         {
-            activeLinkDefs = new Dictionary<string, MarkdownLinkDefinition>(effectiveLinkDefCount, StringComparer.OrdinalIgnoreCase);
             foreach (var kv in _committedLinkDefs) activeLinkDefs[kv.Key] = kv.Value;
             if (partialLinkDef is not null) activeLinkDefs.TryAdd(partialLinkDef.Label, partialLinkDef);
         }
@@ -485,7 +499,7 @@ public sealed class MarkdownStreamingParser
         _cachedBlocks.Clear();
         _cachedBlocks.AddRange(newCached);
 
-        if (definitionsChanged || !ReferenceEquals(activeLinkDefs, _linkDefs))
+        if (definitionsChanged || activeLinkDefs.Count != _linkDefs.Count)
         {
             _linkDefs.Clear();
             foreach (var kv in activeLinkDefs) _linkDefs[kv.Key] = kv.Value;
@@ -528,28 +542,73 @@ public sealed class MarkdownStreamingParser
         while (_refScanLineCursor < _lines.Count)
         {
             var line = _lines[_refScanLineCursor++];
+            var stripped = StripContainerPrefixesForRefScan(line.Text, out var prefixDelta);
+
             if (_refScanInFence)
             {
-                if (IsClosingFence(line.Text, _refScanFenceChar, _refScanFenceLen))
+                if (IsClosingFence(stripped, _refScanFenceChar, _refScanFenceLen))
                 {
                     _refScanInFence = false;
                 }
                 continue;
             }
 
-            if (TryFence(line.Text, out var fChar, out var fLen, out _, out _))
+            if (string.IsNullOrWhiteSpace(stripped))
+            {
+                _refScanInParagraph = false;
+                continue;
+            }
+
+            if (TryFence(stripped, out var fChar, out var fLen, out _, out _))
             {
                 _refScanInFence = true;
                 _refScanFenceChar = fChar;
                 _refScanFenceLen = fLen;
+                _refScanInParagraph = false;
                 continue;
             }
 
-            if (TryParseLinkDefinition(line.Text, line.StartOffset, out var def))
+            // CommonMark §4.7: a link reference definition cannot interrupt a paragraph.
+            if (!_refScanInParagraph && TryParseLinkDefinition(stripped, line.StartOffset + prefixDelta, out var def))
             {
                 _committedLinkDefs.TryAdd(def.Label, def);
+                _refScanInParagraph = false;
+                continue;
             }
+
+            var trimmedStart = stripped.AsSpan().TrimStart();
+            _refScanInParagraph = trimmedStart.Length > 0 && trimmedStart[0] != '#';
         }
+    }
+
+    private static string StripContainerPrefixesForRefScan(string line, out int strippedChars)
+    {
+        var i = 0;
+        var len = line.Length;
+        while (i < len)
+        {
+            var spaces = 0;
+            var s = i;
+            while (s < len && line[s] == ' ' && spaces < 3) { s++; spaces++; }
+
+            if (s < len && line[s] == '>')
+            {
+                i = s + 1;
+                if (i < len && line[i] == ' ') i++;
+                continue;
+            }
+
+            if (s + 1 < len && line[s] is '-' or '*' or '+' && line[s + 1] == ' ')
+            {
+                i = s + 2;
+                continue;
+            }
+
+            break;
+        }
+
+        strippedChars = i;
+        return i == 0 ? line : line[i..];
     }
 
     private static bool AreFootnotesEqual(

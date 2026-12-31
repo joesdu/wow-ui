@@ -89,6 +89,9 @@ public abstract class WowComponent : IDisposable
     /// <summary>Root node owned by this component in the active <see cref="NodeArena"/>, or <see cref="NodeId.None"/> when unmounted.</summary>
     public NodeId RootNode { get; private set; } = NodeId.None;
 
+    /// <summary>Active <see cref="NodeArena"/> in which this component is currently mounted, or <see langword="null"/> when unmounted.</summary>
+    protected NodeArena? HostNodeArena { get; private set; }
+
     /// <summary>
     /// Registers <paramref name="disposable"/> with this component's lifetime bag so it is automatically
     /// disposed in LIFO order when the component unmounts or disposes.
@@ -129,6 +132,7 @@ public abstract class WowComponent : IDisposable
     public NodeId Mount(NodeArena arena, NodeId parent, NodeId insertBefore)
     {
         ArgumentNullException.ThrowIfNull(arena);
+        HostNodeArena = arena;
         var ctx = new ComponentMountContext(arena);
         RootNode = Build(ref ctx, ref _disposables);
         if (!parent.IsNone && !RootNode.IsNone)
@@ -158,6 +162,7 @@ public abstract class WowComponent : IDisposable
         ArgumentNullException.ThrowIfNull(arena);
         ArgumentNullException.ThrowIfNull(createdNodes);
 
+        HostNodeArena = arena;
         var ctx = new ComponentMountContext(arena, createdNodes);
         RootNode = Build(ref ctx, ref _disposables);
         if (!parent.IsNone && !RootNode.IsNone)
@@ -432,6 +437,7 @@ public abstract class WowComponent : IDisposable
                 {
                     arena.NotifyComponentUnmounting(this);
                     RootNode = NodeId.None;
+                    HostNodeArena = null;
                     arena.DestroySubtree(root);
                 }
             }

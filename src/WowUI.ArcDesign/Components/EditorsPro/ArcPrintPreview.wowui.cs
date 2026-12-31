@@ -252,54 +252,65 @@ public partial class ArcPrintPreview
             var page = pages[Math.Clamp(CurrentPage - 1, 0, pages.Count - 1)];
             var cal = BuildCurrentOptions().OverlayCalibration;
 
-            // Group text elements on approximately the same horizontal row so tabular columns appear side-by-side
-            var textEls = new List<PrintablePageElement>();
+            // Group text elements on approximately the same horizontal row using a strictly transitive (cy, cx) sort
+            var textEls = new List<(PrintablePageElement El, float Cx, float Cy)>();
             for (var i = 0; i < page.Elements.Count; i++)
             {
-                if (page.Elements[i].Kind == PrintableElementKind.Text && !string.IsNullOrWhiteSpace(page.Elements[i].Text))
+                var el = page.Elements[i];
+                if (el.Kind == PrintableElementKind.Text
+                    && !string.IsNullOrWhiteSpace(el.Text)
+                    && float.IsFinite(el.XMm)
+                    && float.IsFinite(el.YMm))
                 {
-                    textEls.Add(page.Elements[i]);
+                    var (cx, cy) = cal.TransformPoint(el.XMm, el.YMm);
+                    textEls.Add((el, cx, cy));
                 }
+            }
+
+            if (textEls.Count == 0)
+            {
+                return [];
             }
 
             textEls.Sort(static (a, b) =>
             {
-                var dy = a.YMm - b.YMm;
-                if (MathF.Abs(dy) > 1.8f) return dy < 0f ? -1 : 1;
-                return a.XMm.CompareTo(b.XMm);
+                var cmpY = a.Cy.CompareTo(b.Cy);
+                return cmpY != 0 ? cmpY : a.Cx.CompareTo(b.Cx);
             });
 
             var lines = new List<PreviewLineView>(24);
+            var rowBuffer = new List<(PrintablePageElement El, float Cx)>(8);
             var sb = new StringBuilder();
-            var rowY = float.NaN;
-            var rowBold = false;
+            var rowAnchorY = textEls[0].Cy;
+
+            void FlushRow()
+            {
+                if (rowBuffer.Count == 0 || lines.Count >= 24) return;
+                rowBuffer.Sort(static (a, b) => a.Cx.CompareTo(b.Cx));
+                sb.Clear();
+                var bold = false;
+                for (var r = 0; r < rowBuffer.Count; r++)
+                {
+                    if (r > 0) sb.Append("  |  ");
+                    sb.Append(rowBuffer[r].El.Text);
+                    bold |= rowBuffer[r].El.Bold;
+                }
+                lines.Add(new PreviewLineView(lines.Count, sb.ToString(), bold));
+                rowBuffer.Clear();
+            }
+
             for (var i = 0; i < textEls.Count && lines.Count < 24; i++)
             {
-                var el = textEls[i];
-                var (_, cy) = cal.TransformPoint(el.XMm, el.YMm);
-                if (float.IsNaN(rowY) || MathF.Abs(cy - rowY) > 1.8f)
+                var item = textEls[i];
+                if (rowBuffer.Count > 0 && item.Cy - rowAnchorY > 1.8f)
                 {
-                    if (sb.Length > 0)
-                    {
-                        lines.Add(new PreviewLineView(lines.Count, sb.ToString(), rowBold));
-                        sb.Clear();
-                    }
-                    rowY = cy;
-                    rowBold = el.Bold;
+                    FlushRow();
+                    rowAnchorY = item.Cy;
                 }
-                else
-                {
-                    sb.Append("  |  ");
-                    rowBold |= el.Bold;
-                }
-                sb.Append(el.Text);
+                rowBuffer.Add((item.El, item.Cx));
             }
 
-            if (sb.Length > 0 && lines.Count < 24)
-            {
-                lines.Add(new PreviewLineView(lines.Count, sb.ToString(), rowBold));
-            }
-
+            FlushRow();
             return lines;
         }
     }

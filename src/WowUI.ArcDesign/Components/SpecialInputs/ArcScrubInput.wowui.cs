@@ -341,11 +341,43 @@ public partial class ArcScrubInput : IArcFormStatusTarget, IArcFormDisabledTarge
 
     private static double ClampAndRound(double value, double min, double max, int precision)
     {
-        var result = value;
-        if (!double.IsNaN(min) && result < min) result = min;
-        if (!double.IsNaN(max) && result > max) result = max;
         var digits = Math.Clamp(precision, 0, 12);
-        return Math.Round(result, digits, MidpointRounding.AwayFromZero);
+        var lo = double.IsFinite(min) ? RoundBoundInward(min, digits, MidpointRounding.ToPositiveInfinity) : double.NegativeInfinity;
+        var hi = double.IsFinite(max) ? RoundBoundInward(max, digits, MidpointRounding.ToNegativeInfinity) : double.PositiveInfinity;
+        if (lo > hi)
+        {
+            // When raw [min, max] contains no Precision-grid point (or min > max), clamp to raw ordered bounds.
+            var rawLo = !double.IsNaN(min) && !double.IsNaN(max) ? Math.Min(min, max) : min;
+            var rawHi = !double.IsNaN(min) && !double.IsNaN(max) ? Math.Max(min, max) : max;
+            var c = value;
+            if (!double.IsNaN(rawLo) && c < rawLo) c = rawLo;
+            if (!double.IsNaN(rawHi) && c > rawHi) c = rawHi;
+            return c;
+        }
+
+        var result = value;
+        if (result < lo) result = lo;
+        if (result > hi) result = hi;
+        var rounded = Math.Round(result, digits, MidpointRounding.AwayFromZero);
+        if (rounded < lo) rounded = lo;
+        if (rounded > hi) rounded = hi;
+        return rounded;
+    }
+
+    private static double RoundBoundInward(double bound, int digits, MidpointRounding mode)
+    {
+        if (!double.IsFinite(bound) || Math.Abs(bound) > 1e27)
+        {
+            return bound;
+        }
+
+        var dec = (decimal)bound;
+        var nearestGrid = Math.Round(dec, digits, MidpointRounding.AwayFromZero);
+        if ((double)nearestGrid == bound)
+        {
+            return bound;
+        }
+        return (double)Math.Round(dec, digits, mode);
     }
 
     private static string FormatDouble(double value, int precision)

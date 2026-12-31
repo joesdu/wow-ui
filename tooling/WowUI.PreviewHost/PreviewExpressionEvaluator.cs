@@ -399,13 +399,34 @@ internal static partial class PreviewExpressionEvaluator
             return inner.IsKnown && TryToDouble(inner.Value, out var d) ? EvalResult.Known(-d) : EvalResult.Unknown;
         }
 
-        // 10. Interpolated strings $"...{expr}..."
+        // 10. Interpolated strings $"...{expr}...", $@"...", @$"..."
+        if ((expr.Length >= 4 && ((expr[0] == '$' && expr[1] == '@' && expr[2] == '"') || (expr[0] == '@' && expr[1] == '$' && expr[2] == '"')) && expr[^1] == '"'))
+        {
+            return EvalResult.Known(EvaluateInterpolatedString(expr[3..^1], scope, isVerbatim: true));
+        }
         if (expr.Length >= 3 && expr[0] == '$' && expr[1] == '"' && expr[^1] == '"')
         {
-            return EvalResult.Known(EvaluateInterpolatedString(expr[2..^1], scope));
+            return EvalResult.Known(EvaluateInterpolatedString(expr[2..^1], scope, isVerbatim: false));
         }
 
-        // 11. Verbatim / regular string literals
+        // 11. Raw / verbatim / regular string literals
+        if (expr.Length >= 6 && expr[0] == '"' && expr[1] == '"' && expr[2] == '"')
+        {
+            var qCount = 0;
+            while (qCount < expr.Length && expr[qCount] == '"') qCount++;
+            if (expr.Length >= qCount * 2 && expr.AsSpan(expr.Length - qCount, qCount).IndexOfAnyExcept('"') < 0)
+            {
+                var rawBody = expr.Substring(qCount, expr.Length - (qCount * 2));
+                if (rawBody.StartsWith("\r\n", StringComparison.Ordinal)) rawBody = rawBody[2..];
+                else if (rawBody.StartsWith('\n')) rawBody = rawBody[1..];
+                var lastNl = rawBody.LastIndexOf('\n');
+                if (lastNl >= 0 && string.IsNullOrWhiteSpace(rawBody[(lastNl + 1)..]))
+                {
+                    rawBody = lastNl > 0 && rawBody[lastNl - 1] == '\r' ? rawBody[..(lastNl - 1)] : rawBody[..lastNl];
+                }
+                return EvalResult.Known(rawBody);
+            }
+        }
         if (expr.Length >= 3 && expr[0] == '@' && expr[1] == '"' && expr[^1] == '"')
         {
             return EvalResult.Known(expr[2..^1].Replace("\"\"", "\"", StringComparison.Ordinal));
@@ -719,11 +740,23 @@ internal static partial class PreviewExpressionEvaluator
         return list;
     }
 
-    private static string EvaluateInterpolatedString(string body, EvalScope scope)
+    private static string EvaluateInterpolatedString(string body, EvalScope scope, bool isVerbatim = false)
     {
         var sb = new StringBuilder(body.Length);
         for (var i = 0; i < body.Length; i++)
         {
+            if (isVerbatim && body[i] == '"' && i + 1 < body.Length && body[i + 1] == '"')
+            {
+                sb.Append('"');
+                i++;
+                continue;
+            }
+            if (!isVerbatim && body[i] == '\\' && i + 1 < body.Length)
+            {
+                sb.Append(UnescapeString(body.Substring(i, 2)));
+                i++;
+                continue;
+            }
             if (body[i] == '{')
             {
                 if (i + 1 < body.Length && body[i + 1] == '{')
@@ -738,13 +771,22 @@ internal static partial class PreviewExpressionEvaluator
                 var j = start;
                 while (j < body.Length && depth > 0)
                 {
+                    if (body[j] is '"' or '@' or '$' && WowUI.Compiler.Core.WowUiLexer.TrySkipCSharpStringLiteral(body, ref j, body.Length))
+                    {
+                        continue;
+                    }
+                    if (body[j] == '\'')
+                    {
+                        WowUI.Compiler.Core.WowUiLexer.SkipCSharpCharLiteral(body, ref j, body.Length);
+                        continue;
+                    }
                     if (body[j] == '{') depth++;
                     else if (body[j] == '}') depth--;
                     if (depth > 0) j++;
                 }
 
-                var inner = body[start..j];
-                var colonIdx = inner.IndexOf(':');
+                var inner = body[start..Math.Min(j, body.Length)];
+                var colonIdx = FindTopLevelFormatColon(inner);
                 var exprPart = colonIdx > 0 ? inner[..colonIdx] : inner;
                 sb.Append(FormatForDisplay(exprPart, scope));
                 i = j;
@@ -760,6 +802,54 @@ internal static partial class PreviewExpressionEvaluator
             }
         }
         return sb.ToString();
+    }
+
+    private static int FindTopLevelFormatColon(string hole)
+    {
+        var paren = 0;
+        var bracket = 0;
+        var brace = 0;
+        var ternary = 0;
+        var i = 0;
+        var len = hole.Length;
+        while (i < len)
+        {
+            var c = hole[i];
+            if (c is '"' or '@' or '$' && WowUI.Compiler.Core.WowUiLexer.TrySkipCSharpStringLiteral(hole, ref i, len))
+            {
+                continue;
+            }
+            if (c == '\'')
+            {
+                WowUI.Compiler.Core.WowUiLexer.SkipCSharpCharLiteral(hole, ref i, len);
+                continue;
+            }
+            if (c == '(') { paren++; i++; continue; }
+            if (c == ')' && paren > 0) { paren--; i++; continue; }
+            if (c == '[') { bracket++; i++; continue; }
+            if (c == ']' && bracket > 0) { bracket--; i++; continue; }
+            if (c == '{') { brace++; i++; continue; }
+            if (c == '}' && brace > 0) { brace--; i++; continue; }
+
+            if (paren == 0 && bracket == 0 && brace == 0)
+            {
+                if (c == '?')
+                {
+                    if (i + 1 < len && hole[i + 1] is '.' or '[' or '?') { i += 2; continue; }
+                    ternary++;
+                    i++;
+                    continue;
+                }
+                if (c == ':')
+                {
+                    if (i + 1 < len && hole[i + 1] == ':') { i += 2; continue; }
+                    if (ternary > 0) { ternary--; i++; continue; }
+                    return i;
+                }
+            }
+            i++;
+        }
+        return -1;
     }
 
     private static bool AreEqual(object? a, object? b)

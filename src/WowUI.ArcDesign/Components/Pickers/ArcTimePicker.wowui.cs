@@ -140,10 +140,13 @@ public partial class ArcTimePicker
         return items;
     }
 
+    /// <summary>True when either <see cref="Disabled"/> or the ambient <see cref="ArcThemeProvider"/> is disabled.</summary>
+    public bool EffectiveDisabled => Disabled || AmbientDisabled;
+
     /// <summary>Updates the selected hour (<c>0..23</c> in 24h mode, <c>1..12</c> in 12h mode).</summary>
     public void SelectHour(int hour)
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         var cur = ActiveTime;
         int hour24;
         if (Use12Hour)
@@ -161,7 +164,7 @@ public partial class ArcTimePicker
     /// <summary>Updates the selected minute (<c>0..59</c>).</summary>
     public void SelectMinute(int minute)
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         var cur = ActiveTime;
         CommitTime(new TimeOnly(cur.Hour, Math.Clamp(minute, 0, 59), ShowSeconds ? cur.Second : 0));
     }
@@ -169,7 +172,7 @@ public partial class ArcTimePicker
     /// <summary>Updates the selected second (<c>0..59</c>).</summary>
     public void SelectSecond(int second)
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         var cur = ActiveTime;
         CommitTime(new TimeOnly(cur.Hour, cur.Minute, Math.Clamp(second, 0, 59)));
     }
@@ -177,7 +180,7 @@ public partial class ArcTimePicker
     /// <summary>Switches AM/PM period when <see cref="Use12Hour"/> is enabled.</summary>
     public void SelectPeriod(bool pm)
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         var cur = ActiveTime;
         var h12 = cur.Hour % 12;
         var nextHour = pm ? h12 + 12 : h12;
@@ -187,7 +190,7 @@ public partial class ArcTimePicker
     /// <summary>Sets the active time to the current clock time from <see cref="TimeProvider"/> and closes the popup.</summary>
     public void SelectNow()
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         var now = (TimeProvider ?? global::System.TimeProvider.System).GetLocalNow().DateTime;
         CommitTime(new TimeOnly(now.Hour, now.Minute, ShowSeconds ? now.Second : 0));
         Open = false;
@@ -197,7 +200,7 @@ public partial class ArcTimePicker
     /// <summary>Confirms the active time (defaulting to 00:00 if unset) and closes the popup.</summary>
     public void Confirm()
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         if (!Value.HasValue) CommitTime(new TimeOnly(0, 0, 0));
         Open = false;
         OnOpenChange?.Invoke(false);
@@ -206,7 +209,7 @@ public partial class ArcTimePicker
     /// <summary>Clears the selected time.</summary>
     public void Clear()
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         Value = null;
         OnChange?.Invoke(null);
     }
@@ -214,7 +217,7 @@ public partial class ArcTimePicker
     /// <summary>Toggles the time picker popup open or closed.</summary>
     public void ToggleOpen()
     {
-        if (Disabled) return;
+        if (EffectiveDisabled) return;
         var next = !Open;
         Open = next;
         OnOpenChange?.Invoke(next);

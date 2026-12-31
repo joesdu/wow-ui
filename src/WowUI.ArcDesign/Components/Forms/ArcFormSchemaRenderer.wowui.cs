@@ -100,16 +100,18 @@ public partial class ArcFormSchemaRenderer
     private string? EffectiveDescription => Schema?.Description;
     private bool HasHeaderText => !string.IsNullOrWhiteSpace(EffectiveTitle) || !string.IsNullOrWhiteSpace(EffectiveDescription);
 
-    internal string[] DiagnosticMessages
+    internal readonly record struct IndexedDiagnostic(int Index, string Message);
+
+    internal IndexedDiagnostic[] DiagnosticMessages
     {
         get
         {
             var diags = Diagnostics;
             if (diags.Count == 0) return [];
-            var arr = new string[diags.Count];
+            var arr = new IndexedDiagnostic[diags.Count];
             for (var i = 0; i < diags.Count; i++)
             {
-                arr[i] = $"[{diags[i].Code}] {diags[i].Message}";
+                arr[i] = new IndexedDiagnostic(i, $"[{diags[i].Code}] {diags[i].Message}");
             }
             return arr;
         }

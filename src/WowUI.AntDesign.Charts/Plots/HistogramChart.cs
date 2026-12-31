@@ -170,12 +170,12 @@ public sealed class HistogramChart : ChartCanvasBase
             var h = 2.0 * iqr / Math.Cbrt(n);
             if (h > 1e-12)
             {
-                return Math.Clamp((int)Math.Ceiling(range / h), 5, 30);
+                return (int)Math.Clamp(Math.Ceiling(range / h), 5.0, 30.0);
             }
         }
 
         // Sturges' rule fallback when IQR collapses to zero
-        return Math.Clamp((int)Math.Ceiling(Math.Log2(n) + 1.0), 5, 30);
+        return (int)Math.Clamp(Math.Ceiling(Math.Log2(n) + 1.0), 5.0, 30.0);
     }
 
     private static double Percentile(List<double> sorted, double p)

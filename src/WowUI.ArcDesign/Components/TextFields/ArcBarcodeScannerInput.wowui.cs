@@ -122,23 +122,50 @@ public partial class ArcBarcodeScannerInput
         BindConfigThemeIfPresent(arena, rootNode, ref disposables);
     }
 
+    private NodeId _attachedHiddenScopeRoot = NodeId.None;
+
     protected override void OnMounted()
     {
         base.OnMounted();
-        if (HiddenCaptureOnly && MountedArena is { } arena && !RootNode.IsNone && arena.IsAlive(RootNode))
+        SyncHiddenCaptureListener();
+        if (HiddenCaptureOnly)
         {
-            var scopeRoot = FindTopAncestor(arena, RootNode);
-            arena.AddEventListener(scopeRoot, EventKind.TextInput, HandleAmbientTextInput, useCapture: true);
-            arena.AddEventListener(scopeRoot, EventKind.KeyDown, HandleKeyDown, useCapture: true);
-            AddDisposable(new ActionDisposable(() =>
-            {
-                if (arena.IsAlive(scopeRoot))
-                {
-                    arena.RemoveEventListener(scopeRoot, EventKind.TextInput, HandleAmbientTextInput, useCapture: true);
-                    arena.RemoveEventListener(scopeRoot, EventKind.KeyDown, HandleKeyDown, useCapture: true);
-                }
-            }));
+            ReactiveScheduler.Current.PostToFrame(SyncHiddenCaptureListener);
         }
+    }
+
+    private void SyncHiddenCaptureListener()
+    {
+        if (MountedArena is not { } arena) return;
+        var desiredRoot = HiddenCaptureOnly && !RootNode.IsNone && arena.IsAlive(RootNode)
+            ? FindTopAncestor(arena, RootNode)
+            : NodeId.None;
+
+        if (_attachedHiddenScopeRoot == desiredRoot) return;
+
+        if (!_attachedHiddenScopeRoot.IsNone && arena.IsAlive(_attachedHiddenScopeRoot))
+        {
+            arena.RemoveEventListener(_attachedHiddenScopeRoot, EventKind.TextInput, HandleAmbientTextInput, useCapture: true);
+            arena.RemoveEventListener(_attachedHiddenScopeRoot, EventKind.KeyDown, HandleKeyDown, useCapture: true);
+        }
+
+        _attachedHiddenScopeRoot = desiredRoot;
+        if (!desiredRoot.IsNone && arena.IsAlive(desiredRoot))
+        {
+            arena.AddEventListener(desiredRoot, EventKind.TextInput, HandleAmbientTextInput, useCapture: true);
+            arena.AddEventListener(desiredRoot, EventKind.KeyDown, HandleKeyDown, useCapture: true);
+        }
+    }
+
+    protected override void OnUnmounting()
+    {
+        if (!_attachedHiddenScopeRoot.IsNone && MountedArena is { } arena && arena.IsAlive(_attachedHiddenScopeRoot))
+        {
+            arena.RemoveEventListener(_attachedHiddenScopeRoot, EventKind.TextInput, HandleAmbientTextInput, useCapture: true);
+            arena.RemoveEventListener(_attachedHiddenScopeRoot, EventKind.KeyDown, HandleKeyDown, useCapture: true);
+        }
+        _attachedHiddenScopeRoot = NodeId.None;
+        base.OnUnmounting();
     }
 
     protected override void RegisterOwnStyleSheet(
@@ -179,10 +206,15 @@ public partial class ArcBarcodeScannerInput
             _statusNotice.Value = $"Scanned: {rec.Payload}";
             if (ClearInputOnWedgeScan && rec.Source == BarcodeScanSource.KeyboardWedge)
             {
+                var prev = _draft.Peek();
                 _draft.Value = _preBurstValue;
                 if (MountedArena is { } a && !InputNode.IsNone && a.IsAlive(InputNode))
                 {
                     a.SetText(InputNode, _preBurstValue);
+                }
+                if (!string.Equals(prev, _preBurstValue, StringComparison.Ordinal))
+                {
+                    OnValueChange?.Invoke(_preBurstValue);
                 }
             }
             OnScanCompleted?.Invoke(rec);

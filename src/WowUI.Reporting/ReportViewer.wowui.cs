@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using WowUI.Core;
 using WowUI.Platform.Abstractions;
+using WowUI.Reactive;
 
 namespace WowUI.Reporting;
 
@@ -19,17 +20,54 @@ public partial class ReportViewer
 
     private static readonly ReportDocumentEngine DefaultEngine = new();
 
+    private ReactiveScheduler? _mountedScheduler;
+    private ReportDefinition? _cachedDef;
+    private IReportDataSource? _cachedDataSource;
+    private IReadOnlyDictionary<string, ReportValue>? _cachedParameters;
+    private ReportDocumentEngine? _cachedEngine;
+    private int _cachedRevision = int.MinValue;
+    private int _manualInvalidateCounter;
+    private int _cachedInvalidateCounter = -1;
+    private ReportRenderedDocument? _cachedDocument;
+
     /// <summary>Optional <see cref="NodeArena"/> used to resolve ambient <see cref="IPrintService"/> when <see cref="PrintService"/> is unset.</summary>
     public NodeArena? HostArena { get; set; }
+
+    /// <summary>Forces the next read of <see cref="RenderedDocument"/> to re-evaluate the report definition.</summary>
+    public void InvalidateCache() => _manualInvalidateCounter++;
 
     /// <summary>Evaluated &amp; paginated <see cref="ReportRenderedDocument"/> for the current <see cref="Definition"/> and <see cref="DataSource"/>.</summary>
     public ReportRenderedDocument RenderedDocument
     {
         get
         {
-            var def = Definition ?? new ReportDefinition { Title = "Empty Report" };
+            var def = Definition;
+            var ds = DataSource;
+            var prm = Parameters;
             var eng = Engine ?? DefaultEngine;
-            return eng.Render(def, DataSource, Parameters);
+            var rev = Revision;
+
+            if (_cachedDocument is not null
+                && ReferenceEquals(_cachedDef, def)
+                && ReferenceEquals(_cachedDataSource, ds)
+                && ReferenceEquals(_cachedParameters, prm)
+                && ReferenceEquals(_cachedEngine, eng)
+                && _cachedRevision == rev
+                && _cachedInvalidateCounter == _manualInvalidateCounter)
+            {
+                return _cachedDocument;
+            }
+
+            var effectiveDef = def ?? new ReportDefinition { Title = "Empty Report" };
+            var rendered = eng.Render(effectiveDef, ds, prm);
+            _cachedDef = def;
+            _cachedDataSource = ds;
+            _cachedParameters = prm;
+            _cachedEngine = eng;
+            _cachedRevision = rev;
+            _cachedInvalidateCounter = _manualInvalidateCounter;
+            _cachedDocument = rendered;
+            return rendered;
         }
     }
 
@@ -54,6 +92,7 @@ public partial class ReportViewer
         get
         {
             var doc = RenderedDocument;
+            if (doc.Pages.Count == 0) return 0f;
             var page = doc.Pages[Math.Clamp(NormalizedCurrentPage - 1, 0, doc.Pages.Count - 1)];
             return MathF.Round(page.WidthMm * 2.2f * (ClampZoom(ZoomPercent) / 100f));
         }
@@ -64,6 +103,7 @@ public partial class ReportViewer
         get
         {
             var doc = RenderedDocument;
+            if (doc.Pages.Count == 0) return 0f;
             var page = doc.Pages[Math.Clamp(NormalizedCurrentPage - 1, 0, doc.Pages.Count - 1)];
             return MathF.Round(page.HeightMm * 1.1f * (ClampZoom(ZoomPercent) / 100f));
         }
@@ -86,42 +126,48 @@ public partial class ReportViewer
                 }
             }
 
+            if (texts.Count == 0) return [];
+
+            // Strictly transitive lexical sort by (YMm, XMm), followed by horizontal row clustering and XMm sort per row.
             texts.Sort(static (a, b) =>
             {
-                var dy = a.YMm - b.YMm;
-                if (MathF.Abs(dy) > 1.8f) return dy < 0f ? -1 : 1;
-                return a.XMm.CompareTo(b.XMm);
+                var cy = a.YMm.CompareTo(b.YMm);
+                return cy != 0 ? cy : a.XMm.CompareTo(b.XMm);
             });
 
             var lines = new List<ViewerLineItem>();
+            var rowBuffer = new List<PrintablePageElement>(8);
             var sb = new StringBuilder();
-            var rowY = float.NaN;
-            var bold = false;
+            var rowAnchorY = texts[0].YMm;
+
+            void FlushRowBuffer()
+            {
+                if (rowBuffer.Count == 0) return;
+                rowBuffer.Sort(static (a, b) => a.XMm.CompareTo(b.XMm));
+                sb.Clear();
+                var bold = false;
+                for (var r = 0; r < rowBuffer.Count; r++)
+                {
+                    if (r > 0) sb.Append("   ");
+                    sb.Append(rowBuffer[r].Text);
+                    bold |= rowBuffer[r].Bold;
+                }
+                lines.Add(new ViewerLineItem(lines.Count, sb.ToString(), bold));
+                rowBuffer.Clear();
+            }
+
             for (var i = 0; i < texts.Count; i++)
             {
                 var el = texts[i];
-                if (float.IsNaN(rowY) || MathF.Abs(el.YMm - rowY) > 1.8f)
+                if (rowBuffer.Count > 0 && el.YMm - rowAnchorY > 1.8f)
                 {
-                    if (sb.Length > 0)
-                    {
-                        lines.Add(new ViewerLineItem(lines.Count, sb.ToString(), bold));
-                        sb.Clear();
-                    }
-                    rowY = el.YMm;
-                    bold = el.Bold;
+                    FlushRowBuffer();
+                    rowAnchorY = el.YMm;
                 }
-                else
-                {
-                    sb.Append("   ");
-                    bold |= el.Bold;
-                }
-                sb.Append(el.Text);
+                rowBuffer.Add(el);
             }
 
-            if (sb.Length > 0)
-            {
-                lines.Add(new ViewerLineItem(lines.Count, sb.ToString(), bold));
-            }
+            FlushRowBuffer();
             return lines;
         }
     }
@@ -171,10 +217,35 @@ public partial class ReportViewer
     public async Task<PrintJobResult> PrintAsync(CancellationToken cancellationToken = default)
     {
         var doc = RenderedDocument;
-        var svc = PrintService ?? PrintAmbient.TryGet(HostArena) ?? UnsupportedPrintService.Instance;
+        var svc = PrintService ?? PrintAmbient.TryGet(HostArena ?? HostNodeArena) ?? UnsupportedPrintService.Instance;
+        var scheduler = _mountedScheduler;
         var res = await svc.PrintAsync(doc.CreatePrintPayload(), doc.PrintOptions, cancellationToken).ConfigureAwait(false);
-        OnPrintCompleted?.Invoke(res);
+        var callback = OnPrintCompleted;
+        if (callback is not null)
+        {
+            if (scheduler is not null && !scheduler.CheckAccess())
+            {
+                scheduler.PostToFrame(() => callback(res));
+            }
+            else
+            {
+                callback(res);
+            }
+        }
         return res;
+    }
+
+    protected override void OnMounted()
+    {
+        _mountedScheduler = ReactiveScheduler.Current;
+        base.OnMounted();
+    }
+
+    protected override void OnUnmounting()
+    {
+        _mountedScheduler = null;
+        _cachedDocument = null;
+        base.OnUnmounting();
     }
 
     private void HandlePrevClick(RoutedEvent evt) { _ = evt; PrevPage(); }

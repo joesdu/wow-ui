@@ -110,10 +110,46 @@ internal static class WowUiFormatter
             returnTemplateLine = ComputeLineOfOffset(fullSource, retStartOffset);
         }
 
+        var inMultiLineVerbatimString = false;
+        var multiLineRawQuoteCount = 0;
+
         for (var i = 0; i < rawLines.Count; i++)
         {
             var raw = rawLines[i];
             var trimmed = raw.Trim();
+
+            // Preserve interior lines of multi-line raw ("""...""") and verbatim (@"...") string literals untouched!
+            if (multiLineRawQuoteCount >= 3)
+            {
+                result.Add(raw);
+                if (ClosesRawStringOnLine(raw, multiLineRawQuoteCount))
+                {
+                    multiLineRawQuoteCount = 0;
+                }
+                continue;
+            }
+
+            if (inMultiLineVerbatimString)
+            {
+                result.Add(raw);
+                if (ClosesVerbatimStringOnLine(raw, out var resumeOffset))
+                {
+                    inMultiLineVerbatimString = false;
+                    if (resumeOffset < raw.Length)
+                    {
+                        var tailNet = CountNetBraces(raw[resumeOffset..], out var tailComment, out _, out var tailVerbatim, out var tailRawQuotes);
+                        if (tailComment) inBlockComment = true;
+                        if (tailVerbatim) inMultiLineVerbatimString = true;
+                        if (tailRawQuotes >= 3) multiLineRawQuoteCount = tailRawQuotes;
+                        if (mode == SectionMode.CSharp)
+                        {
+                            indentLevel = Math.Max(0, indentLevel + tailNet);
+                            csharpBraceDepth = Math.Max(0, csharpBraceDepth + tailNet);
+                        }
+                    }
+                }
+                continue;
+            }
 
             if (trimmed.Length == 0)
             {
@@ -260,14 +296,20 @@ internal static class WowUiFormatter
                             lineIndent = Math.Max(0, lineIndent - 1);
                         }
 
-                        var formattedCs = trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.StartsWith("/*", StringComparison.Ordinal)
+                        var netBraces = CountNetBraces(trimmed, out var startsComment, out _, out var opensVerbatim, out var opensRawQuotes);
+                        var opensMultiLineString = opensVerbatim || opensRawQuotes >= 3;
+
+                        var formattedCs = trimmed.StartsWith("//", StringComparison.Ordinal)
+                                          || trimmed.StartsWith("/*", StringComparison.Ordinal)
+                                          || opensMultiLineString
                             ? trimmed
                             : FormatCSharpLine(trimmed);
 
                         result.Add(RepeatIndent(indentUnit, lineIndent) + formattedCs);
 
-                        var netBraces = CountNetBraces(trimmed, out var startsComment, out _);
                         if (startsComment) inBlockComment = true;
+                        if (opensVerbatim) inMultiLineVerbatimString = true;
+                        if (opensRawQuotes >= 3) multiLineRawQuoteCount = opensRawQuotes;
                         indentLevel = Math.Max(0, indentLevel + netBraces);
                         csharpBraceDepth = Math.Max(0, csharpBraceDepth + netBraces);
                         if (csharpBraceDepth == 0 && ast.SyntaxKind == WowComponentSyntaxKind.ComponentDeclaration)
@@ -402,36 +444,21 @@ internal static class WowUiFormatter
                 continue;
             }
 
-            // Verbatim / interpolated / regular string or char literal -> copy completely verbatim!
-            if (c == '@' && i + 1 < len && line[i + 1] == '"')
+            // Verbatim / interpolated / raw / regular string or char literal -> copy completely verbatim via WowUiLexer!
+            if (c is '"' or '@' or '$')
             {
                 var start = i;
-                i += 2;
-                while (i < len)
+                if (WowUiLexer.TrySkipCSharpStringLiteral(line, ref i, len))
                 {
-                    if (line[i] == '"')
-                    {
-                        if (i + 1 < len && line[i + 1] == '"') { i += 2; continue; }
-                        i++;
-                        break;
-                    }
-                    i++;
+                    sb.Append(line.AsSpan(start, i - start));
+                    continue;
                 }
-                sb.Append(line.AsSpan(start, i - start));
-                continue;
             }
 
-            if ((c == '$' && i + 1 < len && line[i + 1] == '"') || c == '"' || c == '\'')
+            if (c == '\'')
             {
                 var start = i;
-                var quote = c == '$' ? '"' : c;
-                i += c == '$' ? 2 : 1;
-                while (i < len)
-                {
-                    if (line[i] == '\\' && i + 1 < len) { i += 2; continue; }
-                    if (line[i] == quote) { i++; break; }
-                    i++;
-                }
+                WowUiLexer.SkipCSharpCharLiteral(line, ref i, len);
                 sb.Append(line.AsSpan(start, i - start));
                 continue;
             }
@@ -832,34 +859,186 @@ internal static class WowUiFormatter
     }
 
     private static int CountNetBraces(string line, out bool opensBlockComment, out bool closesBlockComment)
+        => CountNetBraces(line, out opensBlockComment, out closesBlockComment, out _, out _);
+
+    private static int CountNetBraces(
+        string line,
+        out bool opensBlockComment,
+        out bool closesBlockComment,
+        out bool opensMultiLineVerbatim,
+        out int opensMultiLineRawQuotes)
     {
         opensBlockComment = false;
         closesBlockComment = false;
+        opensMultiLineVerbatim = false;
+        opensMultiLineRawQuotes = 0;
         var net = 0;
-        var inQuote = '\0';
-        for (var i = 0; i < line.Length; i++)
+        var len = line.Length;
+        var i = 0;
+        while (i < len)
         {
             var c = line[i];
-            if (inQuote != '\0')
-            {
-                if (c == '\\' && i + 1 < line.Length) { i++; continue; }
-                if (c == inQuote) inQuote = '\0';
-                continue;
-            }
-            if (c == '/' && i + 1 < line.Length && line[i + 1] == '/') break;
-            if (c == '/' && i + 1 < line.Length && line[i + 1] == '*')
+            if (c == '/' && i + 1 < len && line[i + 1] == '/') break;
+            if (c == '/' && i + 1 < len && line[i + 1] == '*')
             {
                 var close = line.IndexOf("*/", i + 2, StringComparison.Ordinal);
                 if (close < 0) { opensBlockComment = true; break; }
-                i = close + 1;
+                i = close + 2;
                 continue;
             }
-            if (c == '*' && i + 1 < line.Length && line[i + 1] == '/') { closesBlockComment = true; i++; continue; }
-            if (c is '"' or '\'') { inQuote = c; continue; }
+            if (c == '*' && i + 1 < len && line[i + 1] == '/')
+            {
+                closesBlockComment = true;
+                i += 2;
+                continue;
+            }
+            if (c == '\'')
+            {
+                WowUiLexer.SkipCSharpCharLiteral(line, ref i, len);
+                continue;
+            }
+            if (c is '"' or '@' or '$')
+            {
+                if (TryInspectStringOnSingleLine(line, ref i, len, out var unclosedVerbatim, out var unclosedRawQuotes))
+                {
+                    if (unclosedVerbatim)
+                    {
+                        opensMultiLineVerbatim = true;
+                        break;
+                    }
+                    if (unclosedRawQuotes >= 3)
+                    {
+                        opensMultiLineRawQuotes = unclosedRawQuotes;
+                        break;
+                    }
+                    continue;
+                }
+            }
             if (c == '{') net++;
             else if (c == '}') net--;
+            i++;
         }
         return net;
+    }
+
+    private static bool TryInspectStringOnSingleLine(
+        string line,
+        ref int pos,
+        int len,
+        out bool unclosedVerbatim,
+        out int unclosedRawQuotes)
+    {
+        unclosedVerbatim = false;
+        unclosedRawQuotes = 0;
+
+        var scan = pos;
+        var isVerbatim = false;
+        if (line[scan] == '@')
+        {
+            isVerbatim = true;
+            scan++;
+            while (scan < len && line[scan] == '$') scan++;
+        }
+        else if (line[scan] == '$')
+        {
+            while (scan < len && line[scan] == '$') scan++;
+            if (scan < len && line[scan] == '@')
+            {
+                isVerbatim = true;
+                scan++;
+            }
+        }
+
+        if (scan >= len || line[scan] != '"')
+        {
+            return false;
+        }
+
+        var qStart = scan;
+        while (scan < len && line[scan] == '"') scan++;
+        var qCount = scan - qStart;
+
+        if (!isVerbatim && qCount >= 3)
+        {
+            // Raw string literal: check if closed by >= qCount quotes on this same line
+            var p = scan;
+            while (p < len)
+            {
+                if (line[p] == '"')
+                {
+                    var run = 0;
+                    while (p < len && line[p] == '"') { run++; p++; }
+                    if (run >= qCount)
+                    {
+                        pos = p;
+                        return true;
+                    }
+                }
+                else
+                {
+                    p++;
+                }
+            }
+            pos = len;
+            unclosedRawQuotes = qCount;
+            return true;
+        }
+
+        if (isVerbatim)
+        {
+            var p = qStart + 1;
+            while (p < len)
+            {
+                if (line[p] == '"')
+                {
+                    if (p + 1 < len && line[p + 1] == '"') { p += 2; continue; }
+                    pos = p + 1;
+                    return true;
+                }
+                p++;
+            }
+            pos = len;
+            unclosedVerbatim = true;
+            return true;
+        }
+
+        return WowUiLexer.TrySkipCSharpStringLiteral(line, ref pos, len);
+    }
+
+    private static bool ClosesRawStringOnLine(string line, int requiredQuotes)
+    {
+        var i = 0;
+        while (i < line.Length)
+        {
+            if (line[i] == '"')
+            {
+                var run = 0;
+                while (i < line.Length && line[i] == '"') { run++; i++; }
+                if (run >= requiredQuotes) return true;
+            }
+            else
+            {
+                i++;
+            }
+        }
+        return false;
+    }
+
+    private static bool ClosesVerbatimStringOnLine(string line, out int afterCloseOffset)
+    {
+        var i = 0;
+        while (i < line.Length)
+        {
+            if (line[i] == '"')
+            {
+                if (i + 1 < line.Length && line[i + 1] == '"') { i += 2; continue; }
+                afterCloseOffset = i + 1;
+                return true;
+            }
+            i++;
+        }
+        afterCloseOffset = line.Length;
+        return false;
     }
 
     private static int FindMatchingOpeningBraceLine(List<string> lines, int closingLine)

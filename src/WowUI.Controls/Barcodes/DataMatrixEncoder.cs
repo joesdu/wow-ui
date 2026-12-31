@@ -64,8 +64,30 @@ public static class DataMatrixEncoder
             return false;
         }
 
-        var utf8 = Encoding.UTF8.GetBytes(text);
-        var dataWords = EncodeAsciiCodewords(utf8);
+        var isLatin1 = true;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] > 0xFF)
+            {
+                isLatin1 = false;
+                break;
+            }
+        }
+
+        List<byte> dataWords;
+        if (isLatin1)
+        {
+            // ISO/IEC 16022 default character interpretation is ISO/IEC 8859-1 (Latin-1).
+            var latin1 = new byte[text.Length];
+            for (var i = 0; i < text.Length; i++) latin1[i] = (byte)text[i];
+            dataWords = EncodeAsciiCodewords(latin1, prependUtf8Eci: false);
+        }
+        else
+        {
+            // Prepend ECI 000026 (UTF-8: codeword 241 followed by 26 + 1 = 27) for characters beyond Latin-1.
+            var utf8 = Encoding.UTF8.GetBytes(text);
+            dataWords = EncodeAsciiCodewords(utf8, prependUtf8Eci: true);
+        }
 
         SymbolSpec? chosen = null;
         for (var i = 0; i < SquareSpecs.Length; i++)
@@ -151,9 +173,14 @@ public static class DataMatrixEncoder
         return true;
     }
 
-    private static List<byte> EncodeAsciiCodewords(ReadOnlySpan<byte> input)
+    private static List<byte> EncodeAsciiCodewords(ReadOnlySpan<byte> input, bool prependUtf8Eci)
     {
-        var list = new List<byte>(input.Length);
+        var list = new List<byte>(input.Length + (prependUtf8Eci ? 2 : 0));
+        if (prependUtf8Eci)
+        {
+            list.Add(241); // ECI Mode
+            list.Add(27);  // ECI 000026 (UTF-8) => 26 + 1
+        }
         var i = 0;
         while (i < input.Length)
         {

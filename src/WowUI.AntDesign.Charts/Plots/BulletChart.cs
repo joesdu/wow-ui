@@ -67,6 +67,10 @@ public sealed class BulletChart : ChartCanvasBase
         context.RegisterLegendItem("Measure", "Measure", measureColor);
         context.RegisterLegendItem("Target", "Target", targetColor);
 
+        var rangesVisible = context.IsSeriesVisible("Ranges");
+        var measureVisible = context.IsSeriesVisible("Measure");
+        var targetVisible = context.IsSeriesVisible("Target");
+
         var titles = new List<string>(data.Count);
         var maxVal = 0.0;
         context.YAxisIsCategorical = true;
@@ -75,7 +79,7 @@ public sealed class BulletChart : ChartCanvasBase
             var d = data[i];
             titles.Add(d.Title);
             context.AddYAxisLabel(d.Title);
-            if (d.Ranges is not null)
+            if (rangesVisible && d.Ranges is not null)
             {
                 for (var r = 0; r < d.Ranges.Length; r++)
                 {
@@ -83,7 +87,7 @@ public sealed class BulletChart : ChartCanvasBase
                 }
             }
 
-            if (d.Measures is not null)
+            if (measureVisible && d.Measures is not null)
             {
                 for (var m = 0; m < d.Measures.Length; m++)
                 {
@@ -91,7 +95,7 @@ public sealed class BulletChart : ChartCanvasBase
                 }
             }
 
-            if (double.IsFinite(d.Target) && d.Target > maxVal) maxVal = d.Target;
+            if (targetVisible && double.IsFinite(d.Target) && d.Target > maxVal) maxVal = d.Target;
         }
 
         var plot = context.PlotBounds;
@@ -114,16 +118,20 @@ public sealed class BulletChart : ChartCanvasBase
             var cy = yScale.GetCenter(i);
 
             // Qualitative background ranges (drawn largest-to-smallest so darker inner bands stack cleanly)
-            if (context.IsSeriesVisible("Ranges") && d.Ranges is { Length: > 0 })
+            if (rangesVisible && d.Ranges is { Length: > 0 })
             {
-                var sortedRanges = (double[])d.Ranges.Clone();
-                Array.Sort(sortedRanges);
-                for (var r = sortedRanges.Length - 1; r >= 0; r--)
+                var finiteRanges = new List<double>(d.Ranges.Length);
+                for (var r = 0; r < d.Ranges.Length; r++)
                 {
-                    var rv = Math.Max(0.0, sortedRanges[r]);
+                    if (double.IsFinite(d.Ranges[r])) finiteRanges.Add(d.Ranges[r]);
+                }
+                finiteRanges.Sort();
+                for (var r = finiteRanges.Count - 1; r >= 0; r--)
+                {
+                    var rv = Math.Max(0.0, finiteRanges[r]);
                     var rx = xScale.Map(rv);
                     var w = MathF.Max(1f, rx - plot.Left);
-                    var alpha = 0.14f + (0.12f * (sortedRanges.Length - 1 - r));
+                    var alpha = 0.14f + (0.12f * (finiteRanges.Count - 1 - r));
                     context.AddLayer(ChartPathBuilder.CreateRectLayer(
                         plot.Left,
                         cy - (rangeH * 0.5f),
@@ -137,12 +145,13 @@ public sealed class BulletChart : ChartCanvasBase
             }
 
             // Foreground measure bars
-            if (context.IsSeriesVisible("Measure") && d.Measures is { Length: > 0 })
+            if (measureVisible && d.Measures is { Length: > 0 })
             {
                 var subH = MathF.Max(3f, measureH / d.Measures.Length);
                 var startY = cy - (measureH * 0.5f);
                 for (var m = 0; m < d.Measures.Length; m++)
                 {
+                    if (!double.IsFinite(d.Measures[m])) continue;
                     var mv = Math.Max(0.0, d.Measures[m]);
                     var mx = xScale.Map(mv);
                     var w = MathF.Max(2f, mx - plot.Left);

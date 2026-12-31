@@ -13,6 +13,7 @@
   IPrintService? PrintService = null,
   int CurrentPage = 1,
   int ZoomPercent = 100,
+  int Revision = 0,
   Action<string, byte[]>? OnExported = null,
   Action<PrintJobResult>? OnPrintCompleted = null
 ) {

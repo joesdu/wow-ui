@@ -86,19 +86,47 @@ public sealed class BoxChart : ChartCanvasBase
 
         var vw = context.CanvasWidth;
         var vh = context.CanvasHeight;
-        var boxW = MathF.Max(8f, xScale.Bandwidth * boxRatio);
-        var capW = boxW * 0.55f;
-
+        var visiblePerCat = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < data.Count; i++)
         {
             var d = data[i];
             var series = string.IsNullOrEmpty(d.Series) ? "Distribution" : d.Series!;
-            if (!context.IsSeriesVisible(series))
+            if (!context.IsSeriesVisible(series)
+                || !double.IsFinite(d.Min)
+                || !double.IsFinite(d.Q1)
+                || !double.IsFinite(d.Median)
+                || !double.IsFinite(d.Q3)
+                || !double.IsFinite(d.Max))
+            {
+                continue;
+            }
+            visiblePerCat[d.Category] = visiblePerCat.TryGetValue(d.Category, out var cnt) ? cnt + 1 : 1;
+        }
+
+        var seenInCat = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < data.Count; i++)
+        {
+            var d = data[i];
+            var series = string.IsNullOrEmpty(d.Series) ? "Distribution" : d.Series!;
+            if (!context.IsSeriesVisible(series)
+                || !double.IsFinite(d.Min)
+                || !double.IsFinite(d.Q1)
+                || !double.IsFinite(d.Median)
+                || !double.IsFinite(d.Q3)
+                || !double.IsFinite(d.Max))
             {
                 continue;
             }
 
-            var cx = xScale.GetCenter(xScale.IndexOf(d.Category));
+            var catCount = visiblePerCat.TryGetValue(d.Category, out var cc) ? Math.Max(1, cc) : 1;
+            var slotIdx = seenInCat.TryGetValue(d.Category, out var si) ? si : 0;
+            seenInCat[d.Category] = slotIdx + 1;
+
+            var bandLeft = xScale.GetCenter(xScale.IndexOf(d.Category)) - (xScale.Bandwidth * 0.5f);
+            var subSlotW = xScale.Bandwidth / catCount;
+            var cx = bandLeft + ((slotIdx + 0.5f) * subSlotW);
+            var boxW = MathF.Max(6f, subSlotW * boxRatio);
+            var capW = boxW * 0.55f;
             var yMin = yScale.Map(d.Min);
             var yQ1 = yScale.Map(d.Q1);
             var yMed = yScale.Map(d.Median);

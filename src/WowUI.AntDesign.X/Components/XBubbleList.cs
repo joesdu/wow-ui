@@ -242,8 +242,26 @@ public sealed class XBubbleList : XDeclarativeComponentBase
                     att.For(
                         () => messageSignal.Value.Attachments,
                         static a => a.Uid,
-                        a => Ui.Text($"{a.Name} ({XFileCard.FormatFileSize(a.SizeBytes)})")
-                            .Class("x-bubble-list-attachment-chip"),
+                        a =>
+                        {
+                            var uid = a.Uid;
+                            return Ui.Text(() =>
+                                {
+                                    var list = messageSignal.Value.Attachments;
+                                    if (list is not null)
+                                    {
+                                        for (var i = 0; i < list.Count; i++)
+                                        {
+                                            if (string.Equals(list[i].Uid, uid, StringComparison.Ordinal))
+                                            {
+                                                return $"{list[i].Name} ({XFileCard.FormatFileSize(list[i].SizeBytes)})";
+                                            }
+                                        }
+                                    }
+                                    return $"{a.Name} ({XFileCard.FormatFileSize(a.SizeBytes)})";
+                                })
+                                .Class("x-bubble-list-attachment-chip");
+                        },
                         StringComparer.Ordinal);
                 }));
 

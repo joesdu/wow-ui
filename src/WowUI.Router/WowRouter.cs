@@ -343,6 +343,14 @@ public sealed class WowRouter : IMobileBackNavigationHandler, IDisposable
         });
     }
 
+    private void RestoreExternalHistoryOnCancel(NavigationTrigger originalTrigger, RouteMatch fromMatch)
+    {
+        if (originalTrigger == NavigationTrigger.External && !string.IsNullOrEmpty(fromMatch.Location.FullPath))
+        {
+            History.Replace(fromMatch.Location.FullPath);
+        }
+    }
+
     internal static IDisposable AttachHostContext(NodeArena arena, WowUIContext hostContext)
     {
         ArenaContexts.AddOrUpdate(arena, hostContext);
@@ -439,6 +447,7 @@ public sealed class WowRouter : IMobileBackNavigationHandler, IDisposable
 
                         if (guardRes.Outcome == NavigationGuardOutcome.Cancel)
                         {
+                            RestoreExternalHistoryOnCancel(trigger, fromMatch);
                             return NotifyCancelled(new NavigationResult(NavigationStatus.Cancelled, fromMatch, guardRes.Reason ?? "Blocked by CanDeactivate guard."));
                         }
                         if (guardRes.Outcome == NavigationGuardOutcome.Redirect && !string.IsNullOrEmpty(guardRes.RedirectUrl))
@@ -464,6 +473,7 @@ public sealed class WowRouter : IMobileBackNavigationHandler, IDisposable
 
                         if (awareRes.Outcome == NavigationGuardOutcome.Cancel)
                         {
+                            RestoreExternalHistoryOnCancel(trigger, fromMatch);
                             return NotifyCancelled(new NavigationResult(NavigationStatus.Cancelled, fromMatch, awareRes.Reason ?? "Blocked by active component."));
                         }
                         if (awareRes.Outcome == NavigationGuardOutcome.Redirect && !string.IsNullOrEmpty(awareRes.RedirectUrl))
@@ -492,6 +502,7 @@ public sealed class WowRouter : IMobileBackNavigationHandler, IDisposable
 
                     if (guardRes.Outcome == NavigationGuardOutcome.Cancel)
                     {
+                        RestoreExternalHistoryOnCancel(trigger, fromMatch);
                         return NotifyCancelled(new NavigationResult(NavigationStatus.Cancelled, fromMatch, guardRes.Reason ?? "Blocked by global BeforeEach guard."));
                     }
                     if (guardRes.Outcome == NavigationGuardOutcome.Redirect && !string.IsNullOrEmpty(guardRes.RedirectUrl))
@@ -521,6 +532,7 @@ public sealed class WowRouter : IMobileBackNavigationHandler, IDisposable
 
                         if (guardRes.Outcome == NavigationGuardOutcome.Cancel)
                         {
+                            RestoreExternalHistoryOnCancel(trigger, fromMatch);
                             return NotifyCancelled(new NavigationResult(NavigationStatus.Cancelled, fromMatch, guardRes.Reason ?? "Blocked by CanActivate guard."));
                         }
                         if (guardRes.Outcome == NavigationGuardOutcome.Redirect && !string.IsNullOrEmpty(guardRes.RedirectUrl))
@@ -541,12 +553,16 @@ public sealed class WowRouter : IMobileBackNavigationHandler, IDisposable
                 if (effectiveDelta != 0)
                 {
                     _ = History.TryGo(effectiveDelta, out _);
+                    if (redirects > 0)
+                    {
+                        History.Replace(candidate.Location.FullPath);
+                    }
                 }
                 else if (effectiveTrigger == NavigationTrigger.Push)
                 {
                     History.Push(candidate.Location.FullPath);
                 }
-                else if (effectiveTrigger == NavigationTrigger.Replace)
+                else if (effectiveTrigger == NavigationTrigger.Replace || (effectiveTrigger == NavigationTrigger.External && redirects > 0))
                 {
                     History.Replace(candidate.Location.FullPath);
                 }

@@ -74,6 +74,10 @@ public sealed unsafe partial class MacOsKeychainSecureStorage : ISecureStorage
         {
             return SecureStorageReadResult.Ok(SecureStorageDefaults.StrictUtf8.GetString(res.Value));
         }
+        catch (System.Text.DecoderFallbackException)
+        {
+            return SecureStorageReadResult.Fail<string>(SecureStorageStatus.Corrupted, "Secret bytes are not valid UTF-8.");
+        }
         finally
         {
             CryptographicOperations.ZeroMemory(res.Value);
@@ -101,9 +105,18 @@ public sealed unsafe partial class MacOsKeychainSecureStorage : ISecureStorage
             return Task.FromResult(SecureStorageWriteResult.Fail(SecureStorageStatus.Unsupported, "macOS Keychain service targets CurrentUser login keychain only."));
         }
 
-        lock (_gate)
+        var serviceName = BuildServiceName(opts);
+        var wrapped = SecureStorageDefaults.WrapWithOptionalEntropy(value.Span, opts.AdditionalEntropy, $"{serviceName}:{key}");
+        try
         {
-            return Task.FromResult(WriteKeychainItem(BuildServiceName(opts), key, value.Span));
+            lock (_gate)
+            {
+                return Task.FromResult(WriteKeychainItem(serviceName, key, wrapped));
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(wrapped);
         }
     }
 
@@ -120,9 +133,36 @@ public sealed unsafe partial class MacOsKeychainSecureStorage : ISecureStorage
             return Task.FromResult(SecureStorageReadResult.Fail<byte[]>(SecureStorageStatus.InvalidKey));
 
         var opts = options ?? SecureStorageOptions.Default;
+        var serviceName = BuildServiceName(opts);
+        SecureStorageReadResult<byte[]> rawRes;
         lock (_gate)
         {
-            return Task.FromResult(ReadKeychainItem(BuildServiceName(opts), key));
+            rawRes = ReadKeychainItem(serviceName, key);
+        }
+        if (!rawRes.Succeeded || rawRes.Value is null)
+        {
+            return Task.FromResult(rawRes);
+        }
+
+        try
+        {
+            if (!SecureStorageDefaults.TryUnwrapOptionalEntropy(
+                    rawRes.Value,
+                    opts.AdditionalEntropy,
+                    $"{serviceName}:{key}",
+                    out var plain,
+                    out var failStatus) || plain is null)
+            {
+                return Task.FromResult(SecureStorageReadResult.Fail<byte[]>(failStatus, "AdditionalEntropy verification failed."));
+            }
+            return Task.FromResult(SecureStorageReadResult.Ok(plain));
+        }
+        finally
+        {
+            if (!ReferenceEquals(rawRes.Value, null) && opts.AdditionalEntropy is { Length: > 0 })
+            {
+                CryptographicOperations.ZeroMemory(rawRes.Value);
+            }
         }
     }
 
@@ -185,7 +225,7 @@ public sealed unsafe partial class MacOsKeychainSecureStorage : ISecureStorage
             cfData = CFDataCreate(0, pBytes, secret.Length);
         }
 
-        var query = CFDictionaryCreateMutable(0, 4, 0, 0);
+        var query = CFDictionaryCreateMutable(0, 4, symbols.KeyCallBacksAddr, symbols.ValueCallBacksAddr);
         try
         {
             CFDictionarySetValue(query, symbols.KSecClass, symbols.KSecClassGenericPassword);
@@ -196,8 +236,8 @@ public sealed unsafe partial class MacOsKeychainSecureStorage : ISecureStorage
             var status = SecItemAdd(query, 0);
             if (status == ErrSecDuplicateItem)
             {
-                var match = CFDictionaryCreateMutable(0, 3, 0, 0);
-                var update = CFDictionaryCreateMutable(0, 1, 0, 0);
+                var match = CFDictionaryCreateMutable(0, 3, symbols.KeyCallBacksAddr, symbols.ValueCallBacksAddr);
+                var update = CFDictionaryCreateMutable(0, 1, symbols.KeyCallBacksAddr, symbols.ValueCallBacksAddr);
                 try
                 {
                     CFDictionarySetValue(match, symbols.KSecClass, symbols.KSecClassGenericPassword);
@@ -239,7 +279,7 @@ public sealed unsafe partial class MacOsKeychainSecureStorage : ISecureStorage
 
         var cfService = CreateCfString(service);
         var cfAccount = CreateCfString(account);
-        var query = CFDictionaryCreateMutable(0, 5, 0, 0);
+        var query = CFDictionaryCreateMutable(0, 5, symbols.KeyCallBacksAddr, symbols.ValueCallBacksAddr);
         nint resultData = 0;
         try
         {
@@ -287,12 +327,20 @@ public sealed unsafe partial class MacOsKeychainSecureStorage : ISecureStorage
 
         var cfService = CreateCfString(service);
         var cfAccount = accountKey is not null ? CreateCfString(accountKey) : 0;
-        var query = CFDictionaryCreateMutable(0, 3, 0, 0);
+        var query = CFDictionaryCreateMutable(0, 4, symbols.KeyCallBacksAddr, symbols.ValueCallBacksAddr);
         try
         {
             CFDictionarySetValue(query, symbols.KSecClass, symbols.KSecClassGenericPassword);
             CFDictionarySetValue(query, symbols.KSecAttrService, cfService);
-            if (cfAccount != 0) CFDictionarySetValue(query, symbols.KSecAttrAccount, cfAccount);
+            if (cfAccount != 0)
+            {
+                CFDictionarySetValue(query, symbols.KSecAttrAccount, cfAccount);
+            }
+            else if (symbols.KSecMatchLimit != 0 && symbols.KSecMatchLimitAll != 0)
+            {
+                // On macOS, SecItemDelete deletes only the first match unless kSecMatchLimitAll is specified.
+                CFDictionarySetValue(query, symbols.KSecMatchLimit, symbols.KSecMatchLimitAll);
+            }
             return SecItemDelete(query) == ErrSecSuccess;
         }
         finally
@@ -321,7 +369,10 @@ public sealed unsafe partial class MacOsKeychainSecureStorage : ISecureStorage
         nint KSecReturnData,
         nint KSecMatchLimit,
         nint KSecMatchLimitOne,
-        nint KCFBooleanTrue);
+        nint KSecMatchLimitAll,
+        nint KCFBooleanTrue,
+        nint KeyCallBacksAddr,
+        nint ValueCallBacksAddr);
 
     [SupportedOSPlatform("macos")]
     private static bool TryResolveSecSymbols(out SecSymbols symbols)
@@ -336,6 +387,9 @@ public sealed unsafe partial class MacOsKeychainSecureStorage : ISecureStorage
         static nint DerefGlobal(nint lib, string sym)
             => NativeLibrary.TryGetExport(lib, sym, out var addr) && addr != 0 ? *(nint*)addr : 0;
 
+        static nint ExportAddr(nint lib, string sym)
+            => NativeLibrary.TryGetExport(lib, sym, out var addr) ? addr : 0;
+
         symbols = new SecSymbols(
             DerefGlobal(secLib, "kSecClass"),
             DerefGlobal(secLib, "kSecClassGenericPassword"),
@@ -345,7 +399,10 @@ public sealed unsafe partial class MacOsKeychainSecureStorage : ISecureStorage
             DerefGlobal(secLib, "kSecReturnData"),
             DerefGlobal(secLib, "kSecMatchLimit"),
             DerefGlobal(secLib, "kSecMatchLimitOne"),
-            DerefGlobal(cfLib, "kCFBooleanTrue"));
+            DerefGlobal(secLib, "kSecMatchLimitAll"),
+            DerefGlobal(cfLib, "kCFBooleanTrue"),
+            ExportAddr(cfLib, "kCFTypeDictionaryKeyCallBacks"),
+            ExportAddr(cfLib, "kCFTypeDictionaryValueCallBacks"));
 
         return symbols.KSecClass != 0 && symbols.KSecClassGenericPassword != 0 && symbols.KSecValueData != 0;
     }

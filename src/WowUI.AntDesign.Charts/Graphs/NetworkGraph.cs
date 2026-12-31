@@ -245,7 +245,8 @@ public sealed class NetworkGraph : ChartCanvasBase
         {
             var (u, v, edge) = activeEdges[i];
             Span<(float X, float Y)> pts = [(screenX[u], screenY[u]), (screenX[v], screenY[v])];
-            var strokeW = Math.Clamp(1f + ((float)Math.Log10(Math.Max(1.0, edge.Weight)) * 0.7f), 1f, 3f);
+            var safeEdgeWeight = double.IsFinite(edge.Weight) ? Math.Max(1.0, edge.Weight) : 1.0;
+            var strokeW = Math.Clamp(1f + ((float)Math.Log10(safeEdgeWeight) * 0.7f), 1f, 3f);
             context.AddLayer(ChartPathBuilder.CreateLineLayer(pts, vw, vh, context.Token.AxisLineColor, strokeW, opacity: 0.65f));
         }
 

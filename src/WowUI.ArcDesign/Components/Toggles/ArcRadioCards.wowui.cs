@@ -31,6 +31,23 @@ public partial class ArcRadioCards<TValue>
         bool Selected,
         bool Disabled);
 
+    private readonly ArcScopedState<TValue?> _value = new(default);
+    private readonly ArcScopedState<bool> _hasValueAssigned = new(false);
+
+    /// <summary>Currently selected card value (supports non-nullable value types without pre-selecting <c>default</c>).</summary>
+    public TValue? Value
+    {
+        get => _value.Value;
+        set
+        {
+            _value.Value = value;
+            _hasValueAssigned.Value = default(TValue) is not null || value is not null;
+        }
+    }
+
+    /// <summary>True when a card value has been explicitly assigned or selected.</summary>
+    public bool HasValue => _hasValueAssigned.Value && (default(TValue) is not null || _value.Value is not null);
+
     /// <summary>True when either <see cref="Disabled"/> or the ambient <see cref="ArcThemeProvider"/> is disabled.</summary>
     public bool EffectiveDisabled => Disabled || AmbientDisabled;
 
@@ -41,6 +58,7 @@ public partial class ArcRadioCards<TValue>
             var opts = Options;
             if (opts is null || opts.Count == 0) return [];
 
+            var hasVal = HasValue;
             var current = Value;
             var groupDisabled = EffectiveDisabled;
             var comparer = EqualityComparer<TValue>.Default;
@@ -55,7 +73,7 @@ public partial class ArcRadioCards<TValue>
                     opt.Description,
                     opt.Icon,
                     opt.Badge,
-                    comparer.Equals(opt.Value, current),
+                    hasVal && comparer.Equals(opt.Value, current),
                     groupDisabled || opt.Disabled);
             }
             return views;
@@ -71,7 +89,7 @@ public partial class ArcRadioCards<TValue>
 
         var target = opts[index];
         if (target.Disabled) return false;
-        if (EqualityComparer<TValue>.Default.Equals(Value, target.Value)) return false;
+        if (HasValue && EqualityComparer<TValue>.Default.Equals(Value, target.Value)) return false;
 
         Value = target.Value;
         OnChange?.Invoke(target.Value);
@@ -81,6 +99,8 @@ public partial class ArcRadioCards<TValue>
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _value.Attach(ref disposables);
+        _hasValueAssigned.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -92,7 +112,7 @@ public partial class ArcRadioCards<TValue>
         {
             if (!arena.IsAlive(rootNode)) return;
             SyncCustomGridColumns(arena, rootNode);
-            var valText = Value is not null ? Value.ToString() : string.Empty;
+            var valText = HasValue && Value is not null ? Value.ToString() : string.Empty;
             ApplyRootSemantics(
                 arena,
                 rootNode,
@@ -146,12 +166,15 @@ public partial class ArcRadioCards<TValue>
         };
         if (step == 0) return;
 
-        var comparer = EqualityComparer<TValue>.Default;
-        var cur = Value;
         var curIdx = -1;
-        for (var i = 0; i < opts.Count; i++)
+        if (HasValue)
         {
-            if (comparer.Equals(opts[i].Value, cur)) { curIdx = i; break; }
+            var comparer = EqualityComparer<TValue>.Default;
+            var cur = Value;
+            for (var i = 0; i < opts.Count; i++)
+            {
+                if (comparer.Equals(opts[i].Value, cur)) { curIdx = i; break; }
+            }
         }
 
         for (var attempt = 1; attempt <= opts.Count; attempt++)

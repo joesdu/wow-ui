@@ -141,6 +141,7 @@ public partial class ArcTabs
             SemanticsTree.SetSemantics(arena, _tabListNode, role: SemanticsRole.Tab, name: "Tabs");
         }
 
+        WowSlot? mountedSlot = null;
         disposables.Add(new ReactiveEffect(() =>
         {
             var items = Items;
@@ -151,20 +152,32 @@ public partial class ArcTabs
             ApplyRootSemantics(arena, rootNode, role: SemanticsRole.Group, name: "Tabs", value: current?.Key);
             SyncTabItemSemantics(arena, items, activeKey);
 
+            var nextSlot = current?.Content;
+            if (ReferenceEquals(mountedSlot, nextSlot))
+            {
+                return;
+            }
+
             _activeContentSlot?.Dispose();
             _activeContentSlot = null;
+            mountedSlot = nextSlot;
 
-            if (current?.Content is { } slot && !_paneHostNode.IsNone && arena.IsAlive(_paneHostNode))
+            if (nextSlot is { } slot && !_paneHostNode.IsNone && arena.IsAlive(_paneHostNode))
             {
-                var anchor = new AnchorSlot(arena, _paneHostNode);
-                anchor.Mount(slot);
-                _activeContentSlot = anchor;
-                StyleResolver.ResolveTree(arena, _paneHostNode);
+                _ = ReactiveScheduler.RunUntracked(() =>
+                {
+                    var anchor = new AnchorSlot(arena, _paneHostNode);
+                    anchor.Mount(slot);
+                    _activeContentSlot = anchor;
+                    StyleResolver.ResolveTree(arena, _paneHostNode);
+                    return (byte)0;
+                });
             }
         }, scheduler));
 
         disposables.Add(new ActionDisposable(() =>
         {
+            mountedSlot = null;
             _activeContentSlot?.Dispose();
             _activeContentSlot = null;
         }));

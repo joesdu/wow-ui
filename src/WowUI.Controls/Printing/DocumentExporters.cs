@@ -137,7 +137,10 @@ public static class XlsxExporter
         var sb = new StringBuilder(Math.Max(1024, (sheet.Rows.Count + 4) * Math.Max(1, cols.Count) * 48));
         sb.Append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""");
         sb.Append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""");
-        sb.Append("""<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""");
+        if (cols.Count > 0)
+        {
+            sb.Append("""<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""");
+        }
 
         if (cols.Count > 0)
         {
@@ -237,19 +240,39 @@ public static class XlsxExporter
 
     private static string SanitizeSheetName(string? raw, int index, HashSet<string> used)
     {
-        var name = string.IsNullOrWhiteSpace(raw) ? $"Sheet{index}" : raw.Trim();
+        var name = string.IsNullOrWhiteSpace(raw) ? $"Sheet{index}" : raw.Trim().Trim('\'');
         ReadOnlySpan<char> forbidden = ['\\', '/', '?', '*', '[', ']', ':'];
-        var sb = new StringBuilder(Math.Min(31, name.Length));
-        for (var i = 0; i < name.Length && sb.Length < 28; i++)
+        var sb = new StringBuilder(Math.Min(31, Math.Max(8, name.Length)));
+        for (var i = 0; i < name.Length && sb.Length < 31; i++)
         {
             var ch = name[i];
+            if (ch < 0x20 || ch is (char)0xFFFE or (char)0xFFFF || char.IsSurrogate(ch)) continue;
             sb.Append(forbidden.IndexOf(ch) >= 0 ? '_' : ch);
         }
-        var candidate = sb.Length == 0 ? $"Sheet{index}" : sb.ToString();
+        var candidate = sb.ToString().Trim().Trim('\'');
+        if (candidate.Length == 0)
+        {
+            candidate = string.Create(CultureInfo.InvariantCulture, $"Sheet{index}");
+        }
+        else if (candidate.Equals("History", StringComparison.OrdinalIgnoreCase))
+        {
+            // Excel reserves "History" internally and rejects workbooks with a sheet named "History".
+            candidate = "History_Sheet";
+        }
+
         if (used.Add(candidate)) return candidate;
-        var dedup = $"{candidate}_{index}";
-        used.Add(dedup);
-        return dedup;
+
+        var suffixNum = 2;
+        while (true)
+        {
+            var suffix = string.Create(CultureInfo.InvariantCulture, $"_{suffixNum}");
+            var maxBaseLen = Math.Max(1, 31 - suffix.Length);
+            var basePart = candidate.Length > maxBaseLen ? candidate[..maxBaseLen].TrimEnd('\'') : candidate;
+            if (basePart.Length == 0) basePart = "S";
+            var dedup = basePart + suffix;
+            if (used.Add(dedup)) return dedup;
+            suffixNum++;
+        }
     }
 
     internal static string EscapeXml(string? text)
@@ -267,7 +290,15 @@ public static class XlsxExporter
                 case '"': sb.Append("&quot;"); break;
                 case '\'': sb.Append("&apos;"); break;
                 default:
-                    if (ch is '\t' or '\n' or '\r' || ch >= 0x20)
+                    if (char.IsHighSurrogate(ch))
+                    {
+                        if (i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                        {
+                            sb.Append(ch).Append(text[++i]);
+                        }
+                    }
+                    else if (!char.IsLowSurrogate(ch)
+                             && (ch is '\t' or '\n' or '\r' || (ch >= 0x20 && ch <= 0xD7FF) || (ch >= 0xE000 && ch <= 0xFFFD)))
                     {
                         sb.Append(ch);
                     }
@@ -348,7 +379,7 @@ public static class PdfExporter
         WriteAscii(ms, "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\nendobj\n");
 
         offsets[6] = (int)ms.Position;
-        WriteAscii(ms, "6 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [7 0 R] >>\nendobj\n");
+        WriteAscii(ms, "6 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UTF16-H /DescendantFonts [7 0 R] >>\nendobj\n");
 
         offsets[7] = (int)ms.Position;
         WriteAscii(ms, "7 0 obj\n<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /DW 1000 >>\nendobj\n");
@@ -402,6 +433,11 @@ public static class PdfExporter
         for (var i = 0; i < page.Elements.Count; i++)
         {
             var el = page.Elements[i];
+            if (!float.IsFinite(el.XMm) || !float.IsFinite(el.YMm) || !float.IsFinite(el.WidthMm) || !float.IsFinite(el.HeightMm))
+            {
+                continue;
+            }
+
             var (calXMm, calYMm) = calibration.TransformPoint(el.XMm, el.YMm);
             var calWMm = el.WidthMm * calibration.SafeScaleX;
             var calHMm = el.HeightMm * calibration.SafeScaleY;
@@ -441,11 +477,41 @@ public static class PdfExporter
 
                 case PrintableElementKind.Line:
                 {
-                    var (sr, sg, sbCol) = UnpackRgbNormalized(el.StrokeRgba != 0 ? el.StrokeRgba : 0x64748BFFu, colorMode);
+                    var (sr, sg, sbCol) = UnpackRgbNormalized((el.StrokeRgba & 0xFFu) > 0 ? el.StrokeRgba : 0x64748BFFu, colorMode);
                     var lw = MathF.Max(0.25f, el.StrokeWidthMm * MmToPt);
-                    var x2Pt = xPt + wPt;
-                    var y2Pt = yTopPt - hPt;
+                    var isHorizontalDivider = calHMm <= MathF.Max(1.0f, el.StrokeWidthMm * 2.5f) && calWMm > calHMm * 2f;
+                    var isVerticalDivider = calWMm <= MathF.Max(1.0f, el.StrokeWidthMm * 2.5f) && calHMm > calWMm * 2f;
+                    var x2Pt = isVerticalDivider ? xPt : (xPt + wPt);
+                    var y2Pt = isHorizontalDivider ? yTopPt : (yTopPt - hPt);
                     sb.Append(inv, $"q {sr:0.###} {sg:0.###} {sbCol:0.###} RG {lw:0.##} w {xPt:0.##} {yTopPt:0.##} m {x2Pt:0.##} {y2Pt:0.##} l S Q\n");
+                    break;
+                }
+
+                case PrintableElementKind.Image when el.ImageRgba is not null && el.ImagePixelWidth > 0 && el.ImagePixelHeight > 0 && wPt > 0.1f && hPt > 0.1f:
+                {
+                    var imgW = el.ImagePixelWidth;
+                    var imgH = el.ImagePixelHeight;
+                    var pixelCount = (long)imgW * imgH;
+                    if (pixelCount > 0 && el.ImageRgba.Length >= pixelCount * 4L)
+                    {
+                        sb.Append(inv, $"q {wPt:0.##} 0 0 {hPt:0.##} {xPt:0.##} {yBottomPt:0.##} cm BI /W {imgW} /H {imgH} /CS /DeviceRGB /BPC 8 /F /AHx ID\n");
+                        var totalBytes = (int)(pixelCount * 4L);
+                        for (var p = 0; p < totalBytes; p += 4)
+                        {
+                            var a = el.ImageRgba[p + 3];
+                            // Alpha-composite against white PDF paper background
+                            var r = (byte)(((el.ImageRgba[p] * a) + (255 * (255 - a))) / 255);
+                            var g = (byte)(((el.ImageRgba[p + 1] * a) + (255 * (255 - a))) / 255);
+                            var b = (byte)(((el.ImageRgba[p + 2] * a) + (255 * (255 - a))) / 255);
+                            if (colorMode == PrintColorMode.Monochrome)
+                            {
+                                var lum = (byte)Math.Clamp((int)MathF.Round((0.299f * r) + (0.587f * g) + (0.114f * b)), 0, 255);
+                                r = g = b = lum;
+                            }
+                            sb.Append(inv, $"{r:X2}{g:X2}{b:X2}");
+                        }
+                        sb.Append("> EI Q\n");
+                    }
                     break;
                 }
 
@@ -453,8 +519,8 @@ public static class PdfExporter
                 {
                     var fontSize = Math.Clamp(el.FontSizePt * calibration.SafeScaleY, 5f, 72f);
                     var (tr, tg, tb) = UnpackRgbNormalized(el.ForegroundRgba, colorMode);
-                    var hasNonAscii = ContainsNonAscii(el.Text);
-                    var fontKey = hasNonAscii ? "/F4" : (el.Monospace ? "/F3" : (el.Bold ? "/F2" : "/F1"));
+                    var needsCidFont = RequiresUnicodeCidFont(el.Text);
+                    var fontKey = needsCidFont ? "/F4" : (el.Monospace ? "/F3" : (el.Bold ? "/F2" : "/F1"));
 
                     var approxTextW = EstimateTextWidthPt(el.Text, fontSize);
                     var tx = el.TextAlign switch
@@ -466,13 +532,13 @@ public static class PdfExporter
                     var ty = yTopPt - (fontSize * 0.88f);
 
                     sb.Append(inv, $"BT {fontKey} {fontSize:0.##} Tf {tr:0.###} {tg:0.###} {tb:0.###} rg {tx:0.##} {ty:0.##} Td ");
-                    if (hasNonAscii)
+                    if (needsCidFont)
                     {
                         AppendUtf16HexPdfString(sb, el.Text);
                     }
                     else
                     {
-                        AppendAsciiPdfString(sb, el.Text);
+                        AppendWinAnsiPdfString(sb, el.Text);
                     }
                     sb.Append(" Tj ET\n");
                     break;
@@ -483,13 +549,61 @@ public static class PdfExporter
         return sb.ToString();
     }
 
-    private static bool ContainsNonAscii(string s)
+    private static bool RequiresUnicodeCidFont(string s)
     {
         for (var i = 0; i < s.Length; i++)
         {
-            if (s[i] > 0x7E) return true;
+            var ch = s[i];
+            if (ch is '\r' or '\n' or '\t' || ch < 0x20) continue;
+            if (!TryMapWinAnsiByte(ch, out _)) return true;
         }
         return false;
+    }
+
+    private static bool TryMapWinAnsiByte(char ch, out byte code)
+    {
+        if (ch >= 0x20 && ch <= 0x7E)
+        {
+            code = (byte)ch;
+            return true;
+        }
+        if (ch >= 0xA0 && ch <= 0xFF)
+        {
+            code = (byte)ch;
+            return true;
+        }
+        code = ch switch
+        {
+            '\u20AC' => 0x80, // €
+            '\u201A' => 0x82, // ‚
+            '\u0192' => 0x83, // ƒ
+            '\u201E' => 0x84, // „
+            '\u2026' => 0x85, // …
+            '\u2020' => 0x86, // †
+            '\u2021' => 0x87, // ‡
+            '\u02C6' => 0x88, // ˆ
+            '\u2030' => 0x89, // ‰
+            '\u0160' => 0x8A, // Š
+            '\u2039' => 0x8B, // ‹
+            '\u0152' => 0x8C, // Œ
+            '\u017D' => 0x8E, // Ž
+            '\u2018' => 0x91, // ‘
+            '\u2019' => 0x92, // ’
+            '\u201C' => 0x93, // “
+            '\u201D' => 0x94, // ”
+            '\u2022' => 0x95, // •
+            '\u2013' => 0x96, // –
+            '\u2014' => 0x97, // —
+            '\u02DC' => 0x98, // ˜
+            '\u2122' => 0x99, // ™
+            '\u0161' => 0x9A, // š
+            '\u203A' => 0x9B, // ›
+            '\u0153' => 0x9C, // œ
+            '\u017E' => 0x9E, // ž
+            '\u0178' => 0x9F, // Ÿ
+            _ => 0
+        };
+        return code != 0;
     }
 
     private static float EstimateTextWidthPt(string text, float fontSizePt)
@@ -497,20 +611,46 @@ public static class PdfExporter
         var units = 0f;
         for (var i = 0; i < text.Length; i++)
         {
-            units += text[i] > 0xFF ? 1.0f : 0.54f;
+            units += TryMapWinAnsiByte(text[i], out _) ? 0.54f : 1.0f;
         }
         return units * fontSizePt;
     }
 
-    private static void AppendAsciiPdfString(StringBuilder sb, string text)
+    private static void AppendWinAnsiPdfString(StringBuilder sb, string text)
     {
         sb.Append('(');
         for (var i = 0; i < text.Length; i++)
         {
             var ch = text[i];
-            if (ch is '(' or ')' or '\\') sb.Append('\\').Append(ch);
-            else if (ch >= 0x20 && ch <= 0x7E) sb.Append(ch);
-            else if (ch is '\t') sb.Append("  ");
+            if (ch is '(' or ')' or '\\')
+            {
+                sb.Append('\\').Append(ch);
+            }
+            else if (ch >= 0x20 && ch <= 0x7E)
+            {
+                sb.Append(ch);
+            }
+            else if (ch is '\t')
+            {
+                sb.Append("  ");
+            }
+            else if (ch is '\r')
+            {
+                if (i + 1 < text.Length && text[i + 1] == '\n') i++;
+                sb.Append(' ');
+            }
+            else if (ch is '\n')
+            {
+                sb.Append(' ');
+            }
+            else if (TryMapWinAnsiByte(ch, out var winAnsi))
+            {
+                // PDF octal byte escape \ddd
+                sb.Append('\\')
+                  .Append((char)('0' + ((winAnsi >> 6) & 7)))
+                  .Append((char)('0' + ((winAnsi >> 3) & 7)))
+                  .Append((char)('0' + (winAnsi & 7)));
+            }
         }
         sb.Append(')');
     }
@@ -520,10 +660,19 @@ public static class PdfExporter
         sb.Append('<');
         for (var i = 0; i < text.Length; i++)
         {
-            ushort code = text[i];
-            if (code >= 0x20)
+            var ch = text[i];
+            if (ch == '\r')
             {
-                sb.Append(CultureInfo.InvariantCulture, $"{code:X4}");
+                if (i + 1 < text.Length && text[i + 1] == '\n') i++;
+                sb.Append("0020");
+            }
+            else if (ch is '\n' or '\t')
+            {
+                sb.Append("0020");
+            }
+            else if (ch >= 0x20)
+            {
+                sb.Append(CultureInfo.InvariantCulture, $"{(ushort)ch:X4}");
             }
         }
         sb.Append('>');
@@ -622,10 +771,13 @@ public static class HtmlExporter
         ArgumentNullException.ThrowIfNull(pages);
         var opts = options ?? new PrintOptions();
         var cal = opts.OverlayCalibration ?? PrintOverlayCalibration.Identity;
+        var (wMm, hMm) = opts.PaperSize.GetEffectiveSizeMm(opts.Orientation);
         var sb = new StringBuilder(2048);
         sb.Append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\" />\n");
         sb.Append(CultureInfo.InvariantCulture, $"<title>{XlsxExporter.EscapeXml(opts.DocumentTitle)}</title>\n<style>\n");
+        sb.Append(CultureInfo.InvariantCulture, $"@page {{ size: {wMm:0.#}mm {hMm:0.#}mm; margin: 0; }}\n");
         sb.Append(".wow-print-page { position: relative; background: #fff; margin: 0 auto 16px auto; box-shadow: 0 1px 4px rgba(0,0,0,.15); overflow: hidden; page-break-after: always; }\n");
+        sb.Append("@media print { .wow-print-page { margin: 0; box-shadow: none; } }\n");
         sb.Append(".wow-print-el { position: absolute; box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; white-space: nowrap; overflow: hidden; }\n");
         sb.Append("</style>\n</head>\n<body>\n");
 
@@ -636,6 +788,11 @@ public static class HtmlExporter
             for (var i = 0; i < page.Elements.Count; i++)
             {
                 var el = page.Elements[i];
+                if (!float.IsFinite(el.XMm) || !float.IsFinite(el.YMm) || !float.IsFinite(el.WidthMm) || !float.IsFinite(el.HeightMm))
+                {
+                    continue;
+                }
+
                 var (cx, cy) = cal.TransformPoint(el.XMm, el.YMm);
                 var cw = el.WidthMm * cal.SafeScaleX;
                 var ch = el.HeightMm * cal.SafeScaleY;
@@ -643,20 +800,35 @@ public static class HtmlExporter
                 if (el.Kind == PrintableElementKind.Rectangle)
                 {
                     var bg = (el.FillRgba & 0xFFu) > 0 ? FormatCssRgba(el.FillRgba) : "transparent";
-                    var bd = (el.StrokeRgba & 0xFFu) > 0 ? $"{el.StrokeWidthMm:0.##}mm solid {FormatCssRgba(el.StrokeRgba)}" : "none";
+                    var bd = (el.StrokeRgba & 0xFFu) > 0 ? string.Create(CultureInfo.InvariantCulture, $"{el.StrokeWidthMm:0.##}mm solid {FormatCssRgba(el.StrokeRgba)}") : "none";
                     sb.Append(CultureInfo.InvariantCulture, $"<div class=\"wow-print-el\" style=\"left:{cx:0.##}mm;top:{cy:0.##}mm;width:{cw:0.##}mm;height:{ch:0.##}mm;background:{bg};border:{bd}\"></div>\n");
                 }
                 else if (el.Kind == PrintableElementKind.Line)
                 {
-                    var col = FormatCssRgba(el.StrokeRgba != 0 ? el.StrokeRgba : 0x64748BFFu);
-                    sb.Append(CultureInfo.InvariantCulture, $"<div class=\"wow-print-el\" style=\"left:{cx:0.##}mm;top:{cy:0.##}mm;width:{MathF.Max(0.3f, cw):0.##}mm;height:{MathF.Max(0.3f, ch):0.##}mm;background:{col}\"></div>\n");
+                    var col = FormatCssRgba((el.StrokeRgba & 0xFFu) > 0 ? el.StrokeRgba : 0x64748BFFu);
+                    var strokeMm = MathF.Max(0.25f, el.StrokeWidthMm);
+                    var isHorizontal = ch <= MathF.Max(1.0f, strokeMm * 2.5f) && cw > ch * 2f;
+                    var lineW = isHorizontal ? MathF.Max(0.3f, cw) : MathF.Max(strokeMm, cw);
+                    var lineH = isHorizontal ? strokeMm : MathF.Max(0.3f, ch);
+                    sb.Append(CultureInfo.InvariantCulture, $"<div class=\"wow-print-el\" style=\"left:{cx:0.##}mm;top:{cy:0.##}mm;width:{lineW:0.##}mm;height:{lineH:0.##}mm;background:{col}\"></div>\n");
+                }
+                else if (el.Kind == PrintableElementKind.Image && el.ImageRgba is not null && el.ImagePixelWidth > 0 && el.ImagePixelHeight > 0)
+                {
+                    var pixelBytes = (long)el.ImagePixelWidth * el.ImagePixelHeight * 4L;
+                    if (el.ImageRgba.Length >= pixelBytes)
+                    {
+                        var pngBytes = PngPageExporter.EncodeRgbaToPng(el.ImageRgba, el.ImagePixelWidth, el.ImagePixelHeight);
+                        var b64 = Convert.ToBase64String(pngBytes);
+                        sb.Append(CultureInfo.InvariantCulture, $"<img class=\"wow-print-el\" alt=\"\" src=\"data:image/png;base64,{b64}\" style=\"left:{cx:0.##}mm;top:{cy:0.##}mm;width:{cw:0.##}mm;height:{ch:0.##}mm;object-fit:fill\" />\n");
+                    }
                 }
                 else if (el.Kind == PrintableElementKind.Text && !string.IsNullOrEmpty(el.Text))
                 {
                     var fg = FormatCssRgba(el.ForegroundRgba);
                     var fw = el.Bold ? "600" : "400";
                     var ta = AlignCss(el.TextAlign);
-                    sb.Append(CultureInfo.InvariantCulture, $"<div class=\"wow-print-el\" style=\"left:{cx:0.##}mm;top:{cy:0.##}mm;width:{cw:0.##}mm;height:{ch:0.##}mm;color:{fg};font-size:{el.FontSizePt * cal.SafeScaleY:0.##}pt;font-weight:{fw};text-align:{ta}\">{XlsxExporter.EscapeXml(el.Text)}</div>\n");
+                    var ff = el.Monospace ? ";font-family:Consolas,'Courier New',monospace" : string.Empty;
+                    sb.Append(CultureInfo.InvariantCulture, $"<div class=\"wow-print-el\" style=\"left:{cx:0.##}mm;top:{cy:0.##}mm;width:{cw:0.##}mm;height:{ch:0.##}mm;color:{fg};font-size:{el.FontSizePt * cal.SafeScaleY:0.##}pt;font-weight:{fw};text-align:{ta}{ff}\">{XlsxExporter.EscapeXml(el.Text)}</div>\n");
                 }
             }
             sb.Append("</section>\n");
@@ -678,7 +850,12 @@ public static class HtmlExporter
         var r = (rgba >> 24) & 0xFFu;
         var g = (rgba >> 16) & 0xFFu;
         var b = (rgba >> 8) & 0xFFu;
-        return string.Create(CultureInfo.InvariantCulture, $"#{r:X2}{g:X2}{b:X2}");
+        var a = rgba & 0xFFu;
+        if (a >= 255u)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"#{r:X2}{g:X2}{b:X2}");
+        }
+        return string.Create(CultureInfo.InvariantCulture, $"rgba({r},{g},{b},{a / 255f:0.###})");
     }
 }
 
@@ -755,8 +932,10 @@ public static class PngPageExporter
         var safeDpi = float.IsFinite(dpi) ? Math.Clamp(dpi, 36f, 300f) : 96f;
         var pxPerMm = safeDpi / 25.4f;
 
-        var width = Math.Clamp((int)MathF.Round(page.WidthMm * pxPerMm), 16, 4096);
-        var height = Math.Clamp((int)MathF.Round(page.HeightMm * pxPerMm), 16, 4096);
+        var safePageW = float.IsFinite(page.WidthMm) && page.WidthMm > 0f ? page.WidthMm : 210f;
+        var safePageH = float.IsFinite(page.HeightMm) && page.HeightMm > 0f ? page.HeightMm : 297f;
+        var width = Math.Clamp((int)MathF.Round(safePageW * pxPerMm), 16, 4096);
+        var height = Math.Clamp((int)MathF.Round(safePageH * pxPerMm), 16, 4096);
         var rgba = new byte[width * height * 4];
 
         // Fill white paper sheet
@@ -765,11 +944,18 @@ public static class PngPageExporter
         for (var i = 0; i < page.Elements.Count; i++)
         {
             var el = page.Elements[i];
+            if (!float.IsFinite(el.XMm) || !float.IsFinite(el.YMm) || !float.IsFinite(el.WidthMm) || !float.IsFinite(el.HeightMm))
+            {
+                continue;
+            }
+
             var (cx, cy) = cal.TransformPoint(el.XMm, el.YMm);
-            var x0 = (int)MathF.Round(cx * pxPerMm);
-            var y0 = (int)MathF.Round(cy * pxPerMm);
-            var w = Math.Max(1, (int)MathF.Round(el.WidthMm * cal.SafeScaleX * pxPerMm));
-            var h = Math.Max(1, (int)MathF.Round(el.HeightMm * cal.SafeScaleY * pxPerMm));
+            if (!float.IsFinite(cx) || !float.IsFinite(cy)) continue;
+
+            var x0 = (int)Math.Clamp(Math.Round((double)cx * pxPerMm), -1_000_000.0, 1_000_000.0);
+            var y0 = (int)Math.Clamp(Math.Round((double)cy * pxPerMm), -1_000_000.0, 1_000_000.0);
+            var w = (int)Math.Clamp(Math.Round((double)el.WidthMm * cal.SafeScaleX * pxPerMm), 1.0, 1_000_000.0);
+            var h = (int)Math.Clamp(Math.Round((double)el.HeightMm * cal.SafeScaleY * pxPerMm), 1.0, 1_000_000.0);
 
             switch (el.Kind)
             {
@@ -779,20 +965,18 @@ public static class PngPageExporter
                     break;
 
                 case PrintableElementKind.Line:
-                    FillRect(rgba, width, height, x0, y0, Math.Max(1, w), Math.Max(1, h), el.StrokeRgba != 0 ? el.StrokeRgba : 0x64748BFFu);
+                {
+                    var strokePx = Math.Max(1, (int)MathF.Round(MathF.Max(0.25f, el.StrokeWidthMm) * pxPerMm));
+                    var isHorizontal = el.HeightMm <= MathF.Max(1.0f, el.StrokeWidthMm * 2.5f) && el.WidthMm > el.HeightMm * 2f;
+                    var lineW = isHorizontal ? Math.Max(1, w) : Math.Max(strokePx, w);
+                    var lineH = isHorizontal ? strokePx : Math.Max(1, h);
+                    FillRect(rgba, width, height, x0, y0, lineW, lineH, (el.StrokeRgba & 0xFFu) > 0 ? el.StrokeRgba : 0x64748BFFu);
                     break;
+                }
 
                 case PrintableElementKind.Text when !string.IsNullOrEmpty(el.Text):
                 {
-                    var barH = Math.Clamp((int)MathF.Round((el.FontSizePt / 72f) * safeDpi * 0.55f), 2, Math.Max(2, h));
-                    var barW = Math.Min(w, Math.Max(4, el.Text.Length * Math.Max(3, barH / 2)));
-                    var tx = el.TextAlign switch
-                    {
-                        PrintableTextAlign.Center => x0 + Math.Max(0, (w - barW) / 2),
-                        PrintableTextAlign.Right => x0 + Math.Max(0, w - barW),
-                        _ => x0
-                    };
-                    FillRect(rgba, width, height, tx, y0 + Math.Max(0, (h - barH) / 2), barW, barH, el.ForegroundRgba);
+                    DrawBitmapText(rgba, width, height, x0, y0, w, h, el.Text, el.FontSizePt * cal.SafeScaleY, safeDpi, el.Bold, el.TextAlign, el.ForegroundRgba);
                     break;
                 }
 
@@ -810,7 +994,8 @@ public static class PngPageExporter
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-        if (rgba.Length < width * height * 4)
+        var requiredBytes = (long)width * height * 4L;
+        if (requiredBytes > int.MaxValue || rgba.Length < requiredBytes)
         {
             throw new ArgumentException("RGBA buffer is smaller than width * height * 4.", nameof(rgba));
         }
@@ -847,14 +1032,19 @@ public static class PngPageExporter
 
     private static void FillRect(byte[] dst, int imgW, int imgH, int x, int y, int w, int h, uint rgba)
     {
-        var x1 = Math.Clamp(x, 0, imgW);
-        var y1 = Math.Clamp(y, 0, imgH);
-        var x2 = Math.Clamp(x + w, 0, imgW);
-        var y2 = Math.Clamp(y + h, 0, imgH);
+        if (w <= 0 || h <= 0) return;
+        var a = (byte)(rgba & 0xFFu);
+        if (a == 0) return;
+
+        var x1 = (int)Math.Clamp((long)x, 0L, imgW);
+        var y1 = (int)Math.Clamp((long)y, 0L, imgH);
+        var x2 = (int)Math.Clamp((long)x + w, 0L, imgW);
+        var y2 = (int)Math.Clamp((long)y + h, 0L, imgH);
+        if (x2 <= x1 || y2 <= y1) return;
+
         var r = (byte)((rgba >> 24) & 0xFFu);
         var g = (byte)((rgba >> 16) & 0xFFu);
         var b = (byte)((rgba >> 8) & 0xFFu);
-        var a = (byte)(rgba & 0xFFu);
 
         for (var py = y1; py < y2; py++)
         {
@@ -862,16 +1052,144 @@ public static class PngPageExporter
             for (var px = x1; px < x2; px++)
             {
                 var idx = rowOff + (px * 4);
-                dst[idx] = r;
-                dst[idx + 1] = g;
-                dst[idx + 2] = b;
-                dst[idx + 3] = a;
+                if (a == 255)
+                {
+                    dst[idx] = r;
+                    dst[idx + 1] = g;
+                    dst[idx + 2] = b;
+                    dst[idx + 3] = 255;
+                }
+                else
+                {
+                    var invA = 255 - a;
+                    dst[idx] = (byte)(((r * a) + (dst[idx] * invA)) / 255);
+                    dst[idx + 1] = (byte)(((g * a) + (dst[idx + 1] * invA)) / 255);
+                    dst[idx + 2] = (byte)(((b * a) + (dst[idx + 2] * invA)) / 255);
+                    dst[idx + 3] = 255;
+                }
             }
         }
     }
 
+    private static void DrawBitmapText(
+        byte[] dst,
+        int imgW,
+        int imgH,
+        int boxX,
+        int boxY,
+        int boxW,
+        int boxH,
+        string text,
+        float fontSizePt,
+        float dpi,
+        bool bold,
+        PrintableTextAlign align,
+        uint rgba)
+    {
+        if (boxW <= 0 || boxH <= 0 || (rgba & 0xFFu) == 0) return;
+
+        var targetGlyphH = Math.Max(7f, (fontSizePt / 72f) * dpi * 0.72f);
+        var scale = Math.Clamp((int)MathF.Round(targetGlyphH / 7f), 1, 6);
+        var glyphW = 5 * scale;
+        var glyphH = 7 * scale;
+        var advance = (6 * scale) + (bold ? 1 : 0);
+
+        var totalTextW = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] is '\r' or '\n') continue;
+            totalTextW += text[i] > 0xFF ? advance + (2 * scale) : advance;
+        }
+
+        var drawW = Math.Min(boxW, totalTextW);
+        var curX = align switch
+        {
+            PrintableTextAlign.Center => boxX + Math.Max(0, (boxW - drawW) / 2),
+            PrintableTextAlign.Right => boxX + Math.Max(0, boxW - drawW),
+            _ => boxX
+        };
+        var startY = boxY + Math.Max(0, (boxH - glyphH) / 2);
+        var clipRight = (int)Math.Clamp((long)boxX + boxW, 0L, imgW);
+
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (ch is '\r' or '\n') continue;
+            if (curX >= clipRight) break;
+
+            if (ch >= 0x20 && ch <= 0x7E)
+            {
+                var glyphOffset = (ch - 0x20) * 5;
+                for (var col = 0; col < 5; col++)
+                {
+                    var bits = Font5x7[glyphOffset + col];
+                    if (bits == 0) continue;
+                    var px = curX + (col * scale);
+                    if (px >= clipRight) break;
+                    var pw = Math.Min(scale + (bold ? 1 : 0), clipRight - px);
+                    for (var row = 0; row < 7; row++)
+                    {
+                        if ((bits & (1 << row)) != 0)
+                        {
+                            FillRect(dst, imgW, imgH, px, startY + (row * scale), pw, scale, rgba);
+                        }
+                    }
+                }
+                curX += advance;
+            }
+            else if (ch is '\u2013' or '\u2014')
+            {
+                // En/em dash
+                var dashW = Math.Min(glyphW, clipRight - curX);
+                FillRect(dst, imgW, imgH, curX, startY + (3 * scale), dashW, Math.Max(1, scale), rgba);
+                curX += advance;
+            }
+            else
+            {
+                // Non-ASCII / CJK compact block glyph
+                var wideW = Math.Min(glyphW + scale, clipRight - curX);
+                if (wideW > 1)
+                {
+                    StrokeRect(dst, imgW, imgH, curX, startY + scale, wideW, Math.Max(2, glyphH - (2 * scale)), rgba);
+                    FillRect(dst, imgW, imgH, curX + scale, startY + (3 * scale), Math.Max(1, wideW - (2 * scale)), scale, rgba);
+                }
+                curX += advance + (2 * scale);
+            }
+        }
+    }
+
+    // Compact 5x7 column-major ASCII bitmap font (0x20..0x7E, bit 0 = top row, bit 6 = bottom row)
+    private static ReadOnlySpan<byte> Font5x7 =>
+    [
+        0x00,0x00,0x00,0x00,0x00, 0x00,0x00,0x5F,0x00,0x00, 0x00,0x07,0x00,0x07,0x00, 0x14,0x7F,0x14,0x7F,0x14,
+        0x24,0x2A,0x7F,0x2A,0x12, 0x23,0x13,0x08,0x64,0x62, 0x36,0x49,0x55,0x22,0x50, 0x00,0x05,0x03,0x00,0x00,
+        0x00,0x1C,0x22,0x41,0x00, 0x00,0x41,0x22,0x1C,0x00, 0x14,0x08,0x3E,0x08,0x14, 0x08,0x08,0x3E,0x08,0x08,
+        0x00,0x50,0x30,0x00,0x00, 0x08,0x08,0x08,0x08,0x08, 0x00,0x60,0x60,0x00,0x00, 0x20,0x10,0x08,0x04,0x02,
+        0x3E,0x51,0x49,0x45,0x3E, 0x00,0x42,0x7F,0x40,0x00, 0x42,0x61,0x51,0x49,0x46, 0x21,0x41,0x45,0x4B,0x31,
+        0x18,0x14,0x12,0x7F,0x10, 0x27,0x45,0x45,0x45,0x39, 0x3C,0x4A,0x49,0x49,0x30, 0x01,0x71,0x09,0x05,0x03,
+        0x36,0x49,0x49,0x49,0x36, 0x06,0x49,0x49,0x29,0x1E, 0x00,0x36,0x36,0x00,0x00, 0x00,0x56,0x36,0x00,0x00,
+        0x08,0x14,0x22,0x41,0x00, 0x14,0x14,0x14,0x14,0x14, 0x00,0x41,0x22,0x14,0x08, 0x02,0x01,0x51,0x09,0x06,
+        0x32,0x49,0x79,0x41,0x3E, 0x7E,0x11,0x11,0x11,0x7E, 0x7F,0x49,0x49,0x49,0x36, 0x3E,0x41,0x41,0x41,0x22,
+        0x7F,0x41,0x41,0x22,0x1C, 0x7F,0x49,0x49,0x49,0x41, 0x7F,0x09,0x09,0x09,0x01, 0x3E,0x41,0x49,0x49,0x7A,
+        0x7F,0x08,0x08,0x08,0x7F, 0x00,0x41,0x7F,0x41,0x00, 0x20,0x40,0x41,0x3F,0x01, 0x7F,0x08,0x14,0x22,0x41,
+        0x7F,0x40,0x40,0x40,0x40, 0x7F,0x02,0x0C,0x02,0x7F, 0x7F,0x04,0x08,0x10,0x7F, 0x3E,0x41,0x41,0x41,0x3E,
+        0x7F,0x09,0x09,0x09,0x06, 0x3E,0x41,0x51,0x21,0x5E, 0x7F,0x09,0x19,0x29,0x46, 0x46,0x49,0x49,0x49,0x31,
+        0x01,0x01,0x7F,0x01,0x01, 0x3F,0x40,0x40,0x40,0x3F, 0x1F,0x20,0x40,0x20,0x1F, 0x3F,0x40,0x38,0x40,0x3F,
+        0x63,0x14,0x08,0x14,0x63, 0x07,0x08,0x70,0x08,0x07, 0x61,0x51,0x49,0x45,0x43, 0x00,0x7F,0x41,0x41,0x00,
+        0x02,0x04,0x08,0x10,0x20, 0x00,0x41,0x41,0x7F,0x00, 0x04,0x02,0x01,0x02,0x04, 0x40,0x40,0x40,0x40,0x40,
+        0x00,0x01,0x02,0x04,0x00, 0x20,0x54,0x54,0x54,0x78, 0x7F,0x48,0x44,0x44,0x38, 0x38,0x44,0x44,0x44,0x20,
+        0x38,0x44,0x44,0x48,0x7F, 0x38,0x54,0x54,0x54,0x18, 0x08,0x7E,0x09,0x01,0x02, 0x0C,0x52,0x52,0x52,0x3E,
+        0x7F,0x08,0x04,0x04,0x78, 0x00,0x44,0x7D,0x40,0x00, 0x20,0x40,0x44,0x3D,0x00, 0x7F,0x10,0x28,0x44,0x00,
+        0x00,0x41,0x7F,0x40,0x00, 0x7C,0x04,0x18,0x04,0x78, 0x7C,0x08,0x04,0x04,0x78, 0x38,0x44,0x44,0x44,0x38,
+        0x7C,0x14,0x14,0x14,0x08, 0x08,0x14,0x14,0x18,0x7C, 0x7C,0x08,0x04,0x04,0x08, 0x48,0x54,0x54,0x54,0x20,
+        0x04,0x3F,0x44,0x40,0x20, 0x3C,0x40,0x40,0x20,0x7C, 0x1C,0x20,0x40,0x20,0x1C, 0x3C,0x40,0x30,0x40,0x3C,
+        0x44,0x28,0x10,0x28,0x44, 0x0C,0x50,0x50,0x50,0x3C, 0x44,0x64,0x54,0x4C,0x44, 0x00,0x08,0x36,0x41,0x00,
+        0x00,0x00,0x7F,0x00,0x00, 0x00,0x41,0x36,0x08,0x00, 0x10,0x08,0x08,0x10,0x08
+    ];
+
     private static void StrokeRect(byte[] dst, int imgW, int imgH, int x, int y, int w, int h, uint rgba)
     {
+        if (w <= 0 || h <= 0) return;
         FillRect(dst, imgW, imgH, x, y, w, 1, rgba);
         FillRect(dst, imgW, imgH, x, y + h - 1, w, 1, rgba);
         FillRect(dst, imgW, imgH, x, y, 1, h, rgba);
@@ -890,26 +1208,40 @@ public static class PngPageExporter
         int srcW,
         int srcH)
     {
-        var x1 = Math.Clamp(x, 0, imgW);
-        var y1 = Math.Clamp(y, 0, imgH);
-        var x2 = Math.Clamp(x + w, 0, imgW);
-        var y2 = Math.Clamp(y + h, 0, imgH);
-        if (x2 <= x1 || y2 <= y1 || w <= 0 || h <= 0) return;
+        if (w <= 0 || h <= 0 || srcW <= 0 || srcH <= 0) return;
+        var x1 = (int)Math.Clamp((long)x, 0L, imgW);
+        var y1 = (int)Math.Clamp((long)y, 0L, imgH);
+        var x2 = (int)Math.Clamp((long)x + w, 0L, imgW);
+        var y2 = (int)Math.Clamp((long)y + h, 0L, imgH);
+        if (x2 <= x1 || y2 <= y1) return;
 
         for (var py = y1; py < y2; py++)
         {
-            var sy = Math.Clamp(((py - y) * srcH) / h, 0, srcH - 1);
+            var sy = (int)Math.Clamp(((long)(py - y) * srcH) / h, 0L, srcH - 1);
             for (var px = x1; px < x2; px++)
             {
-                var sx = Math.Clamp(((px - x) * srcW) / w, 0, srcW - 1);
-                var sIdx = ((sy * srcW) + sx) * 4;
+                var sx = (int)Math.Clamp(((long)(px - x) * srcW) / w, 0L, srcW - 1);
+                var sIdx = (((long)sy * srcW) + sx) * 4L;
                 var dIdx = ((py * imgW) + px) * 4;
-                if (sIdx + 3 < src.Length)
+                if (sIdx + 3L < src.Length)
                 {
-                    dst[dIdx] = src[sIdx];
-                    dst[dIdx + 1] = src[sIdx + 1];
-                    dst[dIdx + 2] = src[sIdx + 2];
-                    dst[dIdx + 3] = src[sIdx + 3];
+                    var si = (int)sIdx;
+                    var a = src[si + 3];
+                    if (a == 255)
+                    {
+                        dst[dIdx] = src[si];
+                        dst[dIdx + 1] = src[si + 1];
+                        dst[dIdx + 2] = src[si + 2];
+                        dst[dIdx + 3] = 255;
+                    }
+                    else if (a > 0)
+                    {
+                        var invA = 255 - a;
+                        dst[dIdx] = (byte)(((src[si] * a) + (dst[dIdx] * invA)) / 255);
+                        dst[dIdx + 1] = (byte)(((src[si + 1] * a) + (dst[dIdx + 1] * invA)) / 255);
+                        dst[dIdx + 2] = (byte)(((src[si + 2] * a) + (dst[dIdx + 2] * invA)) / 255);
+                        dst[dIdx + 3] = 255;
+                    }
                 }
             }
         }

@@ -7,7 +7,6 @@
 
 @component ArcRadioGroup<TValue>(
   IReadOnlyList<ArcRadioOption<TValue>>? Options = null,
-  TValue? Value = default,
   ArcOrientation Orientation = ArcOrientation.Vertical,
   ArcControlSize Size = ArcControlSize.Medium,
   bool Disabled = false,

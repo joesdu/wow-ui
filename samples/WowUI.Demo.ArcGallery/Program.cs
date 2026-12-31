@@ -63,6 +63,7 @@ if (reportingDemo)
             _ = session.RenderFrame(16.0);
             designer.IsPreviewMode = true;
             _ = session.RenderFrame(16.0);
+            designer.Unmount(session.Arena);
             return 0;
         }
         return session.Run();

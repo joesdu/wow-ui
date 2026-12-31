@@ -58,13 +58,13 @@ public partial class ArcRulerSlider
             var step = EffectiveMajorStep;
             var lo = EffectiveMin;
             var hi = EffectiveMax;
-            var maxCount = (int)Math.Floor(Span / step) + 1;
-            if (maxCount <= 0) return [];
+            var rawCount = Math.Floor(Span / step) + 1.0;
+            if (!double.IsFinite(rawCount) || rawCount <= 0.0) return [];
 
-            var stride = maxCount > 12 ? (int)Math.Ceiling(maxCount / 10.0) : 1;
-            var labels = new List<RulerLabelEntry>(Math.Min(maxCount, 14));
+            var stride = rawCount > 12.0 ? Math.Ceiling(rawCount / 10.0) : 1.0;
+            var labels = new List<RulerLabelEntry>(14);
             var idx = 0;
-            for (var i = 0; i < maxCount; i += stride)
+            for (var i = 0.0; i < rawCount && labels.Count < 16; i += stride)
             {
                 var v = Math.Min(hi, lo + (i * step));
                 var ratio = Math.Clamp((v - lo) / Span, 0.0, 1.0);
@@ -184,7 +184,8 @@ public partial class ArcRulerSlider
         var span = Span;
         var majorStep = EffectiveMajorStep;
         var minorDivs = Math.Clamp(MinorTicks + 1, 1, 10);
-        var totalMajor = Math.Min(64, (int)Math.Floor(span / majorStep));
+        var rawMajor = Math.Floor(span / majorStep);
+        var totalMajor = double.IsFinite(rawMajor) ? (int)Math.Clamp(rawMajor, 0.0, 64.0) : 0;
 
         var minorBuilder = new VectorPathBuilder(Math.Max(16, totalMajor * minorDivs * 2));
         var majorBuilder = new VectorPathBuilder(Math.Max(16, (totalMajor + 2) * 2));

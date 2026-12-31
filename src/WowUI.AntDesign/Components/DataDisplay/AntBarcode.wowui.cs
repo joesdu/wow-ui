@@ -48,12 +48,18 @@ public partial class AntBarcode
     }
 
     public string ExportSvg(int scalePxPerModule = 3)
-        => ComputeCurrentResult().ToSvg(Math.Clamp(QuietZoneModules, 0, 16), scalePxPerModule, ShowText, TextPosition);
+        => ComputeCurrentResult().ToSvg(
+            Math.Clamp(QuietZoneModules, 0, 16),
+            scalePxPerModule,
+            ShowText,
+            TextPosition,
+            foregroundHex: Color?.ToHex() ?? "#000000",
+            backgroundHex: BgColor?.ToHex() ?? "#FFFFFF");
 
     public byte[] ExportPng(int scalePxPerModule = 3)
     {
-        var fg = Color?.Packed ?? 0x000000FFu;
-        var bg = BgColor?.Packed ?? 0xFFFFFFFFu;
+        var fg = Color ?? new ColorRgba(0, 0, 0, 255);
+        var bg = BgColor ?? new ColorRgba(255, 255, 255, 255);
         return ComputeCurrentResult().ToPng(Math.Clamp(QuietZoneModules, 0, 16), scalePxPerModule, fg, bg);
     }
 
