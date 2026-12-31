@@ -1,0 +1,138 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcBarcodeScannerInput"
+@using System;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcBarcodeScannerInput(
+  string Value = "",
+  string Placeholder = "Scan barcode or type...",
+  bool Enabled = true,
+  bool HiddenCaptureOnly = false,
+  bool ShowCameraButton = true,
+  bool ClearInputOnWedgeScan = true,
+  BarcodeWedgeOptions? WedgeOptions = null,
+  IBarcodeCameraProvider? CameraProvider = null,
+  TimeProvider? TimeProvider = null,
+  Action<BarcodeScanRecord>? OnScanCompleted = null,
+  Action<string>? OnScanRejected = null,
+  Action<string>? OnValueChange = null
+) {
+  return (
+    <div class="arc-scanner"
+         class:arc-scanner-hidden={HiddenCaptureOnly}
+         state:disabled={!Enabled}>
+      @if (HiddenCaptureOnly) {
+        <div ref={CaptureNode}
+             class="arc-scanner-stealth"
+             tabindex="0"
+             onKeyDown={HandleKeyDown}
+             onTextInput={HandleDirectTextInput}>
+          <text class="arc-scanner-badge-text">{StealthStatusText}</text>
+        </div>
+      } @else {
+        <div class="arc-scanner-bar">
+          <ArcIcon Name={ArcIconName.Search} Size={14f} />
+          <input ref={InputNode}
+                 class="arc-scanner-input"
+                 state:disabled={!Enabled}
+                 tabindex={Enabled ? 0 : -1}
+                 bind:value={DraftValue}
+                 onKeyDown={HandleKeyDown} />
+          @if (ShowPlaceholderText) {
+            <text class="arc-scanner-placeholder">{Placeholder}</text>
+          }
+          @if (ShowCameraButton) {
+            <button class="arc-scanner-cam-btn"
+                    state:disabled={!Enabled}
+                    tabindex={Enabled ? 0 : -1}
+                    onClick={HandleCameraClick}>
+              <ArcIcon Name={ArcIconName.Camera} Size={14f} />
+            </button>
+          }
+        </div>
+        @if (!string.IsNullOrEmpty(StatusNoticeText)) {
+          <text class="arc-scanner-notice">{StatusNoticeText}</text>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFieldToken">
+.arc-scanner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.arc-scanner-bar {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.GapMD};
+  height: {token.ControlHeightMD};
+  padding: 0px {token.PaddingXMD};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+  color: {token.Foreground};
+
+  &:hover {
+    border-color: {token.BorderHover};
+  }
+}
+
+.arc-scanner-input {
+  flex-grow: 1;
+  min-width: 40px;
+  font-size: {token.FontSizeMD};
+  color: {token.Foreground};
+}
+
+.arc-scanner-placeholder {
+  position: absolute;
+  left: 34px;
+  font-size: {token.FontSizeMD};
+  color: {token.PlaceholderColor};
+}
+
+.arc-scanner-cam-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  border-width: 1px;
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &:hover {
+    border-color: {token.Border};
+    color: {token.Foreground};
+  }
+}
+
+.arc-scanner-stealth {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 2px 8px;
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+  background: {token.Surface};
+}
+
+.arc-scanner-badge-text,
+.arc-scanner-notice {
+  font-size: {token.FontSizeSM};
+  color: {token.TextSecondary};
+}
+</style>

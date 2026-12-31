@@ -1,0 +1,92 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcBarcode"
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcBarcode(
+  string Value = "",
+  BarcodeSymbology Symbology = BarcodeSymbology.Code128,
+  float WidthPx = 220f,
+  float HeightPx = 92f,
+  int QuietZoneModules = 4,
+  bool IncludeChecksum = false,
+  int WideToNarrowRatio = 3,
+  BarcodeOrientation Orientation = BarcodeOrientation.Horizontal,
+  bool ShowText = true,
+  BarcodeTextPosition TextPosition = BarcodeTextPosition.Bottom,
+  ColorRgba? ForegroundColor = null,
+  ColorRgba? BackgroundColor = null,
+  bool Bordered = true
+) {
+  return (
+    <div ref={ContainerNode}
+         class="arc-barcode"
+         class:arc-barcode-borderless={!Bordered}>
+      @if (!HasValidEncoding) {
+        <div class="arc-barcode-error">
+          <ArcIcon Name={ArcIconName.CircleAlert} Size={18f} />
+          <text class="arc-barcode-error-text">{ErrorText}</text>
+        </div>
+      } @else {
+        @if (ShowCaptionTop) {
+          <text class="arc-barcode-caption">{DisplayCaptionText}</text>
+        }
+        <path ref={BarcodePathNode}
+              class="arc-barcode-canvas"
+              style:width={CanvasWidthPx}
+              style:height={CanvasHeightPx} />
+        @if (ShowCaptionBottom) {
+          <text class="arc-barcode-caption">{DisplayCaptionText}</text>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-barcode {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: {token.Space1};
+  padding: {token.Space2} {token.Space3};
+  border-width: 1px;
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  background: {token.Surface};
+  box-shadow: {token.ShadowResting};
+
+  &.arc-barcode-borderless {
+    border-width: 0px;
+    box-shadow: none;
+  }
+}
+
+.arc-barcode-canvas {
+  display: flex;
+  color: {token.Foreground};
+}
+
+.arc-barcode-caption {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.Foreground};
+}
+
+.arc-barcode-error {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  padding: {token.Space2};
+  color: {token.Danger};
+}
+
+.arc-barcode-error-text {
+  font-size: {token.TypeXS};
+  color: {token.Danger};
+}
+</style>

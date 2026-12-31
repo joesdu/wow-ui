@@ -330,6 +330,7 @@ public sealed class AntDesignSystem : IWowUIDesignSystem
         AddToken<CollapseToken>(map, AntCollapse.StyleKey, AntCollapse.GenerateStyles);
         AddToken<CarouselToken>(map, AntCarousel.StyleKey, AntCarousel.GenerateStyles);
         AddToken<QRCodeToken>(map, AntQRCode.StyleKey, AntQRCode.GenerateStyles);
+        AddToken<QRCodeToken>(map, AntBarcode.StyleKey, AntBarcode.GenerateStyles);
         AddToken<ImageToken>(map, AntImage.StyleKey, AntImage.GenerateStyles);
         AddToken<ImageToken>(map, AntImagePreviewGroup.StyleKey, AntImagePreviewGroup.GenerateStyles);
         AddToken<CalendarToken>(map, AntCalendar.StyleKey, AntCalendar.GenerateStyles);
@@ -382,6 +383,11 @@ public sealed class AntDesignSystem : IWowUIDesignSystem
         {
             var tok = InputToken.FromAlias(t.Alias, in p.Input);
             return c.GetOrCreate(in t, AntInputOtp.StyleKey, in tok, p.Input.GetHash(), AntInputOtp.GenerateStyles);
+        };
+        map[AntBarcodeScannerInput.StyleKey.ScopeId] = static (in ResolvedTheme t, StyleSheetCache c, in AntdComponentTokenPatches p) =>
+        {
+            var tok = InputToken.FromAlias(t.Alias, in p.Input);
+            return c.GetOrCreate(in t, AntBarcodeScannerInput.StyleKey, in tok, p.Input.GetHash(), AntBarcodeScannerInput.GenerateStyles);
         };
 
         Interlocked.CompareExchange(ref s_scopeFactories, map, null);

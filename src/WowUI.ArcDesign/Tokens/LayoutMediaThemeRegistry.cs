@@ -287,8 +287,9 @@ internal static class ArcLayoutMediaThemeRegistry
         coordinator.RegisterComponentType<ArcGlobalToken>(ArcTextShimmer.StyleKey, ArcTextShimmer.GenerateStyles);
         coordinator.RegisterComponentType<ArcGlobalToken>(ArcWaveText.StyleKey, ArcWaveText.GenerateStyles);
 
-        // QrCode (1)
+        // QrCode & Barcode (2)
         coordinator.RegisterComponentType<ArcGlobalToken>(ArcQrCode.StyleKey, ArcQrCode.GenerateStyles);
+        coordinator.RegisterComponentType<ArcGlobalToken>(ArcBarcode.StyleKey, ArcBarcode.GenerateStyles);
     }
 
     /// <summary>Registers scoped stylesheets for all 18 Layout, Media, TextEffects, and QrCode components into <paramref name="arena"/>.</summary>
@@ -331,8 +332,9 @@ internal static class ArcLayoutMediaThemeRegistry
         ArcStyleRegistryHelper.RegisterGlobal(arena, in theme, cache, ArcTextShimmer.StyleKey, in globalToken, patchHash, ArcTextShimmer.GenerateStyles);
         ArcStyleRegistryHelper.RegisterGlobal(arena, in theme, cache, ArcWaveText.StyleKey, in globalToken, patchHash, ArcWaveText.GenerateStyles);
 
-        // QrCode (1)
+        // QrCode & Barcode (2)
         ArcStyleRegistryHelper.RegisterGlobal(arena, in theme, cache, ArcQrCode.StyleKey, in globalToken, patchHash, ArcQrCode.GenerateStyles);
+        ArcStyleRegistryHelper.RegisterGlobal(arena, in theme, cache, ArcBarcode.StyleKey, in globalToken, patchHash, ArcBarcode.GenerateStyles);
     }
 
     private static void RegisterTokenSheet<TToken>(

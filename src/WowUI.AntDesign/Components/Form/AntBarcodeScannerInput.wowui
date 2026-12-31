@@ -1,0 +1,116 @@
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using System;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component AntBarcodeScannerInput(
+  string Value = "",
+  string Placeholder = "Scan barcode or type...",
+  bool Enabled = true,
+  bool HiddenCaptureOnly = false,
+  bool ShowCameraButton = true,
+  bool ClearInputOnWedgeScan = true,
+  BarcodeWedgeOptions? WedgeOptions = null,
+  IBarcodeCameraProvider? CameraProvider = null,
+  TimeProvider? TimeProvider = null,
+  Action<BarcodeScanRecord>? OnScanCompleted = null,
+  Action<string>? OnScanRejected = null,
+  Action<string>? OnValueChange = null
+) {
+  return (
+    <div class="ant-scanner" state:disabled={!Enabled}>
+      @if (HiddenCaptureOnly) {
+        <div ref={CaptureNode}
+             class="ant-scanner-stealth"
+             tabindex="0"
+             onKeyDown={HandleKeyDown}
+             onTextInput={HandleDirectTextInput}>
+          <text class="ant-scanner-status">{StealthStatusText}</text>
+        </div>
+      } @else {
+        <div class="ant-scanner-bar">
+          <AntIcon Name={AntIconName.Qrcode} Size={15f} />
+          <input ref={InputNode}
+                 class="ant-scanner-input"
+                 state:disabled={!Enabled}
+                 tabindex={Enabled ? 0 : -1}
+                 bind:value={DraftValue}
+                 onKeyDown={HandleKeyDown} />
+          @if (ShowCameraButton) {
+            <button class="ant-scanner-cam-btn"
+                    state:disabled={!Enabled}
+                    tabindex={Enabled ? 0 : -1}
+                    onClick={HandleCameraClick}>
+              <text class="ant-scanner-cam-text">Cam</text>
+            </button>
+          }
+        </div>
+        @if (!string.IsNullOrEmpty(StatusNoticeText)) {
+          <text class="ant-scanner-status">{StatusNoticeText}</text>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="InputToken">
+.ant-scanner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ant-scanner-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  height: {token.ControlHeight};
+  padding: 0px {token.PaddingInline};
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.BorderRadius};
+  background: {token.Alias.ColorBgContainer};
+  color: {token.Alias.ColorText};
+
+  &:hover {
+    border-color: {token.HoverBorderColor};
+  }
+}
+
+.ant-scanner-input {
+  flex-grow: 1;
+  min-width: 40px;
+  font-size: {token.Alias.FontSize};
+  color: {token.Alias.ColorText};
+}
+
+.ant-scanner-cam-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0px 6px;
+  background: {token.Alias.ColorFillQuaternary};
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorderSecondary};
+  border-radius: {token.Alias.BorderRadiusSM};
+}
+
+.ant-scanner-cam-text,
+.ant-scanner-status {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorTextSecondary};
+}
+
+.ant-scanner-stealth {
+  display: flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-width: 1px;
+  border-color: {token.Alias.ColorBorder};
+  border-radius: {token.BorderRadius};
+}
+</style>

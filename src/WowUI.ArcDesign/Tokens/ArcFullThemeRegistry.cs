@@ -12,7 +12,7 @@ namespace WowUI.ArcDesign;
 public static class ArcFullThemeRegistry
 {
     /// <summary>Total number of registered C+D component stylesheets in <see cref="WowUI.ArcDesign"/>.</summary>
-    public const int TotalComponentCount = 282;
+    public const int TotalComponentCount = 284;
 
     /// <summary>Registers all 276 Arc Design component stylesheet factories into <paramref name="coordinator"/>.</summary>
     public static void RegisterAllComponents(ThemeSwitchCoordinator coordinator)

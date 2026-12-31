@@ -936,6 +936,14 @@ public static partial class ArcComponentCatalog
             "Pure C# ISO 18004 GPU VectorPath QR code encoder.", false,
             ctx => new ArcQrCode { Value = "https://docs.tkcode.si/components", SizePx = 124f, OnRefresh = () => ctx.LogInteraction("ArcQrCode refreshed") }));
 
+        list.Add(new("ArcBarcode", typeof(ArcBarcode), ArcGalleryPage.LayoutMedia, "QrCode",
+            "1D (Code128/39/EAN-13/8/UPC-A/ITF/Codabar) & Data Matrix ECC 200 GPU vector + PNG/SVG barcode.", true,
+            _ => new ArcDemoGroup(
+            [
+                new ArcBarcode { Value = "WOW-2026-ERP", Symbology = WowUI.Controls.BarcodeSymbology.Code128, WidthPx = 220f, HeightPx = 88f },
+                new ArcBarcode { Value = "DM-ECC200-OK", Symbology = WowUI.Controls.BarcodeSymbology.DataMatrix, WidthPx = 96f, HeightPx = 88f, ShowText = false }
+            ], horizontal: true, gap: 12f)));
+
         list.Add(new("ArcDataFlow", typeof(ArcDataFlow), ArcGalleryPage.LayoutMedia, "Illustrations",
             "GPU vector animated data pipeline diagram.", false,
             _ => new ArcDataFlow { Title = "UI Pipeline", WidthPx = 360f, HeightPx = 120f }));

@@ -283,6 +283,7 @@ internal static class ArcInputsFormsThemeRegistry
         coordinator.RegisterComponentType<ArcFieldToken>(ArcExpandingSearch.StyleKey, ArcExpandingSearch.GenerateStyles);
         coordinator.RegisterComponentType<ArcFieldToken>(ArcInlineEdit.StyleKey, ArcInlineEdit.GenerateStyles);
         coordinator.RegisterComponentType<ArcFieldToken>(ArcLazyValueField.StyleKey, ArcLazyValueField.GenerateStyles);
+        coordinator.RegisterComponentType<ArcFieldToken>(ArcBarcodeScannerInput.StyleKey, ArcBarcodeScannerInput.GenerateStyles);
 
         // SpecialInputs (9)
         coordinator.RegisterComponentType<ArcFieldToken>(ArcNumberField.StyleKey, ArcNumberField.GenerateStyles);
@@ -330,6 +331,7 @@ internal static class ArcInputsFormsThemeRegistry
         RegisterSheet(arena, in theme, cache, ArcExpandingSearch.StyleKey, in fieldToken, patchHash, ArcExpandingSearch.GenerateStyles);
         RegisterSheet(arena, in theme, cache, ArcInlineEdit.StyleKey, in fieldToken, patchHash, ArcInlineEdit.GenerateStyles);
         RegisterSheet(arena, in theme, cache, ArcLazyValueField.StyleKey, in fieldToken, patchHash, ArcLazyValueField.GenerateStyles);
+        RegisterSheet(arena, in theme, cache, ArcBarcodeScannerInput.StyleKey, in fieldToken, patchHash, ArcBarcodeScannerInput.GenerateStyles);
 
         // SpecialInputs (9)
         RegisterSheet(arena, in theme, cache, ArcNumberField.StyleKey, in fieldToken, patchHash, ArcNumberField.GenerateStyles);

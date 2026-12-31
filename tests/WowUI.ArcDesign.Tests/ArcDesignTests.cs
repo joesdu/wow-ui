@@ -468,6 +468,8 @@ public sealed class ArcDesignTests
 
             // QrCode (1)
             new ArcQrCode { Value = "https://docs.tkcode.si/components" },
+            new ArcBarcode { Value = "WOWUI-128" },
+            new ArcBarcodeScannerInput(),
 
             // Charts (14)
             new ArcBarChart { Title = "Bars", Points = [new("Q1", 40), new("Q2", 75), new("Q3", 60)] },
@@ -492,8 +494,8 @@ public sealed class ArcDesignTests
             new ArcVectorSearch { QueryLabel = "arc-design" }
         ];
 
-        Assert.Equal(164, allComponents.Length);
-        Assert.Equal(282, ArcFullThemeRegistry.TotalComponentCount);
+        Assert.Equal(166, allComponents.Length);
+        Assert.Equal(284, ArcFullThemeRegistry.TotalComponentCount);
 
         foreach (var component in allComponents)
         {

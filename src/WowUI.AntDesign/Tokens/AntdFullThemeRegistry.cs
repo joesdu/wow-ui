@@ -95,6 +95,7 @@ public static class AntdFullThemeRegistry
         coordinator.RegisterComponentType<CollapseToken>(AntCollapse.StyleKey, AntCollapse.GenerateStyles);
         coordinator.RegisterComponentType<CarouselToken>(AntCarousel.StyleKey, AntCarousel.GenerateStyles);
         coordinator.RegisterComponentType<QRCodeToken>(AntQRCode.StyleKey, AntQRCode.GenerateStyles);
+        coordinator.RegisterComponentType<QRCodeToken>(AntBarcode.StyleKey, AntBarcode.GenerateStyles);
         coordinator.RegisterComponentType<ImageToken>(AntImage.StyleKey, AntImage.GenerateStyles);
         coordinator.RegisterComponentType<ImageToken>(AntImagePreviewGroup.StyleKey, AntImagePreviewGroup.GenerateStyles);
         coordinator.RegisterComponentType<CalendarToken>(AntCalendar.StyleKey, AntCalendar.GenerateStyles);
@@ -124,6 +125,7 @@ public static class AntdFullThemeRegistry
         coordinator.RegisterComponentType<InputToken>(AntInputPassword.StyleKey, AntInputPassword.GenerateStyles);
         coordinator.RegisterComponentType<InputToken>(AntInputSearch.StyleKey, AntInputSearch.GenerateStyles);
         coordinator.RegisterComponentType<InputToken>(AntInputOtp.StyleKey, AntInputOtp.GenerateStyles);
+        coordinator.RegisterComponentType<InputToken>(AntBarcodeScannerInput.StyleKey, AntBarcodeScannerInput.GenerateStyles);
     }
 
     /// <summary>
@@ -219,6 +221,7 @@ public static class AntdFullThemeRegistry
         RegisterToken<CollapseToken>(arena, in theme, cache, AntCollapse.StyleKey, AntCollapse.GenerateStyles);
         RegisterToken<CarouselToken>(arena, in theme, cache, AntCarousel.StyleKey, AntCarousel.GenerateStyles);
         RegisterToken<QRCodeToken>(arena, in theme, cache, AntQRCode.StyleKey, AntQRCode.GenerateStyles);
+        RegisterToken<QRCodeToken>(arena, in theme, cache, AntBarcode.StyleKey, AntBarcode.GenerateStyles);
         RegisterToken<ImageToken>(arena, in theme, cache, AntImage.StyleKey, AntImage.GenerateStyles);
         RegisterToken<ImageToken>(arena, in theme, cache, AntImagePreviewGroup.StyleKey, AntImagePreviewGroup.GenerateStyles);
         RegisterToken<CalendarToken>(arena, in theme, cache, AntCalendar.StyleKey, AntCalendar.GenerateStyles);
@@ -250,6 +253,7 @@ public static class AntdFullThemeRegistry
         RegisterToken(arena, in theme, cache, AntInputPassword.StyleKey, in inputToken, inputPatchHash, AntInputPassword.GenerateStyles);
         RegisterToken(arena, in theme, cache, AntInputSearch.StyleKey, in inputToken, inputPatchHash, AntInputSearch.GenerateStyles);
         RegisterToken(arena, in theme, cache, AntInputOtp.StyleKey, in inputToken, inputPatchHash, AntInputOtp.GenerateStyles);
+        RegisterToken(arena, in theme, cache, AntBarcodeScannerInput.StyleKey, in inputToken, inputPatchHash, AntBarcodeScannerInput.GenerateStyles);
 
         NotifyArenaThemeApplied(arena, in theme);
     }

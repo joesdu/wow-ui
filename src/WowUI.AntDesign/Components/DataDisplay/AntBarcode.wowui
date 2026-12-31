@@ -1,0 +1,77 @@
+@namespace WowUI.AntDesign;
+@inherits AntComponentBase;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component AntBarcode(
+  string Value = "",
+  BarcodeSymbology Symbology = BarcodeSymbology.Code128,
+  float Width = 220f,
+  float Height = 92f,
+  int QuietZoneModules = 4,
+  bool IncludeChecksum = false,
+  int WideToNarrowRatio = 3,
+  BarcodeOrientation Orientation = BarcodeOrientation.Horizontal,
+  bool ShowText = true,
+  BarcodeTextPosition TextPosition = BarcodeTextPosition.Bottom,
+  ColorRgba? Color = null,
+  ColorRgba? BgColor = null,
+  bool Bordered = true
+) {
+  return (
+    <div ref={_containerNode}
+         class="ant-barcode"
+         class:ant-barcode-borderless={!Bordered}>
+      @if (!HasValidEncoding) {
+        <text class="ant-barcode-error">{ErrorText}</text>
+      } @else {
+        @if (ShowCaptionTop) {
+          <text class="ant-barcode-caption">{DisplayCaptionText}</text>
+        }
+        <path ref={BarcodePathNode}
+              class="ant-barcode-canvas"
+              style:width={CanvasWidthPx}
+              style:height={CanvasHeightPx} />
+        @if (ShowCaptionBottom) {
+          <text class="ant-barcode-caption">{DisplayCaptionText}</text>
+        }
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="QRCodeToken">
+.ant-barcode {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: {token.Padding};
+  border-width: 1px;
+  border-color: {token.BorderColor};
+  border-radius: {token.BorderRadius};
+  background: {token.Bg};
+
+  &.ant-barcode-borderless {
+    border-width: 0px;
+  }
+}
+
+.ant-barcode-canvas {
+  flex-shrink: 0;
+  color: {token.Alias.ColorText};
+}
+
+.ant-barcode-caption {
+  font-family: Consolas, monospace;
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorText};
+}
+
+.ant-barcode-error {
+  font-size: {token.Alias.FontSizeSM};
+  color: {token.Alias.ColorError};
+}
+</style>

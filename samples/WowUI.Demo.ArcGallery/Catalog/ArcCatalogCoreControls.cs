@@ -661,6 +661,15 @@ public static partial class ArcComponentCatalog
                 return editor;
             }));
 
+        list.Add(new("ArcBarcodeScannerInput", typeof(ArcBarcodeScannerInput), ArcGalleryPage.Inputs, "TextFields",
+            "Keyboard-wedge barcode scanner & pluggable camera scanner input preserving normal typing.", false,
+            ctx => new ArcBarcodeScannerInput
+            {
+                Placeholder = "Scan barcode gun or type SKU...",
+                OnScanCompleted = rec => ctx.LogInteraction($"ArcBarcodeScannerInput scanned '{rec.Payload}' ({rec.Source})"),
+                OnScanRejected = err => ctx.LogInteraction($"ArcBarcodeScannerInput rejected: {err}")
+            }));
+
         // ═══════════════════════════════════════════════════════════════════════
         // 4. SELECTS & PICKERS (16 = 10 Selects + 6 Pickers)
         // ═══════════════════════════════════════════════════════════════════════
