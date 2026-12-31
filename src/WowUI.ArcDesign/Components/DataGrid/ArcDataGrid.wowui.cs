@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using WowUI.Controls;
 using WowUI.Core;
+using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -404,38 +405,67 @@ public partial class ArcDataGrid
     {
         get
         {
-            var cols = Columns;
-            if (cols is null || cols.Count == 0) return [];
+            _ = _revision.Value;
+            _ = _sortColumnKey.Value;
+            _ = _sortDirection.Value;
+            var visCols = GetEffectiveVisibleColumns(out _);
+            if (visCols.Count == 0) return [];
 
-            var sortKey = _sortColumnKey.Value;
-            var sortDir = _sortDirection.Value;
-            var result = new ArcDataGridHeaderCellView[cols.Count];
+            var sorts = GetEffectiveSortDescriptors();
+            var result = new ArcDataGridHeaderCellView[visCols.Count];
 
-            for (var c = 0; c < cols.Count; c++)
+            for (var i = 0; i < visCols.Count; i++)
             {
-                var col = cols[c];
-                var isSorted = col.Sortable
-                    && sortDir != ArcDataGridSortDirection.None
-                    && string.Equals(sortKey, col.Key, StringComparison.Ordinal);
+                var (col, rawIndex, pin, width) = visCols[i];
+                var sortPriority = -1;
+                var colSortDir = ArcDataGridSortDirection.None;
+                for (var s = 0; s < sorts.Length; s++)
+                {
+                    if (string.Equals(sorts[s].ColumnKey, col.Key, StringComparison.Ordinal))
+                    {
+                        sortPriority = s + 1;
+                        colSortDir = sorts[s].Direction;
+                        break;
+                    }
+                }
 
+                var isSorted = col.Sortable && colSortDir != ArcDataGridSortDirection.None;
+                var arrow = colSortDir == ArcDataGridSortDirection.Ascending ? "▲" : "▼";
                 var indicator = !col.Sortable
                     ? string.Empty
                     : isSorted
-                        ? (sortDir == ArcDataGridSortDirection.Ascending ? "▲" : "▼")
+                        ? (sorts.Length > 1 ? $"{arrow}{sortPriority}" : arrow)
                         : "⇅";
 
-                var width = float.IsFinite(col.WidthPx) && col.WidthPx >= 40f ? col.WidthPx : 128f;
+                var isFiltered = false;
+                for (var f = 0; f < _filters.Count; f++)
+                {
+                    if (string.Equals(_filters[f].ColumnKey, col.Key, StringComparison.Ordinal))
+                    {
+                        isFiltered = true;
+                        break;
+                    }
+                }
+                if (!isFiltered && _quickRowFilterTexts.TryGetValue(col.Key, out var qf) && !string.IsNullOrWhiteSpace(qf))
+                {
+                    isFiltered = true;
+                }
+
                 var alignRight = col.Align == ArcDataGridColumnAlign.Right || (col.IsEffectivelyNumeric && col.Align == ArcDataGridColumnAlign.Left);
                 var alignCenter = col.Align == ArcDataGridColumnAlign.Center;
 
-                result[c] = new ArcDataGridHeaderCellView(
-                    ColIndex: c,
+                result[i] = new ArcDataGridHeaderCellView(
+                    ColIndex: rawIndex,
                     Key: col.Key,
                     Title: col.Title,
                     SortIndicator: indicator,
                     WidthPx: width,
                     Sortable: col.Sortable,
                     IsSorted: isSorted,
+                    Filterable: col.Filterable,
+                    IsFiltered: isFiltered,
+                    Resizable: col.Resizable,
+                    Pin: pin,
                     AlignRight: alignRight,
                     AlignCenter: alignCenter);
             }
@@ -443,87 +473,7 @@ public partial class ArcDataGrid
         }
     }
 
-    internal ArcDataGridVisualRow[] VisualRows
-    {
-        get
-        {
-            var rev = _revision.Value;
-            if (rev != _lastTemplateCacheRevision)
-            {
-                _cellTemplateCache.Clear();
-                _lastTemplateCacheRevision = rev;
-            }
-
-            var cols = Columns;
-            var ordered = BuildOrderedRows();
-            if (ordered.Count == 0) return [];
-
-            var colCount = cols?.Count ?? 0;
-            var selR = _selectedRow.Value;
-            var selC = _selectedCol.Value;
-            var endR = _selectionEndRow.Value;
-            var endC = _selectionEndCol.Value;
-            var hasRange = selR >= 0 && selC >= 0 && endR >= 0 && endC >= 0;
-            var minR = hasRange ? Math.Min(selR, endR) : -1;
-            var maxR = hasRange ? Math.Max(selR, endR) : -1;
-            var minC = hasRange ? Math.Min(selC, endC) : -1;
-            var maxC = hasRange ? Math.Max(selC, endC) : -1;
-            var editR = _editingRow.Value;
-            var editC = _editingCol.Value;
-
-            var groupKeyCol = ResolveValidGroupColumnKey();
-            var visual = new List<ArcDataGridVisualRow>(ordered.Count + 8);
-
-            if (groupKeyCol is not null)
-            {
-                var groupCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-                for (var r = 0; r < ordered.Count; r++)
-                {
-                    var g = NormalizeGroupLabel(ResolveCellText(ordered[r], groupKeyCol));
-                    groupCounts[g] = groupCounts.TryGetValue(g, out var cnt) ? cnt + 1 : 1;
-                }
-
-                string? lastGroup = null;
-                for (var r = 0; r < ordered.Count; r++)
-                {
-                    var row = ordered[r];
-                    var g = NormalizeGroupLabel(ResolveCellText(row, groupKeyCol));
-                    var isCollapsed = _collapsedGroups.Contains(g);
-
-                    if (!string.Equals(lastGroup, g, StringComparison.Ordinal))
-                    {
-                        lastGroup = g;
-                        visual.Add(new ArcDataGridVisualRow(
-                            Key: $"grp::{g}",
-                            IsGroupHeader: true,
-                            GroupKey: g,
-                            GroupTitle: g,
-                            GroupCount: groupCounts[g],
-                            IsCollapsed: isCollapsed,
-                            DataRowIndex: -1,
-                            RowNumberText: string.Empty,
-                            IsRowSelected: false,
-                            RowState: ArcDataGridRowState.Unchanged,
-                            Cells: []));
-                    }
-
-                    if (!isCollapsed)
-                    {
-                        visual.Add(BuildDataVisualRow(row, r, cols, colCount, selR, selC, hasRange, minR, maxR, minC, maxC, editR, editC, rev));
-                    }
-                }
-            }
-            else
-            {
-                for (var r = 0; r < ordered.Count; r++)
-                {
-                    visual.Add(BuildDataVisualRow(ordered[r], r, cols, colCount, selR, selC, hasRange, minR, maxR, minC, maxC, editR, editC, rev));
-                }
-            }
-
-            return visual.ToArray();
-        }
-    }
+    internal ArcDataGridVisualRow[] VisualRows => VirtualizedBodyRows;
 
     /// <summary>Returns the resolved formatted cell text at ordered view coordinates.</summary>
     public string GetCellValue(int rowIndex, int colIndex)
@@ -1795,12 +1745,13 @@ public partial class ArcDataGrid
         if (string.IsNullOrWhiteSpace(columnKey))
         {
             CancelEdit();
+            _multiSorts.Clear();
             ReactiveScheduler.Current.Batch(() =>
             {
                 _sortColumnKey.Value = null;
                 _sortDirection.Value = ArcDataGridSortDirection.None;
-                _revision.Value = _revision.Peek() + 1;
             });
+            OnQueryStructureChanged();
             return;
         }
 
@@ -1819,7 +1770,7 @@ public partial class ArcDataGrid
 
         var curKey = _sortColumnKey.Peek();
         var curDir = _sortDirection.Peek();
-        var nextDir = !string.Equals(curKey, columnKey, StringComparison.Ordinal)
+        var nextDir = (_multiSorts.Count > 1 || !string.Equals(curKey, columnKey, StringComparison.Ordinal))
             ? ArcDataGridSortDirection.Ascending
             : curDir switch
             {
@@ -1829,12 +1780,18 @@ public partial class ArcDataGrid
             };
 
         CancelEdit();
+        _multiSorts.Clear();
+        if (nextDir != ArcDataGridSortDirection.None)
+        {
+            _multiSorts.Add(new ArcDataGridSortDescriptor(columnKey, nextDir));
+        }
+
         ReactiveScheduler.Current.Batch(() =>
         {
             _sortColumnKey.Value = nextDir == ArcDataGridSortDirection.None ? null : columnKey;
             _sortDirection.Value = nextDir;
-            _revision.Value = _revision.Peek() + 1;
         });
+        OnQueryStructureChanged();
     }
 
     /// <summary>Expands or collapses a row group when <see cref="GroupByColumnKey"/> is active.</summary>
@@ -2047,6 +2004,16 @@ public partial class ArcDataGrid
         _sortDirection.Attach(ref disposables);
         _revision.Attach(ref disposables);
         _isFileDragOver.Attach(ref disposables);
+        _scrollY.Attach(ref disposables);
+        _scrollX.Attach(ref disposables);
+        _openFilterColumnKey.Attach(ref disposables);
+        _filterPopupSearch.Attach(ref disposables);
+        _filterPopupValue.Attach(ref disposables);
+        _filterPopupOperator.Attach(ref disposables);
+        _remotePage.Attach(ref disposables);
+        _remoteTotalCount.Attach(ref disposables);
+        _isRemoteLoading.Attach(ref disposables);
+        _remoteError.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -2054,6 +2021,32 @@ public partial class ArcDataGrid
         var arena = ctx.Arena;
         var scheduler = ReactiveScheduler.Current;
         _mountedScheduler = scheduler;
+
+        if (!_bodyScrollNode.IsNone && arena.IsAlive(_bodyScrollNode))
+        {
+            LayoutStyleTable.AddScrollOffsetListener(arena, _bodyScrollNode, OnBodyScrollChanged);
+        }
+
+        disposables.Add(new ReactiveEffect(() =>
+        {
+            _filterPopupHost.ExplicitManager = OverlayManager;
+        }, scheduler));
+
+        _filterPopupHost.Attach(
+            arena,
+            rootNode,
+            ref disposables,
+            isOpen: () => !string.IsNullOrEmpty(_openFilterColumnKey.Value),
+            getPopupNode: () => _filterPopupNode,
+            getAnchorNode: () => !_activeFilterAnchorNode.IsNone && arena.IsAlive(_activeFilterAnchorNode) ? _activeFilterAnchorNode : _gridNode,
+            getViewportRect: () => ResolveViewportRect(default),
+            refreshPopup: ApplyFilterPopupStyles,
+            onDismissed: () => _openFilterColumnKey.Value = null);
+
+        if (IsRemoteMode && _trackedRows.Count == 0)
+        {
+            _ = TriggerRemoteLoadCoreAsync(_remotePage.Peek());
+        }
 
         disposables.Add(new ReactiveEffect(() =>
         {
@@ -2091,8 +2084,15 @@ public partial class ArcDataGrid
 
         disposables.Add(new ActionDisposable(() =>
         {
+            if (!_bodyScrollNode.IsNone && arena.IsAlive(_bodyScrollNode))
+            {
+                LayoutStyleTable.RemoveScrollOffsetListener(arena, _bodyScrollNode, OnBodyScrollChanged);
+            }
+            CancelRemoteLoad(incrementVersion: true);
+            ClearAllLazyDetails();
             CancelAllAsyncValidations();
             _cellTemplateCache.Clear();
+            _headerNodesByKey.Clear();
             _activeCustomEditor = null;
             _mountedScheduler = null;
             ClearEditorCaretState();
@@ -2124,6 +2124,11 @@ public partial class ArcDataGrid
         var global = ResolveArcToken(in theme, config, out var patchHash);
         var token = ArcDataGridToken.FromGlobal(in global);
         ActiveStyleSheet = RegisterGeneratedStyleSheet(arena, in theme, in token, cache, patchHash);
+        _filterPopupHost.RefreshTheme(arena, (a, popup) =>
+        {
+            ApplyExtendedLayoutTree(a, popup, in token);
+            StyleResolver.ResolveTree(a, popup);
+        });
     }
 
     protected override void SyncSemantics(NodeArena arena, NodeId rootNode)
@@ -3567,8 +3572,7 @@ public partial class ArcDataGrid
     private ArcDataGridVisualRow BuildDataVisualRow(
         TrackedRow row,
         int dataRowIndex,
-        IReadOnlyList<ArcDataGridColumn>? cols,
-        int colCount,
+        List<(ArcDataGridColumn Col, int RawIndex, ArcDataGridColumnPin Pin, float WidthPx)> visCols,
         int selR,
         int selC,
         bool hasRange,
@@ -3578,15 +3582,15 @@ public partial class ArcDataGrid
         int maxC,
         int editR,
         int editC,
-        int revision)
+        int revision,
+        bool isPinnedTop)
     {
-        var cells = new ArcDataGridCellView[colCount];
+        var cells = new ArcDataGridCellView[visCols.Count];
         var rowState = ComputeRowState(row);
 
-        for (var c = 0; c < colCount; c++)
+        for (var i = 0; i < visCols.Count; i++)
         {
-            var col = cols![c];
-            var width = float.IsFinite(col.WidthPx) && col.WidthPx >= 40f ? col.WidthPx : 128f;
+            var (col, c, pin, width) = visCols[i];
             var isActive = dataRowIndex == selR && c == selC;
             var isInRange = hasRange && dataRowIndex >= minR && dataRowIndex <= maxR && c >= minC && c <= maxC;
             var isEditing = dataRowIndex == editR && c == editC;
@@ -3629,12 +3633,13 @@ public partial class ArcDataGrid
                 }
             }
 
-            cells[c] = new ArcDataGridCellView(
+            cells[i] = new ArcDataGridCellView(
                 RowIndex: dataRowIndex,
                 ColIndex: c,
                 CellKey: $"{row.Id}::{col.Key}",
                 Value: slot.Text,
                 WidthPx: width,
+                Pin: pin,
                 IsActive: isActive,
                 IsInRange: isInRange,
                 IsEditing: isEditing,
@@ -3653,16 +3658,43 @@ public partial class ArcDataGrid
                 CustomEditorComponent: isEditing ? _activeCustomEditor : null);
         }
 
+        var canExpand = HasRowDetails;
+        var isExpanded = canExpand && _expandedDetailRowIds.Contains(row.Id);
+        var isDetailLoading = false;
+        string? detailErr = null;
+        WowComponent? detailComp = null;
+
+        if (isExpanded)
+        {
+            EnsureRowDetailLoaded(row);
+            if (_lazyDetails.TryGetValue(row.Id, out var dSlot))
+            {
+                isDetailLoading = dSlot.IsLoading;
+                detailErr = dSlot.Error;
+                detailComp = dSlot.Component;
+            }
+        }
+
+        var keyPrefix = isPinnedTop ? "pinrow" : "row";
         return new ArcDataGridVisualRow(
-            Key: $"row::{row.Id}",
+            Key: $"{keyPrefix}::{row.Id}",
+            RowId: row.Id,
             IsGroupHeader: false,
             GroupKey: string.Empty,
             GroupTitle: string.Empty,
+            GroupSummaryText: string.Empty,
+            GroupDepth: 0,
             GroupCount: 0,
             IsCollapsed: false,
             DataRowIndex: dataRowIndex,
             RowNumberText: (dataRowIndex + 1).ToString(CultureInfo.InvariantCulture),
             IsRowSelected: hasRange && dataRowIndex >= minR && dataRowIndex <= maxR,
+            IsPinnedTop: isPinnedTop,
+            CanExpandDetail: canExpand,
+            IsDetailExpanded: isExpanded,
+            IsDetailLoading: isDetailLoading,
+            DetailErrorText: detailErr,
+            DetailComponent: detailComp,
             RowState: rowState,
             Cells: cells);
     }
@@ -3675,18 +3707,8 @@ public partial class ArcDataGrid
 
     private string? ResolveValidGroupColumnKey()
     {
-        var key = GroupByColumnKey;
-        if (string.IsNullOrWhiteSpace(key)) return null;
-        var cols = Columns;
-        if (cols is null) return null;
-        for (var i = 0; i < cols.Count; i++)
-        {
-            if (string.Equals(cols[i].Key, key, StringComparison.Ordinal))
-            {
-                return cols[i].Key;
-            }
-        }
-        return null;
+        var keys = ResolveEffectiveGroupKeys();
+        return keys.Count > 0 ? keys[0] : null;
     }
 
     private List<TrackedRow> BuildOrderedRows()
@@ -3697,73 +3719,83 @@ public partial class ArcDataGrid
         var list = new List<TrackedRow>(_trackedRows.Count);
         for (var i = 0; i < _trackedRows.Count; i++)
         {
-            if (!_trackedRows[i].IsDeleted)
+            var r = _trackedRows[i];
+            if (!r.IsDeleted && RowMatchesAllActiveFilters(r))
             {
-                list.Add(_trackedRows[i]);
+                list.Add(r);
             }
         }
         if (list.Count == 0) return list;
 
-        var sortKey = _sortColumnKey.Peek();
-        var sortDir = _sortDirection.Peek();
-        if (sortDir != ArcDataGridSortDirection.None && !string.IsNullOrEmpty(sortKey) && list.Count > 1)
+        if (!IsRemoteMode && list.Count > 1)
         {
-            ArcDataGridColumn? sortCol = null;
-            var cols = Columns;
-            if (cols is not null)
+            var sorts = GetEffectiveSortDescriptors();
+            if (sorts.Length > 0)
             {
-                for (var c = 0; c < cols.Count; c++)
+                var sortCols = new (string Key, ArcDataGridColumn? Col, int Sign)[sorts.Length];
+                for (var s = 0; s < sorts.Length; s++)
                 {
-                    if (string.Equals(cols[c].Key, sortKey, StringComparison.Ordinal))
-                    {
-                        sortCol = cols[c];
-                        break;
-                    }
+                    sortCols[s] = (
+                        sorts[s].ColumnKey,
+                        FindRawColumn(sorts[s].ColumnKey),
+                        sorts[s].Direction == ArcDataGridSortDirection.Ascending ? 1 : -1);
                 }
-            }
 
-            var sign = sortDir == ArcDataGridSortDirection.Ascending ? 1 : -1;
-            list.Sort((a, b) =>
-            {
-                var sa = ResolveCellSlot(a, sortKey);
-                var sb = ResolveCellSlot(b, sortKey);
-                var cmp = sortCol is not null
-                    ? ArcDataGridValueParser.CompareValues(sortCol, sa.Typed, sa.Text, sb.Typed, sb.Text)
-                    : string.Compare(sa.Text, sb.Text, StringComparison.OrdinalIgnoreCase);
-                return cmp != 0 ? cmp * sign : string.Compare(a.Id, b.Id, StringComparison.Ordinal);
-            });
+                list.Sort((a, b) =>
+                {
+                    for (var s = 0; s < sortCols.Length; s++)
+                    {
+                        var (key, col, sign) = sortCols[s];
+                        var sa = ResolveCellSlot(a, key);
+                        var sb = ResolveCellSlot(b, key);
+                        var cmp = col is not null
+                            ? ArcDataGridValueParser.CompareValues(col, sa.Typed, sa.Text, sb.Typed, sb.Text)
+                            : string.Compare(sa.Text, sb.Text, StringComparison.OrdinalIgnoreCase);
+                        if (cmp != 0) return cmp * sign;
+                    }
+                    return string.Compare(a.Id, b.Id, StringComparison.Ordinal);
+                });
+            }
         }
 
-        var groupKeyCol = ResolveValidGroupColumnKey();
-        if (groupKeyCol is not null && list.Count > 1)
+        var groupKeys = ResolveEffectiveGroupKeys();
+        if (groupKeys.Count > 0 && list.Count > 1)
         {
-            var groupOrder = new List<string>(8);
-            var buckets = new Dictionary<string, List<TrackedRow>>(StringComparer.Ordinal);
-            for (var i = 0; i < list.Count; i++)
-            {
-                var g = NormalizeGroupLabel(ResolveCellText(list[i], groupKeyCol));
-                if (!buckets.TryGetValue(g, out var bucket))
-                {
-                    bucket = [with(4)];
-                    buckets[g] = bucket;
-                    groupOrder.Add(g);
-                }
-                bucket.Add(list[i]);
-            }
-
-            var grouped = new List<TrackedRow>(list.Count);
-            for (var gIdx = 0; gIdx < groupOrder.Count; gIdx++)
-            {
-                var bucket = buckets[groupOrder[gIdx]];
-                for (var b = 0; b < bucket.Count; b++)
-                {
-                    grouped.Add(bucket[b]);
-                }
-            }
-            return grouped;
+            return OrderRowsByGroupHierarchy(list, groupKeys, depth: 0);
         }
 
         return list;
+    }
+
+    private static List<TrackedRow> OrderRowsByGroupHierarchy(List<TrackedRow> input, List<string> groupKeys, int depth)
+    {
+        if (depth >= groupKeys.Count || input.Count <= 1) return input;
+
+        var keyCol = groupKeys[depth];
+        var groupOrder = new List<string>(8);
+        var buckets = new Dictionary<string, List<TrackedRow>>(StringComparer.Ordinal);
+        for (var i = 0; i < input.Count; i++)
+        {
+            var g = NormalizeGroupLabel(ResolveCellText(input[i], keyCol));
+            if (!buckets.TryGetValue(g, out var bucket))
+            {
+                bucket = [with(4)];
+                buckets[g] = bucket;
+                groupOrder.Add(g);
+            }
+            bucket.Add(input[i]);
+        }
+
+        var grouped = new List<TrackedRow>(input.Count);
+        for (var gIdx = 0; gIdx < groupOrder.Count; gIdx++)
+        {
+            var sub = OrderRowsByGroupHierarchy(buckets[groupOrder[gIdx]], groupKeys, depth + 1);
+            for (var b = 0; b < sub.Count; b++)
+            {
+                grouped.Add(sub[b]);
+            }
+        }
+        return grouped;
     }
 
     private void PruneCollapsedGroups()

@@ -44,6 +44,24 @@ public sealed record ArcDataGridColumn(
     /// <summary>ExplicitRead-only flag overriding <see cref="Editable"/> when <see langword="true"/>.</summary>
     public bool ReadOnly { get; init; }
 
+    /// <summary>Horizontal column pinning zone (<see cref="ArcDataGridColumnPin.None"/>, <see cref="ArcDataGridColumnPin.Left"/>, or <see cref="ArcDataGridColumnPin.Right"/>).</summary>
+    public ArcDataGridColumnPin Pin { get; init; } = ArcDataGridColumnPin.None;
+
+    /// <summary>Whether this column is currently visible in the rendered grid (default <see langword="true"/>).</summary>
+    public bool Visible { get; init; } = true;
+
+    /// <summary>Whether this column's width can be resized interactively or programmatically (default <see langword="true"/>).</summary>
+    public bool Resizable { get; init; } = true;
+
+    /// <summary>Whether header/row filtering is enabled for this column (default <see langword="true"/>).</summary>
+    public bool Filterable { get; init; } = true;
+
+    /// <summary>Minimum allowed width in logical pixels when resizing (default <c>48</c>).</summary>
+    public float MinWidthPx { get; init; } = 48f;
+
+    /// <summary>Maximum allowed width in logical pixels when resizing (default <c>960</c>).</summary>
+    public float MaxWidthPx { get; init; } = 960f;
+
     /// <summary>Optional format string applied to numeric, currency, percent, date, or date-time values.</summary>
     public string? FormatString { get; init; }
 
@@ -163,6 +181,19 @@ internal sealed record ArcDataGridHeaderCellView(
     float WidthPx,
     bool Sortable,
     bool IsSorted,
+    bool Filterable,
+    bool IsFiltered,
+    bool Resizable,
+    ArcDataGridColumnPin Pin,
+    bool AlignRight,
+    bool AlignCenter);
+
+/// <summary>Internal footer summary cell descriptor for <see cref="ArcDataGrid"/>.</summary>
+internal sealed record ArcDataGridSummaryCellView(
+    string Key,
+    string Text,
+    float WidthPx,
+    ArcDataGridColumnPin Pin,
     bool AlignRight,
     bool AlignCenter);
 
@@ -173,6 +204,7 @@ internal sealed record ArcDataGridCellView(
     string CellKey,
     string Value,
     float WidthPx,
+    ArcDataGridColumnPin Pin,
     bool IsActive,
     bool IsInRange,
     bool IsEditing,
@@ -193,13 +225,47 @@ internal sealed record ArcDataGridCellView(
 /// <summary>Internal keyed visual row descriptor (group header or data row) for <see cref="ArcDataGrid"/>.</summary>
 internal sealed record ArcDataGridVisualRow(
     string Key,
+    string RowId,
     bool IsGroupHeader,
     string GroupKey,
     string GroupTitle,
+    string GroupSummaryText,
+    int GroupDepth,
     int GroupCount,
     bool IsCollapsed,
     int DataRowIndex,
     string RowNumberText,
     bool IsRowSelected,
+    bool IsPinnedTop,
+    bool CanExpandDetail,
+    bool IsDetailExpanded,
+    bool IsDetailLoading,
+    string? DetailErrorText,
+    WowComponent? DetailComponent,
     ArcDataGridRowState RowState,
-    ArcDataGridCellView[] Cells);
+    ArcDataGridCellView[] Cells)
+{
+    public ArcDataGridCellView[] LeftPinnedCells => FilterCellsByPin(Cells, ArcDataGridColumnPin.Left);
+    public ArcDataGridCellView[] CenterScrollCells => FilterCellsByPin(Cells, ArcDataGridColumnPin.None);
+    public ArcDataGridCellView[] RightPinnedCells => FilterCellsByPin(Cells, ArcDataGridColumnPin.Right);
+
+    private static ArcDataGridCellView[] FilterCellsByPin(ArcDataGridCellView[] source, ArcDataGridColumnPin pin)
+    {
+        if (source.Length == 0) return [];
+        var count = 0;
+        for (var i = 0; i < source.Length; i++)
+        {
+            if (source[i].Pin == pin) count++;
+        }
+        if (count == 0) return [];
+        if (count == source.Length) return source;
+
+        var slice = new ArcDataGridCellView[count];
+        var idx = 0;
+        for (var i = 0; i < source.Length; i++)
+        {
+            if (source[i].Pin == pin) slice[idx++] = source[i];
+        }
+        return slice;
+    }
+}

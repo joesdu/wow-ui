@@ -61,142 +61,360 @@
         </div>
       </div>
 
+      @if (ActiveFilterChips.Length > 0) {
+        <div class="arc-datagrid-filter-bar">
+          @for (var chip in ActiveFilterChips; key: chip.ColumnKey) {
+            <button class="arc-datagrid-filter-chip" tabindex="0" onClick={() => RemoveColumnFilter(chip.ColumnKey)}>
+              <text class="arc-datagrid-filter-chip-text">{chip.Label} ×</text>
+            </button>
+          }
+          <button class="arc-datagrid-action-btn" tabindex="0" onClick={HandleClearAllFiltersClick}>
+            <text class="arc-datagrid-action-label">Clear Filters</text>
+          </button>
+        </div>
+      }
+
+      @if (ShowColumnChooser && Columns is not null) {
+        <div class="arc-datagrid-col-chooser">
+          @for (var rawCol in Columns; key: rawCol.Key) {
+            <button class="arc-datagrid-col-pill"
+                    class:arc-datagrid-col-pill-on={IsColumnVisible(rawCol.Key)}
+                    tabindex="0"
+                    onClick={() => SetColumnVisible(rawCol.Key, !IsColumnVisible(rawCol.Key))}>
+              <text class="arc-datagrid-action-label">{rawCol.Title}</text>
+            </button>
+          }
+        </div>
+      }
+
       <div class="arc-datagrid-head">
+        @if (HasRowDetails) {
+          <div class="arc-datagrid-expand-head" />
+        }
         @if (ShowRowNumbers) {
           <div class="arc-datagrid-rownum-head">
             <text class="arc-datagrid-rownum-text">#</text>
           </div>
         }
         @for (var col in HeaderCells; key: col.Key) {
-          <button class="arc-datagrid-th"
-                  class:arc-datagrid-th-sortable={col.Sortable}
-                  class:arc-datagrid-th-sorted={col.IsSorted}
-                  class:arc-datagrid-align-right={col.AlignRight}
-                  class:arc-datagrid-align-center={col.AlignCenter}
-                  style:width={col.WidthPx}
-                  draggable={AllowColumnReorder}
-                  tabindex={col.Sortable ? 0 : -1}
-                  onClick={() => SortBy(col.Key)}
-                  onDragStart={(RoutedEvent evt) => HandleColumnDragStart(evt, col.ColIndex)}
-                  onDragOver={(RoutedEvent evt) => HandleColumnDragOver(evt, col.ColIndex)}
-                  onDrop={(RoutedEvent evt) => HandleColumnDrop(evt, col.ColIndex)}
-                  onDragEnd={HandleGridDragEnd}>
-            <text class="arc-datagrid-th-title">{col.Title}</text>
-            @if (!string.IsNullOrEmpty(col.SortIndicator)) {
-              <text class="arc-datagrid-th-sort">{col.SortIndicator}</text>
+          <div class="arc-datagrid-th-wrap"
+               class:arc-datagrid-pin-left={col.Pin == ArcDataGridColumnPin.Left}
+               class:arc-datagrid-pin-right={col.Pin == ArcDataGridColumnPin.Right}
+               style:width={col.WidthPx}>
+            <button class="arc-datagrid-th"
+                    class:arc-datagrid-th-sortable={col.Sortable}
+                    class:arc-datagrid-th-sorted={col.IsSorted}
+                    class:arc-datagrid-align-right={col.AlignRight}
+                    class:arc-datagrid-align-center={col.AlignCenter}
+                    draggable={AllowColumnReorder}
+                    tabindex={col.Sortable ? 0 : -1}
+                    onClick={(RoutedEvent evt) => HandleHeaderSortClick(evt, col.Key)}
+                    onDragStart={(RoutedEvent evt) => HandleColumnDragStart(evt, col.ColIndex)}
+                    onDragOver={(RoutedEvent evt) => HandleColumnDragOver(evt, col.ColIndex)}
+                    onDrop={(RoutedEvent evt) => HandleColumnDrop(evt, col.ColIndex)}
+                    onDragEnd={HandleGridDragEnd}>
+              <text class="arc-datagrid-th-title">{col.Title}</text>
+              @if (!string.IsNullOrEmpty(col.SortIndicator)) {
+                <text class="arc-datagrid-th-sort">{col.SortIndicator}</text>
+              }
+            </button>
+            @if (col.Filterable && col.IsFiltered) {
+              <button class="arc-datagrid-th-filter-btn"
+                      tabindex="-1"
+                      onClick={(RoutedEvent evt) => HandleHeaderFilterButtonClick(evt, col.Key)}>
+                <text class="arc-datagrid-th-sort">⧩</text>
+              </button>
             }
-          </button>
+            @if (col.Resizable) {
+              <div class="arc-datagrid-col-resizer"
+                   onPointerDown={(RoutedEvent evt) => HandleColResizePointerDown(evt, col.Key)}
+                   onPointerMove={HandleColResizePointerMove}
+                   onPointerUp={HandleColResizePointerUp} />
+            }
+          </div>
         }
       </div>
 
-      <scroll-view class="arc-datagrid-body">
-        @if (VisualRows.Length == 0) {
+      @if (ShowFilterRow) {
+        <div class="arc-datagrid-quick-filter-row">
+          @if (HasRowDetails) {
+            <div class="arc-datagrid-expand-head" />
+          }
+          @if (ShowRowNumbers) {
+            <div class="arc-datagrid-rownum-head" />
+          }
+          @for (var fcol in HeaderCells; key: fcol.Key) {
+            <div class="arc-datagrid-quick-filter-cell" style:width={fcol.WidthPx}>
+              @if (fcol.Filterable) {
+                <ArcInput Value={GetQuickFilterValue(fcol.Key)}
+                          Placeholder="Filter..."
+                          Size={ArcControlSize.Small}
+                          AllowClear={true}
+                          OnChange={(string v) => SetQuickFilterValue(fcol.Key, v)} />
+              }
+            </div>
+          }
+        </div>
+      }
+
+      @if (FrozenTopRows.Length > 0) {
+        <div class="arc-datagrid-frozen-top">
+          @for (var prow in FrozenTopRows; key: prow.Key) {
+            <div class="arc-datagrid-row arc-datagrid-row-pinned"
+                 class:arc-datagrid-row-selected={prow.IsRowSelected}>
+              @if (prow.CanExpandDetail) {
+                <button class="arc-datagrid-expand-btn" tabindex="0" onClick={() => ToggleRowDetail(prow.RowId)}>
+                  <ArcIcon Name={prow.IsDetailExpanded ? ArcIconName.ChevronDown : ArcIconName.ChevronRight} Size={12f} />
+                </button>
+              }
+              @if (ShowRowNumbers) {
+                <div class="arc-datagrid-rownum-cell">
+                  <text class="arc-datagrid-rownum-text">📌</text>
+                </div>
+              }
+              @for (var cell in prow.Cells; key: cell.CellKey) {
+                <div class="arc-datagrid-cell"
+                     class:arc-datagrid-pin-left={cell.Pin == ArcDataGridColumnPin.Left}
+                     class:arc-datagrid-pin-right={cell.Pin == ArcDataGridColumnPin.Right}
+                     class:arc-datagrid-cell-active={cell.IsActive}
+                     class:arc-datagrid-align-right={cell.AlignRight}
+                     class:arc-datagrid-align-center={cell.AlignCenter}
+                     style:width={cell.WidthPx}
+                     onClick={(RoutedEvent evt) => HandleCellClick(evt, cell.RowIndex, cell.ColIndex)}
+                     onDoubleClick={() => BeginEdit(cell.RowIndex, cell.ColIndex)}>
+                  <text class="arc-datagrid-cell-text">{cell.Value}</text>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+
+      <scroll-view ref={_bodyScrollNode} class="arc-datagrid-body" style:max-height={ViewportHeightCss}>
+        @if (IsRemoteLoading) {
+          <div class="arc-datagrid-empty">
+            <text class="arc-datagrid-empty-text">Loading data...</text>
+          </div>
+        } @else if (!string.IsNullOrEmpty(RemoteError)) {
+          <div class="arc-datagrid-empty">
+            <text class="arc-datagrid-error-badge-text">{RemoteError}</text>
+            <button class="arc-datagrid-action-btn" tabindex="0" onClick={HandleRemoteRetryClick}>
+              <text class="arc-datagrid-action-label">Retry</text>
+            </button>
+          </div>
+        } @else if (VirtualizedBodyRows.Length == 0 && FrozenTopRows.Length == 0) {
           <div class="arc-datagrid-empty">
             <text class="arc-datagrid-empty-text">No rows</text>
           </div>
         } @else {
-          @for (var vrow in VisualRows; key: vrow.Key) {
+          @if (TopVirtualSpacerHeight > 0.5f) {
+            <div class="arc-datagrid-virtual-spacer" style:height={TopVirtualSpacerCss} />
+          }
+          @for (var vrow in VirtualizedBodyRows; key: vrow.Key) {
             @if (vrow.IsGroupHeader) {
               <button class="arc-datagrid-group-row"
                       tabindex="0"
                       onClick={() => ToggleGroup(vrow.GroupKey)}>
                 <ArcIcon Name={vrow.IsCollapsed ? ArcIconName.ChevronRight : ArcIconName.ChevronDown} Size={12f} />
                 <text class="arc-datagrid-group-title">{vrow.GroupTitle}</text>
+                @if (!string.IsNullOrEmpty(vrow.GroupSummaryText)) {
+                  <text class="arc-datagrid-group-summary">{vrow.GroupSummaryText}</text>
+                }
                 <text class="arc-datagrid-group-count">{vrow.GroupCount}</text>
               </button>
             } @else {
-              <div class="arc-datagrid-row"
-                   class:arc-datagrid-row-selected={vrow.IsRowSelected}
-                   class:arc-datagrid-row-added={vrow.RowState == ArcDataGridRowState.Added}
-                   class:arc-datagrid-row-modified={vrow.RowState == ArcDataGridRowState.Modified}
-                   onDragOver={(RoutedEvent evt) => HandleRowDragOver(evt, vrow.DataRowIndex)}
-                   onDrop={(RoutedEvent evt) => HandleRowDrop(evt, vrow.DataRowIndex)}>
-                @if (ShowRowNumbers) {
-                  <div class="arc-datagrid-rownum-cell"
-                       class:arc-datagrid-rownum-added={vrow.RowState == ArcDataGridRowState.Added}
-                       class:arc-datagrid-rownum-modified={vrow.RowState == ArcDataGridRowState.Modified}
-                       draggable={AllowRowReorder}
-                       onDragStart={(RoutedEvent evt) => HandleRowDragStart(evt, vrow.DataRowIndex)}
-                       onDragEnd={HandleGridDragEnd}>
-                    <text class="arc-datagrid-rownum-text">{vrow.RowNumberText}</text>
-                  </div>
-                }
-                @for (var cell in vrow.Cells; key: cell.CellKey) {
-                  <div class="arc-datagrid-cell"
-                       class:arc-datagrid-cell-range={cell.IsInRange}
-                       class:arc-datagrid-cell-active={cell.IsActive}
-                       class:arc-datagrid-cell-editing={cell.IsEditing}
-                       class:arc-datagrid-cell-readonly={cell.IsReadOnly}
-                       class:arc-datagrid-cell-dirty={cell.IsDirty}
-                       class:arc-datagrid-cell-error={cell.HasError}
-                       class:arc-datagrid-cell-validating={cell.IsValidating}
-                       class:arc-datagrid-cell-multiline={cell.IsMultiline}
-                       class:arc-datagrid-align-right={cell.AlignRight}
-                       class:arc-datagrid-align-center={cell.AlignCenter}
-                       style:width={cell.WidthPx}
-                       onClick={(RoutedEvent evt) => HandleCellClick(evt, cell.RowIndex, cell.ColIndex)}
-                       onDoubleClick={() => BeginEdit(cell.RowIndex, cell.ColIndex)}>
-                    @if (cell.IsEditing) {
-                      @if (cell.CustomEditorComponent is not null) {
-                        <ArcDynamicSlotHost Component={cell.CustomEditorComponent} />
-                      } @else if (cell.HasEnumOptions) {
-                        <div class="arc-datagrid-enum-editor">
+              <div class="arc-datagrid-row-stack">
+                <div class="arc-datagrid-row"
+                     class:arc-datagrid-row-selected={vrow.IsRowSelected}
+                     class:arc-datagrid-row-added={vrow.RowState == ArcDataGridRowState.Added}
+                     class:arc-datagrid-row-modified={vrow.RowState == ArcDataGridRowState.Modified}
+                     onDragOver={(RoutedEvent evt) => HandleRowDragOver(evt, vrow.DataRowIndex)}
+                     onDrop={(RoutedEvent evt) => HandleRowDrop(evt, vrow.DataRowIndex)}>
+                  @if (vrow.CanExpandDetail) {
+                    <button class="arc-datagrid-expand-btn" tabindex="0" onClick={() => ToggleRowDetail(vrow.RowId)}>
+                      <ArcIcon Name={vrow.IsDetailExpanded ? ArcIconName.ChevronDown : ArcIconName.ChevronRight} Size={12f} />
+                    </button>
+                  }
+                  @if (ShowRowNumbers) {
+                    <div class="arc-datagrid-rownum-cell"
+                         class:arc-datagrid-rownum-added={vrow.RowState == ArcDataGridRowState.Added}
+                         class:arc-datagrid-rownum-modified={vrow.RowState == ArcDataGridRowState.Modified}
+                         draggable={AllowRowReorder}
+                         onDragStart={(RoutedEvent evt) => HandleRowDragStart(evt, vrow.DataRowIndex)}
+                         onDragEnd={HandleGridDragEnd}>
+                      <text class="arc-datagrid-rownum-text">{vrow.RowNumberText}</text>
+                    </div>
+                  }
+                  @for (var cell in vrow.Cells; key: cell.CellKey) {
+                    <div class="arc-datagrid-cell"
+                         class:arc-datagrid-pin-left={cell.Pin == ArcDataGridColumnPin.Left}
+                         class:arc-datagrid-pin-right={cell.Pin == ArcDataGridColumnPin.Right}
+                         class:arc-datagrid-cell-range={cell.IsInRange}
+                         class:arc-datagrid-cell-active={cell.IsActive}
+                         class:arc-datagrid-cell-editing={cell.IsEditing}
+                         class:arc-datagrid-cell-readonly={cell.IsReadOnly}
+                         class:arc-datagrid-cell-dirty={cell.IsDirty}
+                         class:arc-datagrid-cell-error={cell.HasError}
+                         class:arc-datagrid-cell-validating={cell.IsValidating}
+                         class:arc-datagrid-cell-multiline={cell.IsMultiline}
+                         class:arc-datagrid-align-right={cell.AlignRight}
+                         class:arc-datagrid-align-center={cell.AlignCenter}
+                         style:width={cell.WidthPx}
+                         onClick={(RoutedEvent evt) => HandleCellClick(evt, cell.RowIndex, cell.ColIndex)}
+                         onDoubleClick={() => BeginEdit(cell.RowIndex, cell.ColIndex)}>
+                      @if (cell.IsEditing) {
+                        @if (cell.CustomEditorComponent is not null) {
+                          <ArcDynamicSlotHost Component={cell.CustomEditorComponent} />
+                        } @else if (cell.HasEnumOptions) {
+                          <div class="arc-datagrid-enum-editor">
+                            <input ref={_editorInputNode}
+                                   class="arc-datagrid-editor"
+                                   tabindex="0"
+                                   onPointerDown={HandleEditorPointerDown}
+                                   onClick={HandleEditorClick}
+                                   onBlur={HandleEditorBlur}
+                                   onTextInput={HandleEditorTextInput}
+                                   onKeyDown={HandleEditorKeyDown}>{EditDraft}</input>
+                            <button class="arc-datagrid-enum-cycle"
+                                    tabindex="-1"
+                                    onPointerDown={HandleEnumCyclePointerDown}
+                                    onClick={HandleEnumCycleClick}>
+                              <text class="arc-datagrid-enum-cycle-glyph">▾</text>
+                            </button>
+                          </div>
+                        } @else {
                           <input ref={_editorInputNode}
                                  class="arc-datagrid-editor"
+                                 class:arc-datagrid-editor-multiline={cell.IsMultiline}
                                  tabindex="0"
                                  onPointerDown={HandleEditorPointerDown}
                                  onClick={HandleEditorClick}
                                  onBlur={HandleEditorBlur}
                                  onTextInput={HandleEditorTextInput}
                                  onKeyDown={HandleEditorKeyDown}>{EditDraft}</input>
-                          <button class="arc-datagrid-enum-cycle"
-                                  tabindex="-1"
-                                  onPointerDown={HandleEnumCyclePointerDown}
-                                  onClick={HandleEnumCycleClick}>
-                            <text class="arc-datagrid-enum-cycle-glyph">▾</text>
-                          </button>
-                        </div>
+                        }
+                      } @else if (cell.CustomCellComponent is not null) {
+                        <ArcDynamicSlotHost Component={cell.CustomCellComponent} />
+                      } @else if (cell.IsBoolean) {
+                        <button class="arc-datagrid-bool-toggle"
+                                class:arc-datagrid-bool-checked={cell.BooleanChecked}
+                                class:arc-datagrid-bool-readonly={cell.IsReadOnly}
+                                tabindex="-1"
+                                onClick={(RoutedEvent evt) => HandleBooleanToggleClick(evt, cell.RowIndex, cell.ColIndex)}>
+                          <div class="arc-datagrid-bool-box"
+                               class:arc-datagrid-bool-box-on={cell.BooleanChecked}>
+                            <text class="arc-datagrid-bool-glyph">{cell.BooleanChecked ? "✓" : ""}</text>
+                          </div>
+                          <text class="arc-datagrid-cell-text">{cell.Value}</text>
+                        </button>
                       } @else {
-                        <input ref={_editorInputNode}
-                               class="arc-datagrid-editor"
-                               class:arc-datagrid-editor-multiline={cell.IsMultiline}
-                               tabindex="0"
-                               onPointerDown={HandleEditorPointerDown}
-                               onClick={HandleEditorClick}
-                               onBlur={HandleEditorBlur}
-                               onTextInput={HandleEditorTextInput}
-                               onKeyDown={HandleEditorKeyDown}>{EditDraft}</input>
+                        <text class="arc-datagrid-cell-text"
+                              class:arc-datagrid-cell-text-multiline={cell.IsMultiline}>{cell.Value}</text>
                       }
-                    } @else if (cell.CustomCellComponent is not null) {
-                      <ArcDynamicSlotHost Component={cell.CustomCellComponent} />
-                    } @else if (cell.IsBoolean) {
-                      <button class="arc-datagrid-bool-toggle"
-                              class:arc-datagrid-bool-checked={cell.BooleanChecked}
-                              class:arc-datagrid-bool-readonly={cell.IsReadOnly}
-                              tabindex="-1"
-                              onClick={(RoutedEvent evt) => HandleBooleanToggleClick(evt, cell.RowIndex, cell.ColIndex)}>
-                        <div class="arc-datagrid-bool-box"
-                             class:arc-datagrid-bool-box-on={cell.BooleanChecked}>
-                          <text class="arc-datagrid-bool-glyph">{cell.BooleanChecked ? "✓" : ""}</text>
-                        </div>
-                        <text class="arc-datagrid-cell-text">{cell.Value}</text>
-                      </button>
-                    } @else {
-                      <text class="arc-datagrid-cell-text"
-                            class:arc-datagrid-cell-text-multiline={cell.IsMultiline}>{cell.Value}</text>
-                    }
-                    @if (cell.IsValidating) {
-                      <text class="arc-datagrid-cell-status-tag">…</text>
-                    } @else if (cell.HasError) {
-                      <text class="arc-datagrid-cell-error-dot">!</text>
+                      @if (cell.IsValidating) {
+                        <text class="arc-datagrid-cell-status-tag">…</text>
+                      } @else if (cell.HasError) {
+                        <text class="arc-datagrid-cell-error-dot">!</text>
+                      }
+                    </div>
+                  }
+                </div>
+
+                @if (vrow.IsDetailExpanded) {
+                  <div class="arc-datagrid-row-detail">
+                    @if (vrow.IsDetailLoading) {
+                      <text class="arc-datagrid-empty-text">Loading row details...</text>
+                    } @else if (!string.IsNullOrEmpty(vrow.DetailErrorText)) {
+                      <div class="arc-datagrid-detail-err">
+                        <text class="arc-datagrid-error-badge-text">{vrow.DetailErrorText}</text>
+                        <button class="arc-datagrid-action-btn" tabindex="0" onClick={() => RetryRowDetail(vrow.RowId)}>
+                          <text class="arc-datagrid-action-label">Retry</text>
+                        </button>
+                      </div>
+                    } @else if (vrow.DetailComponent is not null) {
+                      <ArcDynamicSlotHost Component={vrow.DetailComponent} />
                     }
                   </div>
                 }
               </div>
             }
           }
+          @if (BottomVirtualSpacerHeight > 0.5f) {
+            <div class="arc-datagrid-virtual-spacer" style:height={BottomVirtualSpacerCss} />
+          }
         }
       </scroll-view>
+
+      @if (FooterSummaryCells.Length > 0) {
+        <div class="arc-datagrid-summary-row">
+          @if (HasRowDetails) {
+            <div class="arc-datagrid-expand-head" />
+          }
+          @if (ShowRowNumbers) {
+            <div class="arc-datagrid-rownum-head">
+              <text class="arc-datagrid-rownum-text">Σ</text>
+            </div>
+          }
+          @for (var sc in FooterSummaryCells; key: sc.Key) {
+            <div class="arc-datagrid-summary-cell"
+                 class:arc-datagrid-pin-left={sc.Pin == ArcDataGridColumnPin.Left}
+                 class:arc-datagrid-pin-right={sc.Pin == ArcDataGridColumnPin.Right}
+                 class:arc-datagrid-align-right={sc.AlignRight}
+                 class:arc-datagrid-align-center={sc.AlignCenter}
+                 style:width={sc.WidthPx}>
+              <text class="arc-datagrid-summary-cell-text">{sc.Text}</text>
+            </div>
+          }
+        </div>
+      }
+
+      @if (IsRemoteMode) {
+        <div class="arc-datagrid-remote-pager">
+          <text class="arc-datagrid-summary">{RemotePaginationSummaryText}</text>
+          <div class="arc-datagrid-actions">
+            <button class="arc-datagrid-action-btn"
+                    state:disabled={RemotePage <= 1 || IsRemoteLoading}
+                    tabindex={RemotePage > 1 && !IsRemoteLoading ? 0 : -1}
+                    onClick={HandleRemotePrevClick}>
+              <text class="arc-datagrid-action-label">‹ Prev</text>
+            </button>
+            <button class="arc-datagrid-action-btn"
+                    state:disabled={RemotePage >= RemoteTotalPages || IsRemoteLoading}
+                    tabindex={RemotePage < RemoteTotalPages && !IsRemoteLoading ? 0 : -1}
+                    onClick={HandleRemoteNextClick}>
+              <text class="arc-datagrid-action-label">Next ›</text>
+            </button>
+          </div>
+        </div>
+      }
+
+      @if (!string.IsNullOrEmpty(OpenFilterColumnKey)) {
+        <div ref={_filterPopupNode} class="arc-datagrid-filter-popup">
+          <ArcInput Value={FilterPopupSearchText}
+                    Placeholder="Search distinct values..."
+                    Size={ArcControlSize.Small}
+                    OnChange={(string s) => FilterPopupSearchText = s} />
+          <scroll-view class="arc-datagrid-filter-values">
+            @for (var dv in DistinctFilterPopupValues; key: dv) {
+              <button class="arc-datagrid-filter-val-item" tabindex="0" onClick={() => ToggleFilterPopupValue(dv)}>
+                <text class="arc-datagrid-action-label">{IsPopupValueChecked(dv) ? "☑ " : "☐ "}{dv}</text>
+              </button>
+            }
+          </scroll-view>
+          <ArcInput Value={FilterPopupConditionValue}
+                    Placeholder="Or condition value..."
+                    Size={ArcControlSize.Small}
+                    OnChange={(string s) => FilterPopupConditionValue = s} />
+          <div class="arc-datagrid-filter-popup-actions">
+            <button class="arc-datagrid-action-btn" tabindex="0" onClick={HandleClearFilterPopupClick}>
+              <text class="arc-datagrid-action-label">Clear</text>
+            </button>
+            <button class="arc-datagrid-action-btn" tabindex="0" onClick={HandleApplyFilterPopupClick}>
+              <text class="arc-datagrid-action-label">Apply</text>
+            </button>
+          </div>
+        </div>
+      }
     </div>
   );
 }
@@ -240,6 +458,56 @@
 .arc-datagrid-compact .arc-datagrid-toolbar {
   height: 30px;
   padding: 0px {token.Space2};
+}
+
+.arc-datagrid-filter-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space1};
+  padding: 4px {token.Space3};
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-datagrid-filter-chip {
+  padding: 2px {token.Space2};
+  background: {token.SelectionRangeBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.SelectionRingColor};
+  border-radius: {token.RadiusXS};
+}
+
+.arc-datagrid-filter-chip-text {
+  font-size: {token.TypeXS};
+  color: {token.AccentStrong};
+}
+
+.arc-datagrid-col-chooser {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: {token.Space1};
+  padding: 4px {token.Space3};
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-datagrid-col-pill {
+  padding: 2px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusXS};
+  opacity: 0.55;
+
+  &.arc-datagrid-col-pill-on {
+    opacity: 1.0;
+    border-color: {token.SelectionRingColor};
+  }
 }
 
 .arc-datagrid-status-group {
@@ -325,6 +593,10 @@
     border-color: {token.SelectionRingColor};
     color: {token.AccentStrong};
   }
+
+  &:disabled {
+    opacity: 0.45;
+  }
 }
 
 .arc-datagrid-action-label {
@@ -352,6 +624,30 @@
   height: {token.RowHeightCompact};
 }
 
+.arc-datagrid-expand-head {
+  width: 28px;
+  background: {token.HeaderBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-datagrid-expand-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  background: {token.HeaderBg};
+  color: {token.TextSecondary};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  flex-shrink: 0;
+
+  &:hover {
+    color: {token.AccentStrong};
+  }
+}
+
 .arc-datagrid-rownum-head {
   display: flex;
   align-items: center;
@@ -363,18 +659,39 @@
   flex-shrink: 0;
 }
 
+.arc-datagrid-th-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  background: {token.HeaderBg};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  flex-shrink: 0;
+  overflow: hidden;
+  min-width: 0px;
+}
+
+.arc-datagrid-pin-left {
+  border-right-width: 2px;
+  border-right-color: {token.BorderStrong};
+}
+
+.arc-datagrid-pin-right {
+  border-left-width: 2px;
+  border-left-color: {token.BorderStrong};
+}
+
 .arc-datagrid-th {
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
+  flex-grow: 1;
   gap: {token.Space1};
   padding: 0px {token.Space2};
-  background: {token.HeaderBg};
+  background: transparent;
   color: {token.TextSecondary};
-  border-width: {token.EdgeWidth};
-  border-color: {token.BorderSubtle};
-  flex-shrink: 0;
+  border-width: 0px;
   overflow: hidden;
   min-width: 0px;
 
@@ -394,7 +711,26 @@
 
   &:drag-over {
     background: {token.SelectionRangeBg};
-    border-color: {token.SelectionRingColor};
+  }
+}
+
+.arc-datagrid-th-filter-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  background: transparent;
+  border-width: 0px;
+  flex-shrink: 0;
+}
+
+.arc-datagrid-col-resizer {
+  width: 5px;
+  background: transparent;
+  flex-shrink: 0;
+
+  &:hover {
+    background: {token.SelectionRingColor};
   }
 }
 
@@ -418,18 +754,53 @@
   color: {token.AccentStrong};
 }
 
+.arc-datagrid-quick-filter-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 2px 0px;
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-datagrid-quick-filter-cell {
+  padding: 2px 4px;
+  flex-shrink: 0;
+}
+
+.arc-datagrid-frozen-top {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceRaised};
+  border-width: 0px 0px 2px 0px;
+  border-color: {token.BorderStrong};
+  flex-shrink: 0;
+}
+
+.arc-datagrid-row-pinned {
+  background: {token.SurfaceRaised};
+}
+
 .arc-datagrid-body {
   display: flex;
   flex-direction: column;
   overflow-x: auto;
   overflow-y: auto;
-  max-height: 440px;
+}
+
+.arc-datagrid-virtual-spacer {
+  width: 100%;
+  flex-shrink: 0;
 }
 
 .arc-datagrid-empty {
   display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
+  gap: {token.Space2};
   min-height: 72px;
   padding: {token.Space4};
 }
@@ -466,7 +837,16 @@
   font-size: {token.TypeSM};
   font-weight: {token.WeightSemibold};
   color: {token.Foreground};
+}
+
+.arc-datagrid-group-summary {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
   flex-grow: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0px;
 }
 
 .arc-datagrid-group-count {
@@ -476,6 +856,12 @@
   padding: 1px {token.Space2};
   background: {token.Surface};
   border-radius: {token.RadiusXS};
+}
+
+.arc-datagrid-row-stack {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
 }
 
 .arc-datagrid-row {
@@ -505,6 +891,22 @@
 
 .arc-datagrid-compact .arc-datagrid-row {
   min-height: {token.RowHeightCompact};
+}
+
+.arc-datagrid-row-detail {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space2} {token.Space4};
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-datagrid-detail-err {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
 }
 
 .arc-datagrid-rownum-cell {
@@ -708,5 +1110,91 @@
   font-size: 11px;
   font-weight: {token.WeightSemibold};
   color: {token.Surface};
+}
+
+.arc-datagrid-summary-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  height: {token.HeaderHeight};
+  background: {token.HeaderBg};
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.BorderStrong};
+  flex-shrink: 0;
+}
+
+.arc-datagrid-summary-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 0px {token.Space2};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.arc-datagrid-summary-cell-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.arc-datagrid-remote-pager {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px {token.Space3};
+  background: {token.HeaderBg};
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-datagrid-filter-popup {
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  padding: {token.Space2};
+  gap: {token.Space2};
+  background: {token.SurfaceRaised};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+}
+
+.arc-datagrid-filter-values {
+  display: flex;
+  flex-direction: column;
+  max-height: 140px;
+  overflow-y: auto;
+  gap: 2px;
+}
+
+.arc-datagrid-filter-val-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 3px {token.Space2};
+  background: transparent;
+  border-width: 0px;
+  border-radius: {token.RadiusXS};
+
+  &:hover {
+    background: {token.RowHoverBg};
+  }
+}
+
+.arc-datagrid-filter-popup-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: {token.Space1};
 }
 </style>
