@@ -1319,7 +1319,7 @@
       "status": "规范",
       "github": "docs/ARCHITECTURE.md",
       "file": "content/docs/architecture.md",
-      "readMin": 72,
+      "readMin": 73,
       "headings": [
         {
           "text": "1. 核心设计哲学与架构决策",
@@ -1495,7 +1495,7 @@
       "status": "稳定",
       "github": "docs/CROSS_PLATFORM.md",
       "file": "content/docs/cross-platform.md",
-      "readMin": 25,
+      "readMin": 26,
       "headings": [
         {
           "text": "1. 已确认的跨平台架构决策（D-01 / D-02 / D-05）",
