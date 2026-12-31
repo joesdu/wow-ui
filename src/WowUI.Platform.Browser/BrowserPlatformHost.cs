@@ -108,6 +108,13 @@ public sealed class BrowserPlatformHost : IPlatformHost
 
     IFileDialogService IPlatformHost.FileDialogs => FileDialogs;
 
+    /// <summary>
+    /// Browser WebAssembly intentionally refuses plaintext <c>localStorage</c> fallback for sensitive credentials
+    /// (<see cref="ISecureStorage.IsSupported"/> is <see langword="false"/>).
+    /// </summary>
+    public ISecureStorage SecureStorage { get; } = new UnsupportedSecureStorage(
+        "Browser WebAssembly does not provide OS-backed encrypted credential storage; plaintext localStorage fallback is refused.");
+
     /// <summary>Most recently created primary <see cref="IRenderBackend"/> instance, if any.</summary>
     public IRenderBackend? ActiveBackend { get; private set; }
 

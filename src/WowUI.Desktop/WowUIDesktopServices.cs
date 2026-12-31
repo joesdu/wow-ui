@@ -28,6 +28,7 @@ public interface IWowUIDesktopServices
     ISystemTrayIcon SystemTray { get; }
     INotificationCenter Notifications { get; }
     IFileDialogService FileDialogs { get; }
+    ISecureStorage SecureStorage { get; }
     IUiDispatcher Dispatcher { get; }
     IWowUIWindowManager Windows { get; }
     IWowUIDeveloperTools? DeveloperTools { get; }
@@ -56,6 +57,7 @@ internal sealed class WowUIDesktopServices(WowUIDesktopWindowManager windows, Wo
     public ISystemTrayIcon SystemTray => Session.Platform.SystemTray;
     public INotificationCenter Notifications => Session.Platform.Notifications;
     public IFileDialogService FileDialogs => Session.FileDialogs;
+    public ISecureStorage SecureStorage => Session.SecureStorage;
     public IUiDispatcher Dispatcher => Session.Dispatcher;
     public IWowUIWindowManager Windows { get; } = windows;
     public IWowUIDeveloperTools? DeveloperTools => Session.DeveloperTools;

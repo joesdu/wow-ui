@@ -35,6 +35,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         FileDialogs = new InMemoryFileDialogService();
         WebViews = new InMemoryWebViewService();
         Prints = new InMemoryPrintService();
+        SecureStorage = new InMemorySecureStorage();
         _dispatcher = new UiDispatcher();
         CurrentMetrics = new WindowMetrics(width, height, scaleFactor, new SafeAreaInsets(0, 0, 0, 0));
     }
@@ -48,7 +49,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
         INotificationCenter notifications,
         IFileDialogService fileDialogs,
         IWebViewService? webViews = null,
-        IPrintService? prints = null)
+        IPrintService? prints = null,
+        ISecureStorage? secureStorage = null)
     {
         NativeWindow = window;
         Window = window as Win32NativeWindow;
@@ -60,6 +62,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         FileDialogs = fileDialogs;
         WebViews = webViews ?? UnsupportedWebViewService.Instance;
         Prints = prints ?? UnsupportedPrintService.Instance;
+        SecureStorage = secureStorage ?? UnsupportedSecureStorage.Instance;
         _dispatcher = new UiDispatcher(wakeUiLoop: window.PostWakeUp, uiThreadId: window.UiThreadId);
         _disposableImeBridge = imeBridge as IDisposable;
 
@@ -112,7 +115,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                 notifications,
                 new Win32FileDialogService(win32.Hwnd),
                 new Win32WebView2Service(win32.Hwnd),
-                new Win32PrintService());
+                new Win32PrintService(),
+                new Win32DpapiSecureStorage(title));
         }
 
         if (OperatingSystem.IsMacOS())
@@ -127,7 +131,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                 new MacOsNotificationCenter(),
                 new MacOsFileDialogService(),
                 new UnsupportedWebViewService("Native WebView on macOS (WKWebView) is not enabled in this build; Windows (Edge WebView2) and Headless are supported."),
-                new UnsupportedPrintService("Native CUPS printing on macOS is not enabled in this build; Windows (winspool/GDI), Headless, and PDF/XLSX/HTML/CSV/PNG export are supported."));
+                new UnsupportedPrintService("Native CUPS printing on macOS is not enabled in this build; Windows (winspool/GDI), Headless, and PDF/XLSX/HTML/CSV/PNG export are supported."),
+                new MacOsKeychainSecureStorage(title));
         }
 
         if (OperatingSystem.IsLinux())
@@ -145,7 +150,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                     new LinuxNotificationCenter(title),
                     new LinuxFileDialogService(),
                     new UnsupportedWebViewService("Native WebView on Linux Wayland (WebKitGTK) is not enabled in this build; Windows (Edge WebView2) and Headless are supported."),
-                    new UnsupportedPrintService("Native CUPS printing on Linux is not enabled in this build; Windows (winspool/GDI), Headless, and PDF/XLSX/HTML/CSV/PNG export are supported."));
+                    new UnsupportedPrintService("Native CUPS printing on Linux is not enabled in this build; Windows (winspool/GDI), Headless, and PDF/XLSX/HTML/CSV/PNG export are supported."),
+                    new LinuxSecretServiceSecureStorage(title));
             }
 
             if (session.Backend == LinuxDisplayServer.X11)
@@ -160,7 +166,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                     new LinuxNotificationCenter(title),
                     new LinuxFileDialogService(),
                     new UnsupportedWebViewService("Native WebView on Linux X11 (WebKitGTK) is not enabled in this build; Windows (Edge WebView2) and Headless are supported."),
-                    new UnsupportedPrintService("Native CUPS printing on Linux is not enabled in this build; Windows (winspool/GDI), Headless, and PDF/XLSX/HTML/CSV/PNG export are supported."));
+                    new UnsupportedPrintService("Native CUPS printing on Linux is not enabled in this build; Windows (winspool/GDI), Headless, and PDF/XLSX/HTML/CSV/PNG export are supported."),
+                    new LinuxSecretServiceSecureStorage(title));
             }
 
             throw new PlatformNotSupportedException(
@@ -180,7 +187,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
         INotificationCenter? notifications = null,
         IFileDialogService? fileDialogs = null,
         IWebViewService? webViews = null,
-        IPrintService? prints = null)
+        IPrintService? prints = null,
+        ISecureStorage? secureStorage = null)
     {
         ArgumentNullException.ThrowIfNull(window);
         var defaultWebViews = webViews
@@ -191,6 +199,10 @@ public sealed class DesktopPlatformHost : IPlatformHost
             ?? (OperatingSystem.IsWindows() && window is Win32NativeWindow
                 ? new Win32PrintService()
                 : new InMemoryPrintService());
+        var defaultSecureStorage = secureStorage
+            ?? (OperatingSystem.IsWindows() && window is Win32NativeWindow
+                ? new Win32DpapiSecureStorage()
+                : new InMemorySecureStorage());
         return new DesktopPlatformHost(
             window,
             clipboard ?? new InMemoryClipboard(),
@@ -200,7 +212,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
             notifications ?? new InMemoryNotificationCenter(),
             fileDialogs ?? new InMemoryFileDialogService(),
             defaultWebViews,
-            defaultPrints);
+            defaultPrints,
+            defaultSecureStorage);
     }
 
     /// <summary>Win32 window instance when running on Windows (preserved for Win32 API backwards compatibility).</summary>
@@ -221,6 +234,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
     public IFileDialogService FileDialogs { get; }
     public IWebViewService WebViews { get; }
     public IPrintService Prints { get; }
+    public ISecureStorage SecureStorage { get; }
 
     public TargetPlatformKind Platform =>
         NativeWindow is not null ? NativeWindow.Platform :
@@ -387,6 +401,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         _surfaceProvider = null;
         Notifications.Dispose();
         SystemTray.Dispose();
+        (SecureStorage as IDisposable)?.Dispose();
         _disposableImeBridge?.Dispose();
         AccessibilityBridge.Dispose();
         NativeWindow?.Dispose();

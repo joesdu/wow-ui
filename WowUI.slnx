@@ -25,6 +25,7 @@
     <File Path="docs/VERSIONING.md" />
     <File Path="docs/BENCHMARKS_AND_AOT.md" />
     <File Path="docs/CROSS_PLATFORM.md" />
+    <File Path="docs/SECURITY_AND_STORAGE.md" />
     <File Path="docs/playground/README.md" />
   </Folder>
   <Folder Name="/build/">

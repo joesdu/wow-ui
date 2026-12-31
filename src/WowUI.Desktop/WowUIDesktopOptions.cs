@@ -130,6 +130,9 @@ public sealed class WowUIDesktopOptions
     /// <summary>Optional print service override (primarily for tests or custom hosts; defaults to Windows winspool/GDI or headless service).</summary>
     public IPrintService? Prints { get; set; }
 
+    /// <summary>Optional encrypted credential storage override (defaults to Windows DPAPI, macOS Keychain, Linux Secret Service, or headless memory store).</summary>
+    public ISecureStorage? SecureStorage { get; set; }
+
     internal static readonly Dictionary<string, string> CommandLineSwitchMappings = new(StringComparer.OrdinalIgnoreCase)
     {
         ["--smoke-test"] = SectionName + ":" + nameof(AutoExitAfterFrames),

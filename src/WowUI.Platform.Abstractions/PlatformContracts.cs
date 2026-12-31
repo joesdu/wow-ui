@@ -417,6 +417,7 @@ public interface IPlatformHost : IDisposable
     ISystemTrayIcon SystemTray => UnsupportedSystemTrayIcon.Instance;
     INotificationCenter Notifications => UnsupportedNotificationCenter.Instance;
     IFileDialogService FileDialogs => UnsupportedFileDialogService.Instance;
+    ISecureStorage SecureStorage => UnsupportedSecureStorage.Instance;
     IRenderBackend CreateRenderBackend();
     void RequestAnimationFrame(Action onFrame);
 

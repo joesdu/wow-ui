@@ -431,6 +431,7 @@ public sealed class WowUIDesktopApplicationBuilder : IWowUIBuilder, IHostApplica
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIDesktopServices>().Context);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIDesktopServices>().Clipboard);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIDesktopServices>().FileDialogs);
+        Services.AddTransient(static sp => sp.GetRequiredService<IWowUIDesktopServices>().SecureStorage);
         Services.AddTransient(static sp => sp.GetRequiredService<IWowUIDesktopServices>().Dispatcher);
     }
 

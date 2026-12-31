@@ -28,6 +28,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     private readonly IDisposable _fileDialogAmbientHandle;
     private readonly IDisposable _webViewAmbientHandle;
     private readonly IDisposable _printAmbientHandle;
+    private readonly IDisposable _secureStorageAmbientHandle;
     private readonly IDisposable _inputServicesAmbientHandle;
     private readonly WowUIDesktopWindowManager? _windowManager;
     private readonly bool _ownsDedicatedScheduler;
@@ -63,6 +64,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         FileDialogs = options.FileDialogs ?? platform.FileDialogs;
         WebViews = options.WebViews ?? platform.WebViews;
         Prints = options.Prints ?? platform.Prints;
+        SecureStorage = options.SecureStorage ?? platform.SecureStorage;
         Owner = owner;
         IsModal = isModal && owner is not null;
         _options = options;
@@ -76,6 +78,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         _fileDialogAmbientHandle = FileDialogAmbient.Register(Arena, FileDialogs);
         _webViewAmbientHandle = WebViewAmbient.Register(Arena, WebViews);
         _printAmbientHandle = PrintAmbient.Register(Arena, Prints);
+        _secureStorageAmbientHandle = SecureStorageAmbient.Register(Arena, SecureStorage);
         Scheduler = dedicatedScheduler ?? ReactiveScheduler.Current;
         Scheduler.FrameWorkEnqueued += window.PostWakeUp;
         Dispatcher = Scheduler.CreateDispatcher(window.PostWakeUp);
@@ -228,6 +231,9 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
     /// <summary>Effective print discovery and submission service for this window.</summary>
     public IPrintService Prints { get; }
+
+    /// <summary>Effective OS-backed encrypted credential storage service for this window.</summary>
+    public ISecureStorage SecureStorage { get; }
 
     /// <summary>Owning parent window session when opened as a child or modal window; <see langword="null"/> for independent top-level windows.</summary>
     public WowUIDesktopSession? Owner { get; }
@@ -719,6 +725,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         _designSystemHandles.Clear();
         Context.Overlays.Dispose();
         _inputServicesAmbientHandle.Dispose();
+        _secureStorageAmbientHandle.Dispose();
         _printAmbientHandle.Dispose();
         _webViewAmbientHandle.Dispose();
         _fileDialogAmbientHandle.Dispose();
