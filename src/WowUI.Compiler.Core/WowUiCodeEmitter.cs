@@ -2524,10 +2524,13 @@ public static class WowUiCodeEmitter
 
             var c = script[pos];
 
-            if (c == '"' || c == '\'' || (c == '@' && pos + 1 < len && (script[pos + 1] == '"' || script[pos + 1] == '$')) ||
-                (c == '$' && pos + 1 < len && (script[pos + 1] == '"' || script[pos + 1] == '@')))
+            if (c == '\'')
             {
-                SkipCSharpStringOrChar(script, ref pos);
+                WowUiLexer.SkipCSharpCharLiteral(script, ref pos, len);
+                continue;
+            }
+            if (WowUiLexer.TrySkipCSharpStringLiteral(script, ref pos, len))
+            {
                 continue;
             }
 
@@ -2908,10 +2911,15 @@ public static class WowUiCodeEmitter
                 continue;
             }
 
-            // Regular / verbatim strings and char literals
-            if (c == '"' || c == '\'' || (c == '@' && pos + 1 < end && expr[pos + 1] == '"'))
+            // Regular / verbatim / raw strings and char literals
+            if (c == '\'')
             {
-                SkipCSharpStringOrChar(expr, ref pos);
+                WowUiLexer.SkipCSharpCharLiteral(expr, ref pos, end);
+                prevToken = "\"\"";
+                continue;
+            }
+            if (WowUiLexer.TrySkipCSharpStringLiteral(expr, ref pos, end))
+            {
                 prevToken = "\"\"";
                 continue;
             }
@@ -3352,64 +3360,11 @@ public static class WowUiCodeEmitter
 
         if (s[pos] == '\'')
         {
-            pos++;
-            while (pos < len)
-            {
-                if (s[pos] == '\\' && pos + 1 < len) { pos += 2; continue; }
-                if (s[pos] == '\'') { pos++; return; }
-                pos++;
-            }
+            WowUiLexer.SkipCSharpCharLiteral(s, ref pos, len);
             return;
         }
 
-        var isVerbatim = false;
-        while (pos < len && (s[pos] == '@' || s[pos] == '$'))
-        {
-            if (s[pos] == '@') isVerbatim = true;
-            pos++;
-        }
-        if (pos >= len || s[pos] != '"') return;
-
-        // Raw string literal """..."""
-        var quoteCount = 0;
-        while (pos + quoteCount < len && s[pos + quoteCount] == '"') quoteCount++;
-        if (quoteCount >= 3)
-        {
-            pos += quoteCount;
-            while (pos < len)
-            {
-                if (s[pos] == '"')
-                {
-                    var run = 0;
-                    while (pos + run < len && s[pos + run] == '"') run++;
-                    pos += run;
-                    if (run >= quoteCount) return;
-                    continue;
-                }
-                pos++;
-            }
-            return;
-        }
-
-        pos++; // consume opening '"'
-        while (pos < len)
-        {
-            if (isVerbatim)
-            {
-                if (s[pos] == '"')
-                {
-                    if (pos + 1 < len && s[pos + 1] == '"') { pos += 2; continue; }
-                    pos++;
-                    return;
-                }
-            }
-            else
-            {
-                if (s[pos] == '\\' && pos + 1 < len) { pos += 2; continue; }
-                if (s[pos] == '"') { pos++; return; }
-            }
-            pos++;
-        }
+        _ = WowUiLexer.TrySkipCSharpStringLiteral(s, ref pos, len);
     }
 
     private static void SkipBalanced(string s, ref int pos, char open, char close)
@@ -3425,11 +3380,13 @@ public static class WowUiCodeEmitter
                 SkipWhitespaceAndComments(s, ref pos);
                 continue;
             }
-            if (c == '"' || c == '\'' ||
-                (c == '@' && pos + 1 < len && (s[pos + 1] == '"' || s[pos + 1] == '$')) ||
-                (c == '$' && pos + 1 < len && (s[pos + 1] == '"' || s[pos + 1] == '@')))
+            if (c == '\'')
             {
-                SkipCSharpStringOrChar(s, ref pos);
+                WowUiLexer.SkipCSharpCharLiteral(s, ref pos, len);
+                continue;
+            }
+            if (WowUiLexer.TrySkipCSharpStringLiteral(s, ref pos, len))
+            {
                 continue;
             }
             if (c == open) depth++;
@@ -8144,11 +8101,13 @@ WowUiCodeEmitter.DevToolsEnumHelperSpec? enumHelper,
 
             var c = script[pos];
 
-            if (c == '"' || c == '\'' ||
-                (c == '@' && pos + 1 < len && (script[pos + 1] == '"' || script[pos + 1] == '$')) ||
-                (c == '$' && pos + 1 < len && (script[pos + 1] == '"' || script[pos + 1] == '@')))
+            if (c == '\'')
             {
-                SkipCSharpStringOrChar(script, ref pos);
+                WowUiLexer.SkipCSharpCharLiteral(script, ref pos, len);
+                continue;
+            }
+            if (WowUiLexer.TrySkipCSharpStringLiteral(script, ref pos, len))
+            {
                 continue;
             }
 
@@ -8348,14 +8307,14 @@ WowUiCodeEmitter.DevToolsEnumHelperSpec? enumHelper,
                 SkipBalanced(script, ref pos, '{', '}');
                 continue;
             }
-            if (c is '"' or '\'' or '@' or '$')
+            if (c == '\'')
             {
-                if (c == '"' || c == '\'' ||
-                    (pos + 1 < limit && (script[pos + 1] == '"' || script[pos + 1] == '$' || script[pos + 1] == '@')))
-                {
-                    SkipCSharpStringOrChar(script, ref pos);
-                    continue;
-                }
+                WowUiLexer.SkipCSharpCharLiteral(script, ref pos, limit);
+                continue;
+            }
+            if (WowUiLexer.TrySkipCSharpStringLiteral(script, ref pos, limit))
+            {
+                continue;
             }
             if (char.IsLetter(c) || c == '_')
             {

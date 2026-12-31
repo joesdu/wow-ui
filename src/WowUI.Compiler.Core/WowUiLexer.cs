@@ -1437,22 +1437,33 @@ public static class WowUiLexer
     private static int FindTemplateTagEnd(string source, int pos)
     {
         var len = source.Length;
-        var inQuote = '\0';
-        var braceDepth = 0;
         while (pos < len)
         {
             var c = source[pos];
-            if (inQuote != '\0')
+            if (c is '"' or '\'')
             {
-                if (c == '\\' && pos + 1 < len) { pos += 2; continue; }
-                if (c == inQuote) inQuote = '\0';
+                var q = c;
                 pos++;
+                while (pos < len && source[pos] != q)
+                {
+                    if (source[pos] == '\\' && pos + 1 < len) { pos += 2; continue; }
+                    pos++;
+                }
+                if (pos < len && source[pos] == q) pos++;
                 continue;
             }
-            if (c is '"' or '\'') inQuote = c;
-            else if (c == '{') braceDepth++;
-            else if (c == '}' && braceDepth > 0) braceDepth--;
-            else if (c == '>' && braceDepth == 0) return pos;
+            if (c == '{')
+            {
+                if (!TrySkipBalancedBraces(source, ref pos, len))
+                {
+                    return -1;
+                }
+                continue;
+            }
+            if (c == '>')
+            {
+                return pos;
+            }
             pos++;
         }
         return -1;
@@ -1478,7 +1489,12 @@ public static class WowUiLexer
         return i;
     }
 
-    internal static bool TrySkipCSharpStringLiteral(string source, ref int pos, int end)
+    /// <summary>
+    /// Advances <paramref name="pos"/> past a C# string literal (<c>"..."</c>, <c>@"..."</c>, <c>$"..."</c>,
+    /// <c>$@"..."</c>, <c>@$"..."</c>, <c>$$@"..."</c>, <c>@$$"..."</c>, or raw <c>"""..."""</c> / <c>$"""..."""</c>)
+    /// if one starts at <paramref name="pos"/>.
+    /// </summary>
+    public static bool TrySkipCSharpStringLiteral(string source, ref int pos, int end)
     {
         if (pos >= end) return false;
         var c = source[pos];
@@ -1488,29 +1504,34 @@ public static class WowUiLexer
             SkipCSharpString(source, ref pos, end, isVerbatim: false, dollarCount: 0);
             return true;
         }
-        if (c == '@' && pos + 1 < end && source[pos + 1] == '"')
+        if (c == '@')
         {
-            pos++;
-            SkipCSharpString(source, ref pos, end, isVerbatim: true, dollarCount: 0);
-            return true;
-        }
-        if (((c == '@' && pos + 2 < end && source[pos + 1] == '$') ||
-             (c == '$' && pos + 2 < end && source[pos + 1] == '@')) &&
-            source[pos + 2] == '"')
-        {
-            pos += 2;
-            SkipCSharpString(source, ref pos, end, isVerbatim: true, dollarCount: 1);
-            return true;
+            var scan = pos + 1;
+            while (scan < end && source[scan] == '$') scan++;
+            if (scan < end && source[scan] == '"')
+            {
+                var dollarCount = scan - (pos + 1);
+                pos = scan;
+                SkipCSharpString(source, ref pos, end, isVerbatim: true, dollarCount: dollarCount);
+                return true;
+            }
+            return false;
         }
         if (c == '$')
         {
             var scan = pos;
             while (scan < end && source[scan] == '$') scan++;
             var dollarCount = scan - pos;
+            var isVerbatim = false;
+            if (scan < end && source[scan] == '@')
+            {
+                isVerbatim = true;
+                scan++;
+            }
             if (scan < end && source[scan] == '"')
             {
                 pos = scan;
-                SkipCSharpString(source, ref pos, end, isVerbatim: false, dollarCount: dollarCount);
+                SkipCSharpString(source, ref pos, end, isVerbatim: isVerbatim, dollarCount: dollarCount);
                 return true;
             }
         }
@@ -1558,16 +1579,28 @@ public static class WowUiLexer
             var c = source[pos];
             if (dollarCount > 0 && c == '{')
             {
-                if (pos + 1 < end && source[pos + 1] == '{')
+                var braceRun = 0;
+                while (pos + braceRun < end && source[pos + braceRun] == '{') braceRun++;
+                if (dollarCount == 1)
                 {
-                    pos += 2;
+                    var pairs = braceRun / 2;
+                    pos += pairs * 2;
+                    if ((braceRun & 1) == 1)
+                    {
+                        pos++; // consume '{'
+                        SkipCSharpInterpolationHole(source, ref pos, end, closingBraceCount: 1);
+                    }
                     continue;
                 }
-                pos++; // consume '{'
-                SkipCSharpInterpolationHole(source, ref pos, end, closingBraceCount: 1);
+
+                pos += braceRun;
+                if (braceRun >= dollarCount)
+                {
+                    SkipCSharpInterpolationHole(source, ref pos, end, closingBraceCount: dollarCount);
+                }
                 continue;
             }
-            if (dollarCount > 0 && c == '}' && pos + 1 < end && source[pos + 1] == '}')
+            if (dollarCount == 1 && c == '}' && pos + 1 < end && source[pos + 1] == '}')
             {
                 pos += 2;
                 continue;
@@ -1708,7 +1741,8 @@ public static class WowUiLexer
         }
     }
 
-    internal static void SkipCSharpCharLiteral(string source, ref int pos, int end)
+    /// <summary>Advances <paramref name="pos"/> past a C# character literal starting at <paramref name="pos"/>.</summary>
+    public static void SkipCSharpCharLiteral(string source, ref int pos, int end)
     {
         pos++; // skip opening '\''
         while (pos < end)

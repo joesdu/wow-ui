@@ -4612,87 +4612,13 @@ with(StringComparer.OrdinalIgnoreCase),         "bin", "obj", ".git", ".vs", "no
     internal static bool TrySkipCSharpStringOrChar(string src, ref int pos, int end)
     {
         if (pos >= end) return false;
-        var c = src[pos];
-
-        if (c == '\'')
+        if (src[pos] == '\'')
         {
-            pos++;
-            while (pos < end)
-            {
-                if (src[pos] == '\\' && pos + 1 < end) { pos += 2; continue; }
-                if (src[pos] == '\'') { pos++; return true; }
-                pos++;
-            }
+            WowUiLexer.SkipCSharpCharLiteral(src, ref pos, end);
             return true;
         }
 
-        var p = pos;
-        var isVerbatim = false;
-        while (p < end && (src[p] == '$' || src[p] == '@'))
-        {
-            if (src[p] == '@') isVerbatim = true;
-            p++;
-        }
-
-        if (p >= end || src[p] != '"')
-        {
-            return false;
-        }
-
-        if (!isVerbatim && p + 2 < end && src[p + 1] == '"' && src[p + 2] == '"')
-        {
-            var quoteCount = 0;
-            while (p < end && src[p] == '"') { quoteCount++; p++; }
-            while (p < end)
-            {
-                if (src[p] == '"')
-                {
-                    var run = 0;
-                    while (p + run < end && src[p + run] == '"') run++;
-                    p += run;
-                    if (run >= quoteCount)
-                    {
-                        pos = p;
-                        return true;
-                    }
-                    continue;
-                }
-                p++;
-            }
-            pos = end;
-            return true;
-        }
-
-        if (isVerbatim)
-        {
-            p++;
-            while (p < end)
-            {
-                if (src[p] == '"')
-                {
-                    if (p + 1 < end && src[p + 1] == '"')
-                    {
-                        p += 2;
-                        continue;
-                    }
-                    pos = p + 1;
-                    return true;
-                }
-                p++;
-            }
-            pos = end;
-            return true;
-        }
-
-        p++;
-        while (p < end)
-        {
-            if (src[p] == '\\' && p + 1 < end) { p += 2; continue; }
-            if (src[p] == '"') { pos = p + 1; return true; }
-            p++;
-        }
-        pos = end;
-        return true;
+        return WowUiLexer.TrySkipCSharpStringLiteral(src, ref pos, end);
     }
 
     private static void SkipQuoted(string src, ref int pos, int end)

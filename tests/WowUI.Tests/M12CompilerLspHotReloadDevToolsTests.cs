@@ -46,6 +46,55 @@ public sealed class M12CompilerLspHotReloadDevToolsTests
     }
 
     [Fact]
+    public void WowUiLexer_Emitter_AndLanguageServer_HandleVerbatimInterpolatedStringsWithTrailingBackslashAndHoles()
+    {
+        const string source = """"
+            @namespace Test.VerbatimInterp
+            @using WowUI.Core
+
+            @component VerbatimInterpView(string BaseDir = $@"C:\temp\") {
+              private readonly string _p1 = $@"C:\temp\";
+              private readonly string _p2 = @$"D:\logs\";
+
+              private string FormatSummary()
+              {
+                  var p = $@"C:\temp\";
+                  var nested = $@"C:\root\{(p.Length > 0 ? "sub}" : "{alt")}\""quoted""\";
+                  var afterCount = nested.Length;
+                  return $@"{p}{_p1}{_p2}:{afterCount}\";
+              }
+
+              return (
+                <div class="box" data-dir={$@"C:\out\{BaseDir}\"}>
+                  <text>{FormatSummary()}</text>
+                </div>
+              );
+            }
+            """";
+
+        // 1. Lexer + Parser: zero unclosed string / brace diagnostics
+        var doc = WowUiParser.Parse("VerbatimInterpView.wowui", source);
+        Assert.DoesNotContain(doc.Diagnostics, d => d.Severity == WowDiagnosticSeverity.Error);
+        Assert.NotNull(doc.TemplateRoot);
+
+        // 2. CodeEmitter produces valid C#
+        var emitted = WowUiCodeEmitter.EmitComponentCode(doc);
+        Assert.Contains("VerbatimInterpView", emitted, StringComparison.Ordinal);
+        Assert.Contains("var afterCount = nested.Length;", emitted, StringComparison.Ordinal);
+
+        // 3. Multi-dollar verbatim prefix in TrySkipCSharpStringLiteral also skips cleanly without swallowing subsequent braces
+        const string multiDollar = "var s = $$@\"C:\\temp\\{{1 + 2}}\\\"; }";
+        var cursor = 8;
+        Assert.True(WowUiLexer.TrySkipCSharpStringLiteral(multiDollar, ref cursor, multiDollar.Length));
+        Assert.Equal(';', multiDollar[cursor]);
+
+        // 4. LanguageServer IDE diagnostics report zero false errors on $@"C:\temp\" and embedded interpolation holes
+        var lsp = new WowUiLanguageService();
+        var diags = lsp.OpenDocument("file:///test/VerbatimInterpView.wowui", source, version: 1);
+        Assert.DoesNotContain(diags, static d => d.Severity == 1);
+    }
+
+    [Fact]
     public void WowUiCodeEmitter_FixesNestedForKey_InpcNullableValue_KebabStyles_AndNonAutoMargin()
     {
         const string source = """
