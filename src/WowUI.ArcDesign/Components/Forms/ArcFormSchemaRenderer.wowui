@@ -1,0 +1,334 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcFormSchemaRenderer"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+@using ArcStringSelect = WowUI.ArcDesign.ArcSelect<string>;
+
+@component ArcFormSchemaRenderer(
+  ArcFormSchema? Schema = null,
+  bool Disabled = false,
+  bool ReadOnly = false,
+  bool ShowHeader = true,
+  bool ShowActions = false,
+  bool ShowDiagnostics = true,
+  string SubmitText = "Submit",
+  string ResetText = "Reset",
+  ArcControlSize Size = ArcControlSize.Medium,
+  PortalOverlayManager? OverlayManager = null,
+  Action<IReadOnlyDictionary<string, string>>? OnSubmitValues = null,
+  Action<IReadOnlyDictionary<string, string>>? OnValidationFailed = null
+) {
+  return (
+    <div class="arc-form-schema">
+      @if (ShowHeader && HasHeaderText) {
+        <div class="arc-form-schema-header">
+          @if (!string.IsNullOrEmpty(EffectiveTitle)) {
+            <text class="arc-form-schema-title">{EffectiveTitle}</text>
+          }
+          @if (!string.IsNullOrEmpty(EffectiveDescription)) {
+            <text class="arc-form-schema-desc">{EffectiveDescription}</text>
+          }
+        </div>
+      }
+
+      @if (ShowDiagnostics && DiagnosticMessages.Length > 0) {
+        <div class="arc-form-schema-diag-box">
+          @for (var d in DiagnosticMessages; key: d) {
+            <text class="arc-form-schema-diag-item">{d}</text>
+          }
+        </div>
+      }
+
+      <div class="arc-form-schema-grid"
+           class:arc-form-schema-cols-1={EffectiveColumns == 1}
+           class:arc-form-schema-cols-2={EffectiveColumns == 2}
+           class:arc-form-schema-cols-3={EffectiveColumns == 3}
+           class:arc-form-schema-cols-4={EffectiveColumns >= 4}>
+        @for (var item in VisibleFieldViews; key: item.Key) {
+          <div class="arc-form-schema-cell"
+               class:arc-form-schema-span-2={item.ClampedColSpan == 2}
+               class:arc-form-schema-span-3={item.ClampedColSpan == 3}
+               class:arc-form-schema-span-4={item.ClampedColSpan >= 4}
+               class:arc-form-schema-horizontal={EffectiveLayout == ArcFormLayout.Horizontal}>
+            @if (item.Field.FieldType != ArcFormSchemaFieldType.Boolean || EffectiveLayout == ArcFormLayout.Horizontal) {
+              <div class="arc-form-schema-label"
+                   class:arc-form-schema-label-horizontal={EffectiveLayout == ArcFormLayout.Horizontal}>
+                @if (item.State.Required) {
+                  <text class="arc-form-schema-req">*</text>
+                }
+                <text class="arc-form-schema-label-text">{item.FormattedLabel}</text>
+              </div>
+            }
+
+            <div class="arc-form-schema-control-col">
+              @if (item.CustomControl is not null) {
+                <ArcDynamicSlotHost Component={item.CustomControl} />
+              } @else if (item.Field.FieldType == ArcFormSchemaFieldType.Multiline) {
+                <ArcTextarea Value={item.Value}
+                             Placeholder={item.Field.Placeholder}
+                             Rows={item.Field.Rows > 0 ? item.Field.Rows : 3}
+                             Status={item.Status}
+                             Disabled={item.IsDisabled}
+                             ReadOnly={item.IsReadOnly}
+                             OnChange={(string v) => HandleFieldInput(item.Key, v)} />
+              } @else if (item.Field.FieldType == ArcFormSchemaFieldType.WholeNumber) {
+                <ArcNumberField Value={item.DecimalValue}
+                                Precision={0}
+                                Step={item.Field.Step > 0m ? Math.Truncate(item.Field.Step) : 1m}
+                                Placeholder={item.Field.Placeholder}
+                                Size={Size}
+                                Status={item.Status}
+                                Disabled={item.IsDisabled}
+                                ReadOnly={item.IsReadOnly}
+                                OnChange={(decimal v) => HandleDecimalFieldInput(item.Key, v, isWhole: true, precision: 0)} />
+              } @else if (item.Field.FieldType == ArcFormSchemaFieldType.Number) {
+                <ArcNumberField Value={item.DecimalValue}
+                                Precision={item.Field.Precision}
+                                Step={item.Field.Step > 0m ? item.Field.Step : 1m}
+                                Placeholder={item.Field.Placeholder}
+                                Size={Size}
+                                Status={item.Status}
+                                Disabled={item.IsDisabled}
+                                ReadOnly={item.IsReadOnly}
+                                OnChange={(decimal v) => HandleDecimalFieldInput(item.Key, v, isWhole: false, precision: item.Field.Precision)} />
+              } @else if (item.Field.FieldType == ArcFormSchemaFieldType.Money) {
+                <ArcMoneyInput Amount={item.DecimalValue}
+                               CurrencyCode={item.Field.CurrencyCode}
+                               CurrencySymbol={item.Field.CurrencySymbol}
+                               Precision={item.Field.Precision ?? 2}
+                               Step={item.Field.Step > 0m ? item.Field.Step : 1m}
+                               Placeholder={item.Field.Placeholder}
+                               Size={Size}
+                               Status={item.Status}
+                               Disabled={item.IsDisabled}
+                               ReadOnly={item.IsReadOnly}
+                               OnChange={(decimal v) => HandleDecimalFieldInput(item.Key, v, isWhole: false, precision: item.Field.Precision ?? 2)} />
+              } @else if (item.Field.FieldType == ArcFormSchemaFieldType.Boolean) {
+                <ArcCheckbox Checked={item.BoolValue}
+                             Label={item.Field.Label}
+                             Description={item.Field.HelpText ?? ""}
+                             Size={Size}
+                             Disabled={item.IsDisabled || item.IsReadOnly}
+                             OnChange={(bool b) => HandleBoolFieldInput(item.Key, b)} />
+              } @else if (item.Field.FieldType == ArcFormSchemaFieldType.Enum) {
+                <ArcStringSelect Options={item.SelectOptions}
+                                 Value={item.NullableValue}
+                                 Placeholder={item.Field.Placeholder ?? "Select..."}
+                                 AllowClear={!item.State.Required}
+                                 Searchable={true}
+                                 Size={Size}
+                                 Status={item.Status}
+                                 Disabled={item.IsDisabled || item.IsReadOnly}
+                                 OverlayManager={OverlayManager}
+                                 OnChange={(string? v) => HandleFieldInput(item.Key, v ?? "")} />
+              } @else if (item.Field.FieldType == ArcFormSchemaFieldType.Date) {
+                <ArcDatePicker Value={item.DateValue}
+                               Placeholder={item.Field.Placeholder ?? "Select date"}
+                               Size={Size}
+                               Disabled={item.IsDisabled || item.IsReadOnly}
+                               OnChange={(DateOnly? d) => HandleDateFieldInput(item.Key, d)} />
+              } @else if (item.Field.FieldType == ArcFormSchemaFieldType.Lookup) {
+                <ArcLookup Columns={item.LookupColumns}
+                           Items={item.LookupItems}
+                           Mode={item.LookupMode}
+                           Multiple={item.LookupMultiple}
+                           PageSize={item.LookupPageSize}
+                           Value={item.NullableValue}
+                           Values={item.MultiValues}
+                           Placeholder={item.Field.Placeholder ?? "Search or select..."}
+                           AllowClear={!item.State.Required}
+                           Size={Size}
+                           Status={item.Status}
+                           Disabled={item.IsDisabled}
+                           ReadOnly={item.IsReadOnly}
+                           ContextFilters={item.LookupContextFilters}
+                           OverlayManager={OverlayManager}
+                           OnChange={(string? v) => HandleFieldInput(item.Key, v ?? "")}
+                           OnValuesChange={(IReadOnlyList<string> vs) => HandleMultiFieldInput(item.Key, vs)} />
+              } @else {
+                <ArcInput Value={item.Value}
+                          Placeholder={item.Field.Placeholder}
+                          Size={Size}
+                          Status={item.Status}
+                          Disabled={item.IsDisabled}
+                          ReadOnly={item.IsReadOnly}
+                          AllowClear={!item.State.Required && !item.IsReadOnly}
+                          OnChange={(string v) => HandleFieldInput(item.Key, v)} />
+              }
+
+              @if (!string.IsNullOrEmpty(item.ErrorText)) {
+                <text class="arc-form-schema-error">{item.ErrorText}</text>
+              } @else if (!string.IsNullOrEmpty(item.Field.HelpText) && item.Field.FieldType != ArcFormSchemaFieldType.Boolean) {
+                <text class="arc-form-schema-help">{item.Field.HelpText}</text>
+              }
+            </div>
+          </div>
+        }
+      </div>
+
+      @if (ShowActions) {
+        <div class="arc-form-schema-actions">
+          <ArcButton Text={SubmitText}
+                     Variant={ArcButtonVariant.Primary}
+                     Size={Size}
+                     Disabled={Disabled || ReadOnly}
+                     OnClick={HandleSubmitClick} />
+          <ArcButton Text={ResetText}
+                     Variant={ArcButtonVariant.Secondary}
+                     Size={Size}
+                     Disabled={Disabled || ReadOnly}
+                     OnClick={HandleResetClick} />
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcFormToken">
+.arc-form-schema {
+  display: flex;
+  flex-direction: column;
+  gap: {token.ItemGap};
+  color: {token.Foreground};
+  width: 100%;
+  min-width: 0px;
+}
+
+.arc-form-schema-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arc-form-schema-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: {token.Foreground};
+}
+
+.arc-form-schema-desc {
+  font-size: {token.HelpFontSize};
+  color: {token.HelpColor};
+}
+
+.arc-form-schema-diag-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-width: 1px;
+  border-color: {token.WarningColor};
+  border-radius: {token.RadiusControl};
+}
+
+.arc-form-schema-diag-item {
+  font-size: {token.HelpFontSize};
+  color: {token.WarningColor};
+}
+
+.arc-form-schema-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: {token.ItemGap} {token.InlineGap};
+  width: 100%;
+
+  &.arc-form-schema-cols-1 {
+    grid-template-columns: repeat(1, 1fr);
+  }
+
+  &.arc-form-schema-cols-2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  &.arc-form-schema-cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  &.arc-form-schema-cols-4 {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.arc-form-schema-cell {
+  display: flex;
+  flex-direction: column;
+  gap: {token.LabelGap};
+  min-width: 0px;
+
+  &.arc-form-schema-horizontal {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: {token.LabelGapHorizontal};
+  }
+
+  &.arc-form-schema-span-2 {
+    grid-column: span 2;
+  }
+
+  &.arc-form-schema-span-3 {
+    grid-column: span 3;
+  }
+
+  &.arc-form-schema-span-4 {
+    grid-column: span 4;
+  }
+}
+
+.arc-form-schema-label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+  min-width: 0px;
+
+  &.arc-form-schema-label-horizontal {
+    min-width: 104px;
+    padding-top: 6px;
+    flex-shrink: 0;
+  }
+}
+
+.arc-form-schema-req {
+  font-size: {token.LabelFontSize};
+  font-weight: {token.LabelFontWeight};
+  color: {token.RequiredColor};
+}
+
+.arc-form-schema-label-text {
+  font-size: {token.LabelFontSize};
+  font-weight: {token.LabelFontWeight};
+  color: {token.LabelColor};
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.arc-form-schema-control-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex-grow: 1;
+  min-width: 0px;
+}
+
+.arc-form-schema-error {
+  font-size: {token.HelpFontSize};
+  color: {token.ErrorColor};
+}
+
+.arc-form-schema-help {
+  font-size: {token.HelpFontSize};
+  color: {token.HelpColor};
+}
+
+.arc-form-schema-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+</style>

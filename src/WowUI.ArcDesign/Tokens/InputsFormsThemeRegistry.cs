@@ -295,9 +295,11 @@ internal static class ArcInputsFormsThemeRegistry
         coordinator.RegisterComponentType<ArcFieldToken>(ArcTokenTextEditor.StyleKey, ArcTokenTextEditor.GenerateStyles);
         coordinator.RegisterComponentType<ArcFieldToken>(ArcOnScreenKeyboard.StyleKey, ArcOnScreenKeyboard.GenerateStyles);
 
-        // Forms (2) — generic ArcFormItem<TValue> emits ArcFormItemStyles
+        // Forms (4) — generic ArcFormItem<TValue> emits ArcFormItemStyles
         coordinator.RegisterComponentType<ArcFormToken>(ArcForm.StyleKey, ArcForm.GenerateStyles);
         coordinator.RegisterComponentType<ArcFormToken>(ArcFormItemStyles.StyleKey, ArcFormItemStyles.GenerateStyles);
+        coordinator.RegisterComponentType<ArcFormToken>(ArcFormSchemaRenderer.StyleKey, ArcFormSchemaRenderer.GenerateStyles);
+        coordinator.RegisterComponentType<ArcGlobalToken>(ArcFormDesigner.StyleKey, ArcFormDesigner.GenerateStyles);
     }
 
     /// <summary>Registers all 20 scoped stylesheets for <paramref name="theme"/> into <paramref name="arena"/>.</summary>
@@ -339,9 +341,11 @@ internal static class ArcInputsFormsThemeRegistry
         RegisterSheet(arena, in theme, cache, ArcTokenTextEditor.StyleKey, in fieldToken, patchHash, ArcTokenTextEditor.GenerateStyles);
         RegisterSheet(arena, in theme, cache, ArcOnScreenKeyboard.StyleKey, in fieldToken, patchHash, ArcOnScreenKeyboard.GenerateStyles);
 
-        // Forms (2)
+        // Forms (4)
         RegisterSheet(arena, in theme, cache, ArcForm.StyleKey, in formToken, patchHash, ArcForm.GenerateStyles);
         RegisterSheet(arena, in theme, cache, ArcFormItemStyles.StyleKey, in formToken, patchHash, ArcFormItemStyles.GenerateStyles);
+        RegisterSheet(arena, in theme, cache, ArcFormSchemaRenderer.StyleKey, in formToken, patchHash, ArcFormSchemaRenderer.GenerateStyles);
+        RegisterSheet(arena, in theme, cache, ArcFormDesigner.StyleKey, in global, patchHash, ArcFormDesigner.GenerateStyles);
     }
 
     private static void RegisterSheet<TToken>(

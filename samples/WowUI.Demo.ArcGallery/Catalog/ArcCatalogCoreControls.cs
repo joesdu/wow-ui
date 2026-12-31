@@ -551,6 +551,64 @@ public static partial class ArcComponentCatalog
                 Control = new ArcInput { Value = "wowui-arcdesign", OnChange = v => ctx.LogInteraction($"ArcFormItem -> '{v}'") }
             }));
 
+        list.Add(new("ArcFormSchemaRenderer", typeof(ArcFormSchemaRenderer), ArcGalleryPage.Inputs, "Forms",
+            "JSON Schema-driven dynamic form with conditional Visible/Enabled/Required/ReadOnly rules.", true,
+            ctx => new ArcFormSchemaRenderer
+            {
+                ShowActions = true,
+                OverlayManager = ctx.Overlays,
+                Schema = new ArcFormSchema
+                {
+                    Id = "vendor-onboarding",
+                    Title = "Vendor Onboarding Schema",
+                    Columns = 2,
+                    Fields =
+                    [
+                        new() { Key = "vendorName", Label = "Vendor Name", FieldType = ArcFormSchemaFieldType.Text, DefaultValue = "Apex Precision", Required = true, ColSpan = 1 },
+                        new()
+                        {
+                            Key = "tier",
+                            Label = "Account Tier",
+                            FieldType = ArcFormSchemaFieldType.Enum,
+                            DefaultValue = "Enterprise",
+                            ColSpan = 1,
+                            Options = [new("Standard", "Standard"), new("Enterprise", "Enterprise")]
+                        },
+                        new()
+                        {
+                            Key = "creditLimit",
+                            Label = "Credit Limit",
+                            FieldType = ArcFormSchemaFieldType.Money,
+                            DefaultValue = "50000",
+                            ColSpan = 1,
+                            Conditions =
+                            [
+                                new()
+                                {
+                                    Action = ArcFormConditionAction.Visible,
+                                    ValueWhenMatched = true,
+                                    Condition = new()
+                                    {
+                                        Logic = ArcFormConditionLogic.And,
+                                        Clauses = [new() { SourceFieldKey = "tier", Operator = ArcFormConditionOperator.Equals, CompareValue = "Enterprise" }]
+                                    }
+                                }
+                            ]
+                        },
+                        new() { Key = "effectiveDate", Label = "Effective Date", FieldType = ArcFormSchemaFieldType.Date, DefaultValue = "2026-12-31", ColSpan = 1 }
+                    ]
+                },
+                OnSubmitValues = vals => ctx.LogInteraction($"ArcFormSchemaRenderer submitted ({vals.Count} fields)")
+            }));
+
+        list.Add(new("ArcFormDesigner", typeof(ArcFormDesigner), ArcGalleryPage.Inputs, "Forms",
+            "Visual FormSchema designer with palette, grid span canvas, rules inspector, Undo/Redo & live preview.", true,
+            ctx => new ArcFormDesigner
+            {
+                OverlayManager = ctx.Overlays,
+                OnSchemaChanged = s => ctx.LogInteraction($"ArcFormDesigner -> {s.Fields.Count} fields")
+            }));
+
         // ═══════════════════════════════════════════════════════════════════════
         // 4. SELECTS & PICKERS (16 = 10 Selects + 6 Pickers)
         // ═══════════════════════════════════════════════════════════════════════

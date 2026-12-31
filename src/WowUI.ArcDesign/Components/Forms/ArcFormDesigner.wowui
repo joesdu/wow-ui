@@ -1,0 +1,474 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcFormDesigner"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcFormDesigner(
+  ArcFormSchema? Schema = null,
+  bool PreviewMode = false,
+  PortalOverlayManager? OverlayManager = null,
+  Action<ArcFormSchema>? OnSchemaChanged = null
+) {
+  return (
+    <div class="arc-form-designer">
+      <div class="arc-fd-toolbar">
+        <div class="arc-fd-toolbar-left">
+          <text class="arc-fd-brand">{EffectiveFormTitle}</text>
+          <text class="arc-fd-badge">{ToolbarStatsText}</text>
+        </div>
+        <div class="arc-fd-toolbar-right">
+          <button class="arc-fd-btn" state:disabled={!CanUndo || PreviewMode} tabindex={CanUndo && !PreviewMode ? 0 : -1} onClick={HandleUndoClick}>
+            <text class="arc-fd-btn-text">Undo</text>
+          </button>
+          <button class="arc-fd-btn" state:disabled={!CanRedo || PreviewMode} tabindex={CanRedo && !PreviewMode ? 0 : -1} onClick={HandleRedoClick}>
+            <text class="arc-fd-btn-text">Redo</text>
+          </button>
+          <button class="arc-fd-btn" tabindex="0" onClick={HandleCycleColumnsClick}>
+            <text class="arc-fd-btn-text">{ColumnsButtonText}</text>
+          </button>
+          <button class="arc-fd-btn" class:arc-fd-btn-active={PreviewMode} tabindex="0" onClick={HandleTogglePreviewClick}>
+            <text class="arc-fd-btn-text">{PreviewMode ? "Back to Design" : "Live Preview"}</text>
+          </button>
+        </div>
+      </div>
+
+      @if (PreviewMode) {
+        <div class="arc-fd-preview-stage">
+          <ArcFormSchemaRenderer Schema={WorkingSchema}
+                                 ShowActions={true}
+                                 OverlayManager={OverlayManager} />
+        </div>
+      } @else {
+        <div class="arc-fd-workspace">
+          <div class="arc-fd-palette">
+            <text class="arc-fd-section-title">FIELD PALETTE</text>
+            @for (var p in PaletteEntries; key: p.Key) {
+              <button class="arc-fd-palette-item"
+                      draggable={true}
+                      tabindex="0"
+                      onClick={() => AddFieldOfType(p.FieldType)}
+                      onDragStart={(RoutedEvent evt) => HandlePaletteDragStart(evt, p.FieldType)}>
+                <text class="arc-fd-palette-label">{p.Label}</text>
+                <text class="arc-fd-palette-add">+</text>
+              </button>
+            }
+          </div>
+
+          <div class="arc-fd-canvas-pane"
+               onDragOver={HandleCanvasDragOver}
+               onDrop={HandleCanvasDrop}>
+            <text class="arc-fd-section-title">GRID CANVAS (DRAG TO REORDER · +/- SPAN)</text>
+            @if (CanvasItems.Length == 0) {
+              <div class="arc-fd-empty">
+                <text class="arc-fd-empty-text">Click or drag a field from the palette to start designing</text>
+              </div>
+            } @else {
+              <div class="arc-fd-canvas-grid"
+                   class:arc-fd-cols-1={GridColumns == 1}
+                   class:arc-fd-cols-2={GridColumns == 2}
+                   class:arc-fd-cols-3={GridColumns == 3}
+                   class:arc-fd-cols-4={GridColumns >= 4}>
+                @for (var card in CanvasItems; key: card.Key) {
+                  <div class="arc-fd-card"
+                       class:arc-fd-card-selected={card.IsSelected}
+                       class:arc-fd-span-2={card.ClampedSpan == 2}
+                       class:arc-fd-span-3={card.ClampedSpan == 3}
+                       class:arc-fd-span-4={card.ClampedSpan >= 4}
+                       draggable={true}
+                       onClick={() => SelectField(card.Key)}
+                       onDragStart={(RoutedEvent evt) => HandleFieldDragStart(evt, card.Index)}
+                       onDragOver={(RoutedEvent evt) => HandleFieldDragOver(evt, card.Index)}
+                       onDrop={(RoutedEvent evt) => HandleFieldDrop(evt, card.Index)}>
+                    <div class="arc-fd-card-top">
+                      <text class="arc-fd-card-title">{card.TitleText}</text>
+                      <text class="arc-fd-card-type">{card.TypeBadge}</text>
+                    </div>
+                    <div class="arc-fd-card-bottom">
+                      <text class="arc-fd-card-meta">{card.MetaText}</text>
+                      <div class="arc-fd-card-tools">
+                        <button class="arc-fd-mini-btn" tabindex="0" onClick={(RoutedEvent evt) => HandleSpanDeltaClick(evt, card.Key, -1)}>
+                          <text class="arc-fd-mini-text">-</text>
+                        </button>
+                        <button class="arc-fd-mini-btn" tabindex="0" onClick={(RoutedEvent evt) => HandleSpanDeltaClick(evt, card.Key, 1)}>
+                          <text class="arc-fd-mini-text">+</text>
+                        </button>
+                        <button class="arc-fd-mini-btn" tabindex="0" onClick={(RoutedEvent evt) => HandleDeleteFieldClick(evt, card.Key)}>
+                          <text class="arc-fd-mini-text">×</text>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+
+          <div class="arc-fd-inspector">
+            <text class="arc-fd-section-title">PROPERTIES</text>
+            @if (SelectedField is null) {
+              <text class="arc-fd-empty-text">Select a field on the canvas to edit its properties and rules.</text>
+            } @else {
+              <div class="arc-fd-prop-group">
+                <text class="arc-fd-prop-label">Label</text>
+                <ArcInput Value={SelectedLabel}
+                          Size={ArcControlSize.Small}
+                          OnChange={UpdateSelectedLabel} />
+              </div>
+
+              <div class="arc-fd-prop-group">
+                <text class="arc-fd-prop-label">Default Value</text>
+                <ArcInput Value={SelectedDefaultValue}
+                          Size={ArcControlSize.Small}
+                          OnChange={UpdateSelectedDefaultValue} />
+              </div>
+
+              <div class="arc-fd-prop-checks">
+                <ArcCheckbox Checked={SelectedRequired}
+                             Label="Required"
+                             Size={ArcControlSize.Small}
+                             OnChange={UpdateSelectedRequired} />
+                <ArcCheckbox Checked={SelectedReadOnly}
+                             Label="Read-only"
+                             Size={ArcControlSize.Small}
+                             OnChange={UpdateSelectedReadOnly} />
+                <ArcCheckbox Checked={SelectedClearOnHide}
+                             Label="Clear when hidden"
+                             Size={ArcControlSize.Small}
+                             OnChange={UpdateSelectedClearOnHide} />
+              </div>
+
+              <div class="arc-fd-prop-group">
+                <text class="arc-fd-prop-label">Visible When (Source=Value)</text>
+                <ArcInput Value={SelectedVisibleWhenExpr}
+                          Placeholder="e.g. type=Enterprise"
+                          Size={ArcControlSize.Small}
+                          OnChange={UpdateSelectedVisibleWhenExpr} />
+              </div>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-form-designer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-fd-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} {token.Space3};
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+  gap: {token.Space2};
+}
+
+.arc-fd-toolbar-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  min-width: 0px;
+}
+
+.arc-fd-brand {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-fd-badge {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+  padding: 2px {token.Space2};
+  background: {token.Surface};
+  border-radius: {token.RadiusXS};
+}
+
+.arc-fd-toolbar-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-fd-btn {
+  padding: 4px {token.Space2};
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.Accent};
+  }
+
+  &.arc-fd-btn-active {
+    background: {token.AccentSubtle};
+    border-color: {token.Accent};
+    color: {token.AccentStrong};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-fd-btn-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-fd-preview-stage {
+  padding: {token.Space4};
+  background: {token.Surface};
+}
+
+.arc-fd-workspace {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-height: 280px;
+}
+
+.arc-fd-palette {
+  display: flex;
+  flex-direction: column;
+  width: 152px;
+  padding: {token.Space2};
+  gap: 4px;
+  background: {token.SurfaceMuted};
+  border-width: 0px 1px 0px 0px;
+  border-color: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-fd-section-title {
+  font-size: 11px;
+  font-weight: {token.WeightSemibold};
+  color: {token.TextMuted};
+  padding-bottom: 4px;
+}
+
+.arc-fd-palette-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-fd-palette-label {
+  font-size: {token.TypeXS};
+  color: {token.Foreground};
+}
+
+.arc-fd-palette-add {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.AccentStrong};
+}
+
+.arc-fd-canvas-pane {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: {token.Space3};
+  gap: {token.Space2};
+  min-width: 0px;
+}
+
+.arc-fd-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 140px;
+  padding: {token.Space4};
+  border-width: 1px;
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+}
+
+.arc-fd-empty-text {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+
+.arc-fd-canvas-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: {token.Space2};
+
+  &.arc-fd-cols-1 {
+    grid-template-columns: repeat(1, 1fr);
+  }
+
+  &.arc-fd-cols-2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  &.arc-fd-cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  &.arc-fd-cols-4 {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.arc-fd-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: {token.Space2};
+  background: {token.SurfaceRaised};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.BorderStrong};
+  }
+
+  &.arc-fd-card-selected {
+    background: {token.AccentSubtle};
+    border-width: 2px;
+    border-color: {token.Accent};
+  }
+
+  &.arc-fd-span-2 {
+    grid-column: span 2;
+  }
+
+  &.arc-fd-span-3 {
+    grid-column: span 3;
+  }
+
+  &.arc-fd-span-4 {
+    grid-column: span 4;
+  }
+}
+
+.arc-fd-card-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.arc-fd-card-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0px;
+}
+
+.arc-fd-card-type {
+  font-size: 11px;
+  color: {token.AccentStrong};
+  padding: 1px 6px;
+  background: {token.Surface};
+  border-radius: {token.RadiusXS};
+  flex-shrink: 0;
+}
+
+.arc-fd-card-bottom {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.arc-fd-card-meta {
+  font-size: 11px;
+  color: {token.TextSecondary};
+}
+
+.arc-fd-card-tools {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 3px;
+}
+
+.arc-fd-mini-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusXS};
+}
+
+.arc-fd-mini-text {
+  font-size: 11px;
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-fd-inspector {
+  display: flex;
+  flex-direction: column;
+  width: 212px;
+  padding: {token.Space2} {token.Space3};
+  gap: {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 0px 1px;
+  border-color: {token.BorderSubtle};
+  flex-shrink: 0;
+}
+
+.arc-fd-prop-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.arc-fd-prop-label {
+  font-size: 11px;
+  font-weight: {token.WeightMedium};
+  color: {token.TextSecondary};
+}
+
+.arc-fd-prop-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+</style>

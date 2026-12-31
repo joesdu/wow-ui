@@ -321,9 +321,11 @@ public sealed class ArcDesignTests
             new ArcTokenTextEditor { Text = "Hello world" },
             new ArcOnScreenKeyboard(),
 
-            // Forms (2)
+            // Forms (4)
             new ArcForm(),
             new ArcFormItem<string> { Label = "Email", Name = "email" },
+            new ArcFormSchemaRenderer(),
+            new ArcFormDesigner(),
 
             // Selects (10)
             new ArcSelect<string> { Options = [new("1", "One"), new("2", "Two")], Value = "1" },
@@ -489,8 +491,8 @@ public sealed class ArcDesignTests
             new ArcVectorSearch { QueryLabel = "arc-design" }
         ];
 
-        Assert.Equal(161, allComponents.Length);
-        Assert.Equal(277, ArcFullThemeRegistry.TotalComponentCount);
+        Assert.Equal(163, allComponents.Length);
+        Assert.Equal(279, ArcFullThemeRegistry.TotalComponentCount);
 
         foreach (var component in allComponents)
         {
