@@ -393,6 +393,7 @@ internal static class ArcEditorsProThemeRegistry
         coordinator.RegisterComponentType<ArcGlobalToken>(ArcVideoPlayer.StyleKey, ArcVideoPlayer.GenerateStyles);
         coordinator.RegisterComponentType<ArcGlobalToken>(ArcGradientMesh.StyleKey, ArcGradientMesh.GenerateStyles);
         coordinator.RegisterComponentType<ArcGlobalToken>(ArcA2UiRenderer.StyleKey, ArcA2UiRenderer.GenerateStyles);
+        coordinator.RegisterComponentType<ArcGlobalToken>(ArcWebView.StyleKey, ArcWebView.GenerateStyles);
     }
 
     /// <summary>Registers all 9 Batch C scoped stylesheets into <paramref name="arena"/>.</summary>
@@ -423,6 +424,7 @@ internal static class ArcEditorsProThemeRegistry
         ArcStyleRegistryHelper.RegisterGlobal(arena, in theme, cache, ArcVideoPlayer.StyleKey, in global, patchHash, ArcVideoPlayer.GenerateStyles);
         ArcStyleRegistryHelper.RegisterGlobal(arena, in theme, cache, ArcGradientMesh.StyleKey, in global, patchHash, ArcGradientMesh.GenerateStyles);
         ArcStyleRegistryHelper.RegisterGlobal(arena, in theme, cache, ArcA2UiRenderer.StyleKey, in global, patchHash, ArcA2UiRenderer.GenerateStyles);
+        ArcStyleRegistryHelper.RegisterGlobal(arena, in theme, cache, ArcWebView.StyleKey, in global, patchHash, ArcWebView.GenerateStyles);
     }
 
     private static void RegisterCodeEditorSheet(

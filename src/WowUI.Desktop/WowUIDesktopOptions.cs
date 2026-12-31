@@ -124,6 +124,9 @@ public sealed class WowUIDesktopOptions
     /// <summary>Optional file dialog service override (primarily for tests or custom hosts; defaults to the native OS dialog service).</summary>
     public IFileDialogService? FileDialogs { get; set; }
 
+    /// <summary>Optional WebView service override (primarily for tests or custom hosts; defaults to Windows Edge WebView2 or headless service).</summary>
+    public IWebViewService? WebViews { get; set; }
+
     internal static readonly Dictionary<string, string> CommandLineSwitchMappings = new(StringComparer.OrdinalIgnoreCase)
     {
         ["--smoke-test"] = SectionName + ":" + nameof(AutoExitAfterFrames),

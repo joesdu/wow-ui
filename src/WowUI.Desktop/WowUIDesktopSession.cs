@@ -26,6 +26,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     private readonly ILogger _logger;
     private readonly UiSynchronizationContextScope? _syncContextScope;
     private readonly IDisposable _fileDialogAmbientHandle;
+    private readonly IDisposable _webViewAmbientHandle;
     private readonly IDisposable _inputServicesAmbientHandle;
     private readonly WowUIDesktopWindowManager? _windowManager;
     private readonly bool _ownsDedicatedScheduler;
@@ -59,6 +60,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         Backend = backend;
         Platform = platform;
         FileDialogs = options.FileDialogs ?? platform.FileDialogs;
+        WebViews = options.WebViews ?? platform.WebViews;
         Owner = owner;
         IsModal = isModal && owner is not null;
         _options = options;
@@ -70,6 +72,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
         Arena = new NodeArena();
         _fileDialogAmbientHandle = FileDialogAmbient.Register(Arena, FileDialogs);
+        _webViewAmbientHandle = WebViewAmbient.Register(Arena, WebViews);
         Scheduler = dedicatedScheduler ?? ReactiveScheduler.Current;
         Scheduler.FrameWorkEnqueued += window.PostWakeUp;
         Dispatcher = Scheduler.CreateDispatcher(window.PostWakeUp);
@@ -216,6 +219,9 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
     /// <summary>Effective file/folder dialog service for this window.</summary>
     public IFileDialogService FileDialogs { get; }
+
+    /// <summary>Effective embedded WebView host service for this window.</summary>
+    public IWebViewService WebViews { get; }
 
     /// <summary>Owning parent window session when opened as a child or modal window; <see langword="null"/> for independent top-level windows.</summary>
     public WowUIDesktopSession? Owner { get; }
@@ -445,6 +451,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         {
             Pipeline.RequestFrame();
         }
+        WebViewAmbient.NotifyFrameLayout(Arena, Window.ScaleFactor, Context.Overlays.HasOpenOverlays);
         if (!metrics.Skipped)
         {
             RenderedFrames++;
@@ -706,6 +713,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         _designSystemHandles.Clear();
         Context.Overlays.Dispose();
         _inputServicesAmbientHandle.Dispose();
+        _webViewAmbientHandle.Dispose();
         _fileDialogAmbientHandle.Dispose();
         Scheduler.FrameWorkEnqueued -= Window.PostWakeUp;
         _syncContextScope?.Dispose();

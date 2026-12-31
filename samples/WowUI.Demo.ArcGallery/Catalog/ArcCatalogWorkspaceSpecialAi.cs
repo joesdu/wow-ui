@@ -159,6 +159,23 @@ public static partial class ArcComponentCatalog
                 OnAction = (id, _) => ctx.LogInteraction($"ArcA2UiRenderer action='{id}'")
             }));
 
+        list.Add(new("ArcWebView", typeof(ArcWebView), ArcGalleryPage.Editors, "EditorsPro",
+            "Native Edge WebView2 host with app:// protocol, JS bridge, origin allowlist & overlay airspace guard.", true,
+            ctx => new ArcWebView
+            {
+                Compact = ctx.IsCompact,
+                HeightPx = 190f,
+                Source = "app://erp/sign-form.html",
+                AllowedMessageOrigins = ["app://erp"],
+                OverlayManager = ctx.Overlays,
+                ResourceRequestHandler = req => req.Uri.StartsWith("app://erp/", StringComparison.OrdinalIgnoreCase)
+                    ? WowUI.Platform.Abstractions.WebViewResourceResponse.FromUtf8(
+                        "<!doctype html><html><head><title>ERP E-Signature Portal</title></head><body style='font-family:Segoe UI,sans-serif;padding:16px'><h3>ERP E-Signature Ready</h3><p>Origin-guarded WebView2 host</p></body></html>")
+                    : null,
+                OnNavigationCompleted = e => ctx.LogInteraction($"ArcWebView loaded '{e.Uri}' (ok={e.IsSuccess})"),
+                OnWebMessageReceived = m => ctx.LogInteraction($"ArcWebView msg from {m.NormalizedOrigin}: {m.MessageAsJson}")
+            }));
+
         // ═══════════════════════════════════════════════════════════════════════
         // 13. DOCK, WORKFLOW & RIBBON (15 = 6 Dock + 3 Workflow + 6 Ribbon)
         // ═══════════════════════════════════════════════════════════════════════

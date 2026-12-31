@@ -33,6 +33,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         SystemTray = new InMemorySystemTrayIcon();
         Notifications = new InMemoryNotificationCenter();
         FileDialogs = new InMemoryFileDialogService();
+        WebViews = new InMemoryWebViewService();
         _dispatcher = new UiDispatcher();
         CurrentMetrics = new WindowMetrics(width, height, scaleFactor, new SafeAreaInsets(0, 0, 0, 0));
     }
@@ -44,7 +45,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
         IAccessibilityBridge accessibilityBridge,
         ISystemTrayIcon systemTray,
         INotificationCenter notifications,
-        IFileDialogService fileDialogs)
+        IFileDialogService fileDialogs,
+        IWebViewService? webViews = null)
     {
         NativeWindow = window;
         Window = window as Win32NativeWindow;
@@ -54,6 +56,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
         SystemTray = systemTray;
         Notifications = notifications;
         FileDialogs = fileDialogs;
+        WebViews = webViews ?? UnsupportedWebViewService.Instance;
         _dispatcher = new UiDispatcher(wakeUiLoop: window.PostWakeUp, uiThreadId: window.UiThreadId);
         _disposableImeBridge = imeBridge as IDisposable;
 
@@ -104,7 +107,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                 accessibility,
                 tray,
                 notifications,
-                new Win32FileDialogService(win32.Hwnd));
+                new Win32FileDialogService(win32.Hwnd),
+                new Win32WebView2Service(win32.Hwnd));
         }
 
         if (OperatingSystem.IsMacOS())
@@ -117,7 +121,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                 new MacOsAccessibilityBridge(),
                 new MacOsSystemTrayIcon(title),
                 new MacOsNotificationCenter(),
-                new MacOsFileDialogService());
+                new MacOsFileDialogService(),
+                new UnsupportedWebViewService("Native WebView on macOS (WKWebView) is not enabled in this build; Windows (Edge WebView2) and Headless are supported."));
         }
 
         if (OperatingSystem.IsLinux())
@@ -133,7 +138,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                     new LinuxAccessibilityBridge(),
                     new LinuxSystemTrayIcon(title),
                     new LinuxNotificationCenter(title),
-                    new LinuxFileDialogService());
+                    new LinuxFileDialogService(),
+                    new UnsupportedWebViewService("Native WebView on Linux Wayland (WebKitGTK) is not enabled in this build; Windows (Edge WebView2) and Headless are supported."));
             }
 
             if (session.Backend == LinuxDisplayServer.X11)
@@ -146,7 +152,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
                     new LinuxAccessibilityBridge(),
                     new LinuxSystemTrayIcon(title),
                     new LinuxNotificationCenter(title),
-                    new LinuxFileDialogService());
+                    new LinuxFileDialogService(),
+                    new UnsupportedWebViewService("Native WebView on Linux X11 (WebKitGTK) is not enabled in this build; Windows (Edge WebView2) and Headless are supported."));
             }
 
             throw new PlatformNotSupportedException(
@@ -164,9 +171,14 @@ public sealed class DesktopPlatformHost : IPlatformHost
         IAccessibilityBridge? accessibilityBridge = null,
         ISystemTrayIcon? systemTray = null,
         INotificationCenter? notifications = null,
-        IFileDialogService? fileDialogs = null)
+        IFileDialogService? fileDialogs = null,
+        IWebViewService? webViews = null)
     {
         ArgumentNullException.ThrowIfNull(window);
+        var defaultWebViews = webViews
+            ?? (OperatingSystem.IsWindows() && window is Win32NativeWindow win32
+                ? new Win32WebView2Service(win32.Hwnd)
+                : new InMemoryWebViewService());
         return new DesktopPlatformHost(
             window,
             clipboard ?? new InMemoryClipboard(),
@@ -174,7 +186,8 @@ public sealed class DesktopPlatformHost : IPlatformHost
             accessibilityBridge ?? new InMemoryAccessibilityBridge(),
             systemTray ?? new InMemorySystemTrayIcon(),
             notifications ?? new InMemoryNotificationCenter(),
-            fileDialogs ?? new InMemoryFileDialogService());
+            fileDialogs ?? new InMemoryFileDialogService(),
+            defaultWebViews);
     }
 
     /// <summary>Win32 window instance when running on Windows (preserved for Win32 API backwards compatibility).</summary>
@@ -193,6 +206,7 @@ public sealed class DesktopPlatformHost : IPlatformHost
     public ISystemTrayIcon SystemTray { get; }
     public INotificationCenter Notifications { get; }
     public IFileDialogService FileDialogs { get; }
+    public IWebViewService WebViews { get; }
 
     public TargetPlatformKind Platform =>
         NativeWindow is not null ? NativeWindow.Platform :

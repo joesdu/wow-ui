@@ -1,0 +1,326 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcWebView"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Platform.Abstractions;
+@using WowUI.Style;
+
+@component ArcWebView(
+  string Source = "",
+  string? Html = null,
+  float HeightPx = 280f,
+  bool ShowNavigationBar = true,
+  bool Compact = false,
+  string? UserDataFolder = null,
+  string? CustomUserAgent = null,
+  IReadOnlyCollection<string>? AllowedMessageOrigins = null,
+  bool AllowAllMessageOrigins = false,
+  bool EnableDevTools = false,
+  bool EnableDefaultContextMenu = true,
+  bool EnableBuiltInErrorPage = true,
+  IReadOnlyList<WebViewVirtualHostMapping>? VirtualHostMappings = null,
+  Func<WebViewResourceRequest, WebViewResourceResponse?>? ResourceRequestHandler = null,
+  IWebViewService? WebViewService = null,
+  PortalOverlayManager? OverlayManager = null,
+  FocusManager? FocusManager = null,
+  Action<WebViewNavigationStartingArgs>? OnNavigationStarting = null,
+  Action<WebViewNavigationCompletedArgs>? OnNavigationCompleted = null,
+  Action<string>? OnSourceChanged = null,
+  Action<string>? OnTitleChanged = null,
+  Action<WebViewMessageReceivedArgs>? OnWebMessageReceived = null,
+  Action<WebViewMessageRejectedArgs>? OnWebMessageRejected = null
+) {
+  return (
+    <div class="arc-webview" class:arc-webview-compact={Compact}>
+      @if (ShowNavigationBar) {
+        <div class="arc-webview-toolbar">
+          <div class="arc-webview-nav-group">
+            <button class="arc-webview-btn"
+                    state:disabled={!CanGoBack}
+                    tabindex={CanGoBack ? 0 : -1}
+                    onClick={HandleBackClick}>
+              <ArcIcon Name={ArcIconName.ChevronLeft} Size={13f} />
+            </button>
+            <button class="arc-webview-btn"
+                    state:disabled={!CanGoForward}
+                    tabindex={CanGoForward ? 0 : -1}
+                    onClick={HandleForwardClick}>
+              <ArcIcon Name={ArcIconName.ChevronRight} Size={13f} />
+            </button>
+            <button class="arc-webview-btn"
+                    state:disabled={!IsEngineSupported}
+                    tabindex={IsEngineSupported ? 0 : -1}
+                    onClick={HandleReloadOrStopClick}>
+              <ArcIcon Name={IsNavigating ? ArcIconName.X : ArcIconName.RefreshCw} Size={13f} />
+            </button>
+          </div>
+
+          <div class="arc-webview-address">
+            <ArcIcon Name={AddressIcon} Size={12f} />
+            <text class="arc-webview-address-text">{DisplayAddressText}</text>
+          </div>
+
+          <div class="arc-webview-meta">
+            <div class="arc-webview-badge"
+                 class:arc-webview-badge-unsupported={!IsEngineSupported}
+                 class:arc-webview-badge-occluded={IsAirspaceOccluded}>
+              <text class="arc-webview-badge-text">{StatusBadgeText}</text>
+            </div>
+          </div>
+        </div>
+      }
+
+      <div ref={_viewportHostNode}
+           class="arc-webview-viewport"
+           style:height={SafeHeightPx}
+           tabindex="0"
+           onFocus={HandleViewportFocus}
+           onBlur={HandleViewportBlur}
+           onKeyDown={HandleViewportKeyDown}>
+        @if (!IsEngineSupported) {
+          <div class="arc-webview-diagnostic">
+            <ArcIcon Name={ArcIconName.TriangleAlert} Size={22f} />
+            <text class="arc-webview-diag-title">WebView Unavailable ({EngineLabelText})</text>
+            <text class="arc-webview-diag-desc">{UnavailableReasonText}</text>
+          </div>
+        } @else if (HasNavigationError) {
+          <div class="arc-webview-diagnostic arc-webview-error">
+            <ArcIcon Name={ArcIconName.CircleAlert} Size={22f} />
+            <text class="arc-webview-diag-title">Navigation Failed</text>
+            <text class="arc-webview-diag-desc">{LastErrorText}</text>
+            <button class="arc-webview-retry-btn" tabindex="0" onClick={HandleRetryClick}>
+              <text class="arc-webview-retry-text">Retry</text>
+            </button>
+          </div>
+        } @else if (IsAirspaceOccluded) {
+          <div class="arc-webview-occluded">
+            <ArcIcon Name={ArcIconName.Layers} Size={20f} />
+            <text class="arc-webview-diag-title">{DisplayTitleText}</text>
+            <text class="arc-webview-diag-desc">Native airspace paused while upper overlay is open</text>
+          </div>
+        } @else {
+          <div class="arc-webview-surface">
+            <div class="arc-webview-surface-header">
+              <ArcIcon Name={ArcIconName.Globe} Size={16f} />
+              <text class="arc-webview-surface-title">{DisplayTitleText}</text>
+            </div>
+            <text class="arc-webview-surface-sub">{SurfaceSummaryText}</text>
+          </div>
+        }
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-webview {
+  display: flex;
+  flex-direction: column;
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-webview-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  padding: {token.Space2} {token.Space3};
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+  flex-shrink: 0;
+}
+
+.arc-webview-compact .arc-webview-toolbar {
+  padding: {token.Space1} {token.Space2};
+}
+
+.arc-webview-nav-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  flex-shrink: 0;
+}
+
+.arc-webview-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  background: transparent;
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.Surface};
+    border-color: {token.Border};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+.arc-webview-address {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  gap: {token.Space2};
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+  overflow: hidden;
+}
+
+.arc-webview-address-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.Foreground};
+}
+
+.arc-webview-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space1};
+  flex-shrink: 0;
+}
+
+.arc-webview-badge {
+  display: flex;
+  align-items: center;
+  padding: 2px {token.Space2};
+  background: {token.AccentSubtle};
+  border-radius: {token.RadiusPill};
+}
+
+.arc-webview-badge.arc-webview-badge-unsupported {
+  background: {token.WarningSubtle};
+}
+
+.arc-webview-badge.arc-webview-badge-occluded {
+  background: {token.InfoSubtle};
+}
+
+.arc-webview-badge-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.AccentStrong};
+}
+
+.arc-webview-badge-unsupported .arc-webview-badge-text {
+  color: {token.Warning};
+}
+
+.arc-webview-badge-occluded .arc-webview-badge-text {
+  color: {token.Info};
+}
+
+.arc-webview-viewport {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  background: {token.Surface};
+  overflow: hidden;
+
+  &:focus-visible {
+    border-width: 1px;
+    border-color: {token.Accent};
+  }
+}
+
+.arc-webview-diagnostic,
+.arc-webview-occluded,
+.arc-webview-surface {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-grow: 1;
+  padding: {token.Space4};
+  gap: {token.Space2};
+  color: {token.TextSecondary};
+}
+
+.arc-webview-error {
+  background: {token.DangerSubtle};
+  color: {token.Danger};
+}
+
+.arc-webview-occluded {
+  background: {token.SurfaceMuted};
+}
+
+.arc-webview-diag-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-webview-diag-desc {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-webview-retry-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space3};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-webview-retry-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.Foreground};
+}
+
+.arc-webview-surface-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.Accent};
+}
+
+.arc-webview-surface-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-webview-surface-sub {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+</style>
