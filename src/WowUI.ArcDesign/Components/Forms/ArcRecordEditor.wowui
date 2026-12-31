@@ -1,0 +1,393 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcRecordEditor"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Style;
+
+@component ArcRecordEditor(
+  string Title = "Record Editor",
+  ArcRecordEditMode Mode = ArcRecordEditMode.Edit,
+  ArcFormSchema? HeaderSchema = null,
+  IReadOnlyList<ArcDataGridColumn>? DetailColumns = null,
+  IReadOnlyList<ArcRecordDetailAggregation>? DetailAggregations = null,
+  bool Compact = false,
+  PortalOverlayManager? OverlayManager = null
+) {
+  return (
+    <div class="arc-record-editor" class:arc-record-compact={Compact}>
+      <div class="arc-re-topbar">
+        <div class="arc-re-title-group">
+          <text class="arc-re-title">{Title}</text>
+          @if (!string.IsNullOrEmpty(RecordIdBadge)) {
+            <text class="arc-re-id-pill">{RecordIdBadge}</text>
+          }
+          <ArcBadge Text={ModeBadgeText} Status={ModeBadgeStatus} />
+          @if (IsDirty) {
+            <ArcBadge Text="Unsaved Changes" Status={ArcStatus.Warning} Dot={true} />
+          }
+          @if (!string.IsNullOrEmpty(SaveStatusText)) {
+            <ArcBadge Text={SaveStatusText} Status={SaveBadgeStatus} />
+          }
+        </div>
+
+        <div class="arc-re-top-actions">
+          @if (HeaderExtraContent is not null) {
+            <ArcDynamicSlotHost Component={HeaderExtraContent} />
+          }
+        </div>
+      </div>
+
+      @if (!string.IsNullOrEmpty(SaveErrorMessage)) {
+        <div class="arc-re-error-banner">
+          <text class="arc-re-error-banner-text">{SaveErrorMessage}</text>
+          <ArcButton Text="Retry Save"
+                     Size={ArcControlSize.Small}
+                     Variant={ArcButtonVariant.Danger}
+                     Disabled={IsSaving || IsReadOnlyMode}
+                     OnClick={HandleRetrySaveClick} />
+        </div>
+      }
+
+      @if (ValidationIssues.Length > 0) {
+        <div class="arc-re-validation-box">
+          <text class="arc-re-validation-heading">{ValidationHeadingText}</text>
+          <div class="arc-re-validation-list">
+            @for (var item in ValidationIssueViews; key: item.Key) {
+              <button class="arc-re-validation-chip"
+                      tabindex="0"
+                      onClick={() => FocusValidationIssue(item.Index)}>
+                <text class="arc-re-validation-chip-text">{item.DisplayText}</text>
+              </button>
+            }
+          </div>
+        </div>
+      }
+
+      <div class="arc-re-section">
+        @if (HeaderContent is not null) {
+          <ArcDynamicSlotHost Component={HeaderContent} />
+        } @else {
+          <ArcDynamicSlotHost Component={_headerRenderer} />
+        }
+      </div>
+
+      <div class="arc-re-detail-section">
+        <div class="arc-re-detail-bar">
+          <div class="arc-re-detail-tools">
+            <text class="arc-re-detail-title">Detail Lines</text>
+            @if (!IsReadOnlyMode) {
+              <button class="arc-re-tool-btn" state:disabled={IsSaving} tabindex={IsSaving ? -1 : 0} onClick={HandleAddDetailClick}>
+                <text class="arc-re-tool-text">+ Add</text>
+              </button>
+              <button class="arc-re-tool-btn" state:disabled={IsSaving} tabindex={IsSaving ? -1 : 0} onClick={HandleInsertDetailClick}>
+                <text class="arc-re-tool-text">Insert</text>
+              </button>
+              <button class="arc-re-tool-btn" state:disabled={IsSaving} tabindex={IsSaving ? -1 : 0} onClick={HandleDuplicateDetailClick}>
+                <text class="arc-re-tool-text">Duplicate</text>
+              </button>
+              <button class="arc-re-tool-btn" state:disabled={IsSaving} tabindex={IsSaving ? -1 : 0} onClick={HandleDeleteDetailClick}>
+                <text class="arc-re-tool-text">Delete</text>
+              </button>
+              <button class="arc-re-tool-btn" state:disabled={IsSaving || !CanUndoDetail} tabindex={!IsSaving && CanUndoDetail ? 0 : -1} onClick={HandleUndoDetailClick}>
+                <text class="arc-re-tool-text">Undo</text>
+              </button>
+              <button class="arc-re-tool-btn" state:disabled={IsSaving || !CanRedoDetail} tabindex={!IsSaving && CanRedoDetail ? 0 : -1} onClick={HandleRedoDetailClick}>
+                <text class="arc-re-tool-text">Redo</text>
+              </button>
+            }
+          </div>
+
+          <div class="arc-re-detail-find">
+            <ArcInput Value={DetailSearchQuery}
+                      Placeholder="Find in lines..."
+                      Size={ArcControlSize.Small}
+                      AllowClear={true}
+                      OnChange={HandleDetailSearchChange} />
+          </div>
+        </div>
+
+        @if (DetailContent is not null) {
+          <ArcDynamicSlotHost Component={DetailContent} />
+        } @else {
+          <ArcDynamicSlotHost Component={_detailGrid} />
+        }
+
+        @if (SummaryItems.Length > 0) {
+          <div class="arc-re-totals-bar">
+            @for (var s in SummaryItems; key: s.Key) {
+              <div class="arc-re-total-item">
+                <text class="arc-re-total-label">{s.Label}</text>
+                <text class="arc-re-total-val">{s.ValueText}</text>
+              </div>
+            }
+          </div>
+        }
+      </div>
+
+      <div class="arc-re-footer">
+        <div class="arc-re-footer-left">
+          @for (var act in CustomActionViews; key: act.Action.Key) {
+            <ArcButton Text={act.Action.Label}
+                       Variant={act.Action.Variant}
+                       Size={ArcControlSize.Small}
+                       Disabled={act.IsDisabled}
+                       OnClick={act.Action.OnInvoke} />
+          }
+        </div>
+
+        <div class="arc-re-footer-right">
+          @if (IsSaving) {
+            <ArcButton Text="Cancel Save"
+                       Variant={ArcButtonVariant.Outline}
+                       Size={ArcControlSize.Small}
+                       OnClick={HandleCancelSaveClick} />
+          }
+          <ArcButton Text="Revert"
+                     Variant={ArcButtonVariant.Secondary}
+                     Size={ArcControlSize.Small}
+                     Disabled={IsReadOnlyMode || IsSaving || !IsDirty}
+                     OnClick={HandleRevertClick} />
+          <ArcButton Text="Save"
+                     Variant={ArcButtonVariant.Primary}
+                     Size={ArcControlSize.Small}
+                     Loading={IsSaving}
+                     Disabled={IsReadOnlyMode || IsSaving}
+                     OnClick={HandleSaveClick} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-record-editor {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-re-topbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space3} {token.Space4};
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+  gap: {token.Space2};
+}
+
+.arc-re-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: {token.Space2};
+}
+
+.arc-re-title {
+  font-size: {token.TypeBase};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-re-id-pill {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+  padding: 2px {token.Space2};
+  background: {token.Surface};
+  border-radius: {token.RadiusXS};
+}
+
+.arc-re-top-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-re-error-banner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} {token.Space4};
+  background: {token.DangerSubtle};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Danger};
+  gap: {token.Space2};
+}
+
+.arc-re-error-banner-text {
+  font-size: {token.TypeSM};
+  color: {token.Danger};
+}
+
+.arc-re-validation-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: {token.Space2} {token.Space4};
+  background: {token.DangerSubtle};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Danger};
+}
+
+.arc-re-validation-heading {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.Danger};
+}
+
+.arc-re-validation-list {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.arc-re-validation-chip {
+  padding: 2px {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Danger};
+  border-radius: {token.RadiusXS};
+}
+
+.arc-re-validation-chip-text {
+  font-size: {token.TypeXS};
+  color: {token.Danger};
+}
+
+.arc-re-section {
+  padding: {token.Space3} {token.Space4};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-re-detail-section {
+  display: flex;
+  flex-direction: column;
+  padding: {token.Space3} {token.Space4};
+  gap: {token.Space2};
+}
+
+.arc-re-detail-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+}
+
+.arc-re-detail-tools {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.arc-re-detail-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+  padding-right: 4px;
+}
+
+.arc-re-tool-btn {
+  padding: 3px {token.Space2};
+  background: {token.Surface};
+  color: {token.Foreground};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.Accent};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-re-tool-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+}
+
+.arc-re-detail-find {
+  width: 190px;
+  flex-shrink: 0;
+}
+
+.arc-re-totals-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: {token.Space4};
+  padding: {token.Space2} {token.Space3};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+}
+
+.arc-re-total-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.arc-re-total-label {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-re-total-val {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-re-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space2} {token.Space4};
+  background: {token.SurfaceMuted};
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.BorderSubtle};
+  gap: {token.Space2};
+}
+
+.arc-re-footer-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+
+.arc-re-footer-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+}
+</style>

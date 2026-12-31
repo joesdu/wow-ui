@@ -609,6 +609,58 @@ public static partial class ArcComponentCatalog
                 OnSchemaChanged = s => ctx.LogInteraction($"ArcFormDesigner -> {s.Fields.Count} fields")
             }));
 
+        list.Add(new("ArcRecordEditor", typeof(ArcRecordEditor), ArcGalleryPage.Inputs, "Forms",
+            "Master-detail ERP record editor with Add/Edit/View modes, dirty tracking, totals & async save.", true,
+            ctx =>
+            {
+                var editor = new ArcRecordEditor
+                {
+                    Title = "Purchase Order Editor",
+                    Mode = ArcRecordEditMode.Edit,
+                    Compact = ctx.IsCompact,
+                    OverlayManager = ctx.Overlays,
+                    HeaderSchema = new ArcFormSchema
+                    {
+                        Id = "po-header",
+                        Columns = 2,
+                        Fields =
+                        [
+                            new() { Key = "poNo", Label = "PO Number", FieldType = ArcFormSchemaFieldType.Text, Required = true },
+                            new() { Key = "vendor", Label = "Vendor", FieldType = ArcFormSchemaFieldType.Text, Required = true }
+                        ]
+                    },
+                    DetailColumns =
+                    [
+                        new("sku", "SKU", 120f) { ValidationRules = [ArcDataGridRules.Required()] },
+                        new("qty", "Qty", 80f, Numeric: true, Align: ArcDataGridColumnAlign.Right) { DataType = ArcDataGridColumnDataType.WholeNumber, DefaultValue = 1 },
+                        new("amount", "Amount", 110f, Numeric: true, Align: ArcDataGridColumnAlign.Right) { DataType = ArcDataGridColumnDataType.Currency, DefaultValue = 0m }
+                    ],
+                    DetailAggregations =
+                    [
+                        new("sku", "Lines", ArcRecordAggregationKind.Count),
+                        new("qty", "Total Qty", ArcRecordAggregationKind.Sum, DecimalPlaces: 0),
+                        new("amount", "Grand Total", ArcRecordAggregationKind.Sum, DecimalPlaces: 2, Prefix: "$")
+                    ],
+                    OnSaveAsync = (req, _) =>
+                    {
+                        ctx.LogInteraction($"ArcRecordEditor saved #{req.Document.RecordId} ({req.Document.DetailRows.Count} lines)");
+                        return Task.FromResult(ArcRecordSaveResult.Ok());
+                    }
+                };
+
+                editor.LoadDocument(new ArcRecordDocument
+                {
+                    RecordId = "PO-2026-089",
+                    HeaderFields = new Dictionary<string, string> { ["poNo"] = "PO-2026-089", ["vendor"] = "Apex Precision Metals" },
+                    DetailRows =
+                    [
+                        new("l1", new Dictionary<string, string> { ["sku"] = "CNC-401", ["qty"] = "10", ["amount"] = "1250.00" }),
+                        new("l2", new Dictionary<string, string> { ["sku"] = "WAF-108", ["qty"] = "5", ["amount"] = "840.50" })
+                    ]
+                });
+                return editor;
+            }));
+
         // ═══════════════════════════════════════════════════════════════════════
         // 4. SELECTS & PICKERS (16 = 10 Selects + 6 Pickers)
         // ═══════════════════════════════════════════════════════════════════════
