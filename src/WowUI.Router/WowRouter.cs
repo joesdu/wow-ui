@@ -410,6 +410,11 @@ public sealed class WowRouter : IMobileBackNavigationHandler, IDisposable
 
                 if (!forceReload && candidate.Location.Equals(fromMatch.Location) && candidate.IsNotFound == fromMatch.IsNotFound)
                 {
+                    _scheduler.Batch(() =>
+                    {
+                        _canGoBack.Value = History.CanGoBack;
+                        _canGoForward.Value = History.CanGoForward;
+                    });
                     var unchanged = new NavigationResult(NavigationStatus.Unchanged, fromMatch);
                     NavigationCompleted?.Invoke(unchanged);
                     return unchanged;

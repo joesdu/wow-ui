@@ -164,7 +164,55 @@ public sealed class InMemoryHistoryAdapter : IHistoryAdapter
     public void SimulateExternalNavigation(string fullPath)
     {
         if (_disposed) return;
-        ExternalNavigationRequested?.Invoke(RouteLocation.Parse(fullPath).FullPath);
+        var normalized = RouteLocation.Parse(fullPath).FullPath;
+        SyncPopState(normalized);
+        ExternalNavigationRequested?.Invoke(normalized);
+    }
+
+    internal void SyncPopState(string normalizedFullPath, int? explicitIndex = null)
+    {
+        if (_disposed) return;
+        if (_entries.Count == 0)
+        {
+            _entries.Add(normalizedFullPath);
+            Index = 0;
+            return;
+        }
+
+        if (explicitIndex is int targetIdx
+            && (uint)targetIdx < (uint)_entries.Count
+            && string.Equals(_entries[targetIdx], normalizedFullPath, StringComparison.Ordinal))
+        {
+            Index = targetIdx;
+            return;
+        }
+
+        // Search outward from current Index (preferring backward step -d first for browser Back, then forward +d).
+        var maxDistance = Math.Max(Index, (_entries.Count - 1) - Index);
+        for (var d = 1; d <= maxDistance; d++)
+        {
+            var backIdx = Index - d;
+            if (backIdx >= 0 && string.Equals(_entries[backIdx], normalizedFullPath, StringComparison.Ordinal))
+            {
+                Index = backIdx;
+                return;
+            }
+
+            var fwdIdx = Index + d;
+            if (fwdIdx < _entries.Count && string.Equals(_entries[fwdIdx], normalizedFullPath, StringComparison.Ordinal))
+            {
+                Index = fwdIdx;
+                return;
+            }
+        }
+
+        if (string.Equals(_entries[Index], normalizedFullPath, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // External hash-change / URL bar edit to a location not yet in the shadow stack pushes a new entry after Index.
+        Push(normalizedFullPath);
     }
 
     /// <inheritdoc />
@@ -220,6 +268,9 @@ public sealed class BrowserHistoryBridgeAdapter : IHistoryAdapter
     /// <inheritdoc />
     public bool CanGoForward => _shadow.CanGoForward;
 
+    /// <summary>Snapshot of all entries currently tracked in the shadow history stack.</summary>
+    public IReadOnlyList<string> Entries => _shadow.Entries;
+
     /// <inheritdoc />
     public event Action<string>? ExternalNavigationRequested;
 
@@ -256,12 +307,15 @@ public sealed class BrowserHistoryBridgeAdapter : IHistoryAdapter
         return true;
     }
 
-    /// <summary>Invoked by the browser host when <c>window.onpopstate</c> fires with the updated location path.</summary>
-    public void NotifyPopState(string fullPath)
+    /// <summary>
+    /// Invoked by the browser host when <c>window.onpopstate</c> fires with the updated location path
+    /// (and optional 0-based <paramref name="historyIndex"/> persisted in <c>history.state</c>).
+    /// </summary>
+    public void NotifyPopState(string fullPath, int? historyIndex = null)
     {
         if (_disposed) return;
         var normalized = RouteLocation.Parse(fullPath).FullPath;
-        _shadow.Replace(normalized);
+        _shadow.SyncPopState(normalized, historyIndex);
         ExternalNavigationRequested?.Invoke(normalized);
     }
 

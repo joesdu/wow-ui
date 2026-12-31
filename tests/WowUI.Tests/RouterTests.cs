@@ -346,9 +346,81 @@ public sealed class RouterTests
         var badName = await router.NavigateByNameAsync("missing-route");
         Assert.Equal(NavigationStatus.Failed, badName.Status);
 
-        // External Browser popstate updates router location
+        // External Browser popstate updates router location and preserves forward stack
         bridge.NotifyPopState("/a");
         Assert.Equal("/a", router.CurrentLocation.Value.Path);
+        Assert.Equal(1, bridge.Index);
+        Assert.True(bridge.CanGoForward);
+        Assert.True(router.CanGoForward.Value);
+    }
+
+    [Fact]
+    public async Task BrowserHistoryBridgeAdapter_NotifyPopState_MovesShadowIndexPreservesStackAndSupportsBackForward()
+    {
+        var scheduler = new ReactiveScheduler();
+        var table = new RouteTableBuilder()
+            .Map("/", () => new LeafPage("home"))
+            .Map("/a", () => new LeafPage("a"))
+            .Map("/b", () => new LeafPage("b"))
+            .Map("/c", () => new LeafPage("c"))
+            .Build();
+
+        var pushed = new List<string>();
+        var replaced = new List<string>();
+        var deltas = new List<int>();
+
+        using var h = new BrowserHistoryBridgeAdapter(() => "/", pushed.Add, replaced.Add, deltas.Add);
+        using var router = new WowRouter(table, history: h, scheduler: scheduler);
+
+        await router.NavigateAsync("/a");
+        await router.NavigateAsync("/b");
+        Assert.Equal(["/", "/a", "/b"], h.Entries);
+        Assert.Equal(2, h.Index);
+
+        // Simulate Browser Back via popstate to "/a"
+        h.NotifyPopState("/a");
+        Assert.Equal(["/", "/a", "/b"], h.Entries);
+        Assert.Equal(1, h.Index);
+        Assert.True(h.CanGoBack);
+        Assert.True(h.CanGoForward);
+        Assert.True(router.CanGoBack.Value);
+        Assert.True(router.CanGoForward.Value);
+        Assert.Equal("/a", router.CurrentLocation.Value.Path);
+        Assert.Empty(replaced);
+
+        // App-initiated ForwardAsync moves back to "/b" (Index = 2)
+        var fwd = await router.ForwardAsync();
+        Assert.Equal(NavigationStatus.Succeeded, fwd.Status);
+        Assert.Equal("/b", router.CurrentLocation.Value.Path);
+        Assert.Equal(2, h.Index);
+        Assert.False(router.CanGoForward.Value);
+        Assert.Equal([1], deltas);
+
+        // Browser Back to "/a", then app-initiated BackAsync reaches "/" (not stuck on duplicate "/a")
+        h.NotifyPopState("/a");
+        Assert.Equal(1, h.Index);
+        var back = await router.BackAsync();
+        Assert.Equal(NavigationStatus.Succeeded, back.Status);
+        Assert.Equal("/", router.CurrentLocation.Value.Path);
+        Assert.Equal(0, h.Index);
+        Assert.False(router.CanGoBack.Value);
+        Assert.True(router.CanGoForward.Value);
+
+        // Browser Forward to "/a", then app pushes "/c" -> truncates "/b" cleanly
+        h.NotifyPopState("/a");
+        Assert.Equal(1, h.Index);
+        await router.NavigateAsync("/c");
+        Assert.Equal(["/", "/a", "/c"], h.Entries);
+        Assert.Equal(2, h.Index);
+        Assert.False(router.CanGoForward.Value);
+
+        // Duplicate entries disambiguated via optional historyIndex or outward search
+        await router.NavigateAsync("/a");
+        Assert.Equal(["/", "/a", "/c", "/a"], h.Entries);
+        Assert.Equal(3, h.Index);
+        h.NotifyPopState("/a", historyIndex: 1);
+        Assert.Equal(1, h.Index);
+        Assert.True(router.CanGoForward.Value);
     }
 
     [Fact]
