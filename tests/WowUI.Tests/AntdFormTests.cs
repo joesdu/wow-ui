@@ -228,6 +228,62 @@ public sealed class AntdFormTests
     }
 
     [Fact]
+    public void AntInputNumber_ArrowUpDownAndStepButtons_StepFromUncommittedTypedText_AndPreserveInvalidDraft()
+    {
+        var arena = new NodeArena();
+        var focus = new FocusManager(arena);
+        var light = new ConfigProvider(LightConfig());
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+
+        var emitted = new List<double?>();
+        using var num = new AntInputNumber(0)
+        {
+            Step = 1,
+            ValueChanged = emitted.Add
+        };
+        num.Mount(arena, root);
+        num.ApplyTheme(arena, light);
+
+        // 1. Focus, replace text with uncommitted "5" via keyboard TextInput, then press ArrowUp -> 6 (not 0 + 1 = 1)
+        Assert.True(focus.Focus(num.InputNode, FocusOrigin.Keyboard));
+        num.EditModel.SelectAll();
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, num.InputNode) { Text = "5" });
+        Assert.Equal("5", num.EditModel.Text);
+        Assert.Equal(0, num.Value);
+
+        _ = focus.HandleKeyDown(root, VirtualKey.Up);
+        Assert.Equal(6, num.Value);
+        Assert.Equal("6", num.EditModel.Text);
+        Assert.Equal("6", arena.GetText(num.InputNode));
+        Assert.Equal(1, num.EditModel.CaretIndex);
+        Assert.Equal(0, num.EditModel.SelectionLength);
+        Assert.Equal([6.0], emitted);
+
+        // 2. Append digit without replacing ("0" + TextInput "5" -> "05") + ArrowDown -> 4
+        num.Value = 0;
+        emitted.Clear();
+        _ = arena.DispatchEvent(new RoutedEvent(EventKind.TextInput, num.InputNode) { Text = "5" });
+        Assert.Equal("05", num.EditModel.Text);
+
+        _ = focus.HandleKeyDown(root, VirtualKey.Down);
+        Assert.Equal(4, num.Value);
+        Assert.Equal("4", num.EditModel.Text);
+        Assert.Equal("4", arena.GetText(num.InputNode));
+        Assert.Equal([4.0], emitted);
+
+        // 3. Invalid uncommitted text ("5abc") with selection: ArrowUp/ArrowDown rejects stepping and preserves draft & selection
+        emitted.Clear();
+        num.EditModel.SetText("5abc");
+        num.EditModel.SetSelection(1, 4);
+        _ = focus.HandleKeyDown(root, VirtualKey.Up);
+        Assert.Equal("5abc", num.EditModel.Text);
+        Assert.Equal(1, num.EditModel.SelectionStart);
+        Assert.Equal(3, num.EditModel.SelectionLength);
+        Assert.Equal(4, num.Value);
+        Assert.Empty(emitted);
+    }
+
+    [Fact]
     public void AntInputNumber_StepperButtonsStayWithinWrapperBounds_AcrossAllSizesThemesAndCustomHeights()
     {
         var arena = new NodeArena();

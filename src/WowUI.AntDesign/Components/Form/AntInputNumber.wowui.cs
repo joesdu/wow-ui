@@ -600,7 +600,32 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
     {
         if (Disabled || ReadOnly) return false;
 
-        var baseVal = _value ?? (double.IsFinite(Min) && Min > 0.0 ? Min : 0.0);
+        double baseVal;
+        var currentText = EditModel.Text;
+        var committedText = FormatValue(_value);
+        var hasUncommittedText = !string.Equals(currentText, committedText, StringComparison.Ordinal);
+        if (hasUncommittedText)
+        {
+            var raw = currentText.Trim();
+            if (raw.Length == 0)
+            {
+                baseVal = double.IsFinite(Min) && Min > 0.0 ? Min : 0.0;
+            }
+            else if (double.TryParse(raw, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var parsed)
+                && double.IsFinite(parsed))
+            {
+                baseVal = ClampAndRound(parsed);
+            }
+            else
+            {
+                return false;
+            }
+        }
+        else
+        {
+            baseVal = _value ?? (double.IsFinite(Min) && Min > 0.0 ? Min : 0.0);
+        }
+
         double next;
         try
         {
@@ -620,7 +645,8 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
             next = baseVal + (Step * direction);
         }
 
-        return SetValueCore(next, notify: true);
+        var changed = SetValueCore(next, notify: true);
+        return changed || hasUncommittedText;
     }
 
     private bool SetValueCore(double? candidate, bool notify)
@@ -633,7 +659,9 @@ public sealed partial class AntInputNumber : IAntFormStatusTarget
 
         var changed = _value != next;
         _value = next;
-        EditModel.SetText(FormatValue(_value));
+        var formatted = FormatValue(_value);
+        EditModel.SetText(formatted);
+        EditModel.SetCaret(formatted.Length);
         SyncDisplayText();
         SyncStepButtonStates();
 
