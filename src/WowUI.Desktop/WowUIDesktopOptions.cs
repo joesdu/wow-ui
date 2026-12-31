@@ -127,6 +127,9 @@ public sealed class WowUIDesktopOptions
     /// <summary>Optional WebView service override (primarily for tests or custom hosts; defaults to Windows Edge WebView2 or headless service).</summary>
     public IWebViewService? WebViews { get; set; }
 
+    /// <summary>Optional print service override (primarily for tests or custom hosts; defaults to Windows winspool/GDI or headless service).</summary>
+    public IPrintService? Prints { get; set; }
+
     internal static readonly Dictionary<string, string> CommandLineSwitchMappings = new(StringComparer.OrdinalIgnoreCase)
     {
         ["--smoke-test"] = SectionName + ":" + nameof(AutoExitAfterFrames),

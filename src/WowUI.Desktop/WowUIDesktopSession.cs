@@ -27,6 +27,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
     private readonly UiSynchronizationContextScope? _syncContextScope;
     private readonly IDisposable _fileDialogAmbientHandle;
     private readonly IDisposable _webViewAmbientHandle;
+    private readonly IDisposable _printAmbientHandle;
     private readonly IDisposable _inputServicesAmbientHandle;
     private readonly WowUIDesktopWindowManager? _windowManager;
     private readonly bool _ownsDedicatedScheduler;
@@ -61,6 +62,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         Platform = platform;
         FileDialogs = options.FileDialogs ?? platform.FileDialogs;
         WebViews = options.WebViews ?? platform.WebViews;
+        Prints = options.Prints ?? platform.Prints;
         Owner = owner;
         IsModal = isModal && owner is not null;
         _options = options;
@@ -73,6 +75,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         Arena = new NodeArena();
         _fileDialogAmbientHandle = FileDialogAmbient.Register(Arena, FileDialogs);
         _webViewAmbientHandle = WebViewAmbient.Register(Arena, WebViews);
+        _printAmbientHandle = PrintAmbient.Register(Arena, Prints);
         Scheduler = dedicatedScheduler ?? ReactiveScheduler.Current;
         Scheduler.FrameWorkEnqueued += window.PostWakeUp;
         Dispatcher = Scheduler.CreateDispatcher(window.PostWakeUp);
@@ -222,6 +225,9 @@ public sealed partial class WowUIDesktopSession : IDisposable
 
     /// <summary>Effective embedded WebView host service for this window.</summary>
     public IWebViewService WebViews { get; }
+
+    /// <summary>Effective print discovery and submission service for this window.</summary>
+    public IPrintService Prints { get; }
 
     /// <summary>Owning parent window session when opened as a child or modal window; <see langword="null"/> for independent top-level windows.</summary>
     public WowUIDesktopSession? Owner { get; }
@@ -713,6 +719,7 @@ public sealed partial class WowUIDesktopSession : IDisposable
         _designSystemHandles.Clear();
         Context.Overlays.Dispose();
         _inputServicesAmbientHandle.Dispose();
+        _printAmbientHandle.Dispose();
         _webViewAmbientHandle.Dispose();
         _fileDialogAmbientHandle.Dispose();
         Scheduler.FrameWorkEnqueued -= Window.PostWakeUp;

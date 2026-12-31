@@ -9,6 +9,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="WowUI.Desktop" />
     <InternalsVisibleTo Include="WowUI.Tests" />
+    <InternalsVisibleTo Include="WowUI.ArcDesign.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\WowUI.Platform.Abstractions\WowUI.Platform.Abstractions.csproj" />

@@ -84,6 +84,7 @@ public sealed class ArcDesignExtendedTests
             new ArcGradientMesh { WidthPx = 280f, HeightPx = 140f },
             new ArcA2UiRenderer { ProtocolJson = "{\"type\":\"card\",\"title\":\"Hi\",\"children\":[{\"type\":\"text\",\"text\":\"A2UI\"}]}" },
             new ArcWebView { Html = "<html><head><title>Spec</title></head><body>Hi</body></html>" },
+            new ArcPrintPreview { DocumentTitle = "Order.pdf" },
 
             // Special (28)
             new ArcGlassCard { Title = "Glass" },
@@ -176,7 +177,7 @@ public sealed class ArcDesignExtendedTests
             new ArcMobileBannerNotification { Visible = true, Title = "Update", Message = "ArcDesign ready" }
         ];
 
-        Assert.Equal(117, extendedComponents.Length);
+        Assert.Equal(118, extendedComponents.Length);
         Assert.Equal(ArcFullThemeRegistry.TotalComponentCount, 164 + extendedComponents.Length);
 
         foreach (var component in extendedComponents)

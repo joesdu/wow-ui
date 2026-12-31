@@ -1,0 +1,384 @@
+@namespace WowUI.ArcDesign;
+@inherits ArcComponentBase
+@stylekey "ArcPrintPreview"
+@using System;
+@using System.Collections.Generic;
+@using WowUI.Controls;
+@using WowUI.Core;
+@using WowUI.Platform.Abstractions;
+@using WowUI.Style;
+
+@component ArcPrintPreview(
+  string DocumentTitle = "Print Document",
+  TabularExportSheet? Sheet = null,
+  IReadOnlyList<PrintablePage>? Pages = null,
+  IReadOnlyList<PrintDocumentPayload>? BatchPayloads = null,
+  PrintOptions? InitialOptions = null,
+  IPrintService? PrintService = null,
+  int ZoomPercent = 100,
+  bool Compact = false,
+  Action<PrintJobResult>? OnPrintCompleted = null,
+  Action<BatchPrintJobResult>? OnBatchPrintCompleted = null,
+  Action<string, byte[]>? OnExported = null
+) {
+  return (
+    <div class="arc-print" class:arc-print-compact={Compact} tabindex="0" onKeyDown={HandleKeyDown}>
+      <div class="arc-print-toolbar">
+        <div class="arc-print-title-group">
+          <ArcIcon Name={ArcIconName.FileText} Size={15f} />
+          <text class="arc-print-title">{DocumentTitle}</text>
+          <div class="arc-print-badge" class:arc-print-badge-warn={!IsPrinterServiceSupported}>
+            <text class="arc-print-badge-text">{SelectedPrinterBadgeText}</text>
+          </div>
+        </div>
+
+        <div class="arc-print-controls">
+          <button class="arc-print-chip" tabindex="0" onClick={HandleCyclePrinter}>
+            <text class="arc-print-chip-text">{PaperAndOrientationText}</text>
+          </button>
+          <button class="arc-print-chip" tabindex="0" onClick={HandleToggleOrientation}>
+            <text class="arc-print-chip-text">{OrientationLabel}</text>
+          </button>
+          <button class="arc-print-chip" tabindex="0" onClick={HandleCyclePaper}>
+            <text class="arc-print-chip-text">{PaperLabel}</text>
+          </button>
+
+          <span class="arc-print-sep" />
+
+          <button class="arc-print-btn" state:disabled={!CanPrevPage} tabindex={CanPrevPage ? 0 : -1} onClick={HandlePrevPage}>
+            <ArcIcon Name={ArcIconName.ChevronLeft} Size={13f} />
+          </button>
+          <text class="arc-print-indicator">{PageIndicatorText}</text>
+          <button class="arc-print-btn" state:disabled={!CanNextPage} tabindex={CanNextPage ? 0 : -1} onClick={HandleNextPage}>
+            <ArcIcon Name={ArcIconName.ChevronRight} Size={13f} />
+          </button>
+
+          <span class="arc-print-sep" />
+
+          <button class="arc-print-btn" state:disabled={!CanZoomOut} tabindex={CanZoomOut ? 0 : -1} onClick={HandleZoomOut}>
+            <ArcIcon Name={ArcIconName.ZoomOut} Size={13f} />
+          </button>
+          <button class="arc-print-chip" tabindex="0" onClick={HandleResetZoom}>
+            <text class="arc-print-chip-text">{ZoomLabelText}</text>
+          </button>
+          <button class="arc-print-btn" state:disabled={!CanZoomIn} tabindex={CanZoomIn ? 0 : -1} onClick={HandleZoomIn}>
+            <ArcIcon Name={ArcIconName.ZoomIn} Size={13f} />
+          </button>
+
+          <span class="arc-print-sep" />
+
+          <button class="arc-print-chip" tabindex="0" onClick={HandleExportPdfClick}>
+            <text class="arc-print-chip-text">PDF</text>
+          </button>
+          <button class="arc-print-chip" tabindex="0" onClick={HandleExportXlsxClick}>
+            <text class="arc-print-chip-text">XLSX</text>
+          </button>
+          <button class="arc-print-chip" tabindex="0" onClick={HandleExportHtmlClick}>
+            <text class="arc-print-chip-text">HTML</text>
+          </button>
+
+          @if (IsPrinting) {
+            <button class="arc-print-primary arc-print-cancel" tabindex="0" onClick={HandleCancelClick}>
+              <text class="arc-print-primary-text">Cancel</text>
+            </button>
+          } @else {
+            <button class="arc-print-primary"
+                    state:disabled={!IsPrinterServiceSupported}
+                    tabindex={IsPrinterServiceSupported ? 0 : -1}
+                    onClick={HandlePrintClick}>
+              <text class="arc-print-primary-text">{PrintButtonLabel}</text>
+            </button>
+          }
+        </div>
+      </div>
+
+      <div class="arc-print-subbar">
+        <text class="arc-print-cal-label">{CalibrationSummaryText}</text>
+        <div class="arc-print-cal-actions">
+          <button class="arc-print-mini-btn" tabindex="0" onClick={HandleNudgeLeft}><text class="arc-print-mini-text">X-1mm</text></button>
+          <button class="arc-print-mini-btn" tabindex="0" onClick={HandleNudgeRight}><text class="arc-print-mini-text">X+1mm</text></button>
+          <button class="arc-print-mini-btn" tabindex="0" onClick={HandleNudgeUp}><text class="arc-print-mini-text">Y-1mm</text></button>
+          <button class="arc-print-mini-btn" tabindex="0" onClick={HandleNudgeDown}><text class="arc-print-mini-text">Y+1mm</text></button>
+          <button class="arc-print-mini-btn" tabindex="0" onClick={HandleResetCalibration}><text class="arc-print-mini-text">Reset</text></button>
+        </div>
+        @if (!string.IsNullOrEmpty(StatusBannerText)) {
+          <text class="arc-print-status">{StatusBannerText}</text>
+        }
+      </div>
+
+      <div class="arc-print-stage">
+        <div class="arc-print-sheet"
+             style:width={SheetDisplayWidthPx}
+             style:minHeight={SheetDisplayHeightPx}>
+          @if (!string.IsNullOrEmpty(OverlayTemplateName)) {
+            <div class="arc-print-underlay-tag">
+              <text class="arc-print-underlay-text">Overlay Template: {OverlayTemplateName}</text>
+            </div>
+          }
+          <div class="arc-print-sheet-content">
+            @for (var line in PreviewTextLines; key: line.Index) {
+              <div class="arc-print-line" class:arc-print-line-bold={line.IsBold}>
+                <text class="arc-print-line-text">{line.Text}</text>
+              </div>
+            }
+          </div>
+          <div class="arc-print-sheet-footer">
+            <text class="arc-print-footer-text">{DocumentTitle}</text>
+            <text class="arc-print-footer-text">{PageIndicatorText}</text>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+<style scoped lang="less" token="ArcGlobalToken">
+.arc-print {
+  display: flex;
+  flex-direction: column;
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusPanel};
+  box-shadow: {token.ShadowResting};
+  overflow: hidden;
+}
+
+.arc-print-toolbar {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  padding: {token.Space2} {token.Space3};
+  background: {token.Surface};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.Border};
+}
+
+.arc-print-subbar {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: {token.Space2};
+  padding: {token.Space1} {token.Space3};
+  background: {token.SurfaceMuted};
+  border-width: 0px 0px 1px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-print-title-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: {token.Space2};
+  color: {token.TextSecondary};
+}
+
+.arc-print-title {
+  font-size: {token.TypeSM};
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-print-badge {
+  display: flex;
+  align-items: center;
+  padding: 2px {token.Space2};
+  background: {token.AccentSubtle};
+  border-radius: {token.RadiusPill};
+
+  &.arc-print-badge-warn {
+    background: {token.WarningSubtle};
+  }
+}
+
+.arc-print-badge-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightMedium};
+  color: {token.AccentStrong};
+}
+
+.arc-print-controls,
+.arc-print-cal-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: {token.Space1};
+}
+
+.arc-print-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: {token.ControlSizeSM};
+  height: {token.ControlSizeSM};
+  background: transparent;
+  border-width: {token.EdgeWidth};
+  border-color: transparent;
+  border-radius: {token.RadiusControl};
+  color: {token.TextSecondary};
+
+  &:hover {
+    background: {token.SurfaceMuted};
+    border-color: {token.Border};
+    color: {token.Foreground};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+.arc-print-chip,
+.arc-print-mini-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space2};
+  background: {token.SurfaceMuted};
+  border-width: {token.EdgeWidth};
+  border-color: {token.BorderSubtle};
+  border-radius: {token.RadiusControl};
+
+  &:hover {
+    border-color: {token.Accent};
+  }
+}
+
+.arc-print-mini-btn {
+  height: 22px;
+  background: {token.Surface};
+}
+
+.arc-print-chip-text,
+.arc-print-mini-text {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.Foreground};
+}
+
+.arc-print-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: {token.ControlSizeSM};
+  padding: 0px {token.Space3};
+  background: {token.Accent};
+  border-radius: {token.RadiusControl};
+
+  &.arc-print-cancel {
+    background: {token.Danger};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+  }
+}
+
+.arc-print-primary-text {
+  font-size: {token.TypeXS};
+  font-weight: {token.WeightSemibold};
+  color: {token.AccentForeground};
+}
+
+.arc-print-indicator {
+  min-width: 52px;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-print-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0px {token.Space1};
+  background: {token.Border};
+}
+
+.arc-print-cal-label,
+.arc-print-status {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-print-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: {token.Space4};
+  overflow-x: scroll;
+  overflow-y: scroll;
+  max-height: 320px;
+}
+
+.arc-print-sheet {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: {token.Space4};
+  gap: {token.Space2};
+  background: {token.Surface};
+  border-width: {token.EdgeWidth};
+  border-color: {token.Border};
+  border-radius: {token.RadiusSM};
+  box-shadow: {token.ShadowRaised};
+}
+
+.arc-print-underlay-tag {
+  display: flex;
+  align-items: center;
+  padding: 2px {token.Space2};
+  background: {token.InfoSubtle};
+  border-radius: {token.RadiusXS};
+}
+
+.arc-print-underlay-text {
+  font-size: {token.TypeXS};
+  color: {token.Info};
+}
+
+.arc-print-sheet-content {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  gap: 3px;
+}
+
+.arc-print-line {
+  display: flex;
+  flex-direction: row;
+  padding: 1px 0px;
+}
+
+.arc-print-line-text {
+  font-size: {token.TypeXS};
+  color: {token.TextSecondary};
+}
+
+.arc-print-line.arc-print-line-bold .arc-print-line-text {
+  font-weight: {token.WeightSemibold};
+  color: {token.Foreground};
+}
+
+.arc-print-sheet-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: {token.Space1} 0px 0px 0px;
+  border-width: 1px 0px 0px 0px;
+  border-color: {token.BorderSubtle};
+}
+
+.arc-print-footer-text {
+  font-size: {token.TypeXS};
+  color: {token.TextMuted};
+}
+</style>

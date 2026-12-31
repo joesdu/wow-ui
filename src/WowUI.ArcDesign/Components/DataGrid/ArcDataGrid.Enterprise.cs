@@ -3,6 +3,7 @@ using System.Text;
 using WowUI.Controls;
 using WowUI.Core;
 using WowUI.Layout;
+using WowUI.Platform.Abstractions;
 using WowUI.Reactive;
 using WowUI.Style;
 
@@ -1946,5 +1947,171 @@ public partial class ArcDataGrid
             _quickRowFilterTexts[columnKey] = text;
         }
         OnQueryStructureChanged();
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // MULTI-FORMAT EXPORT & PRINT PAGINATION (XLSX, PDF, HTML, CSV, PRINT PAYLOAD)
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// Extracts a typed <see cref="TabularExportSheet"/> from this grid according to <paramref name="scope"/>
+    /// (<see cref="ExportRowScope.All"/>, <see cref="ExportRowScope.Filtered"/>, or <see cref="ExportRowScope.Selected"/>)
+    /// and <paramref name="visibleColumnsOnly"/>, preserving numeric/boolean types and active summary aggregations.
+    /// </summary>
+    public TabularExportSheet BuildExportSheet(
+        ExportRowScope scope = ExportRowScope.Filtered,
+        bool visibleColumnsOnly = true,
+        string sheetName = "Data",
+        string? title = null)
+    {
+        EnsureBaselineSynced();
+        var rawCols = Columns;
+        if (rawCols is null || rawCols.Count == 0)
+        {
+            return new TabularExportSheet(sheetName, [], [], title);
+        }
+
+        var selectedColumns = new List<ArcDataGridColumn>(rawCols.Count);
+        if (visibleColumnsOnly)
+        {
+            var vis = GetEffectiveVisibleColumns(out _);
+            for (var i = 0; i < vis.Count; i++) selectedColumns.Add(vis[i].Col);
+        }
+        else
+        {
+            for (var i = 0; i < rawCols.Count; i++) selectedColumns.Add(rawCols[i]);
+        }
+
+        var exportCols = new TabularExportColumn[selectedColumns.Count];
+        for (var i = 0; i < selectedColumns.Count; i++)
+        {
+            var c = selectedColumns[i];
+            var align = c.Align switch
+            {
+                ArcDataGridColumnAlign.Center => PrintableTextAlign.Center,
+                ArcDataGridColumnAlign.Right => PrintableTextAlign.Right,
+                _ => c.IsEffectivelyNumeric ? PrintableTextAlign.Right : PrintableTextAlign.Left
+            };
+            exportCols[i] = new TabularExportColumn(
+                c.Key,
+                c.Title,
+                ResolveEffectiveColumnWidth(c),
+                align,
+                c.IsEffectivelyNumeric);
+        }
+
+        List<TrackedRow> sourceRows;
+        switch (scope)
+        {
+            case ExportRowScope.All:
+                sourceRows = new List<TrackedRow>(_trackedRows.Count);
+                for (var i = 0; i < _trackedRows.Count; i++)
+                {
+                    if (!_trackedRows[i].IsDeleted) sourceRows.Add(_trackedRows[i]);
+                }
+                break;
+
+            case ExportRowScope.Selected:
+            {
+                var ordered = BuildOrderedRows();
+                var rStart = _selectedRow.Peek();
+                var rEnd = _selectionEndRow.Peek();
+                sourceRows = [];
+                if (rStart >= 0 && ordered.Count > 0)
+                {
+                    var lo = Math.Clamp(Math.Min(rStart, rEnd < 0 ? rStart : rEnd), 0, ordered.Count - 1);
+                    var hi = Math.Clamp(Math.Max(rStart, rEnd < 0 ? rStart : rEnd), lo, ordered.Count - 1);
+                    for (var r = lo; r <= hi; r++)
+                    {
+                        sourceRows.Add(ordered[r]);
+                    }
+                }
+                break;
+            }
+
+            default:
+                sourceRows = BuildOrderedRows();
+                break;
+        }
+
+        var exportRows = new List<IReadOnlyList<TabularExportCell>>(sourceRows.Count);
+        for (var r = 0; r < sourceRows.Count; r++)
+        {
+            var row = sourceRows[r];
+            var rowCells = new TabularExportCell[selectedColumns.Count];
+            for (var c = 0; c < selectedColumns.Count; c++)
+            {
+                var col = selectedColumns[c];
+                var slot = ResolveCellSlot(row, col.Key);
+                var text = ResolveCellText(row, col.Key);
+                if (slot.Typed.TryGetDecimal(out var dec))
+                {
+                    rowCells[c] = TabularExportCell.Number((double)dec, text);
+                }
+                else if (slot.Typed.TryGetBoolean(out var bv))
+                {
+                    rowCells[c] = TabularExportCell.Boolean(bv, text);
+                }
+                else if (col.IsEffectivelyNumeric && double.TryParse(text, NumberStyles.Any, Culture, out var parsedNum))
+                {
+                    rowCells[c] = TabularExportCell.Number(parsedNum, text);
+                }
+                else
+                {
+                    rowCells[c] = TabularExportCell.Text(text);
+                }
+            }
+            exportRows.Add(rowCells);
+        }
+
+        TabularExportCell[]? summaryRow = null;
+        if (_aggregations is { Count: > 0 } aggs)
+        {
+            summaryRow = new TabularExportCell[selectedColumns.Count];
+            for (var c = 0; c < selectedColumns.Count; c++)
+            {
+                var summaryText = FormatAggregationsForColumn(sourceRows, selectedColumns[c].Key, aggs);
+                summaryRow[c] = TabularExportCell.Text(summaryText);
+            }
+        }
+
+        return new TabularExportSheet(sheetName, exportCols, exportRows, title, summaryRow);
+    }
+
+    /// <summary>Exports this grid as an ECMA-376 OpenXML (<c>.xlsx</c>) workbook byte array.</summary>
+    public byte[] ExportXlsx(
+        ExportRowScope scope = ExportRowScope.Filtered,
+        bool visibleColumnsOnly = true,
+        string sheetName = "Data")
+        => XlsxExporter.ExportSheet(BuildExportSheet(scope, visibleColumnsOnly, sheetName));
+
+    /// <summary>Exports this grid as a multi-page ISO 32000 PDF 1.4 document byte array.</summary>
+    public byte[] ExportPdf(
+        ExportRowScope scope = ExportRowScope.Filtered,
+        bool visibleColumnsOnly = true,
+        PrintOptions? options = null)
+        => PdfExporter.ExportTable(BuildExportSheet(scope, visibleColumnsOnly, title: options?.DocumentTitle), options);
+
+    /// <summary>Exports this grid as a standalone print-ready UTF-8 HTML5 document.</summary>
+    public string ExportHtml(
+        ExportRowScope scope = ExportRowScope.Filtered,
+        bool visibleColumnsOnly = true,
+        PrintOptions? options = null)
+        => HtmlExporter.ExportTable(BuildExportSheet(scope, visibleColumnsOnly, title: options?.DocumentTitle), options);
+
+    /// <summary>Exports this grid as RFC 4180 CSV honoring <paramref name="scope"/> and <paramref name="visibleColumnsOnly"/>.</summary>
+    public string ExportCsv(ExportRowScope scope, bool visibleColumnsOnly = true)
+        => CsvExporter.ExportTable(BuildExportSheet(scope, visibleColumnsOnly));
+
+    /// <summary>Builds a paginated <see cref="PrintDocumentPayload"/> ready for <c>ArcPrintPreview</c> or <see cref="IPrintService"/>.</summary>
+    public PrintDocumentPayload CreatePrintPayload(
+        ExportRowScope scope = ExportRowScope.Filtered,
+        bool visibleColumnsOnly = true,
+        PrintOptions? options = null)
+    {
+        var opts = options ?? new PrintOptions { DocumentTitle = "DataGrid Report" };
+        var sheet = BuildExportSheet(scope, visibleColumnsOnly, title: opts.DocumentTitle);
+        var pages = WowUiPrintPaginator.PaginateTable(sheet, opts);
+        return PrintDocumentPayload.FromPages(opts.DocumentTitle, pages);
     }
 }

@@ -176,6 +176,38 @@ public static partial class ArcComponentCatalog
                 OnWebMessageReceived = m => ctx.LogInteraction($"ArcWebView msg from {m.NormalizedOrigin}: {m.MessageAsJson}")
             }));
 
+        list.Add(new("ArcPrintPreview", typeof(ArcPrintPreview), ArcGalleryPage.Editors, "EditorsPro",
+            "Multi-page print preview, overlay form calibration (X/Y mm), batch spooling & PDF/XLSX/HTML export.", true,
+            ctx => new ArcPrintPreview
+            {
+                Compact = ctx.IsCompact,
+                DocumentTitle = "Purchase-Order-2026.pdf",
+                InitialOptions = new WowUI.Platform.Abstractions.PrintOptions
+                {
+                    DocumentTitle = "Purchase-Order-2026",
+                    OverlayCalibration = new WowUI.Platform.Abstractions.PrintOverlayCalibration(
+                        OffsetXMm: 2f,
+                        OffsetYMm: 1f,
+                        TemplateName: "ERP-Voucher-A4")
+                },
+                Sheet = new WowUI.Controls.TabularExportSheet(
+                    "Orders",
+                    [
+                        new("code", "SKU", 100f),
+                        new("item", "Description", 200f),
+                        new("qty", "Qty", 80f, WowUI.Platform.Abstractions.PrintableTextAlign.Right, true),
+                        new("amt", "Amount", 110f, WowUI.Platform.Abstractions.PrintableTextAlign.Right, true)
+                    ],
+                    [
+                        [WowUI.Controls.TabularExportCell.Text("SKU-01"), WowUI.Controls.TabularExportCell.Text("Industrial Sensor"), WowUI.Controls.TabularExportCell.Number(12), WowUI.Controls.TabularExportCell.Number(1440.00, "$1,440.00")],
+                        [WowUI.Controls.TabularExportCell.Text("SKU-02"), WowUI.Controls.TabularExportCell.Text("Servo Controller"), WowUI.Controls.TabularExportCell.Number(4), WowUI.Controls.TabularExportCell.Number(960.00, "$960.00")]
+                    ],
+                    Title: "Purchase Order #PO-2026-089",
+                    SummaryRow: [WowUI.Controls.TabularExportCell.Text("Total"), WowUI.Controls.TabularExportCell.Text(""), WowUI.Controls.TabularExportCell.Number(16), WowUI.Controls.TabularExportCell.Number(2400.00, "$2,400.00")]),
+                OnExported = (fmt, bytes) => ctx.LogInteraction($"ArcPrintPreview exported {fmt.ToUpperInvariant()} ({bytes.Length} B)"),
+                OnPrintCompleted = res => ctx.LogInteraction($"ArcPrintPreview print -> {res.Status} ({res.PrintedPages}p)")
+            }));
+
         // ═══════════════════════════════════════════════════════════════════════
         // 13. DOCK, WORKFLOW & RIBBON (15 = 6 Dock + 3 Workflow + 6 Ribbon)
         // ═══════════════════════════════════════════════════════════════════════
