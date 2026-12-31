@@ -424,6 +424,85 @@ public sealed class RouterTests
     }
 
     [Fact]
+    public async Task OptionalParameter_BacktracksForStaticAndTypedChildRoutes_AndFallsBackWhenNoChildMatches()
+    {
+        var scheduler = new ReactiveScheduler();
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+
+        var layoutSignal = new Signal<int>(0, scheduler);
+        var table = new RouteTableBuilder()
+            .Map("/users/:tab?", _ => new LayoutShell(static () => { }, static () => { }, layoutSignal), r => r
+                .Children(c => c
+                    .Map("settings", () => new LeafPage("settings-page"))
+                    .Map("audit/:year:int", ctx => new LeafPage($"audit:{ctx.Params.GetInt32("year")}"))))
+            .Map("/docs/:lang?/intro", ctx => new LeafPage($"intro:{ctx.Params.GetString("lang", "default")}"))
+            .Build();
+
+        // 1. Static child "/users/settings" wins over parent's optional ":tab?", omitting "tab" parameter
+        var mSettings = table.Match("/users/settings");
+        Assert.False(mSettings.IsNotFound);
+        Assert.Equal(2, mSettings.MatchedChain.Count);
+        Assert.Equal("/users/:tab?/settings", mSettings.Leaf!.Route.FullPattern);
+        Assert.False(mSettings.Params.ContainsKey("tab"));
+
+        // 2. Non-child "/users/general" falls back cleanly to parent "/users/:tab?" with tab = "general"
+        var mGeneral = table.Match("/users/general");
+        Assert.False(mGeneral.IsNotFound);
+        Assert.Single(mGeneral.MatchedChain);
+        Assert.Equal("/users/:tab?", mGeneral.Leaf!.Route.FullPattern);
+        Assert.Equal("general", mGeneral.Params["tab"]);
+
+        // 3. Root "/users" matches parent "/users/:tab?" with tab omitted
+        var mUsers = table.Match("/users");
+        Assert.False(mUsers.IsNotFound);
+        Assert.Single(mUsers.MatchedChain);
+        Assert.False(mUsers.Params.ContainsKey("tab"));
+
+        // 4. Multi-segment child "/users/audit/2026" wins when ":tab?" is omitted, and "/users/security/audit/2026" consumes ":tab?" + child!
+        var mAuditNoTab = table.Match("/users/audit/2026");
+        Assert.Equal(2, mAuditNoTab.MatchedChain.Count);
+        Assert.False(mAuditNoTab.Params.ContainsKey("tab"));
+        Assert.Equal(2026, mAuditNoTab.Params.GetInt32("year"));
+
+        var mAuditWithTab = table.Match("/users/security/audit/2026");
+        Assert.Equal(2, mAuditWithTab.MatchedChain.Count);
+        Assert.Equal("security", mAuditWithTab.Params["tab"]);
+        Assert.Equal(2026, mAuditWithTab.Params.GetInt32("year"));
+
+        // 5. Intra-pattern optional segment "/docs/:lang?/intro" matches both "/docs/intro" and "/docs/zh/intro"
+        var mIntroDefault = table.Match("/docs/intro");
+        Assert.False(mIntroDefault.IsNotFound);
+        Assert.False(mIntroDefault.Params.ContainsKey("lang"));
+
+        var mIntroZh = table.Match("/docs/zh/intro");
+        Assert.False(mIntroZh.IsNotFound);
+        Assert.Equal("zh", mIntroZh.Params["lang"]);
+
+        // 6. Verify RouterOutlet actually mounts SettingsPage under LayoutShell on "/users/settings"
+        using var router = new WowRouter(table, initialPath: "/users/settings", scheduler: scheduler);
+        var outlet = new RouterOutlet { Router = router };
+        using (scheduler.EnterScope())
+        {
+            outlet.Mount(arena, root);
+            scheduler.FlushFrame();
+        }
+
+        Assert.IsType<LayoutShell>(outlet.ActiveChild);
+        var toGeneral = await router.NavigateAsync("/users/general");
+        using (scheduler.EnterScope()) scheduler.FlushFrame();
+        Assert.Equal(NavigationStatus.Succeeded, toGeneral.Status);
+        Assert.Equal("general", router.CurrentMatch.Value.Params["tab"]);
+
+        using (scheduler.EnterScope())
+        {
+            outlet.Unmount(arena);
+            outlet.Dispose();
+            scheduler.FlushFrame();
+        }
+    }
+
+    [Fact]
     public async Task RouterLink_TracksActiveClassAndNavigatesOnClick_ZeroLeaks()
     {
         var scheduler = new ReactiveScheduler();

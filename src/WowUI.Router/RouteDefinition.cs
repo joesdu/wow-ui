@@ -461,74 +461,86 @@ public sealed class RouteTable
         ref int bestScore,
         ref string? bestRedirect)
     {
+        var prefixCandidates = new List<RoutePrefixMatch>(2);
         for (var i = 0; i < candidates.Count; i++)
         {
             var route = candidates[i];
-            var segmentParams = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var isRootEmptySegment = route.SegmentPattern == "/" && workingChain.Count > 0;
 
-            int consumed;
+            prefixCandidates.Clear();
             if (isRootEmptySegment)
             {
-                consumed = 0;
+                prefixCandidates.Add(new RoutePrefixMatch(0, route.CompiledSegment.SpecificityScore, null));
             }
-            else if (!route.CompiledSegment.TryMatchPrefix(pathSegments, segmentStartIndex, segmentParams, out consumed))
+            else
+            {
+                route.CompiledSegment.CollectPrefixMatches(pathSegments, segmentStartIndex, prefixCandidates);
+            }
+
+            if (prefixCandidates.Count == 0)
             {
                 continue;
             }
 
-            var nextIndex = segmentStartIndex + consumed;
-            var segScore = accumulatedScore + route.CompiledSegment.SpecificityScore;
-
-            // Snapshot parameter state before descending
-            var previousParamSnapshot = new Dictionary<string, string>(workingParams, StringComparer.OrdinalIgnoreCase);
-            foreach (var kv in segmentParams)
+            for (var p = 0; p < prefixCandidates.Count; p++)
             {
-                workingParams[kv.Key] = kv.Value;
-            }
+                var prefix = prefixCandidates[p];
+                var nextIndex = segmentStartIndex + prefix.ConsumedSegments;
+                var segScore = accumulatedScore + prefix.ConsumedScore;
 
-            var matchedPath = BuildPathPrefix(pathSegments, nextIndex);
-            var segRecord = new MatchedRouteSegment(
-                route,
-                matchedPath,
-                segmentParams.Count > 0 ? new RouteParameters(segmentParams) : RouteParameters.Empty);
-            workingChain.Add(segRecord);
+                // Snapshot parameter state before descending
+                var previousParamSnapshot = new Dictionary<string, string>(workingParams, StringComparer.OrdinalIgnoreCase);
+                if (prefix.ExtractedParams is not null)
+                {
+                    foreach (var kv in prefix.ExtractedParams)
+                    {
+                        workingParams[kv.Key] = kv.Value;
+                    }
+                }
 
-            // First try matching nested children (depth-first, preserving layout wrapper)
-            if (route.Children.Count > 0)
-            {
-                MatchLevel(
-                    route.Children,
-                    pathSegments,
-                    nextIndex,
-                    segScore,
-                    workingChain,
-                    workingParams,
-                    ref bestChain,
-                    ref bestParams,
-                    ref bestScore,
-                    ref bestRedirect);
-            }
+                var matchedPath = BuildPathPrefix(pathSegments, nextIndex);
+                var segRecord = new MatchedRouteSegment(
+                    route,
+                    matchedPath,
+                    prefix.ExtractedParams is { Count: > 0 } ? new RouteParameters(prefix.ExtractedParams) : RouteParameters.Empty);
+                workingChain.Add(segRecord);
 
-            // Can this route itself terminate the match?
-            var consumedAll = nextIndex == pathSegments.Length;
-            var canTerminate = consumedAll && (route.ComponentFactory is not null || !string.IsNullOrEmpty(route.RedirectTo));
-            // Prefer exact child index match over layout-only match when both consume all segments
-            var terminalScore = segScore + (route.Children.Count == 0 ? 1 : 0);
+                // First try matching nested children (depth-first, preserving layout wrapper)
+                if (route.Children.Count > 0)
+                {
+                    MatchLevel(
+                        route.Children,
+                        pathSegments,
+                        nextIndex,
+                        segScore,
+                        workingChain,
+                        workingParams,
+                        ref bestChain,
+                        ref bestParams,
+                        ref bestScore,
+                        ref bestRedirect);
+                }
 
-            if (canTerminate && terminalScore > bestScore)
-            {
-                bestScore = terminalScore;
-                bestChain = [with(workingChain)];
-                bestParams = new Dictionary<string, string>(workingParams, StringComparer.OrdinalIgnoreCase);
-                bestRedirect = route.RedirectTo;
-            }
+                // Can this route itself terminate the match?
+                var consumedAll = nextIndex == pathSegments.Length;
+                var canTerminate = consumedAll && (route.ComponentFactory is not null || !string.IsNullOrEmpty(route.RedirectTo));
+                // Prefer exact child index match over layout-only match when both consume all segments
+                var terminalScore = segScore + (route.Children.Count == 0 ? 1 : 0);
 
-            workingChain.RemoveAt(workingChain.Count - 1);
-            workingParams.Clear();
-            foreach (var kv in previousParamSnapshot)
-            {
-                workingParams[kv.Key] = kv.Value;
+                if (canTerminate && terminalScore > bestScore)
+                {
+                    bestScore = terminalScore;
+                    bestChain = [with(workingChain)];
+                    bestParams = new Dictionary<string, string>(workingParams, StringComparer.OrdinalIgnoreCase);
+                    bestRedirect = route.RedirectTo;
+                }
+
+                workingChain.RemoveAt(workingChain.Count - 1);
+                workingParams.Clear();
+                foreach (var kv in previousParamSnapshot)
+                {
+                    workingParams[kv.Key] = kv.Value;
+                }
             }
         }
     }

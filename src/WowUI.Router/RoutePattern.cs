@@ -26,6 +26,11 @@ internal readonly record struct CompiledRouteSegment(
     string LiteralOrName,
     RouteParamConstraint Constraint);
 
+internal readonly record struct RoutePrefixMatch(
+    int ConsumedSegments,
+    int ConsumedScore,
+    Dictionary<string, string>? ExtractedParams);
+
 /// <summary>
 /// Pre-compiled, zero-reflection route pattern supporting static segments, named parameters (<c>:id</c>),
 /// typed parameter constraints (<c>:id:int</c>, <c>:id:long</c>, <c>:id:guid</c>, <c>:flag:bool</c>, <c>:slug:alpha</c>),
@@ -125,11 +130,67 @@ public sealed class RoutePattern
 
     /// <summary>Attempts to match the entire normalized <paramref name="pathSegments"/> array against this pattern.</summary>
     internal bool TryMatchFull(string[] pathSegments, Dictionary<string, string> extractedParams)
-        => TryMatchCore(pathSegments, startIndex: 0, requireFullMatch: true, extractedParams, out _);
+    {
+        var matches = new List<RoutePrefixMatch>(2);
+        CollectMatches(pathSegments, startIndex: 0, requireFullMatch: true, matches);
+        if (matches.Count == 0)
+        {
+            return false;
+        }
+
+        var best = matches[0];
+        for (var i = 1; i < matches.Count; i++)
+        {
+            if (matches[i].ConsumedScore > best.ConsumedScore)
+            {
+                best = matches[i];
+            }
+        }
+
+        if (best.ExtractedParams is not null)
+        {
+            foreach (var kv in best.ExtractedParams)
+            {
+                extractedParams[kv.Key] = kv.Value;
+            }
+        }
+        return true;
+    }
 
     /// <summary>Attempts to match a prefix of <paramref name="pathSegments"/> (for nested layout routes).</summary>
     internal bool TryMatchPrefix(string[] pathSegments, int startIndex, Dictionary<string, string> extractedParams, out int consumedSegments)
-        => TryMatchCore(pathSegments, startIndex, requireFullMatch: false, extractedParams, out consumedSegments);
+    {
+        var matches = new List<RoutePrefixMatch>(2);
+        CollectMatches(pathSegments, startIndex, requireFullMatch: false, matches);
+        if (matches.Count == 0)
+        {
+            consumedSegments = 0;
+            return false;
+        }
+
+        var best = matches[0];
+        for (var i = 1; i < matches.Count; i++)
+        {
+            if (matches[i].ConsumedScore > best.ConsumedScore)
+            {
+                best = matches[i];
+            }
+        }
+
+        consumedSegments = best.ConsumedSegments;
+        if (best.ExtractedParams is not null)
+        {
+            foreach (var kv in best.ExtractedParams)
+            {
+                extractedParams[kv.Key] = kv.Value;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Collects all valid prefix matches (supporting backtracking across optional parameters) starting at <paramref name="startIndex"/>.</summary>
+    internal void CollectPrefixMatches(string[] pathSegments, int startIndex, List<RoutePrefixMatch> results)
+        => CollectMatches(pathSegments, startIndex, requireFullMatch: false, results);
 
     /// <summary>Formats a URL path from this pattern and <paramref name="parameters"/>.</summary>
     public bool TryFormat(IReadOnlyDictionary<string, string>? parameters, out string path)
@@ -185,87 +246,144 @@ public sealed class RoutePattern
         return true;
     }
 
-    private bool TryMatchCore(
+    private void CollectMatches(
         string[] pathSegments,
         int startIndex,
         bool requireFullMatch,
-        Dictionary<string, string> extractedParams,
-        out int consumedSegments)
+        List<RoutePrefixMatch> results)
     {
-        var pathIdx = startIndex;
-        for (var i = 0; i < _segments.Length; i++)
+        if (_segments.Length == 0)
         {
-            var seg = _segments[i];
-            switch (seg.Kind)
+            if (!requireFullMatch || startIndex == pathSegments.Length)
             {
-                case RouteSegmentKind.Static:
-                    if (pathIdx >= pathSegments.Length
-                        || !string.Equals(DecodeSegment(pathSegments[pathIdx]), seg.LiteralOrName, _comparison))
-                    {
-                        consumedSegments = 0;
-                        return false;
-                    }
-                    pathIdx++;
-                    break;
+                results.Add(new RoutePrefixMatch(0, SpecificityScore, null));
+            }
+            return;
+        }
 
-                case RouteSegmentKind.Parameter:
-                    if (pathIdx >= pathSegments.Length)
-                    {
-                        consumedSegments = 0;
-                        return false;
-                    }
-                    var decoded = DecodeSegment(pathSegments[pathIdx]);
-                    if (!MatchesConstraint(decoded, seg.Constraint))
-                    {
-                        consumedSegments = 0;
-                        return false;
-                    }
-                    extractedParams[seg.LiteralOrName] = decoded;
-                    pathIdx++;
-                    break;
+        Dictionary<string, string>? workingParams = null;
+        MatchRecursive(
+            pathSegments,
+            startIndex,
+            segIndex: 0,
+            pathIndex: startIndex,
+            scoreSoFar: 0,
+            requireFullMatch,
+            ref workingParams,
+            results);
+    }
 
-                case RouteSegmentKind.OptionalParameter:
-                    if (pathIdx < pathSegments.Length)
-                    {
-                        var optDecoded = DecodeSegment(pathSegments[pathIdx]);
-                        if (!MatchesConstraint(optDecoded, seg.Constraint))
-                        {
-                            consumedSegments = 0;
-                            return false;
-                        }
-                        extractedParams[seg.LiteralOrName] = optDecoded;
-                        pathIdx++;
-                    }
-                    break;
+    private void MatchRecursive(
+        string[] pathSegments,
+        int startIndex,
+        int segIndex,
+        int pathIndex,
+        int scoreSoFar,
+        bool requireFullMatch,
+        ref Dictionary<string, string>? workingParams,
+        List<RoutePrefixMatch> results)
+    {
+        if (segIndex >= _segments.Length)
+        {
+            if (requireFullMatch && pathIndex != pathSegments.Length)
+            {
+                return;
+            }
 
-                case RouteSegmentKind.CatchAll:
-                    if (pathIdx < pathSegments.Length)
+            Dictionary<string, string>? snapshot = workingParams is { Count: > 0 }
+                ? new Dictionary<string, string>(workingParams, StringComparer.OrdinalIgnoreCase)
+                : null;
+            results.Add(new RoutePrefixMatch(pathIndex - startIndex, scoreSoFar, snapshot));
+            return;
+        }
+
+        var seg = _segments[segIndex];
+        switch (seg.Kind)
+        {
+            case RouteSegmentKind.Static:
+                if (pathIndex >= pathSegments.Length
+                    || !string.Equals(DecodeSegment(pathSegments[pathIndex]), seg.LiteralOrName, _comparison))
+                {
+                    return;
+                }
+                MatchRecursive(pathSegments, startIndex, segIndex + 1, pathIndex + 1, scoreSoFar + 100, requireFullMatch, ref workingParams, results);
+                return;
+
+            case RouteSegmentKind.Parameter:
+            {
+                if (pathIndex >= pathSegments.Length)
+                {
+                    return;
+                }
+                var decoded = DecodeSegment(pathSegments[pathIndex]);
+                if (!MatchesConstraint(decoded, seg.Constraint))
+                {
+                    return;
+                }
+
+                var paramsDict = workingParams ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var hadPrev = paramsDict.TryGetValue(seg.LiteralOrName, out var prevVal);
+                paramsDict[seg.LiteralOrName] = decoded;
+                var deltaScore = seg.Constraint != RouteParamConstraint.None ? 50 : 30;
+
+                MatchRecursive(pathSegments, startIndex, segIndex + 1, pathIndex + 1, scoreSoFar + deltaScore, requireFullMatch, ref workingParams, results);
+
+                if (hadPrev) paramsDict[seg.LiteralOrName] = prevVal!;
+                else paramsDict.Remove(seg.LiteralOrName);
+                return;
+            }
+
+            case RouteSegmentKind.OptionalParameter:
+            {
+                // Branch 1: consume one path segment if available and satisfying any constraint
+                if (pathIndex < pathSegments.Length)
+                {
+                    var optDecoded = DecodeSegment(pathSegments[pathIndex]);
+                    if (MatchesConstraint(optDecoded, seg.Constraint))
                     {
-                        var sb = new StringBuilder();
-                        for (var k = pathIdx; k < pathSegments.Length; k++)
-                        {
-                            if (k > pathIdx) sb.Append('/');
-                            sb.Append(DecodeSegment(pathSegments[k]));
-                        }
-                        extractedParams[seg.LiteralOrName] = sb.ToString();
-                        pathIdx = pathSegments.Length;
+                        var paramsDict = workingParams ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        var hadPrev = paramsDict.TryGetValue(seg.LiteralOrName, out var prevVal);
+                        paramsDict[seg.LiteralOrName] = optDecoded;
+                        var optScore = seg.Constraint != RouteParamConstraint.None ? 20 : 10;
+
+                        MatchRecursive(pathSegments, startIndex, segIndex + 1, pathIndex + 1, scoreSoFar + optScore, requireFullMatch, ref workingParams, results);
+
+                        if (hadPrev) paramsDict[seg.LiteralOrName] = prevVal!;
+                        else paramsDict.Remove(seg.LiteralOrName);
                     }
-                    else
+                }
+
+                // Branch 2: omit the optional parameter so subsequent segments or child routes can match
+                MatchRecursive(pathSegments, startIndex, segIndex + 1, pathIndex, scoreSoFar, requireFullMatch, ref workingParams, results);
+                return;
+            }
+
+            case RouteSegmentKind.CatchAll:
+            {
+                var paramsDict = workingParams ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var hadPrev = paramsDict.TryGetValue(seg.LiteralOrName, out var prevVal);
+                if (pathIndex < pathSegments.Length)
+                {
+                    var sb = new StringBuilder();
+                    for (var k = pathIndex; k < pathSegments.Length; k++)
                     {
-                        extractedParams[seg.LiteralOrName] = string.Empty;
+                        if (k > pathIndex) sb.Append('/');
+                        sb.Append(DecodeSegment(pathSegments[k]));
                     }
-                    break;
+                    paramsDict[seg.LiteralOrName] = sb.ToString();
+                }
+                else
+                {
+                    paramsDict[seg.LiteralOrName] = string.Empty;
+                }
+
+                MatchRecursive(pathSegments, startIndex, segIndex + 1, pathSegments.Length, scoreSoFar + 1, requireFullMatch, ref workingParams, results);
+
+                if (hadPrev) paramsDict[seg.LiteralOrName] = prevVal!;
+                else paramsDict.Remove(seg.LiteralOrName);
+                return;
             }
         }
-
-        if (requireFullMatch && pathIdx != pathSegments.Length)
-        {
-            consumedSegments = 0;
-            return false;
-        }
-
-        consumedSegments = pathIdx - startIndex;
-        return true;
     }
 
     private static RouteParamConstraint ParseConstraint(string spec, string template)
