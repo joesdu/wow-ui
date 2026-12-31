@@ -15,6 +15,10 @@ public partial class ArcDateTimePicker
 {
     internal readonly record struct DateTimeUnitItem(int Value, string Label, bool IsSelected);
 
+    private readonly ArcScopedState<DateOnly?> _minDate = new(null);
+    private readonly ArcScopedState<DateOnly?> _maxDate = new(null);
+    private readonly ArcScopedState<TimeProvider?> _timeProvider = new(null);
+    private readonly ArcScopedState<TimeOnly> _draftTime = new(new TimeOnly(0, 0, 0));
     private readonly ArcPopupPortalHost _popupHost = new("ArcDateTimePickerPopup")
     {
         Kind = OverlayKind.Popover,
@@ -58,13 +62,25 @@ public partial class ArcDateTimePicker
     public ArcControlSize Size { get; set; } = ArcControlSize.Medium;
 
     /// <summary>Optional minimum selectable date.</summary>
-    public DateOnly? MinDate { get; set; }
+    public DateOnly? MinDate
+    {
+        get => _minDate.Value;
+        set => _minDate.Value = value;
+    }
 
     /// <summary>Optional maximum selectable date.</summary>
-    public DateOnly? MaxDate { get; set; }
+    public DateOnly? MaxDate
+    {
+        get => _maxDate.Value;
+        set => _maxDate.Value = value;
+    }
 
     /// <summary>Optional deterministic <see cref="TimeProvider"/>.</summary>
-    public TimeProvider? TimeProvider { get; set; }
+    public TimeProvider? TimeProvider
+    {
+        get => _timeProvider.Value;
+        set => _timeProvider.Value = value;
+    }
 
     /// <summary>Callback invoked when the popup opens or closes.</summary>
     public Action<bool>? OnOpenChange { get; set; }
@@ -75,7 +91,32 @@ public partial class ArcDateTimePicker
     private DateTime LocalNow => (TimeProvider ?? global::System.TimeProvider.System).GetLocalNow().DateTime;
     private DateOnly TodayDate => DateOnly.FromDateTime(LocalNow);
     private DateOnly? ActiveDateOnly => Value.HasValue ? DateOnly.FromDateTime(Value.Value) : null;
-    private TimeOnly ActiveTimeOnly => Value.HasValue ? TimeOnly.FromDateTime(Value.Value) : new TimeOnly(0, 0, 0);
+    private TimeOnly ActiveTimeOnly => Value.HasValue ? TimeOnly.FromDateTime(Value.Value) : _draftTime.Value;
+    private DateOnly InitialCalendarMonth => ActiveDateOnly ?? ClampDisplayDate(TodayDate);
+
+    /// <summary>Returns <see langword="true"/> when <paramref name="date"/> lies within <c>[MinDate, MaxDate]</c>.</summary>
+    public bool IsDateInRange(DateOnly date)
+    {
+        if (MinDate.HasValue && MaxDate.HasValue && MinDate.Value > MaxDate.Value) return false;
+        if (MinDate.HasValue && date < MinDate.Value) return false;
+        if (MaxDate.HasValue && date > MaxDate.Value) return false;
+        return true;
+    }
+
+    /// <summary>True when the <c>Now</c> shortcut lies within <c>[MinDate, MaxDate]</c>.</summary>
+    public bool CanSelectNow => !Disabled && !AmbientDisabled && IsDateInRange(TodayDate);
+
+    /// <summary>True when confirming via <c>OK</c> produces a valid date within <c>[MinDate, MaxDate]</c>.</summary>
+    public bool CanConfirm => !Disabled && !AmbientDisabled && (Value.HasValue
+        ? IsDateInRange(DateOnly.FromDateTime(Value.Value))
+        : IsDateInRange(TodayDate));
+
+    private DateOnly ClampDisplayDate(DateOnly candidate)
+    {
+        if (MinDate.HasValue && candidate < MinDate.Value) return MinDate.Value;
+        if (MaxDate.HasValue && candidate > MaxDate.Value) return MaxDate.Value;
+        return candidate;
+    }
 
     /// <summary>Formatted active date-time string, or empty when unset.</summary>
     public string FormattedValue => Value.HasValue
@@ -104,21 +145,21 @@ public partial class ArcDateTimePicker
     /// <summary>Updates the date portion while preserving the active time component.</summary>
     public void SelectDate(DateOnly date)
     {
-        if (Disabled) return;
-        if (MinDate.HasValue && date < MinDate.Value) return;
-        if (MaxDate.HasValue && date > MaxDate.Value) return;
+        if (Disabled || AmbientDisabled || !IsDateInRange(date)) return;
         var t = ActiveTimeOnly;
-        var next = date.ToDateTime(ShowSeconds ? t : new TimeOnly(t.Hour, t.Minute, 0));
-        CommitDateTime(next);
+        var normalizedTime = ShowSeconds ? t : new TimeOnly(t.Hour, t.Minute, 0);
+        _draftTime.Value = normalizedTime;
+        _ = TryCommitDateTime(date.ToDateTime(normalizedTime));
     }
 
-    /// <summary>Updates the time portion while preserving the active date (defaulting to today if unset).</summary>
+    /// <summary>Updates the time portion while preserving the active date (committing today only when in range).</summary>
     public void SelectTime(TimeOnly time)
     {
-        if (Disabled) return;
+        if (Disabled || AmbientDisabled) return;
+        var normalizedTime = ShowSeconds ? time : new TimeOnly(time.Hour, time.Minute, 0);
+        _draftTime.Value = normalizedTime;
         var d = ActiveDateOnly ?? TodayDate;
-        var next = d.ToDateTime(ShowSeconds ? time : new TimeOnly(time.Hour, time.Minute, 0));
-        CommitDateTime(next);
+        _ = TryCommitDateTime(d.ToDateTime(normalizedTime));
     }
 
     /// <summary>Updates the hour component (<c>0..23</c>).</summary>
@@ -142,21 +183,38 @@ public partial class ArcDateTimePicker
         SelectTime(new TimeOnly(t.Hour, t.Minute, Math.Clamp(second, 0, 59)));
     }
 
-    /// <summary>Selects the current local date and time from <see cref="TimeProvider"/> and closes the popup.</summary>
+    /// <summary>Selects the current local date and time from <see cref="TimeProvider"/> (if within range) and closes the popup.</summary>
     public void SelectNow()
     {
-        if (Disabled) return;
+        if (Disabled || AmbientDisabled) return;
         var now = LocalNow;
-        CommitDateTime(new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, ShowSeconds ? now.Second : 0));
+        var candidate = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, ShowSeconds ? now.Second : 0);
+        if (!TryCommitDateTime(candidate))
+        {
+            return;
+        }
+        _draftTime.Value = TimeOnly.FromDateTime(candidate);
         Open = false;
         OnOpenChange?.Invoke(false);
     }
 
-    /// <summary>Confirms the active date-time value and closes the popup.</summary>
+    /// <summary>Confirms the active date-time value (if within range) and closes the popup.</summary>
     public void Confirm()
     {
-        if (Disabled) return;
-        if (!Value.HasValue) CommitDateTime(TodayDate.ToDateTime(new TimeOnly(0, 0, 0)));
+        if (Disabled || AmbientDisabled) return;
+        if (!Value.HasValue)
+        {
+            var t = _draftTime.Value;
+            var normalizedTime = ShowSeconds ? t : new TimeOnly(t.Hour, t.Minute, 0);
+            if (!TryCommitDateTime(TodayDate.ToDateTime(normalizedTime)))
+            {
+                return;
+            }
+        }
+        else if (!IsDateInRange(DateOnly.FromDateTime(Value.Value)))
+        {
+            return;
+        }
         Open = false;
         OnOpenChange?.Invoke(false);
     }
@@ -164,7 +222,8 @@ public partial class ArcDateTimePicker
     /// <summary>Clears the active date-time value.</summary>
     public void Clear()
     {
-        if (Disabled) return;
+        if (Disabled || AmbientDisabled) return;
+        _draftTime.Value = new TimeOnly(0, 0, 0);
         Value = null;
         OnChange?.Invoke(null);
     }
@@ -172,16 +231,21 @@ public partial class ArcDateTimePicker
     /// <summary>Toggles the combined popup open or closed.</summary>
     public void ToggleOpen()
     {
-        if (Disabled) return;
+        if (Disabled || AmbientDisabled) return;
         var next = !Open;
         Open = next;
         OnOpenChange?.Invoke(next);
     }
 
-    private void CommitDateTime(DateTime next)
+    private bool TryCommitDateTime(DateTime next)
     {
+        if (!IsDateInRange(DateOnly.FromDateTime(next)))
+        {
+            return false;
+        }
         Value = next;
         OnChange?.Invoke(next);
+        return true;
     }
 
     private void HandleTriggerClick(RoutedEvent evt)
@@ -249,6 +313,10 @@ public partial class ArcDateTimePicker
     partial void OnBuilding(ref ComponentMountContext ctx, ref DisposableBag disposables)
     {
         AttachArena(ctx.Arena);
+        _minDate.Attach(ref disposables);
+        _maxDate.Attach(ref disposables);
+        _timeProvider.Attach(ref disposables);
+        _draftTime.Attach(ref disposables);
     }
 
     partial void OnBuilt(ref ComponentMountContext ctx, NodeId rootNode, ref DisposableBag disposables)
@@ -287,6 +355,7 @@ public partial class ArcDateTimePicker
         {
             _ = Open;
             _ = Value;
+            _ = _draftTime.Value;
             _ = ShowSeconds;
             if (!arena.IsAlive(rootNode)) return;
             SyncSelectedColumnScroll(arena);

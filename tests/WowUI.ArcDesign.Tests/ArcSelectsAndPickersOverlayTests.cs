@@ -894,6 +894,116 @@ public sealed class ArcSelectsAndPickersOverlayTests
         filteredPicker.Unmount(arena);
     }
 
+    [Fact]
+    public void ArcDateTimePicker_SelectTimeSelectNowAndConfirm_EnforceMinDateAndMaxDate()
+    {
+        var scheduler = new ReactiveScheduler();
+        using var scope = scheduler.EnterScope();
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var fixedNow = new DateTimeOffset(2026, 5, 15, 11, 25, 40, TimeSpan.Zero);
+        var today = new DateOnly(2026, 5, 15);
+        var timeProvider = new FixedLocalTimeProvider(fixedNow);
+
+        // 1. MinDate = Tomorrow (Today is before MinDate)
+        var changes = new List<DateTime?>();
+        var minPicker = new ArcDateTimePicker
+        {
+            TimeProvider = timeProvider,
+            MinDate = today.AddDays(1),
+            Open = true,
+            OnChange = changes.Add
+        };
+        minPicker.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.False(minPicker.CanSelectNow);
+        Assert.False(minPicker.CanConfirm);
+
+        // Clicking Now, OK, or time columns while Today is out of range must NOT write an invalid date
+        minPicker.SelectNow();
+        Assert.Null(minPicker.Value);
+        Assert.Empty(changes);
+        Assert.True(minPicker.Open);
+
+        minPicker.Confirm();
+        Assert.Null(minPicker.Value);
+        Assert.Empty(changes);
+        Assert.True(minPicker.Open);
+
+        minPicker.SelectHour(14);
+        minPicker.SelectMinute(35);
+        Assert.Null(minPicker.Value);
+        Assert.Empty(changes);
+
+        // Selecting a valid date in range applies the pending draft time (14:35) and enables Confirm
+        var tomorrow = today.AddDays(1);
+        minPicker.SelectDate(tomorrow);
+        Assert.Equal(new DateTime(2026, 5, 16, 14, 35, 0), minPicker.Value);
+        Assert.Single(changes);
+        Assert.True(minPicker.CanConfirm);
+
+        minPicker.Confirm();
+        Assert.False(minPicker.Open);
+        minPicker.Unmount(arena);
+
+        // 2. MaxDate = Yesterday (Today is after MaxDate)
+        changes.Clear();
+        var maxPicker = new ArcDateTimePicker
+        {
+            TimeProvider = timeProvider,
+            MaxDate = today.AddDays(-1),
+            Open = true,
+            OnChange = changes.Add
+        };
+        maxPicker.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.False(maxPicker.CanSelectNow);
+        Assert.False(maxPicker.CanConfirm);
+
+        maxPicker.SelectHour(9);
+        maxPicker.SelectNow();
+        maxPicker.Confirm();
+        Assert.Null(maxPicker.Value);
+        Assert.Empty(changes);
+        Assert.True(maxPicker.Open);
+
+        var yesterday = today.AddDays(-1);
+        maxPicker.SelectDate(yesterday);
+        Assert.Equal(new DateTime(2026, 5, 14, 9, 0, 0), maxPicker.Value);
+        Assert.Single(changes);
+        maxPicker.Confirm();
+        Assert.False(maxPicker.Open);
+        maxPicker.Unmount(arena);
+
+        // 3. Today within [MinDate, MaxDate]: Now, OK, and SelectTime commit normally
+        changes.Clear();
+        var validPicker = new ArcDateTimePicker
+        {
+            TimeProvider = timeProvider,
+            MinDate = today.AddDays(-1),
+            MaxDate = today.AddDays(1),
+            Open = true,
+            OnChange = changes.Add
+        };
+        validPicker.Mount(arena, root);
+        scheduler.FlushFrame();
+
+        Assert.True(validPicker.CanSelectNow);
+        Assert.True(validPicker.CanConfirm);
+
+        validPicker.SelectHour(16);
+        Assert.Equal(new DateTime(2026, 5, 15, 16, 0, 0), validPicker.Value);
+
+        validPicker.Clear();
+        validPicker.Open = true;
+        validPicker.SelectNow();
+        Assert.Equal(new DateTime(2026, 5, 15, 11, 25, 0), validPicker.Value);
+        Assert.False(validPicker.Open);
+        validPicker.Unmount(arena);
+    }
+
     private sealed class FixedLocalTimeProvider(DateTimeOffset fixedUtcAndLocal) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => fixedUtcAndLocal;

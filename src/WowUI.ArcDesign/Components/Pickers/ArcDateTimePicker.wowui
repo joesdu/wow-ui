@@ -40,7 +40,7 @@
         <div ref={_popupNode} class="arc-datetime-popup">
           <div class="arc-datetime-body">
             <ArcCalendar SelectedDate={ActiveDateOnly}
-                         DisplayMonth={ActiveDateOnly ?? TodayDate}
+                         DisplayMonth={InitialCalendarMonth}
                          MinDate={MinDate}
                          MaxDate={MaxDate}
                          TimeProvider={TimeProvider}
@@ -90,10 +90,16 @@
           </div>
 
           <div class="arc-datetime-footer">
-            <button class="arc-datetime-now-btn" tabindex="0" onClick={SelectNow}>
+            <button class="arc-datetime-now-btn"
+                    state:disabled={!CanSelectNow}
+                    tabindex={CanSelectNow ? 0 : -1}
+                    onClick={SelectNow}>
               <text class="arc-datetime-now-text">{NowLabel}</text>
             </button>
-            <button class="arc-datetime-ok-btn" tabindex="0" onClick={Confirm}>
+            <button class="arc-datetime-ok-btn"
+                    state:disabled={!CanConfirm}
+                    tabindex={CanConfirm ? 0 : -1}
+                    onClick={Confirm}>
               <text class="arc-datetime-ok-text">{OkLabel}</text>
             </button>
           </div>
@@ -300,6 +306,10 @@
   &:hover {
     background: {token.CellHoverBg};
   }
+
+  &:disabled {
+    opacity: 0.45;
+  }
 }
 
 .arc-datetime-now-text {
@@ -316,6 +326,10 @@
   padding: 0px {token.Global.Space3};
   border-radius: {token.CellRadius};
   background: {token.CellSelectedBg};
+
+  &:disabled {
+    opacity: 0.45;
+  }
 }
 
 .arc-datetime-ok-text {
