@@ -235,6 +235,13 @@ foreach ($assetTextFile in @('docs.css', 'home-fx.js', 'site-core.js', 'docs-app
 
 Copy-Item -Path (Join-Path (Join-Path $siteSrcDir 'assets') 'hero-engine.png') -Destination (Join-Path $outAssetsDir 'hero-engine.png') -Force
 
+$readmeAssetsSrc = Join-Path $repoRoot (Join-Path 'docs' (Join-Path 'assets' 'readme'))
+if (Test-Path $readmeAssetsSrc) {
+    $outReadmeAssetsDir = Join-Path $outAssetsDir 'readme'
+    New-Item -ItemType Directory -Path $outReadmeAssetsDir -Force | Out-Null
+    Copy-Item -Path (Join-Path $readmeAssetsSrc '*') -Destination $outReadmeAssetsDir -Recurse -Force
+}
+
 # 8. Stamp catalog-data.js and auto-register any newly added packable src/ projects
 $catalogRaw = [System.IO.File]::ReadAllText((Join-Path (Join-Path $siteSrcDir 'assets') 'catalog-data.js'), [System.Text.Encoding]::UTF8)
 $catalogExpanded = Expand-SiteTokens $catalogRaw

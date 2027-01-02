@@ -6,247 +6,127 @@
 [![Version](https://img.shields.io/badge/version-0.2.2-1677FF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-Win%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20WASM-0EA5E9)](docs/CROSS_PLATFORM.md)
-[![Online Playground](https://img.shields.io/badge/Playground-Skwasm%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
+[![Online Playground](https://img.shields.io/badge/Playground-WASM%20Live-F59E0B)](https://joesdu.github.io/wow-ui/playground/)
 
-> A high-performance, **Native AOT & WASM-AOT first** declarative native GPU UI framework for **.NET 11 / C# 15**, targeting **Windows, macOS, Linux, Android, iOS, and WebAssembly**.  
-> [Online Skwasm Playground](https://joesdu.github.io/wow-ui/playground/) · [Step-by-Step Tutorial (ZH)](docs/tutorial/README.md) · [GitHub Releases](https://github.com/joesdu/wow-ui/releases) · [Changelog](CHANGELOG.md)
+**Write UI with React/Vue ergonomics. Ship a `5.6 MB` zero-reflection Native AOT GPU binary.**
 
----
+WowUI is a hardware-accelerated declarative UI framework for **.NET 11 / C# 15** across **Windows, macOS, Linux, Android, iOS, and WebAssembly**—with zero WebView overhead, zero Virtual DOM diffing, **`30–64 MB`** typical desktop GPU working set, **500+ native GPU components**, and an **in-memory Roslyn Live Designer**.
 
-## Table of Contents
+**[Try Live in Browser (WASM Playground)](https://joesdu.github.io/wow-ui/playground/)** · **[30-Second Quick Start](#30-second-quick-start)** · **[Live GPU Showcase](#live-gpu-showcase)** · **[Step-by-Step Tutorial (ZH)](docs/tutorial/README.md)** · **[IDE Extensions & Releases](https://github.com/joesdu/wow-ui/releases)**
 
-- [Highlights](#highlights)
-- [Quick Start](#quick-start)
-  - [1. Prerequisites](#1-prerequisites)
-  - [2. Install IDE Extensions (Visual Studio & VS Code)](#2-install-ide-extensions-visual-studio--vs-code)
-  - [3. Install Project Templates & Create an App](#3-install-project-templates--create-an-app)
-  - [4. Referencing NuGet Packages (Avalonia-Style)](#4-referencing-nuget-packages-avalonia-style)
-  - [5. DevTools, Hot Reload & Publishing Notes](#5-devtools-hot-reload--publishing-notes)
-- [`.wowui` Syntax Highlights](#wowui-syntax-highlights)
-- [Rendering Principles & Architecture](#rendering-principles--architecture)
-  - [Layered Architecture](#layered-architecture)
-  - [Six-Stage On-Demand GPU Render Pipeline](#six-stage-on-demand-gpu-render-pipeline)
-  - [Six-Platform Graphics & Host Matrix](#six-platform-graphics--host-matrix)
-  - [Design Token Engine & Dual-Layer Styling](#design-token-engine--dual-layer-styling)
-  - [Data-Oriented `NodeArena` & Pure C# Layout Engine](#data-oriented-nodearena--pure-c-layout-engine)
-  - [Single-Kernel Multi-Frontend Reactivity](#single-kernel-multi-frontend-reactivity)
-- [Measured Benchmarks & AOT Baselines](#measured-benchmarks--aot-baselines)
-- [Component Ecosystem & Repository Layout](#component-ecosystem--repository-layout)
-- [Building & Verifying from Source](#building--verifying-from-source)
-- [Documentation](#documentation)
+![WowUI Multi-Platform Native GPU Showcase (Ant Design Desktop Gallery · Arc Design 276 Dark Workbench · Android Edge-to-Edge Mobile UI)](docs/assets/readme/hero-showcase.png)
 
 ---
 
-## Highlights
+## Why Try WowUI?
 
-- **Compiled `.wowui` Single-File Components (Zero Runtime Parsing, Zero VDOM Diff)**: `WowUI.Compiler` (Roslyn Incremental Source Generator) compiles `.wowui` files at build time into a static Retained UI Tree with fine-grained reactive `EffectSlot` bindings—combining React/Vue ergonomics with zero-reflection Native AOT performance.
-- **Native Jank-Free GPU Rendering (NImpeller + Skwasm over a Unified IR)**: All five native platforms render directly via **Avalonia.NImpeller (Flutter Impeller with AOT-precompiled shaders to eliminate Shader Jank)**; WebAssembly consumes the exact same `DisplayList IR` via **Skwasm / SkiaSharp** onto an HTML `<canvas>` (zero HTML DOM bridge; desktop Native AOT builds strictly exclude `SkiaSharp`).
-- **Ant Design-Grade Design Token CSS-in-C#**: Implements `SeedToken -> Algorithm (Default/Dark/Compact) -> MapToken -> AliasToken -> ComponentToken` derivation, a `ThemeHash` stylesheet cache pool, and source-generated zero-reflection `*TokenPatch` (`Optional<T>`). By skipping Web CSS-in-JS string concatenation and CSSOM reparsing, a 10,000-node Light/Dark switch completes in ~1.15 ms with 0 B allocated.
-- **Pure C# Data-Oriented Layout & `NodeArena` (SoA)**: Built-in W3C Flexbox L1, CSS Grid L1, Positioned L3, `RelayoutBoundary`, 9-slot measure cache, and `direction: rtl` mirroring—shared across all six platforms without FFI text-measurement round-trip overhead.
-- **Unified Reactive Programming**: Powered by a Glitch-Free Push-Pull Signal DAG that seamlessly integrates **zero-reflection compiled MVVM (`CommunityToolkit.Mvvm`)**, **R3 (`WowUI.Reactive.R3`, primary for AOT/WASM)**, and **Rx.NET (`WowUI.Reactive.Rx`)**.
-- **Rich Ecosystem (38 Lockstep NuGet Packages, Avalonia-Style Single-Package Compilation)**: Installing the top-level `WowUI` package, any platform host (`WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`), or any UI library (`WowUI.ArcDesign` / `WowUI.AntDesign`) automatically flows compile-time `.wowui`, `[DesignToken]`, and `CommunityToolkit.Mvvm` source generators with zero compiler/analyzer DLLs in output directories, while `WowUI.Desktop.DevTools` / `WowUI.Mobile.DevTools` automatically strip 100% of dev/compiler DLLs in Release builds & publishes. Ships 8 native GPU component & icon libraries (`WowUI.Controls`, `WowUI.AntDesign` 70 components / 102 files, `WowUI.ArcDesign` 276 components, `WowUI.AntDesign.Mobile` 69 components, `WowUI.AntDesign.Charts` 42 charts, `WowUI.AntDesign.X` 16 AI components, `WowUI.AntDesign.Web3` 12 multi-chain components, `WowUI.Lucide.Icons` 2,199 vector icons + 325 aliases), a streaming GPU Markdown/LaTeX/Mermaid engine (`WowUI.LiveMarkdown`), a zero-reflection declarative router (`WowUI.Router`), and 5 official `dotnet new` templates (`WowUI.Templates`).
-- **First-Class IDE Tooling & Browser-Grade F12 DevTools**: A shared Native AOT LSP server (`wowui-lsp`), dual-mode interactive Live Preview (`WowUI.PreviewHost`), and single-source TextMate grammar power both **Visual Studio 2022/2026** and **VS Code**. One-line `builder.UseDeveloperTools()` activates Debug dual-path Hot Reload and an in-app/remote F12 DevTools inspector that trims down to 0 bytes in Release / Native AOT.
-
----
-
-## Quick Start
-
-### 1. Prerequisites
-
-| Requirement | Minimum Version | Purpose |
-| :--- | :--- | :--- |
-| **.NET 11 SDK** | `11.0.100+` (`LangVersion=preview`) | Build, run, test, and pack |
-| **Native GPU Runtime** | Vulkan on Windows/Linux; Metal on macOS | NImpeller GPU rendering (`--headless` works without a GPU) |
-| **Visual Studio C++ Build Tools** | Optional (required for Windows Native AOT) | Native AOT linking (`<PublishAot>true</PublishAot>`) |
-| **Mobile / WASM Workloads** | Optional (`android`, `ios`, `wasm-tools`) | Only needed when targeting Android, iOS, or WebAssembly |
+| What Matters | How WowUI Delivers |
+| :--- | :--- |
+| **No WebView · Featherweight GPU** | Drives native OS graphics APIs directly by default (**D3D11 / Metal / GLES 3.0 / WebGL 2.0**) with **0 external native DLLs**; **`30–64 MB`** desktop GPU working set (`< 100 MB` at 2K fullscreen), **`5.61 MB`** single-file Windows Native AOT `.exe`, **`5.70 MB`** Android NativeAOT APK |
+| **React Ergonomics + C# 15 AOT** | `.wowui` Single-File Components compile at build time via Roslyn into a static Retained Tree + fine-grained Signal slots + binary stylesheets—**0 runtime template parsing, 0 VDOM diffing, 0 reflection, 0 steady-state GC** |
+| **500+ GPU Components & Enterprise Kit** | Ships **Ant Design** (70 desktop + 69 mobile + 42 charts + 16 AI X + 12 Web3), **Arc Design** (276 modern components), **LiveMarkdown** (streaming Markdown / LaTeX / GPU Mermaid), **`WowUI.Reporting` visual report engine**, and **2,199 Lucide vector icons** |
+| **~243 ms In-IDE Live Designer** | **Visual Studio 2022/2026 & VS Code (`v0.4.2`)** embed a stateful in-process Roslyn hot compiler: **no file save or `dotnet build` required**—edits hot-compile in memory into an interactive `LIVE` canvas with a real-time `Props` Signal drawer |
+| **Built-In F12 DevTools & Hot Reload** | One-line `.UseDeveloperTools()` unlocks sub-100ms lossless style hot-swapping and a Chrome-grade F12 workbench (4-layer vector box model, property scrubbing, jump-to-source); **physically stripped to 0 dev DLLs in Release builds** |
+| **Single-Package Setup & Pluggable GPU** | Referencing **1 NuGet package** automatically flows `.wowui` and MVVM source generators; switch backends in one line with `.UseImpeller()` (Flutter Impeller) or `.UseSkiaWasm()`—unused engines trim to **0 bytes** under Native AOT |
 
 ---
 
-### 2. Install IDE Extensions (Visual Studio & VS Code)
+## 30-Second Quick Start
 
-Every release automatically builds and publishes both the **Visual Studio VSIX** and platform-specific **VS Code VSIXs** (each bundling the Native AOT `wowui-lsp` language server and `wowui-preview-host` live preview engine) directly to [GitHub Releases](https://github.com/joesdu/wow-ui/releases).
+No extra native runtime installation needed (just the `.NET 11 SDK`). Spin up a 120fps native GPU desktop app in **3 commands**—or click **[Online WebAssembly Playground](https://joesdu.github.io/wow-ui/playground/)** to try it instantly in your browser:
 
-#### Visual Studio 2022 / 2026 (`amd64`)
-
-1. Download `WowUI.VisualStudio-<version>.vsix` from [GitHub Releases](https://github.com/joesdu/wow-ui/releases).
-2. Close Visual Studio and **double-click the `.vsix` file** to install or upgrade in place.
-3. Open any `.wowui` file for TextMate syntax highlighting, LSP v2 IntelliSense (auto-`@using`, C# completion, on-type formatting on `;`/`}`/`Enter`, F2 rename), and a resizable 4-dock **Live Preview** split pane.
-
-#### VS Code (`^1.95.0`)
-
-1. Download the `.vsix` matching your OS from [GitHub Releases](https://github.com/joesdu/wow-ui/releases):
-   - Windows x64: `wowui-vscode-win32-x64-<version>.vsix`
-   - Linux x64: `wowui-vscode-linux-x64-<version>.vsix`
-   - macOS Apple Silicon: `wowui-vscode-darwin-arm64-<version>.vsix`
-2. Install via CLI or through the Extensions view (`...` -> **Install from VSIX...**):
-
-```bash
-code --install-extension wowui-vscode-win32-x64-0.4.2.vsix
-```
-
-3. Open any `.wowui` file and click **Open Live Preview to the Side** or **Open Live Preview Below** in the editor title bar for live runtime preview, sub-50ms style hot-patching, theme/viewport switching, and click-to-source box-model inspection.
-
-> [!TIP]
-> To build the IDE extensions locally from source:
-> - Visual Studio: `.\tooling\vs-wowui\build-vsix.ps1` (outputs `artifacts\vsix\WowUI.VisualStudio.vsix`)
-> - VS Code: run `bun run package` inside `tooling/vscode-wowui` (see [tooling/vscode-wowui/README.md](tooling/vscode-wowui/README.md) and [tooling/vs-wowui/README.md](tooling/vs-wowui/README.md))
-
----
-
-### 3. Install Project Templates & Create an App
-
-Install the official `WowUI.Templates` package (5 `dotnet new` templates):
-
-```bash
-# Install the latest official templates (or pin a version: dotnet new install WowUI.Templates::0.2.2)
+```powershell
+# 1. Install official project templates (or pin a version: dotnet new install WowUI.Templates::0.2.2)
 dotnet new install WowUI.Templates
 
-# List installed WowUI templates
-dotnet new list wowui
-```
-
-| Template Short Name | Target Scenario | Included Stack |
-| :--- | :--- | :--- |
-| `wowui-desktop` | Minimal native GPU desktop app | `WowUI.Desktop` + `WowUI.Desktop.DevTools`, DI, frame-rate cap presets (`--fps`) |
-| `wowui-antd` | Multi-page Ant Design desktop app | `WowUI.Desktop` + `WowUI.Desktop.DevTools` + `WowUI.AntDesign` + `WowUI.Router` |
-| `wowui-arc` | Arc Design desktop app | `WowUI.Desktop` + `WowUI.Desktop.DevTools` + `WowUI.ArcDesign` (OKLCH accents & Compact theme) |
-| `wowui-mobile` | Cross-platform mobile app (Android / iOS) | `WowUI.Mobile` + `WowUI.Mobile.DevTools` + `WowUI.AntDesign.Mobile` (transitive `.wowui` compiler) |
-| `wowui-wasm` | Browser Skwasm app (WebAssembly) | `WowUI.Browser` + `WowUI.AntDesign` (transitive `.wowui` compiler) |
-
-Scaffold and run a multi-page Ant Design desktop application:
-
-```bash
-# --fps accepts vsync (default) | 60 | 120 | 144 | uncapped
+# 2. Scaffold an Ant Design + Router + F12 DevTools desktop app (--fps accepts vsync | 60 | 120 | 144 | uncapped)
 dotnet new wowui-antd -n MyWowApp --fps 120
+
+# 3. Launch your native GPU window!
 cd MyWowApp
 dotnet run
 ```
 
----
+**5 Official `dotnet new` Project Templates**:
 
-### 4. Referencing NuGet Packages (Avalonia-Style)
-
-WowUI follows an **Avalonia-style single-package & transitive source-generator architecture**:
-- **Zero manual `WowUI.Compiler`, `WowUI.Mvvm`, or `<AdditionalFiles>` boilerplate**: Referencing the top-level **`WowUI`** package, any platform host (`WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`), or any UI component library (`WowUI.ArcDesign` / `WowUI.AntDesign`) automatically flows the `.wowui`, `[DesignToken]`, and `CommunityToolkit.Mvvm` source generators at compile time without ever copying compiler/analyzer DLLs to `bin/`.
-- **One-click NuGet upgrades**: Every dependency is a standard `<PackageReference>`, upgradable directly in Visual Studio / Rider NuGet Package Manager, `dotnet add package`, Dependabot, or `Directory.Packages.props`.
-- **Automatic Release stripping for DevTools**: Even when `WowUI.Desktop.DevTools` is installed unconditionally via NuGet GUI (no `Condition` attribute needed), it enables F12 DevTools & Hot Reload in Debug and **automatically strips 100% of dev/compiler DLLs from `bin/Release/`, `publish/`, and `*.deps.json` in Release builds & publishes**.
-
-```xml
-<!-- Scenario 1: Desktop application host (standard Microsoft.NET.Sdk) -->
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <!-- Switch to WinExe for production desktop apps to hide the console window -->
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0</TargetFramework>
-  </PropertyGroup>
-
-  <ItemGroup>
-    <PackageReference Include="WowUI.Desktop" Version="0.2.2" />
-    <!-- Optional Debug F12 & Hot Reload: no Condition needed; auto-stripped to 0 DLLs in Release -->
-    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.2.2" />
-    <!-- Optional UI libraries & routing -->
-    <PackageReference Include="WowUI.AntDesign" Version="0.2.2" />
-    <PackageReference Include="WowUI.Router" Version="0.2.2" />
-  </ItemGroup>
-</Project>
-```
-
-```xml
-<!-- Scenario 2: Cross-platform UI / Views / ViewModels class library (1 package, just like Avalonia!) -->
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
-  </PropertyGroup>
-  <ItemGroup>
-    <!-- Only 1 package needed (or reference WowUI.ArcDesign / WowUI.AntDesign directly) -->
-    <PackageReference Include="WowUI" Version="0.2.2" />
-  </ItemGroup>
-</Project>
-```
-
-```xml
-<!-- Scenario 3: Dynamically loaded plugin library (compiles .wowui with 0 WowUI runtime DLLs in bin/) -->
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
-    <EnableDynamicLoading>true</EnableDynamicLoading>
-  </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="WowUI" Version="0.2.2" ExcludeAssets="runtime" />
-  </ItemGroup>
-</Project>
-```
-
-Minimal `Program.cs`:
-
-```csharp
-using WowUI.AntDesign;
-using WowUI.Desktop;
-using WowUI.Router;
-using MyWowApp;
-using MyWowApp.Pages;
-
-var builder = WowUIDesktopApplication.CreateBuilder(args);
-builder.Window.Title = "My WowUI App";
-builder.Window.Width = 1040;
-builder.Window.Height = 680;
-
-builder.UseAntDesign()
-    .UseRouter(routes => routes
-        .Map<HomePage>("/")
-        .MapFallback<HomePage>())
-    .UseDeveloperTools(); // Enables Debug Hot Reload & F12 DevTools; trimmed to 0 bytes in Release/AOT
-
-using var app = builder.Build();
-return app.Run<AppShell>();
-```
-
-> [!NOTE]
-> - **Size-sensitive Native AOT apps**: Use `WowUIDesktopApplication.CreateSlimBuilder(args)` instead of `CreateBuilder(args)` for DI + CLI config + host lifetime without default JSON/console-logging overhead.
-> - **Composable libraries**: Add `WowUI.ArcDesign`, `WowUI.AntDesign.Charts`, `WowUI.AntDesign.X`, `WowUI.AntDesign.Web3`, `WowUI.Lucide.Icons`, `WowUI.LiveMarkdown`, `WowUI.Reactive.R3` (recommended reactive streams), or `WowUI.Reactive.Rx` as needed.
+| Short Name | Target Scenario | Pre-Configured Stack |
+| :--- | :--- | :--- |
+| `wowui-desktop` | Minimal native GPU desktop app | `WowUI.Desktop` (D3D11/Metal/GLES3) + `DevTools` + DI + `--fps` pacing |
+| `wowui-antd` | Enterprise Ant Design desktop app | `WowUI.Desktop` + `WowUI.AntDesign` + `WowUI.Router` + `DevTools` |
+| `wowui-arc` | Modern Arc Design desktop app | `WowUI.Desktop` + `WowUI.ArcDesign` (8 OKLCH accents & Compact mode) + `DevTools` |
+| `wowui-mobile` | Native Android / iOS mobile app | `WowUI.Mobile` (zero-boilerplate Activity/Delegate bases) + `WowUI.AntDesign.Mobile` + Remote F12 |
+| `wowui-wasm` | Browser WebGL 2.0 WebAssembly app | `WowUI.Browser` (system-font dynamic atlas, `0 KB` font download, no C++ relink) + `WowUI.AntDesign` |
 
 ---
 
-### 5. DevTools, Hot Reload & Publishing Notes
+## Live GPU Showcase
 
-- **Debug Dual-Path Hot Reload & F12 DevTools**:
-  - Run with `dotnet watch run`: editing `<style>` blocks takes the **sub-100ms style fast path** (0 node rebuilds, preserving focus and Signal state); structural or C# edits trigger `.NET MetadataUpdateHandler` in-place remounting while preserving `HotReloadStateBag`.
-  - With `builder.UseDeveloperTools()`, press **F12** to toggle the in-app GPU DevTools workspace (65+ editable CSS/layout properties, live Copy-on-Write stylesheet rules, interactive box-model overlay, 64-step Undo/Redo, 6-stage frame flame graph, and remote browser inspector).
-- **Native AOT Publishing**:
-  - For standalone NuGet consumer projects outside this repository, set `<PublishAot>true</PublishAot>` in your `.csproj` or publish explicitly with:
-    ```bash
-    dotnet publish -c Release -r win-x64 -p:PublishAot=true
-    ```
-  - Never pass global `-p:PublishTrimmed=true` across a solution containing `netstandard2.0` source generators (triggers `NETSDK1124`); for in-repo samples, use `-p:WowUIVerifyTrimmed=true`.
-- **Optional Mobile & WebAssembly Targets**:
-  ```bash
-  dotnet workload install android ios wasm-tools
+> Every screenshot below is **100% genuine GPU output captured directly from `samples/`** in this repository—clone and run the exact same apps locally in one command.
 
-  dotnet build -p:EnableMobileTargets=true
-  dotnet publish -c Release -p:EnableWasmTarget=true
-  ```
+### 1. Dual Flagship Design Systems: Ant Design Ecosystem & Arc Design 276 Suite
+
+| ![Ant Design Full Ecosystem Gallery](docs/assets/readme/antd-gallery-light.png) | ![Arc Design 276 Dark Violet Workbench](docs/assets/readme/arc-gallery-dark.png) |
+| :---: | :---: |
+| **`WowUI.AntDesign` Ecosystem Gallery** — 70 desktop components, 10,000-row virtual table, and 1ms 3-tier Design Token theming | **`WowUI.ArcDesign` Modern Suite** — 276 C+D components, 8 OKLCH accent palettes, corner presets, and interactive GPU charts |
+
+### 2. AI-Native Interfaces & Streaming Docs: Agent Workflows, 27-Lang Highlighting & GPU Mermaid
+
+| ![Arc Design AI Agent Suite](docs/assets/readme/arc-ai-suite.png) | ![Ant Design X and Native GPU Vector Mermaid](docs/assets/readme/antd-x-mermaid.png) |
+| :---: | :---: |
+| **`ArcDesign AI Suite` (22 Components)** — Context-window budget bar, `Ctrl+K` command palette, Agent execution plan & timeline | **`WowUI.AntDesign.X` & `LiveMarkdown`** — Streaming chat, multi-language syntax highlighting, RAG citations & native GPU Mermaid diagrams |
+
+### 3. R3 Frame-Driven Reactivity & Data Visualization: 0% Idle CPU Telemetry & 42 GPU Charts
+
+| ![R3 Frame-Synchronized Reactive Lab](docs/assets/readme/r3-reactive-lab.png) | ![Ant Design Charts 42 Native GPU Plots](docs/assets/readme/antd-charts.png) |
+| :---: | :---: |
+| **`WowUI.Reactive.R3` Workbench** — `builder.UseR3()` frame-synchronized streams, 0% idle CPU sleep, live smoothed area chart & dual gauges | **`WowUI.AntDesign.Charts` (42 Charts)** — Histograms, box plots, KDE violin plots, heatmaps & interactive hover tooltips |
+
+### 4. 120fps+ Hardware Compositor Lab & In-App Chrome-Grade F12 DevTools
+
+| ![Native GPU Performance & Compositor Lab](docs/assets/readme/gpu-perf-lab.png) | ![In-App F12 DevTools v2 Workbench](docs/assets/readme/devtools-f12.png) |
+| :---: | :---: |
+| **Native GPU Performance Lab** — `0.98 ms` pipeline frame time, matrix transforms, 2D ripple grid & 16-band spectrum in `3.43 MB` managed heap | **F12 DevTools v2 Workbench** — 4-layer vector box-model overlay, live `Signal<T>` / CSS scrubbing, `.wowui:line` jump-to-source & AI diagnostic export |
+
+### 5. In-Process Roslyn Live Designer (Visual Studio 2022/2026 & VS Code `v0.4.2`)
+
+![Visual Studio 2026 In-Process Roslyn Live Designer and Interactive Props Drawer](docs/assets/readme/vs-live-designer.png)
+
+- **Type and interact immediately—no `Ctrl+S` or `dotnet build` wait**: Embedded stateful Roslyn incremental hot compilation turns unsaved `<template>`, `<script>`, and `@param` edits into a clickable `LIVE` GPU instance in **`~243 ms`** (zero `bin/*.dll` file locks; even standalone `.wowui` files without a `.csproj` compile in memory).
+- **Interactive `Props` Signal Drawer & Click-to-Source Box Model**: Scrub `@param` properties and `Signal<T>` state live (`0.57 ms` response) in the side drawer, or toggle **Inspect** to hover 4-layer vector bounds and jump straight to the matching `.wowui` line.
+
+### 6. Native Mobile GPU UI & Device Captures: Immersive Studio, `@liveActivity` Island & GPU Charts
+
+| ![NovaStudio Mobile Native GPU Interface](docs/assets/readme/mobile-nova-studio.png) | ![.wowui Dynamic Island and 120Hz Hardware Lab](docs/assets/readme/mobile-dynamic-island.png) | ![Mobile Native GPU Vector Charts](docs/assets/readme/mobile-gpu-charts.png) |
+| :---: | :---: | :---: |
+| **Immersive Native GPU Mobile UI** — Gradient hero header, vector progress arcs & floating capsule dock | **`@liveActivity` Island & Hardware Lab** — Cross-platform live capsules, 0-GC camera viewfinder & 120Hz IMU sensors | **`WowUI.AntDesign.Mobile` & `Charts`** — 69 mobile controls, physics touch scrolling & native GPU vector charts |
+
+> [!TIP]
+> **Clone & launch every showcase pictured above in one command**:
+> ```powershell
+> dotnet run --project samples/WowUI.Demo.Gallery       # Ant Design full ecosystem (Core + Charts + Web3 + AI X)
+> dotnet run --project samples/WowUI.Demo.ArcGallery    # Arc Design 276-component gallery (OKLCH themes + live charts)
+> dotnet run --project samples/WowUI.Demo.R3Arc         # R3 reactive streams + multi-window isolation + live telemetry
+> dotnet run --project samples/WowUI.Demo.Desktop       # 120fps+ GPU performance lab + press F12 for DevTools v2
+> dotnet watch --project samples/WowUI.Demo.HotReload   # Sub-100ms dual-path style & C# Hot Reload demo
+> ```
 
 ---
 
-## `.wowui` Syntax Highlights
+## Code in 10 Seconds: `.wowui` Components & Single-Package Setup
 
-`.wowui` blends **React TSX composability**, **single-file cohesion**, and **C# 15 zero-reflection type safety**, while supporting three fully interoperable authoring styles:
-1. **Modern C+D `@component` syntax (Recommended)**: Explicit exported component name & reactive parameters, project-relative `@import` for `.wowui`, `.css`, `.less`, and `.svg`, scoped styles by default, and optional paired `.wowui.cs` code-behind `partial class` files (auto-nested in IDE explorers).
-2. **Classic 3-section syntax (100% backwards compatible)**: Top-level directives (`@namespace` / `@using` / `@param`) + `<script>` / `<template>` / `<style>`.
-3. **Pure C# Declarative UI (`DeclarativeUi` / `Ui.*`)**: Seamlessly mixes with `.wowui` components in both directions.
+### 1. Declarative `.wowui` Component (Zero-Reflection C# 15 + Scoped Token-LESS)
+
+`.wowui` seamlessly supports **`@component` functional declarations**, **classic `<script>/<template>/<style>` sections**, and **pure-C# `DeclarativeUi` (`Ui.*`)** interop, with zero-XML compile-time `@import` for `.svg` vector icons and `.less` stylesheets:
 
 ```wowui
 @namespace MyApp.Pages;
 @using WowUI.AntDesign;
 @using WowUI.Reactive;
-@import "./components/PageHeader.wowui";
 @import SaveIcon = "./assets/save-icon.svg";
-@import "./styles/shared.less";
 
-@component TaskBoard(string Title = "Tasks") {
+@component TaskBoard(string Title = "Today's Tasks") {
     private readonly Signal<string> _draft = new("");
-    private readonly Signal<bool> _compact = new(false);
-    private readonly Signal<List<string>> _items = new(["Design Token", "NImpeller GPU"]);
+    private readonly Signal<List<string>> _items = new(["1x SDF Native GPU Engine", "In-Memory Roslyn Live Designer"]);
 
     private void AddTask()
     {
@@ -256,27 +136,21 @@ return app.Run<AppShell>();
     }
 
     return (
-        <div class="board" class:compact={_compact.Value}>
-            <PageHeader Title={Title}>
-                <AntButton slot="extra" Type={AntButtonType.Primary} OnClick={AddTask}>
+        <div class="board">
+            <div class="header">
+                <text class="title">{Title} ({_items.Value.Count})</text>
+                <AntButton Type={AntButtonType.Primary} OnClick={AddTask}>
                     <SaveIcon Size={14} />
-                    <text>Add Task</text>
+                    <text>Add</text>
                 </AntButton>
-            </PageHeader>
+            </div>
 
-            <!-- Zero-reflection two-way binding (Signal<T> & INPC / CommunityToolkit.Mvvm property paths) -->
-            <input class="draft-input" bind:value={_draft} placeholder="Enter task title..." />
+            <!-- Zero-reflection two-way binding (supports Signal<T> & CommunityToolkit.Mvvm property paths) -->
+            <input class="draft" bind:value={_draft} placeholder="Add a new task..." />
 
-            <!-- Conditional branches & keyed LIS minimal-move lists -->
-            @if (_items.Value.Count == 0) {
-                <AntEmpty />
-            } @else {
-                <div class="list">
-                    @for (var item in _items.Value; key: item; index: idx) {
-                        <div class="row" style:translateX={_compact.Value ? 0f : 4f}>
-                            <text class="row-text">#{idx + 1} {item}</text>
-                        </div>
-                    }
+            @for (var item in _items.Value; key: item; index: i) {
+                <div class="row">
+                    <text>#{i + 1} {item}</text>
                 </div>
             }
         </div>
@@ -284,307 +158,200 @@ return app.Run<AppShell>();
 }
 
 <style scoped lang="less" token="AliasToken">
-@radius: 8px;
-
 .board {
   display: flex;
   flex-direction: column;
-  gap: {token.MarginMD};
+  gap: {token.MarginSM};
   padding: {token.PaddingLG};
   background: {token.ColorBgContainer};
   border-radius: {token.BorderRadiusLG};
+}
 
-  &.compact {
-    padding: {token.PaddingSM};
-  }
+.header {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
 }
 
 .row {
   padding: {token.PaddingXS} {token.PaddingSM};
-  border-radius: @radius;
+  border-radius: {token.BorderRadius};
   border: 1px solid {token.ColorBorderSecondary};
-
-  &:hover {
-    border-color: {token.ColorPrimary};
-  }
+  &:hover { border-color: {token.ColorPrimary}; }
 }
 </style>
 ```
 
-### Compile-Time Incremental Code Generation
+> Full syntax specification (named `<slot>`, `@media` range queries, `var(--*)`, CSS Grid, compositor animation fast-paths, and `WOW001`–`WOW033` diagnostics): [docs/WOWUI_SYNTAX.md](docs/WOWUI_SYNTAX.md).
 
-```mermaid
-flowchart LR
-    subgraph Inputs["Project Source Inputs (AdditionalFiles & C#)"]
-        W[".wowui Single-File Component"]
-        CB[".wowui.cs Code-Behind (partial class)"]
-        CSS["External .css / .less Stylesheets"]
-        SVG["Local .svg Vector Assets"]
-    end
+---
 
-    subgraph Compiler["WowUI.Compiler (Roslyn Incremental Source Generator)"]
-        PARSE["Lexer / Parser & Strict Path Checks (WOW001-WOW031)"]
-        SPLIT["Dependency-Sliced Incremental Cache (ExportHeader / ScopedInput)"]
-        EMIT_UI["Retained Tree Builder + Fine-Grained EffectSlot / INPC Observer"]
-        EMIT_CSS["Token-CSS / LESS -> Typed StyleSheetBuilder Factory"]
-        EMIT_SVG["SvgAssetParser -> Zero-XML Static VectorPath SharedSpec"]
-    end
+### 2. Avalonia-Style Single-Package Project & Pluggable Entry Point
 
-    subgraph Output["Generated C# (100% Native AOT, Zero Reflection)"]
-        GCS["*.wowui.g.cs & Generated.Svg (No Runtime Template Parsing / No VDOM Diff)"]
-    end
+No manual analyzer wiring or `<AdditionalFiles>` needed: installing any umbrella/host package (`WowUI`, `WowUI.Desktop`, `WowUI.Mobile`, `WowUI.Browser`) or UI library automatically flows `.wowui`, `[DesignToken]`, and `CommunityToolkit.Mvvm` source generators. `DevTools` packages require no MSBuild `Condition`—**they physically strip 100% of dev/compiler DLLs in Release builds & publishes**.
 
-    W --> PARSE
-    CB --> SPLIT
-    CSS --> PARSE
-    SVG --> EMIT_SVG
-    PARSE --> SPLIT
-    SPLIT --> EMIT_UI
-    SPLIT --> EMIT_CSS
-    EMIT_UI --> GCS
-    EMIT_CSS --> GCS
-    EMIT_SVG --> GCS
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Default lightweight WowUI.Rendering.Gpu (Win D3D11 / Mac Metal / Linux GLES3, 0 external DLLs) -->
+    <PackageReference Include="WowUI.Desktop" Version="0.2.2" />
+    <!-- Debug F12 v2 workbench & Hot Reload; automatically stripped to 0 DLLs in Release -->
+    <PackageReference Include="WowUI.Desktop.DevTools" Version="0.2.2" />
+    <!-- Pick UI libraries, router & R3 streams as needed (pure cross-platform UI class libs only need 1 package: WowUI) -->
+    <PackageReference Include="WowUI.AntDesign" Version="0.2.2" />
+    <PackageReference Include="WowUI.Router" Version="0.2.2" />
+    <PackageReference Include="WowUI.Reactive.R3" Version="0.2.2" />
+  </ItemGroup>
+</Project>
 ```
 
-**Key Syntax Capabilities**:
-- **Zero-XML Compile-Time SVG Imports**: `@import Icon = "./logo.svg";` pre-bakes SVG geometry into static GPU `VectorPath` specs with zero runtime `System.Xml` dependency, exposing `Size`, `Color` (inheriting `currentColor`), `Rotate`, and `OnClick`.
-- **Multi-Source Cascading Styles**: External `@import "*.css"` / `"*.less"` files compile independently in declaration order, followed by the local `<style>` block; all sources share the component's strongly-typed Design Token context.
-- **Compositor & Inline Fast Paths**: `style:translateX`, `style:translateY`, and `style:opacity` mark `CompositorOnly` (skipping both layout and DisplayList recording); `state:*` and `class:*` update bitmasks in $O(1)$.
-- **Slots & Cross-Assembly PE Metadata**: Supports default `<slot />` and named `<slot name="extra" />`, emitting `[WowDeclaredSlots]` PE metadata so external NuGet consumers get full LSP completion and `WOW030` validation.
+Minimal `Program.cs` (switch GPU backends in one line or publish a single-file Native AOT executable):
 
-See [docs/WOWUI_SYNTAX.md](docs/WOWUI_SYNTAX.md) for the full specification and `WOW001`–`WOW031` diagnostic reference.
+```csharp
+using WowUI.AntDesign;
+using WowUI.Desktop;
+using WowUI.Reactive.R3;
+using WowUI.Router;
+using MyApp.Pages;
 
----
+var builder = WowUIDesktopApplication.CreateBuilder(args);
+builder.Window.Title = "My WowUI App";
+builder.Window.Width = 1080;
+builder.Window.Height = 720;
 
-## Rendering Principles & Architecture
+builder.UseAntDesign()
+    .UseR3()
+    .UseRouter(routes => routes.Map<TaskBoard>("/").MapFallback<TaskBoard>())
+    .UseDeveloperTools(); // Active in Debug; 0-byte trimmed in Release / Native AOT
 
-### Layered Architecture
+// Optional: install an extra render backend package and switch in one line (unused backends trim to 0 bytes in AOT)
+// builder.UseImpeller();   // WowUI.Rendering.Impeller (Flutter Impeller Vulkan / Metal / GLES)
+// builder.UseSkiaWasm();   // WowUI.Rendering.Web (WebAssembly Skwasm / SkiaSharp)
 
-WowUI isolates its platform-agnostic core runtime from platform backends via a unified **18-command `DisplayList IR`**, enabling **NImpeller** across all five native OSes and **Skwasm** in WebAssembly:
-
-```mermaid
-flowchart TD
-    subgraph DX["Authoring & Build-Time Toolchain"]
-        SFC[".wowui SFC + .less / .svg"]
-        CS["Pure C# 15 Components / CSS-in-C# / ViewModels"]
-        GEN["WowUI.Compiler (Roslyn Incremental Source Generator)"]
-        IDE["LSP v2 (wowui-lsp) + Live Preview + VS / VS Code Extensions"]
-    end
-
-    subgraph CORE["WowUI Core Runtime (.NET 11 Native AOT / Zero Reflection)"]
-        REACTIVE["Unified Reactive Core (Glitch-Free Signals + R3 / Rx.NET + MVVM)"]
-        THEME["Design Token Engine (Seed -> Map -> Alias -> Component + ThemeHash Pool)"]
-        ARENA["Data-Oriented NodeArena (SoA) + Retained Tree + Keyed LIS Reconciler"]
-        STYLE["Dual-Layer Style Engine (Shared StyleSheetHandle + Node InlineStyleSlot)"]
-        LAYOUT["Pure C# Native Layout Engine (Flexbox L1 + CSS Grid L1 + Positioned + RTL)"]
-        INPUT["Input & Accessibility (HitTest / Bubbling / Focus / IME / DragDrop / SemanticsTree)"]
-    end
-
-    subgraph RENDER["Unified Render Abstraction & 6-Target Backends (DisplayList IR)"]
-        PIPE["6-Stage Frame Pipeline (DisplayList IR + RepaintBoundary + Dual-Thread Raster)"]
-        IMP["WowUI.Rendering.Impeller (Avalonia.NImpeller / AOT Shaders)"]
-        WEB["WowUI.Rendering.Web (Skwasm / SkiaSharp WASM, Excluded from Desktop AOT)"]
-        PAL["Pure Native PAL (Win32 / Cocoa / Wayland+X11 / Android / iOS / Browser)"]
-        GPU["Native GPU (Vulkan / Metal / GLES) & Browser Canvas (Skwasm)"]
-    end
-
-    SFC --> GEN
-    CS --> GEN
-    IDE -.->|"Static Analysis / Live Preview"| SFC
-    GEN --> REACTIVE
-    GEN --> THEME
-    GEN --> ARENA
-
-    REACTIVE -->|"O(1) Fine-Grained Slot Writes"| ARENA
-    REACTIVE -->|"Theme Updates"| THEME
-    INPUT -->|"Events / Pseudo-States"| REACTIVE
-    INPUT -->|"Hover / Focus Dirty Flags"| STYLE
-    THEME --> STYLE
-    ARENA --> STYLE
-    STYLE --> LAYOUT
-    LAYOUT --> PIPE
-    PIPE -->|"Win / Mac / Linux / Android / iOS"| IMP
-    PIPE -->|"WebAssembly"| WEB
-    IMP --> GPU
-    WEB --> GPU
-    PAL -->|"Surface / Vsync / Lifecycle"| PIPE
-    PAL -->|"Pointer / Touch / IME / File Dialogs"| INPUT
+using var app = builder.Build();
+return app.Run<AppShell>();
 ```
-
----
-
-### Six-Stage On-Demand GPU Render Pipeline
-
-Designed around a 120fps (8.33 ms) frame budget with **0% idle CPU usage** when no dirty flags are set:
-
-```mermaid
-sequenceDiagram
-    participant OS as OS Window / Vsync
-    participant UI as UI Thread (Managed Native AOT)
-    participant RAS as Raster / NImpeller Thread
-    participant GPU as Vulkan / Metal / GLES / Skwasm
-
-    OS->>UI: 1. Vsync Tick & Native Input Batch (Mouse / Touch / Key / IME)
-    UI->>UI: 2. HitTest & Event Routing (Updates :hover / :active / :focus)
-    UI->>UI: 3. Reactive Flush (Topological Signal DAG / R3 / Animations)
-    UI->>UI: 4. Incremental Style & Layout (Dirty Subtrees only, stops at RelayoutBoundary)
-    Note over UI: If nothing is dirty, sleep immediately (Idle CPU = 0%)
-    UI->>RAS: 5. Paint: Re-record Immutable DisplayList IR only for Dirty RepaintBoundaries
-    RAS->>GPU: 6. Submit Root DisplayList to Surface (Precompiled AOT Shaders)
-    GPU->>OS: Swapchain Present (Zero Shader Jank)
-```
-
-**Core Rendering Optimizations**:
-- **Zero Shader Jank**: Native platforms leverage Flutter Impeller (`Avalonia.NImpeller`) with build-time AOT-compiled UI shaders, eliminating first-frame shader compilation stutter.
-- **Immutable `RepaintBoundary` Caching**: Scroll containers, overlays, and high-frequency animated subtrees cache recorded `DisplayList` objects; scrolling updates only the outer transform matrix without re-recording child items.
-- **`DualThreadPipelined` Execution**: Once recorded, an immutable `DisplayList` is handed off to a dedicated Raster thread for GPU submission while the UI thread prepares the next frame.
-- **Paragraph & Texture LRU Caching**: `ImpellerParagraph` caches text layout/metrics (zero re-shaping on static text), managed `Sdcb.SimdCodecs` decodes images into a GPU `ImpellerTexture` LRU pool, and CJK/color emoji fonts load lazily on demand.
-
----
-
-### Six-Platform Graphics & Host Matrix
-
-| Platform | .NET 11 Runtime / Compilation | Graphics Backend | Window & Surface Layer | All-in-One Host Package |
-| :--- | :--- | :--- | :--- | :--- |
-| **Windows** | CoreCLR + **Native AOT** | **NImpeller (Vulkan)** | Pure native Win32 `HWND` + `VkSurfaceKHR` | `WowUI.Desktop` |
-| **macOS** | CoreCLR + **Native AOT** | **NImpeller (Metal)** | Pure native `[LibraryImport]` Cocoa `NSView` + `CAMetalLayer` (no SDL3) | `WowUI.Desktop` |
-| **Linux** | CoreCLR + **Native AOT** | **NImpeller (Vulkan / GLES)** | Pure native `[LibraryImport]` Wayland / X11 + `VkSurfaceKHR` (no SDL3) | `WowUI.Desktop` |
-| **Android** | CoreCLR + Native AOT / R2R | **NImpeller (Vulkan / GLES)** | `SurfaceView` + `ANativeWindow` (lossless Surface reattach) | `WowUI.Mobile` |
-| **iOS** | CoreCLR + **Strict Native AOT** | **NImpeller (Metal)** | Pure native `UIView` + `CAMetalLayer` + static `impeller.framework` | `WowUI.Mobile` |
-| **WebAssembly** | Mono WASM (Interp / **WASM-AOT**) | **Skwasm / SkiaSharp** | HTML `<canvas>` + `wwwroot/wowui-skwasm.js` (zero HTML DOM bridge) | `WowUI.Browser` |
-
----
-
-### Design Token Engine & Dual-Layer Styling
-
-Because WowUI owns its rendering engine, CSS-in-C# evaluates directly into compact binary `ResolvedStyleSheet` tables instead of serializing CSS strings into DOM `<style>` tags:
-
-```mermaid
-flowchart LR
-    SEED["1. SeedToken (Primary Color / FontSize / Radius / Motion)"] --> ALG["Composable Algorithms (Default / Dark / Compact)"]
-    ALG --> MAP["2. MapToken (HSV 10-Step Palettes / Heights / Shadows)"]
-    MAP --> ALIAS["3. AliasToken (Semantic Roles: ColorBgContainer / ColorText)"]
-    ALIAS --> COMP["4. ComponentToken ([DesignToken] -> Zero-Reflection *TokenPatch)"]
-    COMP -->|"Shared 4-Byte Handle by ThemeHash + CompId"| L1["Layer 1: Theme-Cached StyleSheetHandle (Re-evaluates Only Mounted Types)"]
-
-    SIG["Fine-Grained Signal (style:translateX / width / opacity)"] --> L2["Layer 2: Node InlineStyleSlot (O(1) Direct Write, Zero Cache Invalidation)"]
-
-    L1 --> DIRTY{"Dirty Impact Classification"}
-    L2 --> DIRTY
-    DIRTY -->|"transform / opacity"| D1["CompositorOnly (Skip Layout & Paint)"]
-    DIRTY -->|"color / background / shadow"| D2["PaintOnly (Zero Relayout, Repaint Boundary Only)"]
-    DIRTY -->|"width / padding / font-size"| D3["LayoutAffecting (Stops at RelayoutBoundary)"]
-```
-
----
-
-### Data-Oriented `NodeArena` & Pure C# Layout Engine
-
-- **Structure-of-Arrays (`NodeArena`)**: Replaces heavy `DependencyObject` graphs with contiguous struct arrays addressed by 4-byte generational `NodeId` handles (topology, box models, dirty flags, visual styles, transforms), maximizing CPU cache locality and minimizing GC pressure.
-- **Why Pure C# Layout Instead of FFI Yoga/Taffy?**  
-  Measuring text during Flexbox/Grid layout requires calling back into the text shaper. Binding a C++/Rust layout library over FFI forces a high-frequency `C# -> Native Layout -> C# Callback -> Native Impeller` round-trip per text node and requires maintaining 9+ native ABI toolchains. `WowUI.Layout` runs directly in C# 15 over `NodeArena` with zero FFI boundary crossings across all 6 platforms (including WASM), incorporating a **9-slot layout cache** to eliminate $O(2^n)$ nested Flex blowup.
-
----
-
-### Single-Kernel Multi-Frontend Reactivity
-
-- **Glitch-Free Push-Pull Signal DAG**: Writes propagate lightweight `MaybeDirty` flags without redundant diamond recalculations; `FlushReactive` evaluates dirty nodes once per frame in topological order.
-- **Zero-Reflection MVVM**: Native compatibility with `CommunityToolkit.Mvvm` (`[ObservableProperty]`, `[RelayCommand]`, `IAsyncRelayCommand`), compile-time multi-segment `INotifyPropertyChanged` observers, and incremental `ObservableCollection<T>` list reconciliation.
-- **Dual Reactive Stream Support**: `WowUI.Reactive.R3` is the primary recommendation (zero-allocation, `ThreadPool`-free for Native AOT & single-threaded WASM), while `WowUI.Reactive.Rx` provides full compatibility for existing `System.Reactive` / ReactiveUI codebases.
-
----
-
-## Measured Benchmarks & AOT Baselines
-
-All figures below are measured on `.NET 11.0.1` (`win-x64`, RyuJIT AVX2 / Native AOT); full methodology and reproduction commands live in [docs/BENCHMARKS_AND_AOT.md](docs/BENCHMARKS_AND_AOT.md):
-
-| Benchmark / Gate | Scenario | Measured Result | Managed Allocation / Warnings |
-| :--- | :--- | ---: | :--- |
-| **Flexbox Layout** | 10,000-node full layout | **1,614 μs** | **0 B** |
-| **Incremental Relayout** | 10,000 nodes with `RelayoutBoundary` | **10.11 μs** | **0 B** |
-| **CSS Grid Layout** | 1,000 cells (`10×100` mixed tracks) | **140.30 μs** | **0 B** |
-| **Style Resolution** | 10,000 nodes full / 1 dirty node incremental | **1,336 μs / 2.94 μs** | **0 B** |
-| **Global Theme Switch** | 10,000-node warm Light ↔ Dark (`PaintOnly`) | **1.153 ms** | **0 B** |
-| **Virtual List Scroll** | 100,000 variable-height items (Fenwick tree, 120 px step) | **6.59 μs** | 1.81 KB |
-| **Steady-State Frame Gate** | 12 Release `ZeroAlloc` automated regression suites | All passing | **0 B / 0 GC** |
-| **Native AOT (`win-x64`)** | `wowui-lsp` / `Demo.HotReload` / `Demo.Desktop` / `Demo.Gallery` | **5.29 / 11.43 / 16.45 / 17.76 MB** (incl. `impeller.dll`) | **0 `IL2xxx`/`IL3xxx` warnings** |
-
----
-
-## Component Ecosystem & Repository Layout
-
-### Component & Package Ecosystem (38 Lockstep NuGet Packages)
-
-| Layer | Packages | Highlights |
-| :--- | :--- | :--- |
-| **Core Umbrella Package** | **`WowUI`** | Avalonia-style single-package framework entry: aggregates `Core`/`Reactive`/`Mvvm`/`Style`/`Layout`/`Controls`/`Hosting` + transitive source generators (zero platform backend pollution, zero extra DLLs) |
-| **All-in-One Hosts** | `WowUI.Desktop` · `WowUI.Mobile` · `WowUI.Browser` · `WowUI.Hosting` | Generic Host (DI/Config/Logging), multi-window, native file dialogs, OS Drag & Drop, i18n, `TargetFps` limiter, `.UseDeveloperTools()`, transitive `WowUI.Compiler` |
-| **Declarative Router** | `WowUI.Router` | Zero-reflection static routes, path & query params, nested `<RouterOutlet />`, sync/async guards |
-| **Primitives & Markdown** | `WowUI.Controls` · `WowUI.LiveMarkdown` | Inertial scrolling, 100k-item virtual list, 12-placement Portal overlays, IME text editing, streaming GPU Markdown / 17-language syntax highlighting / pure C# LaTeX / GPU Mermaid |
-| **Ant Design Suite** | `WowUI.AntDesign` · `.Mobile` · `.Charts` · `.X` · `.Web3` | 70 desktop components (102 files), 69 mobile components, 42 vector charts, 16 AI chat/Agent components, 12 multi-chain Web3 components, full `SemanticsTree` accessibility |
-| **Arc Design Suite** | `WowUI.ArcDesign` | 276 modern C+D components, 8 OKLCH accents, Dock / Workflow / EditorsPro / AI / Blocks / Mobile |
-| **Vector Icons** | `WowUI.Lucide.Icons` | All **2,199 GPU vector icons + 325 aliases** from Lucide `v1.94.0` with 3-tier Native AOT tree-shaking |
-| **Compiler, Templates & Tooling** | `WowUI.Desktop.DevTools` · `WowUI.Mobile.DevTools` · `WowUI.Compiler` · `WowUI.Templates` | Debug Hot Reload & F12 host wiring (auto-stripped to 0 DLLs in Release), Roslyn incremental source generator, 5 official `dotnet new` templates |
-
-See [docs/VERSIONING.md](docs/VERSIONING.md) for the complete 38-package dependency graph.
-
-### Repository Layout
-
-- `src/WowUI.Core`: Compact `NodeArena` (SoA), `NodeId`, component base, routed events, Drag & Drop, `SemanticsTree`, and i18n contracts.
-- `src/WowUI.Reactive*` / `WowUI.Mvvm`: Glitch-free Signal kernel, zero-reflection MVVM bindings, R3 primary & Rx.NET compatibility adapters.
-- `src/WowUI.Style` / `WowUI.Layout`: 3-tier Design Tokens, `FastColor`, CSS-in-C#, animations, and pure C# Flexbox / Grid / Positioned / RTL layout engine.
-- `src/WowUI.Rendering.*`: `DisplayList IR`, 6-stage frame pipeline, `Sdcb.SimdCodecs` image decoding, NImpeller native backend, and WebAssembly Skwasm backend.
-- `src/WowUI.Platform.*` / `WowUI.Hosting` / `WowUI.Desktop` / `WowUI.Mobile` / `WowUI.Browser`: Pure-native platform hosts and Generic Host integration.
-- `src/WowUI.Controls` / `WowUI.LiveMarkdown` / `WowUI.Router` / `WowUI.AntDesign*` / `WowUI.ArcDesign` / `WowUI.Lucide.Icons`: Core primitives, router, and component/icon libraries.
-- `src/WowUI.Compiler.Core` / `WowUI.Compiler`: `.wowui` / LESS / SVG parsers and Roslyn Incremental Source Generator.
-- `src/WowUI.LanguageServer` / `WowUI.HotReload` / `WowUI.DevTools*`: Native AOT LSP v2 server, Hot Reload, and F12 DevTools.
-- `src/WowUI.Templates` / `templates/`: 5 official `dotnet new` project templates.
-- `tooling/`: `WowUI.PreviewHost`, single-source `grammars/` TextMate definitions, `vscode-wowui`, and `vs-wowui` IDE extensions.
-- `samples/` / `tests/` / `benchmarks/` / `build/`: Sample apps, test suites, BenchmarkDotNet micro-benchmarks, and verification/packaging scripts.
-
----
-
-## Building & Verifying from Source
-
-After cloning, enable the repository commit hook and run the standard verification pipeline:
 
 ```powershell
-# 0. Enable repository commit hook
-git config core.hooksPath .githooks
+# Publish a zero-external-DLL single-file Native AOT executable on Windows
+dotnet publish -c Release -r win-x64 -p:PublishAot=true
+```
 
-# 1. Standard verification: clean rebuild (-warnaserror) + all unit tests + headless demo
+---
+
+### 3. Install IDE Extensions (Visual Studio 2022/2026 & VS Code `v0.4.2`)
+
+Download prebuilt `.vsix` installers from **[GitHub Releases](https://github.com/joesdu/wow-ui/releases)** (each bundles the `4.84 MB` Native AOT `wowui-lsp` language server and Roslyn Live Designer host):
+
+- **Visual Studio 2022 / 2026 (`amd64`)**: Download `WowUI.VisualStudio-0.4.2.vsix`, close Visual Studio, and double-click to install. Open any `.wowui` file for C# IntelliSense, F2 rename, and the 4-way split Live Designer.
+- **VS Code (Windows / Linux / macOS)**: Download `wowui-vscode-<os>-0.4.2.vsix`, run `code --install-extension <file>.vsix`, and click **Open Live Preview** in the top-right editor title bar.
+
+---
+
+## Measured Benchmarks & Pluggable Architecture
+
+### 1. Native AOT Size, Cold Start & GPU Working-Set Baselines
+
+Measured via automated repository gates in `build/aot-budgets.json` and real hardware runs (details in [docs/BENCHMARKS_AND_AOT.md](docs/BENCHMARKS_AND_AOT.md)):
+
+| Target Artifact | Render Engine & Scope | Deployable Size | Median Cold Start | GPU Private Working Set | AOT Trim Warnings |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| **`wowui-lsp`** (`win-x64` AOT) | Native AOT language server (single `.exe`) | **4.84 MB** | **25.4 ms** | — | **0 `IL2xxx`/`IL3xxx`** |
+| **`Demo.HotReload`** (`win-x64` AOT) | Default `WowUI.Rendering.Gpu` (0 external DLLs) | **5.61 MB** | **108.0 ms** | **30.82 MB** | **0 `IL2xxx`/`IL3xxx`** |
+| **`Demo.Gallery`** (`win-x64` AOT) | Default `WowUI.Rendering.Gpu` (172-component suite) | **13.05 MB** | **126.0 ms** | **52.54 MB** | **0 `IL2xxx`/`IL3xxx`** |
+| **`Demo.ArcGallery`** (`win-x64`) | Default `WowUI.Rendering.Gpu` (276 components @ 2K) | — | — | **63.27 MB** | **0 `IL2xxx`/`IL3xxx`** |
+| **`Demo.Desktop`** (`win-x64` AOT) | Dual renderer (`Gpu` + `Impeller`) + F12 workbench | **18.26 MB** | **226.0 ms** | — | **0 `IL2xxx`/`IL3xxx`** |
+| **`Demo.Mobile`** (`android-arm64` AOT) | Signed Android NativeAOT APK (default `Gpu`) | **5.70 MB** | **191.0 ms** | — | **0 `IL2xxx`/`IL3xxx`** |
+
+### 2. Core Engine Micro-Benchmarks (`win-x64` Release)
+
+| Subsystem | Benchmark Scenario | Measured Time | Managed Alloc / GC |
+| :--- | :--- | ---: | :--- |
+| **Pure C# Flexbox Layout** | 10,000-node full layout / `RelayoutBoundary` local relayout | **1.61 ms / 10.1 μs** | **0 B** |
+| **Pure C# CSS Grid Layout** | 1,000 cells (`10×100` mixed tracks) | **140.3 μs** | **0 B** |
+| **Design Token Theme Switch** | 10,000-node Light ↔ Dark live switch | **1.15 ms** | **0 B** |
+| **Reverse-Z Pruned HitTest** | Single hit-test across a 2,375-node desktop window | **20.9 μs** | **0 B** |
+| **Streaming Markdown** | `LiveMarkdown` 3,852 chars across 642 streaming chunks | **6.13 ms** (`116.8x` faster) | `-99.2%` vs baseline |
+| **Steady-State Frame Gate** | 16 Release `ZeroAlloc` automated regression suites | **16 / 16 Passed** | **0 B / 0 GC** |
+
+### 3. Unified 6-Platform Pluggable GPU Architecture
+
+The core runtime is 100% platform-independent: `.wowui` compiles down to a data-oriented **`NodeArena` (SoA)** and fine-grained Signal slots, feeding an on-demand 6-stage frame pipeline that emits a **19-command `DisplayList IR`**—rendered by default via WowUI's `1x` analytic SDF GPU engine (**0% idle CPU**, **`0.064–0.094 ms`** Windows input wake latency):
+
+```mermaid
+flowchart LR
+    subgraph Build["Build-Time & IDE (Zero Reflection)"]
+        SFC[".wowui + .less + .svg"] --> GEN["WowUI.Compiler (Roslyn Source Generator)"]
+        IDE["VS / VS Code Live Designer (~243ms In-Memory Compile)"] -.-> SFC
+    end
+
+    subgraph Core["WowUI Core Runtime (.NET 11 Native AOT)"]
+        GEN --> SIG["Signal DAG + R3 / MVVM"]
+        GEN --> ARENA["NodeArena (SoA) + 3-Tier Design Tokens"]
+        SIG -->|"O(1) Slot Dirtying"| ARENA
+        ARENA --> LAYOUT["Pure C# Flexbox / Grid / Sticky Layout"]
+    end
+
+    subgraph GPU["19-Command DisplayList IR & Pluggable Backends"]
+        LAYOUT --> IR["6-Stage On-Demand Pipeline (RepaintBoundary Cache)"]
+        IR -->|"6-Platform Default (<100MB / 0 External DLLs)"| DEF["WowUI.Rendering.Gpu (D3D11 / Metal / GLES3 / WebGL2)"]
+        IR -.->|"1-Line Opt-In"| OPT["UseImpeller() / UseSkiaWasm()"]
+    end
+```
+
+| Platform | Runtime & Compilation | Default GPU & Native Typography (`WowUI.Rendering.Gpu`) | Optional Render Backend | Host Package |
+| :--- | :--- | :--- | :--- | :--- |
+| **Windows** | CoreCLR + **Native AOT** | **Direct3D 11** (embedded DXBC) + **DirectWrite** (COLR Emoji) | `WowUI.Rendering.Impeller` (Vulkan) | `WowUI.Desktop` |
+| **macOS** | CoreCLR + **Native AOT** | **Metal** + **CoreText / CoreGraphics** | `WowUI.Rendering.Impeller` (Metal) | `WowUI.Desktop` |
+| **Linux** | CoreCLR + **Native AOT** | **OpenGL ES 3.0** + `mmap` **TrueType / `.ttc` / COLR** | `WowUI.Rendering.Impeller` (Vulkan / GLES) | `WowUI.Desktop` |
+| **Android** | CoreCLR / **Native AOT** | **OpenGL ES 3.0** (`EGLSurface`) + `mmap` **`.ttc` / COLR** | `WowUI.Rendering.Impeller` (Vulkan / GLES) | `WowUI.Mobile` |
+| **iOS** | CoreCLR + **Mandatory Native AOT** | **Metal** + **CoreText / CoreGraphics** + ProMotion | `WowUI.Rendering.Impeller` (Metal) | `WowUI.Mobile` |
+| **WebAssembly** | Mono WASM / **WASM-AOT** | **WebGL 2.0** (analytic SDF) + **`Canvas2D` System Font Atlas** (`0 KB` font download) | `WowUI.Rendering.Web` (Skwasm / SkiaSharp) | `WowUI.Browser` |
+
+---
+
+## Component & NuGet Ecosystem (39 Lockstep Packages)
+
+| Tier | Core NuGet Packages | Key Capabilities |
+| :--- | :--- | :--- |
+| **Umbrella Core** | **`WowUI`** | Avalonia-style single-package entry: compile `.wowui` and MVVM in any cross-platform class library or plugin (`ExcludeAssets="runtime"`) |
+| **All-in-One Hosts** | `WowUI.Desktop` · `WowUI.Mobile` · `WowUI.Browser` · `WowUI.Hosting` | Generic Host (DI/Logging/Config), multi-window, printing, `ISecureStorage` encrypted credentials, file dialogs, clipboard, Drag & Drop, mobile `@liveActivity` & hardware sensors |
+| **Pluggable Rendering** | `WowUI.Rendering.Gpu` · `.Impeller` · `.Web` · `.Abstractions` | Default 6-platform `1x` analytic SDF hardware GPU engine, plus `.UseImpeller()` and `.UseSkiaWasm()` |
+| **Reactivity & Router** | `WowUI.Reactive` · `.R3` · `.Rx` · `WowUI.Mvvm` · `WowUI.Router` | Glitch-Free Signal DAG, `UseR3()` frame-driven streams, zero-reflection MVVM, declarative router wired to Android/iOS back gestures |
+| **Ant Design Suite** | `WowUI.AntDesign` · `.Mobile` · `.Charts` · `.X` · `.Web3` | 70 desktop components, 69 mobile components, 42 vector charts, 16 AI Agent components, 12 multi-chain Web3 components, full `SemanticsTree` a11y |
+| **Arc Design Suite** | `WowUI.ArcDesign` | 276 modern desktop/mobile components, 8 OKLCH accents, schema form designer, 1D/DataMatrix barcodes, Dock / Workflow / AI |
+| **Reporting, Docs & Icons** | `WowUI.Reporting` · `WowUI.LiveMarkdown` · `WowUI.Controls` · `WowUI.Lucide.Icons` | Banded report engine & visual `ReportDesigner` (PDF/XLSX/HTML/CSV/PNG export), 100k virtual list, streaming GPU Markdown/Mermaid, **2,199 Lucide icons** |
+| **DevTools & Templates** | `WowUI.Desktop.DevTools` · `WowUI.Mobile.DevTools` · `WowUI.Templates` | Debug Hot Reload & F12 v2 workbench (including mobile `adb forward` remote inspector; 0-DLL stripped in Release), 5 `dotnet new` templates |
+
+---
+
+## Build from Source & Documentation
+
+```powershell
+# Enable repository commit hook and run standard verification (0-warning full rebuild + all unit tests + headless smoke)
+git config core.hooksPath .githooks
 .\build\verify.ps1
 
-# 2. Include Vulkan GPU smoke screenshot & Native AOT publish verification
+# Add live GPU screenshot smoke test, Native AOT publish verification, and all 39 NuGet package smoke checks
 .\build\verify.ps1 -Gpu -Aot -Screenshot artifacts\verify\gpu.bmp
-
-# 3. Run built-in showcase apps
-dotnet run --project samples/WowUI.Demo.Desktop       # Core desktop lab + F12 DevTools
-dotnet run --project samples/WowUI.Demo.Gallery       # Full Ant Design ecosystem gallery
-dotnet run --project samples/WowUI.Demo.ArcGallery    # 276-component Arc Design gallery
-dotnet watch --project samples/WowUI.Demo.HotReload   # Debug dual-path Hot Reload demo
-
-# 4. Pack all 38 NuGet packages and run isolated single-package, desktop, 5-template & SDK smoke tests
 .\build\pack.ps1
 ```
 
----
-
-## Documentation
-
-| Document | Description |
+| Documentation | Topics Covered |
 | :--- | :--- |
-| [Online Skwasm Playground](https://joesdu.github.io/wow-ui/playground/) | Try native Skia WASM rendering live in your browser |
-| [docs/tutorial/README.md](docs/tutorial/README.md) | 10-chapter hands-on tutorial (Chinese): setup to Native AOT publishing |
-| [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Quick-reference guide for hosts, custom loops, Hot Reload, F12, and AOT |
-| [docs/WOWUI_SYNTAX.md](docs/WOWUI_SYNTAX.md) | Complete `.wowui` language spec & `WOW001`–`WOW031` diagnostic catalog |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Authoritative architectural design blueprint |
-| [docs/COMPONENTS.md](docs/COMPONENTS.md) · [docs/LUCIDE_ICONS.md](docs/LUCIDE_ICONS.md) | Ant Design component & token catalog, Lucide 2,199-icon guide |
-| [docs/CROSS_PLATFORM.md](docs/CROSS_PLATFORM.md) | Six-platform build rules, workloads, and verification boundaries |
-| [docs/BENCHMARKS_AND_AOT.md](docs/BENCHMARKS_AND_AOT.md) | BenchmarkDotNet baselines, ZeroAlloc gates, and AOT budgets |
-| [docs/VERSIONING.md](docs/VERSIONING.md) | 38-package dependency graph, single-package compilation & zero-leak rules, SemVer 2.0 guarantees, and release checklist |
-| [docs/ROADMAP.md](docs/ROADMAP.md) · [CHANGELOG.md](CHANGELOG.md) | Execution roadmap, milestone evidence, and release history |
-| [AGENTS.md](AGENTS.md) | Contributor & AI agent engineering constraints |
+| [Online WebAssembly Playground](https://joesdu.github.io/wow-ui/playground/) · [Guide](docs/playground/README.md) | Zero-install interactive WowUI WebAssembly workspace in your browser |
+| [10-Chapter Tutorial (ZH)](docs/tutorial/README.md) | Step-by-step desktop app tutorial from first component to Native AOT publishing |
+| [Getting Started Guide](docs/GETTING_STARTED.md) | Host options, R3 integration, mobile/WASM conditional builds, Hot Reload & trimming |
+| [`.wowui` Syntax Reference](docs/WOWUI_SYNTAX.md) | `@component`, classic SFC sections, LESS/Tokens, SVG imports & compiler diagnostics |
+| [Component Catalog](docs/COMPONENTS.md) · [Lucide Icons](docs/LUCIDE_ICONS.md) | All 8 component suites, 57 ComponentTokens & 2,199 vector icons |
+| [Architecture Blueprint](docs/ARCHITECTURE.md) · [Cross-Platform Guide](docs/CROSS_PLATFORM.md) | `NodeArena`, pure C# layout, 19-command `DisplayList IR` & 6-platform native backends |
+| [Benchmarks & AOT Budgets](docs/BENCHMARKS_AND_AOT.md) · [Versioning & Packages](docs/VERSIONING.md) | BenchmarkDotNet reports, ZeroAlloc gates, 39-package topology & release policy |
+| [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributor Rules](AGENTS.md) | Milestone verification evidence, version history & engineering constraints |
 
 ## License
 
