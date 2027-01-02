@@ -551,4 +551,162 @@ public sealed class CompilerIncrementalCachingTests
         Assert.Contains("public global::WowUI.Style.Optional<global::WowUI.Style.ColorRgba> Primary;", patch1, StringComparison.Ordinal);
         Assert.Contains("public global::WowUI.Style.Optional<float> Radius;", patch1, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Issue79_CodeBehindLineShifts_HitIncrementalCacheForAllComponents_AndLessReplaceHandlesAlternationCapturesAndCatastrophicPatternsInLinearTime()
+    {
+        // 1. Code-behind line shifts (newlines/comments) must keep ALL .wowui components Cached,
+        //    and adding a member to one .wowui.cs must leave sibling .wowui ScopedInput & EmittedOutput Cached.
+        const string counterWowui = """
+            @namespace Issue79.Suite
+            <template>
+              <div><text>{Label}: {Count.Value}</text></div>
+            </template>
+            """;
+
+        const string siblingWowui = """
+            @namespace Issue79.Suite
+            <template>
+              <div><text>Sibling Static</text></div>
+            </template>
+            """;
+
+        const string counterCsV1 = """
+            using WowUI.Reactive;
+            namespace Issue79.Suite;
+            public partial class CounterCard
+            {
+                public readonly Signal<int> Count = new(1);
+                public string Label { get; set; } = "Init";
+            }
+            """;
+
+        const string counterCsShiftedLines = """
+            using WowUI.Reactive;
+
+            // Inserted header comment line 1
+            // Inserted header comment line 2
+
+
+            namespace Issue79.Suite;
+
+            /// <summary>Added XML summary shifting member line numbers by +12 lines.</summary>
+            public partial class CounterCard
+            {
+                private static int ComputeSeed() => 42;
+
+                public readonly Signal<int> Count = new(1);
+
+                public string Label { get; set; } = "Init";
+            }
+            """;
+
+        const string counterCsAddedMember = """
+            using WowUI.Reactive;
+            namespace Issue79.Suite;
+            public partial class CounterCard
+            {
+                public readonly Signal<int> Count = new(1);
+                public string Label { get; set; } = "Init";
+                public int ExtraBadge { get; set; } = 7;
+            }
+            """;
+
+        var comp1 = CreateTestCompilation(("CounterCard.wowui.cs", counterCsV1));
+        var parseOpts = (CSharpParseOptions)comp1.SyntaxTrees[0].Options;
+        var driverOpts = new GeneratorDriverOptions(
+            disabledOutputs: IncrementalGeneratorOutputKind.None,
+            trackIncrementalGeneratorSteps: true);
+
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            generators: [new WowUiSourceGenerator().AsSourceGenerator()],
+            additionalTexts:
+            [
+                new InMemoryAdditionalText("CounterCard.wowui", counterWowui),
+                new InMemoryAdditionalText("SiblingBanner.wowui", siblingWowui)
+            ],
+            parseOptions: parseOpts,
+            driverOptions: driverOpts);
+
+        // Run 1: Initial build -> New
+        driver = driver.RunGeneratorsAndUpdateCompilation(comp1, out var outComp1, out var genDiags1);
+        Assert.Empty(genDiags1);
+        Assert.Empty(outComp1.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error));
+        var run1 = driver.GetRunResult().Results[0];
+        Assert.Equal([IncrementalStepRunReason.New, IncrementalStepRunReason.New], GetStepReasons(run1, WowUiGeneratorSteps.EmittedOutput));
+        var emittedCounterV1 = run1.GeneratedSources[0].SourceText.ToString();
+
+        // Run 2: Insert blank lines, comments, and private method above properties/signals in CounterCard.wowui.cs
+        var comp2 = comp1.ReplaceSyntaxTree(
+            comp1.SyntaxTrees[0],
+            CSharpSyntaxTree.ParseText(counterCsShiftedLines, parseOpts, path: "CounterCard.wowui.cs"));
+        driver = driver.RunGeneratorsAndUpdateCompilation(comp2, out var outComp2, out var genDiags2);
+        Assert.Empty(genDiags2);
+        Assert.Empty(outComp2.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error));
+        var run2 = driver.GetRunResult().Results[0];
+        Assert.All(
+            GetStepReasons(run2, WowUiGeneratorSteps.CodeBehindInfo),
+            static r => Assert.True(r is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged, $"Unexpected reason: {r}"));
+        Assert.Equal([IncrementalStepRunReason.Cached, IncrementalStepRunReason.Cached], GetStepReasons(run2, WowUiGeneratorSteps.ScopedInput));
+        Assert.Equal([IncrementalStepRunReason.Cached, IncrementalStepRunReason.Cached], GetStepReasons(run2, WowUiGeneratorSteps.EmittedOutput));
+        Assert.Equal([IncrementalStepRunReason.Cached, IncrementalStepRunReason.Cached], GetStepReasons(run2, WellKnownGeneratorOutputs.SourceOutput));
+
+        // Clean cold run on shifted source must also produce byte-for-byte identical output (strict Roslyn determinism)
+        GeneratorDriver coldDriver = CSharpGeneratorDriver.Create(
+            generators: [new WowUiSourceGenerator().AsSourceGenerator()],
+            additionalTexts:
+            [
+                new InMemoryAdditionalText("CounterCard.wowui", counterWowui),
+                new InMemoryAdditionalText("SiblingBanner.wowui", siblingWowui)
+            ],
+            parseOptions: parseOpts,
+            driverOptions: driverOpts);
+        coldDriver = coldDriver.RunGenerators(comp2);
+        Assert.Equal(emittedCounterV1, coldDriver.GetRunResult().Results[0].GeneratedSources[0].SourceText.ToString());
+
+        // Run 3: Add a public inspectable property to CounterCard.wowui.cs -> ONLY CounterCard runs ScopedInput/EmittedOutput; SiblingBanner stays Cached!
+        var comp3 = comp2.ReplaceSyntaxTree(
+            comp2.SyntaxTrees[0],
+            CSharpSyntaxTree.ParseText(counterCsAddedMember, parseOpts, path: "CounterCard.wowui.cs"));
+        driver = driver.RunGeneratorsAndUpdateCompilation(comp3, out var outComp3, out var genDiags3);
+        Assert.Empty(genDiags3);
+        Assert.Empty(outComp3.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error));
+        var run3 = driver.GetRunResult().Results[0];
+        Assert.Equal([IncrementalStepRunReason.Modified, IncrementalStepRunReason.Cached], GetStepReasons(run3, WowUiGeneratorSteps.ScopedInput));
+        Assert.Equal([IncrementalStepRunReason.Modified, IncrementalStepRunReason.Cached], GetStepReasons(run3, WowUiGeneratorSteps.EmittedOutput));
+        Assert.Contains("ExtraBadge", run3.GeneratedSources[0].SourceText.ToString(), StringComparison.Ordinal);
+
+        // 2. LESS replace(): alternation '|', capture groups '$1..$9' & '$&', and linear-time immunity to catastrophic backtracking
+        var diags = new List<WowDiagnostic>();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var adversarialA = new string('a', 40);
+        var rules = LessCompiler.Compile($$"""
+            @altGlobal: replace("foo-bar-foo", "foo|bar", "baz", "g");
+            @altFirst: replace("foo-bar-foo", "FOO|BAR", "[$&]", "i");
+            @captures: replace("btn_primary_lg", "^(btn)_(primary|danger)_(sm|lg)$", "$1-$2--$3");
+            @evilDots: replace("{{adversarialA}}", ".*.*.*.*.*x", "-");
+            @evilPlus: replace("{{adversarialA}}", "(a+)+b", "-");
+            @evilZeroWidth: replace("{{adversarialA}}", "(a*)*c", "-");
+            .probe {
+              font-family: @altGlobal;
+              content: @altFirst;
+              grid-area: @captures;
+            }
+            .safe1 { font-family: @evilDots; }
+            .safe2 { font-family: @evilPlus; }
+            .safe3 { font-family: @evilZeroWidth; }
+            """, diags);
+        sw.Stop();
+
+        Assert.Empty(diags);
+        Assert.True(sw.ElapsedMilliseconds < 500, $"Expected linear-time LESS replace() to finish in < 500ms, took {sw.ElapsedMilliseconds}ms.");
+
+        var probe = Assert.Single(rules, static r => r.Selector == ".probe");
+        Assert.Contains(probe.Declarations, static d => d.Property == "font-family" && d.RawValue == "\"baz-baz-baz\"");
+        Assert.Contains(probe.Declarations, static d => d.Property == "content" && d.RawValue == "\"[foo]-bar-foo\"");
+        Assert.Contains(probe.Declarations, static d => d.Property == "grid-area" && d.RawValue == "\"btn-primary--lg\"");
+        Assert.Contains(Assert.Single(rules, static r => r.Selector == ".safe1").Declarations, d => d.RawValue == $"\"{adversarialA}\"");
+        Assert.Contains(Assert.Single(rules, static r => r.Selector == ".safe2").Declarations, d => d.RawValue == $"\"{adversarialA}\"");
+        Assert.Contains(Assert.Single(rules, static r => r.Selector == ".safe3").Declarations, d => d.RawValue == $"\"{adversarialA}\"");
+    }
 }

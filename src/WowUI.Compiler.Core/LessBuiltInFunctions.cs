@@ -742,155 +742,980 @@ public static partial class LessCompiler
             return sb.ToString();
         }
 
-        // Lightweight character-class / wildcard matcher for patterns like [0-9]+, \s+, \d+, foo|bar
-        var sbOut = new StringBuilder(input.Length);
-        var idx = 0;
-        var replacedAny = false;
-        while (idx < input.Length)
+        // Linear-time memoized Thompson-NFA matcher supporting alternation (foo|bar), capturing/non-capturing groups,
+        // character classes, quantifiers (*, +, ?, {m,n}, lazy *?/+?/??), anchors (^, $, \b), and $& / $1..$9 replacements
+        // with strict O(|NFA| * |input|) worst-case complexity (immune to catastrophic backtracking).
+        if (!LightweightRegexProgram.TryCompile(pattern, out var prog) || prog is null)
         {
-            if (anchorStart && idx > 0)
-            {
-                sbOut.Append(input, idx, input.Length - idx);
-                break;
-            }
-            if (TryMatchSimplePatternAt(input, idx, core, ignoreCase, anchorEnd, out var matchLen) && matchLen > 0)
-            {
-                sbOut.Append(ExpandSimpleReplacement(replacement, input.Substring(idx, matchLen)));
-                idx += matchLen;
-                replacedAny = true;
-                if (!global)
-                {
-                    sbOut.Append(input, idx, input.Length - idx);
-                    break;
-                }
-                continue;
-            }
-            sbOut.Append(input[idx++]);
+            return input;
         }
-        return replacedAny ? sbOut.ToString() : input;
+
+        return prog.Replace(input, replacement, ignoreCase, global);
     }
 
     private static string ExpandSimpleReplacement(string replacement, string matched)
         => replacement.Contains("$&", StringComparison.Ordinal) ? replacement.Replace("$&", matched) : replacement;
 
-    private static bool TryMatchSimplePatternAt(string input, int startIdx, string pattern, bool ignoreCase, bool mustEnd, out int matchLen)
+    private sealed class LightweightRegexProgram
     {
-        matchLen = 0;
-        if (TryMatchAtomChain(input, startIdx, pattern, 0, ignoreCase, mustEnd, out var endIdx))
+        private const int MaxInstructions = 1024;
+        private const int MaxQuantifierRepeat = 64;
+        private const int MaxCaptureGroup = 9;
+
+        private enum OpKind : byte
         {
-            matchLen = endIdx - startIdx;
+            Accept = 0,
+            Jump = 1,
+            Split = 2,
+            Save = 3,
+            AssertStart = 4,
+            AssertEnd = 5,
+            AssertWordBoundary = 6,
+            AssertNonWordBoundary = 7,
+            MatchAtom = 8
+        }
+
+        private readonly struct Instruction(OpKind kind, int a, int b)
+        {
+            public readonly OpKind Kind = kind;
+            public readonly int A = a;
+            public readonly int B = b;
+        }
+
+        private enum AtomKind : byte
+        {
+            Literal = 0,
+            AnyExceptNewline = 1,
+            Digit = 2,
+            NonDigit = 3,
+            Word = 4,
+            NonWord = 5,
+            Whitespace = 6,
+            NonWhitespace = 7,
+            CharClass = 8
+        }
+
+        private readonly struct CharRange(char low, char high)
+        {
+            public readonly char Low = low;
+            public readonly char High = high;
+        }
+
+        private sealed class CompiledAtom
+        {
+            public AtomKind Kind;
+            public char Literal;
+            public bool Negate;
+            public bool ClassDigit;
+            public bool ClassNonDigit;
+            public bool ClassWord;
+            public bool ClassNonWord;
+            public bool ClassWhitespace;
+            public bool ClassNonWhitespace;
+            public CharRange[]? Ranges;
+        }
+
+        private abstract class AstNode;
+
+        private sealed class EmptyAstNode : AstNode
+        {
+            public static readonly EmptyAstNode Instance = new();
+        }
+
+        private sealed class AnchorAstNode(OpKind anchorOp) : AstNode
+        {
+            public readonly OpKind AnchorOp = anchorOp;
+        }
+
+        private sealed class AtomAstNode(int atomIndex) : AstNode
+        {
+            public readonly int AtomIndex = atomIndex;
+        }
+
+        private sealed class SequenceAstNode(List<AstNode> items) : AstNode
+        {
+            public readonly List<AstNode> Items = items;
+        }
+
+        private sealed class AlternationAstNode(List<AstNode> branches) : AstNode
+        {
+            public readonly List<AstNode> Branches = branches;
+        }
+
+        private sealed class GroupAstNode(AstNode inner, int captureIndex) : AstNode
+        {
+            public readonly AstNode Inner = inner;
+            public readonly int CaptureIndex = captureIndex;
+        }
+
+        private sealed class QuantifierAstNode(AstNode inner, int min, int max, bool greedy) : AstNode
+        {
+            public readonly AstNode Inner = inner;
+            public readonly int Min = min;
+            public readonly int Max = max; // -1 means unbounded
+            public readonly bool Greedy = greedy;
+        }
+
+        private readonly Instruction[] _instructions;
+        private readonly CompiledAtom[] _atoms;
+        private readonly int _captureSlotCount;
+        private readonly bool _startsWithStartAnchor;
+
+        private LightweightRegexProgram(
+            Instruction[] instructions,
+            CompiledAtom[] atoms,
+            int captureGroupCount,
+            bool startsWithStartAnchor)
+        {
+            _instructions = instructions;
+            _atoms = atoms;
+            _captureSlotCount = (captureGroupCount + 1) * 2;
+            _startsWithStartAnchor = startsWithStartAnchor;
+        }
+
+        public static bool TryCompile(string pattern, out LightweightRegexProgram? program)
+        {
+            program = null;
+            var parser = new Parser(pattern);
+            if (!parser.TryParseRoot(out var root) || root is null)
+            {
+                return false;
+            }
+
+            var compiler = new Compiler(parser.Atoms);
+            var entry = compiler.EmitSave(0);
+            if (!compiler.TryEmitNode(root))
+            {
+                return false;
+            }
+            compiler.EmitSave(1);
+            compiler.Emit(OpKind.Accept, 0, 0);
+
+            if (entry != 0 || compiler.Instructions.Count > MaxInstructions)
+            {
+                return false;
+            }
+
+            program = new LightweightRegexProgram(
+                compiler.Instructions.ToArray(),
+                parser.Atoms.ToArray(),
+                parser.CaptureGroupCount,
+                IsStrictStartAnchored(root));
             return true;
         }
-        return false;
-    }
 
-    private static bool TryMatchAtomChain(string input, int sPos, string pat, int pPos, bool ignoreCase, bool mustEnd, out int endPos)
-    {
-        while (pPos < pat.Length)
+        private static bool IsStrictStartAnchored(AstNode node)
         {
-            var atomStart = pPos;
-            var atomEnd = AdvancePatternAtom(pat, pPos);
-            var quant = atomEnd < pat.Length && (pat[atomEnd] == '*' || pat[atomEnd] == '+' || pat[atomEnd] == '?') ? pat[atomEnd] : '\0';
-            var nextP = quant != '\0' ? atomEnd + 1 : atomEnd;
-
-            if (quant == '\0')
+            if (node is AnchorAstNode anchor)
             {
-                if (sPos >= input.Length || !MatchesPatternAtom(input[sPos], pat, atomStart, atomEnd, ignoreCase))
+                return anchor.AnchorOp == OpKind.AssertStart;
+            }
+            if (node is SequenceAstNode seq && seq.Items.Count > 0)
+            {
+                return IsStrictStartAnchored(seq.Items[0]);
+            }
+            if (node is GroupAstNode grp)
+            {
+                return IsStrictStartAnchored(grp.Inner);
+            }
+            if (node is AlternationAstNode alt && alt.Branches.Count > 0)
+            {
+                for (var i = 0; i < alt.Branches.Count; i++)
                 {
-                    endPos = sPos;
-                    return false;
+                    if (!IsStrictStartAnchored(alt.Branches[i])) return false;
                 }
-                sPos++;
-                pPos = nextP;
-                continue;
+                return true;
             }
-
-            var minCount = quant == '+' ? 1 : 0;
-            var maxCount = quant == '?' ? 1 : input.Length - sPos;
-            var matched = 0;
-            while (matched < maxCount && sPos + matched < input.Length && MatchesPatternAtom(input[sPos + matched], pat, atomStart, atomEnd, ignoreCase))
-            {
-                matched++;
-            }
-            for (var take = matched; take >= minCount; take--)
-            {
-                if (TryMatchAtomChain(input, sPos + take, pat, nextP, ignoreCase, mustEnd, out endPos))
-                {
-                    return true;
-                }
-            }
-            endPos = sPos;
             return false;
         }
 
-        endPos = sPos;
-        return !mustEnd || sPos == input.Length;
-    }
-
-    private static int AdvancePatternAtom(string pat, int pos)
-    {
-        if (pat[pos] == '\\' && pos + 1 < pat.Length) return pos + 2;
-        if (pat[pos] == '[')
+        public string Replace(string input, string replacement, bool ignoreCase, bool global)
         {
-            var i = pos + 1;
-            if (i < pat.Length && pat[i] == '^') i++;
-            while (i < pat.Length && pat[i] != ']')
+            var instrCount = _instructions.Length;
+            var stride = input.Length + 1;
+            var memoLen = (long)instrCount * stride;
+            if (memoLen <= 0 || memoLen > 4_194_304L)
             {
-                if (pat[i] == '\\' && i + 1 < pat.Length) i += 2;
-                else i++;
+                return input;
             }
-            return i < pat.Length ? i + 1 : pat.Length;
-        }
-        return pos + 1;
-    }
 
-    private static bool MatchesPatternAtom(char ch, string pat, int start, int end, bool ignoreCase)
-    {
-        var len = end - start;
-        if (len == 1 && pat[start] == '.') return ch is not '\r' and not '\n';
-        if (len == 2 && pat[start] == '\\')
-        {
-            var esc = pat[start + 1];
-            return esc switch
+            var seenStamp = new int[(int)memoLen];
+            var currentStamp = 1;
+            var caps = new int[_captureSlotCount];
+            var sbOut = new StringBuilder(input.Length);
+            var idx = 0;
+            var copiedThrough = 0;
+            var replacedAny = false;
+
+            while (idx <= input.Length)
             {
-                'd' => char.IsDigit(ch),
-                'D' => !char.IsDigit(ch),
-                's' => char.IsWhiteSpace(ch),
-                'S' => !char.IsWhiteSpace(ch),
-                'w' => char.IsLetterOrDigit(ch) || ch == '_',
-                'W' => !(char.IsLetterOrDigit(ch) || ch == '_'),
-                _ => ignoreCase ? char.ToUpperInvariant(ch) == char.ToUpperInvariant(esc) : ch == esc
-            };
-        }
-        if (len >= 2 && pat[start] == '[' && pat[end - 1] == ']')
-        {
-            var i = start + 1;
-            var negate = i < end - 1 && pat[i] == '^';
-            if (negate) i++;
-            var matched = false;
-            var cmpCh = ignoreCase ? char.ToUpperInvariant(ch) : ch;
-            while (i < end - 1)
-            {
-                var lo = pat[i];
-                if (lo == '\\' && i + 1 < end - 1) { lo = pat[++i]; }
-                if (i + 2 < end - 1 && pat[i + 1] == '-')
+                if (_startsWithStartAnchor && idx > 0)
                 {
-                    var hi = pat[i + 2];
-                    var loC = ignoreCase ? char.ToUpperInvariant(lo) : lo;
-                    var hiC = ignoreCase ? char.ToUpperInvariant(hi) : hi;
-                    if (cmpCh >= loC && cmpCh <= hiC) matched = true;
-                    i += 3;
+                    break;
+                }
+
+                for (var c = 0; c < caps.Length; c++)
+                {
+                    caps[c] = -1;
+                }
+
+                if (Execute(0, idx, input, ignoreCase, caps, seenStamp, currentStamp, stride))
+                {
+                    var matchStart = caps[0];
+                    var matchEnd = caps[1];
+                    var matchLen = matchEnd - matchStart;
+
+                    if (matchStart > copiedThrough)
+                    {
+                        sbOut.Append(input, copiedThrough, matchStart - copiedThrough);
+                    }
+                    ExpandReplacement(sbOut, replacement, input, caps);
+                    replacedAny = true;
+
+                    if (!global)
+                    {
+                        copiedThrough = matchEnd;
+                        break;
+                    }
+
+                    if (matchLen > 0)
+                    {
+                        idx = matchEnd;
+                        copiedThrough = matchEnd;
+                    }
+                    else
+                    {
+                        if (matchEnd < input.Length)
+                        {
+                            sbOut.Append(input[matchEnd]);
+                            copiedThrough = matchEnd + 1;
+                        }
+                        else
+                        {
+                            copiedThrough = matchEnd;
+                        }
+                        idx = matchEnd + 1;
+                    }
+
+                    currentStamp++;
+                    continue;
+                }
+
+                // Do NOT increment currentStamp on failure: any (pc, pos) proven unable to reach Accept
+                // remains invalid for all subsequent start positions too, bounding the entire scan to O(|NFA| * |input|).
+                idx++;
+            }
+
+            if (!replacedAny)
+            {
+                return input;
+            }
+
+            if (copiedThrough < input.Length)
+            {
+                sbOut.Append(input, copiedThrough, input.Length - copiedThrough);
+            }
+            return sbOut.ToString();
+        }
+
+        private bool Execute(
+            int pc,
+            int sPos,
+            string input,
+            bool ignoreCase,
+            int[] caps,
+            int[] seenStamp,
+            int currentStamp,
+            int stride)
+        {
+            while (true)
+            {
+                var memoIdx = (pc * stride) + sPos;
+                if (seenStamp[memoIdx] == currentStamp)
+                {
+                    return false;
+                }
+                seenStamp[memoIdx] = currentStamp;
+
+                var inst = _instructions[pc];
+                switch (inst.Kind)
+                {
+                    case OpKind.Accept:
+                        return true;
+
+                    case OpKind.Jump:
+                        pc = inst.A;
+                        continue;
+
+                    case OpKind.Split:
+                        if (Execute(inst.A, sPos, input, ignoreCase, caps, seenStamp, currentStamp, stride))
+                        {
+                            return true;
+                        }
+                        pc = inst.B;
+                        continue;
+
+                    case OpKind.Save:
+                    {
+                        var slot = inst.A;
+                        var prev = caps[slot];
+                        caps[slot] = sPos;
+                        if (Execute(inst.B, sPos, input, ignoreCase, caps, seenStamp, currentStamp, stride))
+                        {
+                            return true;
+                        }
+                        caps[slot] = prev;
+                        return false;
+                    }
+
+                    case OpKind.AssertStart:
+                        if (sPos != 0) return false;
+                        pc = inst.A;
+                        continue;
+
+                    case OpKind.AssertEnd:
+                        if (sPos != input.Length) return false;
+                        pc = inst.A;
+                        continue;
+
+                    case OpKind.AssertWordBoundary:
+                        if (IsWordCharAt(input, sPos - 1) == IsWordCharAt(input, sPos)) return false;
+                        pc = inst.A;
+                        continue;
+
+                    case OpKind.AssertNonWordBoundary:
+                        if (IsWordCharAt(input, sPos - 1) != IsWordCharAt(input, sPos)) return false;
+                        pc = inst.A;
+                        continue;
+
+                    case OpKind.MatchAtom:
+                        if (sPos >= input.Length || !MatchesAtom(_atoms[inst.A], input[sPos], ignoreCase))
+                        {
+                            return false;
+                        }
+                        sPos++;
+                        pc = inst.B;
+                        continue;
+
+                    default:
+                        return false;
+                }
+            }
+        }
+
+        private static bool IsWordCharAt(string s, int idx)
+            => (uint)idx < (uint)s.Length && (char.IsLetterOrDigit(s[idx]) || s[idx] == '_');
+
+        private static bool MatchesAtom(CompiledAtom atom, char ch, bool ignoreCase)
+        {
+            switch (atom.Kind)
+            {
+                case AtomKind.Literal:
+                    return ignoreCase
+                        ? char.ToUpperInvariant(ch) == char.ToUpperInvariant(atom.Literal)
+                        : ch == atom.Literal;
+                case AtomKind.AnyExceptNewline:
+                    return ch != '\r' && ch != '\n';
+                case AtomKind.Digit:
+                    return char.IsDigit(ch);
+                case AtomKind.NonDigit:
+                    return !char.IsDigit(ch);
+                case AtomKind.Word:
+                    return char.IsLetterOrDigit(ch) || ch == '_';
+                case AtomKind.NonWord:
+                    return !(char.IsLetterOrDigit(ch) || ch == '_');
+                case AtomKind.Whitespace:
+                    return char.IsWhiteSpace(ch);
+                case AtomKind.NonWhitespace:
+                    return !char.IsWhiteSpace(ch);
+                case AtomKind.CharClass:
+                {
+                    var matched = false;
+                    if (atom.ClassDigit && char.IsDigit(ch)) matched = true;
+                    else if (atom.ClassNonDigit && !char.IsDigit(ch)) matched = true;
+                    else if (atom.ClassWord && (char.IsLetterOrDigit(ch) || ch == '_')) matched = true;
+                    else if (atom.ClassNonWord && !(char.IsLetterOrDigit(ch) || ch == '_')) matched = true;
+                    else if (atom.ClassWhitespace && char.IsWhiteSpace(ch)) matched = true;
+                    else if (atom.ClassNonWhitespace && !char.IsWhiteSpace(ch)) matched = true;
+                    else if (atom.Ranges is { } ranges)
+                    {
+                        var cmpCh = ignoreCase ? char.ToUpperInvariant(ch) : ch;
+                        for (var i = 0; i < ranges.Length; i++)
+                        {
+                            var lo = ignoreCase ? char.ToUpperInvariant(ranges[i].Low) : ranges[i].Low;
+                            var hi = ignoreCase ? char.ToUpperInvariant(ranges[i].High) : ranges[i].High;
+                            if (cmpCh >= lo && cmpCh <= hi)
+                            {
+                                matched = true;
+                                break;
+                            }
+                        }
+                    }
+                    return atom.Negate ? !matched : matched;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        private static void ExpandReplacement(StringBuilder sb, string replacement, string input, int[] caps)
+        {
+            var i = 0;
+            while (i < replacement.Length)
+            {
+                if (replacement[i] == '$' && i + 1 < replacement.Length)
+                {
+                    var next = replacement[i + 1];
+                    if (next == '$')
+                    {
+                        sb.Append('$');
+                        i += 2;
+                        continue;
+                    }
+                    if (next == '&')
+                    {
+                        var s = caps[0];
+                        var e = caps[1];
+                        if (s >= 0 && e >= s) sb.Append(input, s, e - s);
+                        i += 2;
+                        continue;
+                    }
+                    if (next >= '1' && next <= '9')
+                    {
+                        var group = next - '0';
+                        var slot = group * 2;
+                        if (slot + 1 < caps.Length)
+                        {
+                            var s = caps[slot];
+                            var e = caps[slot + 1];
+                            if (s >= 0 && e >= s) sb.Append(input, s, e - s);
+                        }
+                        i += 2;
+                        continue;
+                    }
+                }
+                sb.Append(replacement[i++]);
+            }
+        }
+
+        private sealed class Parser(string pattern)
+        {
+            private readonly string _pat = pattern;
+            private int _pos;
+            private int _depth;
+
+            public List<CompiledAtom> Atoms { get; } = new();
+            public int CaptureGroupCount { get; private set; }
+
+            public bool TryParseRoot(out AstNode? node)
+            {
+                if (!TryParseAlternation(stopOnCloseParen: false, out node))
+                {
+                    return false;
+                }
+                return _pos == _pat.Length;
+            }
+
+            private bool TryParseAlternation(bool stopOnCloseParen, out AstNode? node)
+            {
+                node = null;
+                if (_depth > 32) return false;
+
+                List<AstNode>? branches = null;
+                if (!TryParseSequence(stopOnCloseParen, out var first) || first is null)
+                {
+                    return false;
+                }
+
+                while (_pos < _pat.Length && _pat[_pos] == '|')
+                {
+                    _pos++;
+                    branches ??= new List<AstNode>(4) { first };
+                    if (!TryParseSequence(stopOnCloseParen, out var next) || next is null)
+                    {
+                        return false;
+                    }
+                    branches.Add(next);
+                }
+
+                node = branches is null ? first : new AlternationAstNode(branches);
+                return true;
+            }
+
+            private bool TryParseSequence(bool stopOnCloseParen, out AstNode? node)
+            {
+                node = null;
+                List<AstNode>? items = null;
+
+                while (_pos < _pat.Length)
+                {
+                    var ch = _pat[_pos];
+                    if (ch == '|' || (stopOnCloseParen && ch == ')'))
+                    {
+                        break;
+                    }
+                    if (!stopOnCloseParen && ch == ')')
+                    {
+                        return false;
+                    }
+
+                    if (!TryParseTerm(out var term) || term is null)
+                    {
+                        return false;
+                    }
+
+                    items ??= new List<AstNode>(4);
+                    items.Add(term);
+                }
+
+                if (items is null || items.Count == 0)
+                {
+                    node = EmptyAstNode.Instance;
+                }
+                else if (items.Count == 1)
+                {
+                    node = items[0];
                 }
                 else
                 {
-                    var loC = ignoreCase ? char.ToUpperInvariant(lo) : lo;
-                    if (cmpCh == loC) matched = true;
-                    i++;
+                    node = new SequenceAstNode(items);
+                }
+                return true;
+            }
+
+            private bool TryParseTerm(out AstNode? node)
+            {
+                node = null;
+                var ch = _pat[_pos];
+
+                AstNode primary;
+                var allowQuantifier = true;
+                if (ch == '^')
+                {
+                    _pos++;
+                    primary = new AnchorAstNode(OpKind.AssertStart);
+                    allowQuantifier = false;
+                }
+                else if (ch == '$')
+                {
+                    _pos++;
+                    primary = new AnchorAstNode(OpKind.AssertEnd);
+                    allowQuantifier = false;
+                }
+                else if (ch == '.')
+                {
+                    _pos++;
+                    primary = AddAtom(new CompiledAtom { Kind = AtomKind.AnyExceptNewline });
+                }
+                else if (ch == '(')
+                {
+                    _pos++;
+                    _depth++;
+                    var captureIdx = 0;
+                    if (_pos + 1 < _pat.Length && _pat[_pos] == '?' && _pat[_pos + 1] == ':')
+                    {
+                        _pos += 2;
+                    }
+                    else if (CaptureGroupCount < MaxCaptureGroup)
+                    {
+                        captureIdx = ++CaptureGroupCount;
+                    }
+
+                    if (!TryParseAlternation(stopOnCloseParen: true, out var inner) || inner is null)
+                    {
+                        return false;
+                    }
+                    if (_pos >= _pat.Length || _pat[_pos] != ')')
+                    {
+                        return false;
+                    }
+                    _pos++;
+                    _depth--;
+                    primary = captureIdx > 0 ? new GroupAstNode(inner, captureIdx) : inner;
+                }
+                else if (ch == '[')
+                {
+                    if (!TryParseCharClass(out var ccAtom) || ccAtom is null)
+                    {
+                        return false;
+                    }
+                    primary = AddAtom(ccAtom);
+                }
+                else if (ch == '\\')
+                {
+                    _pos++;
+                    if (_pos >= _pat.Length)
+                    {
+                        primary = AddAtom(new CompiledAtom { Kind = AtomKind.Literal, Literal = '\\' });
+                    }
+                    else
+                    {
+                        var esc = _pat[_pos++];
+                        switch (esc)
+                        {
+                            case 'd': primary = AddAtom(new CompiledAtom { Kind = AtomKind.Digit }); break;
+                            case 'D': primary = AddAtom(new CompiledAtom { Kind = AtomKind.NonDigit }); break;
+                            case 'w': primary = AddAtom(new CompiledAtom { Kind = AtomKind.Word }); break;
+                            case 'W': primary = AddAtom(new CompiledAtom { Kind = AtomKind.NonWord }); break;
+                            case 's': primary = AddAtom(new CompiledAtom { Kind = AtomKind.Whitespace }); break;
+                            case 'S': primary = AddAtom(new CompiledAtom { Kind = AtomKind.NonWhitespace }); break;
+                            case 'b':
+                                primary = new AnchorAstNode(OpKind.AssertWordBoundary);
+                                allowQuantifier = false;
+                                break;
+                            case 'B':
+                                primary = new AnchorAstNode(OpKind.AssertNonWordBoundary);
+                                allowQuantifier = false;
+                                break;
+                            case 'n': primary = AddAtom(new CompiledAtom { Kind = AtomKind.Literal, Literal = '\n' }); break;
+                            case 'r': primary = AddAtom(new CompiledAtom { Kind = AtomKind.Literal, Literal = '\r' }); break;
+                            case 't': primary = AddAtom(new CompiledAtom { Kind = AtomKind.Literal, Literal = '\t' }); break;
+                            default: primary = AddAtom(new CompiledAtom { Kind = AtomKind.Literal, Literal = esc }); break;
+                        }
+                    }
+                }
+                else if (ch is '*' or '+' or '?')
+                {
+                    return false;
+                }
+                else
+                {
+                    _pos++;
+                    primary = AddAtom(new CompiledAtom { Kind = AtomKind.Literal, Literal = ch });
+                }
+
+                if (allowQuantifier && _pos < _pat.Length)
+                {
+                    var q = _pat[_pos];
+                    if (q is '*' or '+' or '?')
+                    {
+                        _pos++;
+                        var greedy = true;
+                        if (_pos < _pat.Length && _pat[_pos] == '?')
+                        {
+                            greedy = false;
+                            _pos++;
+                        }
+                        var min = q == '+' ? 1 : 0;
+                        var max = q == '?' ? 1 : -1;
+                        node = new QuantifierAstNode(primary, min, max, greedy);
+                        return true;
+                    }
+                    if (q == '{' && TryParseBoundedQuantifier(out var qMin, out var qMax, out var qGreedy))
+                    {
+                        node = new QuantifierAstNode(primary, qMin, qMax, qGreedy);
+                        return true;
+                    }
+                }
+
+                node = primary;
+                return true;
+            }
+
+            private bool TryParseBoundedQuantifier(out int min, out int max, out bool greedy)
+            {
+                min = 0;
+                max = 0;
+                greedy = true;
+                var saved = _pos;
+                _pos++; // '{'
+
+                if (!TryReadDecimalInt(out min) || min > MaxQuantifierRepeat)
+                {
+                    _pos = saved;
+                    return false;
+                }
+
+                if (_pos < _pat.Length && _pat[_pos] == '}')
+                {
+                    _pos++;
+                    max = min;
+                }
+                else if (_pos < _pat.Length && _pat[_pos] == ',')
+                {
+                    _pos++;
+                    if (_pos < _pat.Length && _pat[_pos] == '}')
+                    {
+                        _pos++;
+                        max = -1;
+                    }
+                    else if (TryReadDecimalInt(out max) && max >= min && max <= MaxQuantifierRepeat && _pos < _pat.Length && _pat[_pos] == '}')
+                    {
+                        _pos++;
+                    }
+                    else
+                    {
+                        _pos = saved;
+                        return false;
+                    }
+                }
+                else
+                {
+                    _pos = saved;
+                    return false;
+                }
+
+                if (_pos < _pat.Length && _pat[_pos] == '?')
+                {
+                    greedy = false;
+                    _pos++;
+                }
+                return true;
+            }
+
+            private bool TryReadDecimalInt(out int value)
+            {
+                value = 0;
+                var start = _pos;
+                while (_pos < _pat.Length && _pat[_pos] >= '0' && _pat[_pos] <= '9')
+                {
+                    var digit = _pat[_pos++] - '0';
+                    if (value > 10_000) return false;
+                    value = (value * 10) + digit;
+                }
+                return _pos > start;
+            }
+
+            private bool TryParseCharClass(out CompiledAtom? atom)
+            {
+                atom = null;
+                _pos++; // '['
+                if (_pos >= _pat.Length) return false;
+
+                var cc = new CompiledAtom { Kind = AtomKind.CharClass };
+                if (_pat[_pos] == '^')
+                {
+                    cc.Negate = true;
+                    _pos++;
+                }
+
+                var ranges = new List<CharRange>(4);
+                var first = true;
+                while (_pos < _pat.Length)
+                {
+                    if (_pat[_pos] == ']' && !first)
+                    {
+                        _pos++;
+                        cc.Ranges = ranges.Count > 0 ? ranges.ToArray() : null;
+                        atom = cc;
+                        return true;
+                    }
+                    first = false;
+
+                    if (!TryReadClassCharOrShorthand(cc, out var hasSingleChar, out var ch))
+                    {
+                        return false;
+                    }
+
+                    if (hasSingleChar && _pos + 1 < _pat.Length && _pat[_pos] == '-' && _pat[_pos + 1] != ']')
+                    {
+                        var dashSaved = _pos;
+                        _pos++; // '-'
+                        if (TryReadClassCharOrShorthand(cc, out var hasHigh, out var highCh) && hasHigh)
+                        {
+                            var lo = ch <= highCh ? ch : highCh;
+                            var hi = ch <= highCh ? highCh : ch;
+                            ranges.Add(new CharRange(lo, hi));
+                            continue;
+                        }
+                        _pos = dashSaved;
+                    }
+
+                    if (hasSingleChar)
+                    {
+                        ranges.Add(new CharRange(ch, ch));
+                    }
+                }
+
+                return false;
+            }
+
+            private bool TryReadClassCharOrShorthand(CompiledAtom cc, out bool hasSingleChar, out char ch)
+            {
+                hasSingleChar = false;
+                ch = '\0';
+                if (_pos >= _pat.Length) return false;
+
+                var cur = _pat[_pos++];
+                if (cur != '\\')
+                {
+                    hasSingleChar = true;
+                    ch = cur;
+                    return true;
+                }
+
+                if (_pos >= _pat.Length)
+                {
+                    hasSingleChar = true;
+                    ch = '\\';
+                    return true;
+                }
+
+                var esc = _pat[_pos++];
+                switch (esc)
+                {
+                    case 'd': cc.ClassDigit = true; return true;
+                    case 'D': cc.ClassNonDigit = true; return true;
+                    case 'w': cc.ClassWord = true; return true;
+                    case 'W': cc.ClassNonWord = true; return true;
+                    case 's': cc.ClassWhitespace = true; return true;
+                    case 'S': cc.ClassNonWhitespace = true; return true;
+                    case 'n': hasSingleChar = true; ch = '\n'; return true;
+                    case 'r': hasSingleChar = true; ch = '\r'; return true;
+                    case 't': hasSingleChar = true; ch = '\t'; return true;
+                    default: hasSingleChar = true; ch = esc; return true;
                 }
             }
-            return negate ? !matched : matched;
+
+            private AtomAstNode AddAtom(CompiledAtom atom)
+            {
+                var idx = Atoms.Count;
+                Atoms.Add(atom);
+                return new AtomAstNode(idx);
+            }
         }
-        return ignoreCase ? char.ToUpperInvariant(ch) == char.ToUpperInvariant(pat[start]) : ch == pat[start];
+
+        private sealed class Compiler(List<CompiledAtom> atoms)
+        {
+            private readonly List<CompiledAtom> _atoms = atoms;
+            public List<Instruction> Instructions { get; } = new(32);
+
+            public int Emit(OpKind kind, int a, int b)
+            {
+                var pc = Instructions.Count;
+                Instructions.Add(new Instruction(kind, a, b));
+                return pc;
+            }
+
+            public int EmitSave(int slot)
+            {
+                var pc = Instructions.Count;
+                Instructions.Add(new Instruction(OpKind.Save, slot, pc + 1));
+                return pc;
+            }
+
+            private void Patch(int pc, OpKind kind, int a, int b)
+                => Instructions[pc] = new Instruction(kind, a, b);
+
+            public bool TryEmitNode(AstNode node)
+            {
+                if (Instructions.Count > MaxInstructions)
+                {
+                    return false;
+                }
+
+                switch (node)
+                {
+                    case EmptyAstNode:
+                        return true;
+
+                    case AnchorAstNode anchor:
+                    {
+                        var pc = Instructions.Count;
+                        Instructions.Add(new Instruction(anchor.AnchorOp, pc + 1, 0));
+                        return true;
+                    }
+
+                    case AtomAstNode atom:
+                    {
+                        if ((uint)atom.AtomIndex >= (uint)_atoms.Count) return false;
+                        var pc = Instructions.Count;
+                        Instructions.Add(new Instruction(OpKind.MatchAtom, atom.AtomIndex, pc + 1));
+                        return true;
+                    }
+
+                    case SequenceAstNode seq:
+                        for (var i = 0; i < seq.Items.Count; i++)
+                        {
+                            if (!TryEmitNode(seq.Items[i])) return false;
+                        }
+                        return true;
+
+                    case GroupAstNode grp:
+                        EmitSave(grp.CaptureIndex * 2);
+                        if (!TryEmitNode(grp.Inner)) return false;
+                        EmitSave((grp.CaptureIndex * 2) + 1);
+                        return true;
+
+                    case AlternationAstNode alt:
+                    {
+                        var endJumps = new List<int>(alt.Branches.Count - 1);
+                        for (var i = 0; i < alt.Branches.Count; i++)
+                        {
+                            if (i < alt.Branches.Count - 1)
+                            {
+                                var splitPc = Emit(OpKind.Split, 0, 0);
+                                var branchStart = Instructions.Count;
+                                if (!TryEmitNode(alt.Branches[i])) return false;
+                                var jumpEndPc = Emit(OpKind.Jump, 0, 0);
+                                endJumps.Add(jumpEndPc);
+                                var nextBranch = Instructions.Count;
+                                Patch(splitPc, OpKind.Split, branchStart, nextBranch);
+                            }
+                            else
+                            {
+                                if (!TryEmitNode(alt.Branches[i])) return false;
+                            }
+                        }
+
+                        var afterAlt = Instructions.Count;
+                        for (var i = 0; i < endJumps.Count; i++)
+                        {
+                            Patch(endJumps[i], OpKind.Jump, afterAlt, 0);
+                        }
+                        return true;
+                    }
+
+                    case QuantifierAstNode q:
+                    {
+                        for (var r = 0; r < q.Min; r++)
+                        {
+                            if (!TryEmitNode(q.Inner)) return false;
+                        }
+
+                        if (q.Max == q.Min)
+                        {
+                            return true;
+                        }
+
+                        if (q.Max < 0)
+                        {
+                            // Unbounded tail: 0 or more repetitions
+                            var splitPc = Emit(OpKind.Split, 0, 0);
+                            var bodyStart = Instructions.Count;
+                            if (!TryEmitNode(q.Inner)) return false;
+                            Emit(OpKind.Jump, splitPc, 0);
+                            var afterLoop = Instructions.Count;
+                            Patch(splitPc, OpKind.Split, q.Greedy ? bodyStart : afterLoop, q.Greedy ? afterLoop : bodyStart);
+                            return true;
+                        }
+
+                        var optionalCount = q.Max - q.Min;
+                        var exitSplits = new List<int>(optionalCount);
+                        for (var r = 0; r < optionalCount; r++)
+                        {
+                            var splitPc = Emit(OpKind.Split, 0, 0);
+                            var bodyStart = Instructions.Count;
+                            if (!TryEmitNode(q.Inner)) return false;
+                            exitSplits.Add(splitPc);
+                            // Patch bodyStart now; exit target patched once after all optional copies
+                            Patch(splitPc, OpKind.Split, bodyStart, -1);
+                        }
+                        var afterAll = Instructions.Count;
+                        for (var r = 0; r < exitSplits.Count; r++)
+                        {
+                            var sp = exitSplits[r];
+                            var bodyStart = Instructions[sp].A;
+                            Patch(sp, OpKind.Split, q.Greedy ? bodyStart : afterAll, q.Greedy ? afterAll : bodyStart);
+                        }
+                        return true;
+                    }
+
+                    default:
+                        return false;
+                }
+            }
+        }
     }
 
     private static bool ContainsChar(string s, char ch)

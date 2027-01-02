@@ -64,8 +64,11 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
             .Select(static (file, ct) => new WowUiSourceInput(file.Path, file.GetText(ct)?.ToString() ?? string.Empty))
             .WithTrackingName(WowUiGeneratorSteps.SourceInput);
 
-        var wowuiHeaders = wowuiInputs
-            .Select(static (input, _) => ExtractExportHeader(input))
+        var wowuiWithHeaders = wowuiInputs
+            .Select(static (input, _) => new WowUiInputAndHeader(input, ExtractExportHeader(input)));
+
+        var wowuiHeaders = wowuiWithHeaders
+            .Select(static (pair, _) => pair.Header)
             .WithTrackingName(WowUiGeneratorSteps.ExportHeader);
 
         var headerIndex = wowuiHeaders
@@ -124,25 +127,33 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
             .Collect()
             .Select(static (entries, _) => WowUiEnumIndex.Create(entries));
 
+        // Slice each component's matching code-behind entry O(1) before ScopedInput so edits to one .wowui.cs
+        // file produce IncrementalStepRunReason.Unchanged for all other .wowui components and never broadcast
+        // full-text BuildScopedCompileInput scans across the entire project.
+        var wowuiWithCodeBehind = wowuiWithHeaders
+            .Combine(codeBehindIndex)
+            .Select(static (pair, _) => new WowUiComponentWithCodeBehind(
+                pair.Left.Input,
+                pair.Left.Header,
+                pair.Right.Find(pair.Left.Header.Namespace, pair.Left.Header.ComponentName, pair.Left.Header.TypeParamCount)));
+
         var sharedContext = buildOptions
             .Combine(headerIndex)
             .Combine(styleIndex)
             .Combine(svgIndex)
-            .Combine(codeBehindIndex)
             .Combine(enumIndex);
 
-        var scopedInputs = wowuiInputs
+        var scopedInputs = wowuiWithCodeBehind
             .Combine(sharedContext)
             .Select(static (pair, _) =>
             {
-                var input = pair.Left;
-                var opts = pair.Right.Left.Left.Left.Left.Left;
-                var headers = pair.Right.Left.Left.Left.Left.Right;
-                var styles = pair.Right.Left.Left.Left.Right;
-                var svgs = pair.Right.Left.Left.Right;
-                var codeBehind = pair.Right.Left.Right;
+                var item = pair.Left;
+                var opts = pair.Right.Left.Left.Left.Left;
+                var headers = pair.Right.Left.Left.Left.Right;
+                var styles = pair.Right.Left.Left.Right;
+                var svgs = pair.Right.Left.Right;
                 var enums = pair.Right.Right;
-                return BuildScopedCompileInput(input, opts, headers, styles, svgs, codeBehind, enums);
+                return BuildScopedCompileInput(item.Input, item.Header, opts, headers, styles, svgs, item.CodeBehind, enums);
             })
             .WithTrackingName(WowUiGeneratorSteps.ScopedInput);
 
@@ -435,6 +446,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         List<string>? signalMembers = null;
         List<string>? nonSignalMembers = null;
         List<WowUiCodeBehindInspectableMember>? inspectableMembers = null;
+        var inspectableOrdinal = 0;
 
         var members = typeDecl.Members;
         for (var i = 0; i < members.Count; i++)
@@ -473,14 +485,13 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
                         signalMembers.Add(memberName);
                         if (canInspectSignalField)
                         {
-                            var line = variables[v].GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                             inspectableMembers ??= [with(8)];
                             inspectableMembers.Add(new WowUiCodeBehindInspectableMember(
                                 memberName,
                                 rawFieldType,
                                 isSignal: true,
                                 sourceFile: treeFilePath,
-                                sourceLine: line));
+                                declarationOrdinal: inspectableOrdinal++));
                         }
                     }
                     else if (trackNonSignal)
@@ -520,25 +531,23 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
                 {
                     if (isSignal && HasPublicPropertyGetter(prop))
                     {
-                        var line = prop.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                         inspectableMembers ??= [with(8)];
                         inspectableMembers.Add(new WowUiCodeBehindInspectableMember(
                             memberName,
                             rawPropType,
                             isSignal: true,
                             sourceFile: treeFilePath,
-                            sourceLine: line));
+                            declarationOrdinal: inspectableOrdinal++));
                     }
                     else if (!isSignal && HasPublicGetAndPublicSet(prop))
                     {
-                        var line = prop.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                         inspectableMembers ??= [with(8)];
                         inspectableMembers.Add(new WowUiCodeBehindInspectableMember(
                             memberName,
                             rawPropType,
                             isSignal: false,
                             sourceFile: treeFilePath,
-                            sourceLine: line));
+                            declarationOrdinal: inspectableOrdinal++));
                     }
                 }
             }
@@ -964,15 +973,14 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
 
     private static WowUiScopedCompileInput BuildScopedCompileInput(
         WowUiSourceInput input,
+        WowUiExportEntry selfHeader,
         WowUiBuildOptions buildOptions,
         WowUiHeaderIndex headerIndex,
         WowUiStyleIndex styleIndex,
         WowUiSvgIndex svgIndex,
-        WowUiCodeBehindIndex codeBehindIndex,
+        WowUiCodeBehindEntry? codeBehindMatch,
         WowUiEnumIndex enumIndex)
     {
-        var selfNormalized = WowUiPathResolver.NormalizePath(input.FilePath);
-        var selfHeader = headerIndex.FindByPath(input.FilePath, selfNormalized) ?? ExtractExportHeader(input);
 
         // 1. Check for duplicate exported (Namespace, ComponentName, TypeParamCount) across project .wowui files
         string? duplicateCollision = null;
@@ -1121,8 +1129,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
             }
         }
 
-        // 3. Slice ONLY code-behind members matching THIS component's (Namespace, ComponentName, TypeParamCount)
-        var codeBehindMatch = codeBehindIndex.Find(selfHeader.Namespace, selfHeader.ComponentName, selfHeader.TypeParamCount);
+        // 3. Use pre-sliced code-behind members matching THIS component's (Namespace, ComponentName, TypeParamCount)
         var codeBehindSignals = codeBehindMatch?.SignalMemberNames ?? EquatableArray<string>.Empty;
         var codeBehindValueRoots = codeBehindMatch?.NonSignalMemberNames ?? EquatableArray<string>.Empty;
         var codeBehindInspectable = codeBehindMatch?.InspectableMembers ?? EquatableArray<WowUiCodeBehindInspectableMember>.Empty;
@@ -1637,7 +1644,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
                     m.TypeName,
                     m.IsSignal,
                     string.IsNullOrEmpty(m.SourceFile) ? null : m.SourceFile,
-                    m.SourceLine);
+                    sourceLine: 0);
             }
         }
 
@@ -2712,25 +2719,74 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
         public override int GetHashCode() => OriginalPaths.GetHashCode();
     }
 
+    private readonly struct WowUiInputAndHeader(
+        WowUiSourceInput input,
+        WowUiExportEntry header) : IEquatable<WowUiInputAndHeader>
+    {
+        public WowUiSourceInput Input { get; } = input;
+        public WowUiExportEntry Header { get; } = header;
+
+        public bool Equals(WowUiInputAndHeader other)
+            => Input.Equals(other.Input) && Header.Equals(other.Header);
+
+        public override bool Equals(object? obj) => obj is WowUiInputAndHeader other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                return (Input.GetHashCode() * 397) ^ Header.GetHashCode();
+            }
+        }
+    }
+
+    private readonly struct WowUiComponentWithCodeBehind(
+        WowUiSourceInput input,
+        WowUiExportEntry header,
+        WowUiCodeBehindEntry? codeBehind) : IEquatable<WowUiComponentWithCodeBehind>
+    {
+        public WowUiSourceInput Input { get; } = input;
+        public WowUiExportEntry Header { get; } = header;
+        public WowUiCodeBehindEntry? CodeBehind { get; } = codeBehind;
+
+        public bool Equals(WowUiComponentWithCodeBehind other)
+            => Input.Equals(other.Input)
+            && Header.Equals(other.Header)
+            && (ReferenceEquals(CodeBehind, other.CodeBehind) || (CodeBehind is not null && CodeBehind.Equals(other.CodeBehind)));
+
+        public override bool Equals(object? obj) => obj is WowUiComponentWithCodeBehind other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                var hash = Input.GetHashCode();
+                hash = (hash * 397) ^ Header.GetHashCode();
+                hash = (hash * 397) ^ (CodeBehind is null ? 0 : CodeBehind.GetHashCode());
+                return hash;
+            }
+        }
+    }
+
     private readonly struct WowUiCodeBehindInspectableMember(
         string name,
         string typeName,
         bool isSignal,
         string sourceFile,
-        int sourceLine) : IEquatable<WowUiCodeBehindInspectableMember>
+        int declarationOrdinal) : IEquatable<WowUiCodeBehindInspectableMember>
     {
         public string Name { get; } = name ?? string.Empty;
         public string TypeName { get; } = typeName ?? string.Empty;
         public bool IsSignal { get; } = isSignal;
         public string SourceFile { get; } = sourceFile ?? string.Empty;
-        public int SourceLine { get; } = sourceLine;
+        public int DeclarationOrdinal { get; } = declarationOrdinal;
 
         public bool Equals(WowUiCodeBehindInspectableMember other)
             => string.Equals(Name, other.Name, StringComparison.Ordinal)
             && string.Equals(TypeName, other.TypeName, StringComparison.Ordinal)
             && IsSignal == other.IsSignal
             && string.Equals(SourceFile, other.SourceFile, StringComparison.Ordinal)
-            && SourceLine == other.SourceLine;
+            && DeclarationOrdinal == other.DeclarationOrdinal;
 
         public override bool Equals(object? obj) => obj is WowUiCodeBehindInspectableMember other && Equals(other);
 
@@ -2742,7 +2798,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
                 hash = (hash * 397) ^ StringComparer.Ordinal.GetHashCode(TypeName);
                 hash = (hash * 397) ^ (IsSignal ? 1 : 0);
                 hash = (hash * 397) ^ StringComparer.Ordinal.GetHashCode(SourceFile);
-                hash = (hash * 397) ^ SourceLine;
+                hash = (hash * 397) ^ DeclarationOrdinal;
                 return hash;
             }
         }
@@ -2802,13 +2858,18 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
 
     private sealed class WowUiCodeBehindIndex : IEquatable<WowUiCodeBehindIndex>
     {
-        public static readonly WowUiCodeBehindIndex Empty = new(EquatableArray<WowUiCodeBehindEntry>.Empty);
+        public static readonly WowUiCodeBehindIndex Empty = new(EquatableArray<WowUiCodeBehindEntry>.Empty, null);
+
+        private readonly Dictionary<(string Namespace, string TypeName, int TypeParamCount), WowUiCodeBehindEntry>? _lookup;
 
         public EquatableArray<WowUiCodeBehindEntry> Entries { get; }
 
-        private WowUiCodeBehindIndex(EquatableArray<WowUiCodeBehindEntry> entries)
+        private WowUiCodeBehindIndex(
+            EquatableArray<WowUiCodeBehindEntry> entries,
+            Dictionary<(string Namespace, string TypeName, int TypeParamCount), WowUiCodeBehindEntry>? lookup)
         {
             Entries = entries;
+            _lookup = lookup;
         }
 
         public static WowUiCodeBehindIndex Create(ImmutableArray<WowUiCodeBehindEntry> items)
@@ -2886,7 +2947,7 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
                     {
                         var cmp = string.Compare(a.SourceFile, b.SourceFile, StringComparison.Ordinal);
                         if (cmp != 0) return cmp;
-                        cmp = a.SourceLine.CompareTo(b.SourceLine);
+                        cmp = a.DeclarationOrdinal.CompareTo(b.DeclarationOrdinal);
                         return cmp != 0 ? cmp : string.Compare(a.Name, b.Name, StringComparison.Ordinal);
                     });
                 }
@@ -2910,23 +2971,20 @@ public sealed class WowUiSourceGenerator : IIncrementalGenerator
                 return cmp != 0 ? cmp : a.TypeParamCount.CompareTo(b.TypeParamCount);
             });
 
-            return new WowUiCodeBehindIndex(new EquatableArray<WowUiCodeBehindEntry>(merged));
+            var lookup = new Dictionary<(string Namespace, string TypeName, int TypeParamCount), WowUiCodeBehindEntry>(merged.Length);
+            for (var i = 0; i < merged.Length; i++)
+            {
+                var e = merged[i];
+                lookup[(e.Namespace, e.TypeName, e.TypeParamCount)] = e;
+            }
+
+            return new WowUiCodeBehindIndex(new EquatableArray<WowUiCodeBehindEntry>(merged), lookup);
         }
 
         public WowUiCodeBehindEntry? Find(string ns, string typeName, int typeParamCount)
-        {
-            for (var i = 0; i < Entries.Length; i++)
-            {
-                var e = Entries[i];
-                if (e.TypeParamCount == typeParamCount &&
-                    string.Equals(e.TypeName, typeName, StringComparison.Ordinal) &&
-                    string.Equals(e.Namespace, ns, StringComparison.Ordinal))
-                {
-                    return e;
-                }
-            }
-            return null;
-        }
+            => _lookup is not null && _lookup.TryGetValue((ns ?? string.Empty, typeName ?? string.Empty, typeParamCount), out var found)
+                ? found
+                : null;
 
         private static string[] ToSortedArray(HashSet<string> set)
         {
