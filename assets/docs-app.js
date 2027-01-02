@@ -80,6 +80,16 @@
     return `https://github.com/joesdu/wow-ui/blob/main/${clean}`;
   }
 
+  function resolveDocImageSrc(rawHref) {
+    if (!rawHref) return '';
+    if (/^(https?:|data:)/i.test(rawHref)) return rawHref;
+    const clean = rawHref.split('#')[0].replace(/^(\.\.\/)+/, '').replace(/^\.\//, '');
+    if (clean.startsWith('docs/assets/readme/')) {
+      return `./assets/readme/${clean.slice('docs/assets/readme/'.length)}`;
+    }
+    return `https://raw.githubusercontent.com/joesdu/wow-ui/main/${clean}`;
+  }
+
   /* ------------------------------------------------------------------------
      Bespoke Zero-Dependency GFM Markdown -> HTML Renderer
      ------------------------------------------------------------------------ */
@@ -96,7 +106,7 @@
 
     // Images
     s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, url) => {
-      const src = resolveDocHref(url);
+      const src = resolveDocImageSrc(url);
       return `<img src="${esc(src)}" alt="${alt}" style="max-width:100%;border-radius:10px;border:1px solid var(--line);" loading="lazy" />`;
     });
 

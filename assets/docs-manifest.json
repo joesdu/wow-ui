@@ -59,106 +59,82 @@
       "status": "稳定",
       "github": "README.md",
       "file": "content/docs/overview.md",
-      "readMin": 38,
+      "readMin": 20,
       "headings": [
         {
-          "text": "目录",
+          "text": "为什么值得一试？",
           "level": 2
         },
         {
-          "text": "核心特点",
+          "text": "30 秒极速上手",
           "level": 2
         },
         {
-          "text": "快速入门",
+          "text": "全场景实机画廊",
           "level": 2
         },
         {
-          "text": "1. 环境准备",
+          "text": "1. 双旗舰设计系统：Ant Design 全家桶 & Arc Design 276 组件库",
           "level": 3
         },
         {
-          "text": "2. 安装 IDE 插件（Visual Studio / VS Code v0.4.2）",
+          "text": "2. AI 原生桌面与流式文档：Agent 工作流、27 语言高亮与原生 GPU Mermaid",
           "level": 3
         },
         {
-          "text": "3. 安装项目模板并创建应用",
+          "text": "3. R3 响应式流与数据可视化：空载 0% CPU 遥测 & 42 类 GPU 矢量图表",
           "level": 3
         },
         {
-          "text": "4. 引用 NuGet 包与切换渲染引擎（类 Avalonia 标准模式）",
+          "text": "4. 120fps+ 硬件合成器实验室 & 应用内 Chrome 级 F12 调试工作台",
           "level": 3
         },
         {
-          "text": "5. 开发调试、热重载与发布事项",
+          "text": "5. 双 IDE 进程内 Roslyn 实时交互设计器（Visual Studio 2022/2026 & VS Code v0.4.2）",
           "level": 3
         },
         {
-          "text": ".wowui 语法特点",
+          "text": "6. 原生移动端交互与真机实拍：沉浸式工作台、@liveActivity 灵动胶囊与 GPU 图表",
+          "level": 3
+        },
+        {
+          "text": "10 秒看懂代码：.wowui 单文件组件与单包集成",
           "level": 2
         },
         {
-          "text": "编译期增量代码生成原理",
+          "text": "1. 声明式 .wowui 组件（零反射 C# 15 + Token-LESS 作用域样式）",
           "level": 3
         },
         {
-          "text": "渲染原理与核心架构",
+          "text": "2. 类 Avalonia 单包引用与可插拔入口",
+          "level": 3
+        },
+        {
+          "text": "3. 安装 IDE 插件（Visual Studio 2022/2026 & VS Code v0.4.2）",
+          "level": 3
+        },
+        {
+          "text": "硬核实测数据与可插拔架构",
           "level": 2
         },
         {
-          "text": "总体分层架构",
+          "text": "1. Native AOT 体积、冷启动与 GPU 物理内存实测",
           "level": 3
         },
         {
-          "text": "六阶段按需 GPU 渲染管线",
+          "text": "2. 核心引擎微基准（win-x64 Release）",
           "level": 3
         },
         {
-          "text": "六端可插拔图形、排版与窗口后端矩阵",
+          "text": "3. 全六端统一可插拔 GPU 渲染架构",
           "level": 3
         },
         {
-          "text": "Design Token 与双层按需样式引擎",
-          "level": 3
-        },
-        {
-          "text": "面向数据的 NodeArena 与纯 C# 布局引擎",
-          "level": 3
-        },
-        {
-          "text": "单核多前端响应式架构",
-          "level": 3
-        },
-        {
-          "text": "实测性能、内存与 Native AOT 基线",
+          "text": "组件与 NuGet 包生态（39 个锁步包）",
           "level": 2
         },
         {
-          "text": "1. 核心算法微基准与交互延迟（win-x64 Release）",
-          "level": 3
-        },
-        {
-          "text": "2. 硬件 GPU 内存占用与 Native AOT 可部署体积基线",
-          "level": 3
-        },
-        {
-          "text": "组件生态与工程结构",
-          "level": 2
-        },
-        {
-          "text": "组件与扩展包生态（38 个锁步 NuGet 包）",
-          "level": 3
-        },
-        {
-          "text": "仓库目录结构",
-          "level": 3
-        },
-        {
-          "text": "从源码构建与验证",
-          "level": 2
-        },
-        {
-          "text": "文档导航",
+          "text": "从源码构建与文档导航",
           "level": 2
         },
         {
