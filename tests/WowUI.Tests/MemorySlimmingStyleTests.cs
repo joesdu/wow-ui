@@ -1,10 +1,15 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WowUI.AntDesign;
 using WowUI.ArcDesign;
 using WowUI.Core;
 using WowUI.Desktop;
+using WowUI.Layout;
+using WowUI.Reactive;
+using WowUI.Rendering.Abstractions;
+using WowUI.Rendering.Web;
 using WowUI.Style;
 using Xunit;
 
@@ -492,6 +497,146 @@ public sealed class MemorySlimmingStyleTests
         _ = eagerSession.RenderFrame(16.0);
         Assert.True(StyleResolver.GetRegisteredScopedStyleSheetCount(eagerSession.Arena) >= 70);
         Assert.True(StyleResolver.HasScopedStyleSheet(eagerSession.Arena, TableStyles.StyleKey.ScopeId));
+    }
+
+    [Fact]
+    public async Task Issue78_EqualCountReplacement_ImmediatelyFreesPipelineImageAndScrollMetadata_AndDynamicElementIdsDoNotExhaustCssAtomRegistry()
+    {
+        // 1. 1:1 equal-count node replacement must cancel in-flight image Cts and prune pipeline/scroll side tables immediately
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "root");
+        var scheduler = new ReactiveScheduler();
+        var layout = new FlexLayoutEngine();
+        using var backend = new SkiaWasmRenderBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+
+        CancellationToken observedToken = default;
+        var inFlightGate = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fetchExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loader = new AsyncImageLoader(
+            pipeline.Images,
+            decoder: null,
+            dispatcher: null,
+            onImageReady: null,
+            httpFetcher: async (_, ct) =>
+            {
+                observedToken = ct;
+                try
+                {
+                    return await inFlightGate.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    fetchExited.TrySetResult();
+                }
+            },
+            diskCache: null);
+
+        var (oldChild, callbackOwnerWeak) = AttachTrackedSubtree(arena, root, pipeline, loader);
+        _ = pipeline.TickFrame(root, 400f, 300f);
+        var activeBefore = arena.ActiveCount;
+        Assert.Equal(1, NodeImageBinding.GetActiveBindingCount(arena));
+        Assert.Equal(1, LayoutStyleTable.GetScrollOffsetListenerCount(arena));
+        Assert.Equal(1, LayoutStyleTable.GetScrollBoundsListenerCount(arena));
+        Assert.False(observedToken.IsCancellationRequested);
+
+        // Perform 1:1 equal-count replacement within the same frame (ActiveCount unchanged!)
+        arena.DestroySubtree(oldChild);
+        var replacement = arena.CreateNode(ElementTag.Div, "replacement");
+        arena.AppendChild(root, replacement);
+        Assert.Equal(activeBefore, arena.ActiveCount);
+
+        // Even before the next TickFrame, NodeDestroyed hooks immediately canceled the HTTP Cts and cleared side tables
+        Assert.True(observedToken.IsCancellationRequested);
+        Assert.Equal(0, NodeImageBinding.GetActiveBindingCount(arena));
+        Assert.Equal(0, LayoutStyleTable.GetScrollOffsetListenerCount(arena));
+        Assert.Equal(0, LayoutStyleTable.GetScrollBoundsListenerCount(arena));
+        Assert.True(pipeline.NeedsFrame(root, 400f, 300f));
+
+        _ = pipeline.TickFrame(root, 400f, 300f);
+        inFlightGate.TrySetCanceled();
+        await fetchExited.Task;
+        await Task.Yield();
+
+        for (var gc = 0; gc < 4 && callbackOwnerWeak.IsAlive; gc++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+        Assert.False(callbackOwnerWeak.IsAlive);
+
+        // 2. > 70,000 unique dynamic business IDs (> 65,535 ushort limit) must add 0 atoms to CssAtomRegistry
+        // while preserving GetElementId, cleanup on destroy, and #id selector matching regardless of registration order
+        var idProbe = arena.CreateNode(ElementTag.Div, "id-probe");
+        arena.AppendChild(root, idProbe);
+
+        // Set #id BEFORE StyleSelector.Parse("#issue78-late-banner") interns the selector atom
+        var lateBanner = arena.CreateNode(ElementTag.Div, "late-banner");
+        arena.AppendChild(root, lateBanner);
+        StyleResolver.SetElementId(arena, lateBanner, "issue78-late-banner");
+        Assert.Equal("issue78-late-banner", StyleResolver.GetElementId(arena, lateBanner));
+        Assert.False(CssAtomRegistry.TryGetId("issue78-late-banner", out _));
+
+        for (var i = 0; i < 70_000; i++)
+        {
+            var dynamicId = $"issue78-msg-row-{i}";
+            StyleResolver.SetElementId(arena, idProbe, dynamicId);
+            if ((i & 4095) == 0 || i == 69_999)
+            {
+                Assert.False(CssAtomRegistry.TryGetId(dynamicId, out _));
+            }
+        }
+        Assert.Equal("issue78-msg-row-69999", StyleResolver.GetElementId(arena, idProbe));
+        Assert.True(CssAtomRegistry.Count < ushort.MaxValue);
+
+        // Registering a stylesheet with #issue78-late-banner AFTER SetElementId still resolves and matches cleanly
+        var idSheet = new StyleSheetBuilder(scopeId: 0);
+        idSheet.Rule("#issue78-late-banner").Background(ColorRgba.FromHex("#722ED1"));
+        StyleResolver.AddGlobalStyleSheet(arena, idSheet.Build());
+        StyleResolver.ResolveTree(arena, root);
+        Assert.Equal(ColorRgba.FromHex("#722ED1").Packed, arena.GetVisualStyle(lateBanner).BackgroundRgba);
+
+        arena.DestroySubtree(idProbe);
+        Assert.Null(StyleResolver.GetElementId(arena, idProbe));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (NodeId Child, WeakReference OwnerWeak) AttachTrackedSubtree(
+        NodeArena arena,
+        NodeId root,
+        RenderFramePipeline pipeline,
+        AsyncImageLoader loader)
+    {
+        var owner = new object();
+        var child = arena.CreateNode(ElementTag.Div, "ephemeral");
+        arena.AppendChild(root, child);
+        arena.SetBoundaries(child, NodeBoundaryFlags.RepaintBoundary);
+
+        var ext = new ExtendedLayoutStyle();
+        ext.SetOverflow(OverflowMode.Scroll);
+        LayoutStyleTable.SetStyle(arena, child, in ext);
+        LayoutStyleTable.AddScrollOffsetListener(arena, child, (_, _) => GC.KeepAlive(owner));
+        LayoutStyleTable.AddScrollBoundsListener(arena, child, (_, _) => GC.KeepAlive(owner));
+
+        pipeline.SetNodeTextStyle(child, new TextParagraphStyle { FontWeight = 600 });
+        pipeline.SetNodeClip(child, enabled: true, radius: 4f);
+        pipeline.SetNodeTransform(child, Matrix3x2.CreateTranslation(2f, 3f));
+        pipeline.SetNodeBoxShadow(child, new BoxShadowEffect(0f, 2f, 6f, 0f, 0x33000000u));
+        pipeline.SetNodeBackgroundGradient(child, LinearGradientBrush.FromAngle(90f, [new GradientStop(0f, 0xFF1677FFu), new GradientStop(1f, 0xFF722ED1u)]));
+
+        NodeImageBinding.BindSource(
+            arena,
+            child,
+            "https://example.invalid/issue78-inflight.png",
+            ImageFit.Cover,
+            fallback: null,
+            onLoaded: (_, _) => GC.KeepAlive(owner),
+            onError: () => GC.KeepAlive(owner),
+            loaderOverride: loader,
+            pipelineOverride: pipeline);
+
+        return (child, new WeakReference(owner));
     }
 
     public sealed class SingleArcButtonRoot : WowComponent

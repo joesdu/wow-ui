@@ -939,6 +939,7 @@ internal sealed class ArenaStyleState
         if (_nodeTransitions is not null && idx < _nodeTransitions.Length) _nodeTransitions[idx] = null;
         if (_nodeAnimations is not null && idx < _nodeAnimations.Length) _nodeAnimations[idx] = Optional<AnimationSpec>.None;
         if (_elementIds is not null && idx < _elementIds.Length) _elementIds[idx] = 0;
+        if (_elementIdStrings is not null && idx < _elementIdStrings.Length) _elementIdStrings[idx] = null;
         if (_customProps is not null && idx < _customProps.Length) _customProps[idx] = null;
         if (_inlineCustomProps is not null && idx < _inlineCustomProps.Length) _inlineCustomProps[idx] = null;
     }
@@ -990,6 +991,7 @@ internal sealed class ArenaStyleState
             if (_nodeTransitions is not null) _nodeTransitions[idx] = null;
             if (_nodeAnimations is not null) _nodeAnimations[idx] = Optional<AnimationSpec>.None;
             if (_elementIds is not null) _elementIds[idx] = 0;
+            if (_elementIdStrings is not null) _elementIdStrings[idx] = null;
             if (_customProps is not null) _customProps[idx] = null;
             if (_inlineCustomProps is not null) _inlineCustomProps[idx] = null;
         }
@@ -1247,6 +1249,7 @@ internal sealed class ArenaStyleState
     private bool _mediaPrefersReducedMotion;
     private float _mediaScaleFactor = 1f;
     private ushort[]? _elementIds;
+    private string?[]? _elementIdStrings;
     private Action[]? _responsiveLayoutCallbacks;
     private int _responsiveLayoutCallbackCount;
 
@@ -1315,13 +1318,83 @@ internal sealed class ArenaStyleState
 
     public ushort GetElementIdAtom(NodeId node)
     {
-        if (_elementIds is null) return 0;
         var idx = node.Index;
-        if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation)
+        if ((uint)idx >= (uint)_generations.Length || _generations[idx] != node.Generation)
         {
-            return _elementIds[idx];
+            return 0;
+        }
+        if (_elementIds is not null)
+        {
+            var cached = _elementIds[idx];
+            if (cached != 0)
+            {
+                return cached;
+            }
+        }
+        if (_elementIdStrings is not null)
+        {
+            var raw = _elementIdStrings[idx];
+            if (raw is not null && CssAtomRegistry.TryGetId(raw, out var resolved) && resolved != 0)
+            {
+                _elementIds ??= new ushort[_generations.Length];
+                _elementIds[idx] = resolved;
+                return resolved;
+            }
         }
         return 0;
+    }
+
+    public string? GetElementIdString(NodeId node)
+    {
+        var idx = node.Index;
+        if ((uint)idx >= (uint)_generations.Length || _generations[idx] != node.Generation)
+        {
+            return null;
+        }
+        if (_elementIdStrings is not null && _elementIdStrings[idx] is { } raw)
+        {
+            return raw;
+        }
+        if (_elementIds is not null && _elementIds[idx] != 0)
+        {
+            return CssAtomRegistry.GetName(_elementIds[idx]);
+        }
+        return null;
+    }
+
+    public bool SetElementId(NodeArena arena, NodeId node, string? trimmedId)
+    {
+        var idx = EnsureSlot(arena, node);
+        if (trimmedId is null)
+        {
+            var hadString = _elementIdStrings is not null && _elementIdStrings[idx] is not null;
+            var hadAtom = _elementIds is not null && _elementIds[idx] != 0;
+            if (!hadString && !hadAtom)
+            {
+                return false;
+            }
+            if (_elementIdStrings is not null) _elementIdStrings[idx] = null;
+            if (_elementIds is not null) _elementIds[idx] = 0;
+            return true;
+        }
+
+        _elementIdStrings ??= new string?[_generations.Length];
+        if (string.Equals(_elementIdStrings[idx], trimmedId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        _elementIdStrings[idx] = trimmedId;
+        if (CssAtomRegistry.TryGetId(trimmedId, out var existingAtom) && existingAtom != 0)
+        {
+            _elementIds ??= new ushort[_generations.Length];
+            _elementIds[idx] = existingAtom;
+        }
+        else if (_elementIds is not null)
+        {
+            _elementIds[idx] = 0;
+        }
+        return true;
     }
 
     public bool SetElementIdAtom(NodeArena arena, NodeId node, ushort idAtom)
@@ -1329,13 +1402,18 @@ internal sealed class ArenaStyleState
         var idx = EnsureSlot(arena, node);
         if (idAtom == 0)
         {
-            if (_elementIds is null || _elementIds[idx] == 0) return false;
-            _elementIds[idx] = 0;
+            var hadAny = (_elementIds is not null && _elementIds[idx] != 0)
+                || (_elementIdStrings is not null && _elementIdStrings[idx] is not null);
+            if (!hadAny) return false;
+            if (_elementIds is not null) _elementIds[idx] = 0;
+            if (_elementIdStrings is not null) _elementIdStrings[idx] = null;
             return true;
         }
         _elementIds ??= new ushort[_generations.Length];
         if (_elementIds[idx] == idAtom) return false;
         _elementIds[idx] = idAtom;
+        _elementIdStrings ??= new string?[_generations.Length];
+        _elementIdStrings[idx] = CssAtomRegistry.GetName(idAtom);
         return true;
     }
 
@@ -3114,5 +3192,6 @@ internal sealed class ArenaStyleState
         if (_customProps is not null) Array.Resize(ref _customProps, newCap);
         if (_inlineCustomProps is not null) Array.Resize(ref _inlineCustomProps, newCap);
         if (_elementIds is not null) Array.Resize(ref _elementIds, newCap);
+        if (_elementIdStrings is not null) Array.Resize(ref _elementIdStrings, newCap);
     }
 }

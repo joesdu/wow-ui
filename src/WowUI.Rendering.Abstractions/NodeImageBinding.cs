@@ -152,16 +152,49 @@ public static class NodeImageBinding
                 }
             }
         }
+
+        public void ReleaseCallbacksAndOverrides()
+        {
+            OnLoaded = null;
+            OnError = null;
+            LoaderOverride = null;
+            PipelineOverride = null;
+        }
     }
 
-    private sealed class ArenaImageState(NodeArena arena)
+    /// <summary>Returns the number of active image bindings currently tracked for <paramref name="arena"/>.</summary>
+    public static int GetActiveBindingCount(NodeArena arena)
     {
-        private readonly NodeArena _arena = arena;
+        ArgumentNullException.ThrowIfNull(arena);
+        return ArenaStates.TryGetValue(arena, out var state) ? state.EntryCount : 0;
+    }
+
+    private sealed class ArenaImageState
+    {
+        private readonly NodeArena _arena;
         private Dictionary<uint, BindingEntry>? _entries;
         private List<uint>? _pruneScratch;
         private WeakReference<RenderFramePipeline>? _pipelineRef;
         private Action<ArenaImageState>? _resumePendingLoads;
         private Action<ArenaImageState>? _pruneAction;
+
+        public ArenaImageState(NodeArena arena)
+        {
+            _arena = arena;
+            _arena.NodeDestroyed += OnNodeDestroyed;
+        }
+
+        public int EntryCount => _entries?.Count ?? 0;
+
+        private void OnNodeDestroyed(NodeId node)
+        {
+            if (_entries is not null && _entries.Remove(node.RawValue, out var entry))
+            {
+                entry.RequestId++;
+                entry.CancelInFlight();
+                entry.ReleaseCallbacksAndOverrides();
+            }
+        }
 
         public RenderFramePipeline? TryGetPipeline()
             => _pipelineRef is not null && _pipelineRef.TryGetTarget(out var pipeline) ? pipeline : null;
@@ -298,6 +331,7 @@ public static class NodeImageBinding
                 entry.RequestId++;
                 entry.CancelInFlight();
                 var pipeline = entry.PipelineOverride ?? TryGetPipeline();
+                entry.ReleaseCallbacksAndOverrides();
                 if (pipeline is not null && _arena.IsAlive(node))
                 {
                     pipeline.ClearNodeImage(node);
@@ -328,6 +362,7 @@ public static class NodeImageBinding
                 {
                     entry.RequestId++;
                     entry.CancelInFlight();
+                    entry.ReleaseCallbacksAndOverrides();
                 }
             }
             scratch.Clear();

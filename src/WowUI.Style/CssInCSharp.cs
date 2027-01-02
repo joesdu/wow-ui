@@ -63,6 +63,9 @@ public static class CssAtomRegistry
     }
 
     public static string? GetName(ushort atom) => _toName.TryGetValue(atom, out var name) ? name : null;
+
+    /// <summary>Current number of unique 16-bit CSS atoms interned in this process.</summary>
+    public static int Count => Volatile.Read(ref _nextId);
 }
 
 public readonly record struct ComponentStyleKey(ushort ScopeId, string Name)
@@ -5200,15 +5203,14 @@ public static class StyleResolver
 
     /// <summary>
     /// Sets or clears the CSS <c>id</c> attribute on <paramref name="node"/> (used by <c>#id</c> selectors)
-    /// and marks the node style-dirty when the value changes.
+    /// and marks the node style-dirty when the value changes, without interning non-selector business IDs into <see cref="CssAtomRegistry"/>.
     /// </summary>
     public static void SetElementId(NodeArena arena, NodeId node, string? id)
     {
         ArgumentNullException.ThrowIfNull(arena);
         var trimmed = string.IsNullOrWhiteSpace(id) ? null : id.Trim();
-        var atom = trimmed is not null ? CssAtomRegistry.Intern(trimmed) : (ushort)0;
         var arenaState = ArenaStyleState.GetOrCreate(arena);
-        if (arenaState.SetElementIdAtom(arena, node, atom))
+        if (arenaState.SetElementId(arena, node, trimmed))
         {
             arena.MarkDirty(node, DirtyFlags.Style | DirtyFlags.Paint);
         }
@@ -5219,8 +5221,7 @@ public static class StyleResolver
     {
         ArgumentNullException.ThrowIfNull(arena);
         if (!ArenaStyleState.TryGet(arena, out var arenaState) || arenaState is null) return null;
-        var atom = arenaState.GetElementIdAtom(node);
-        return atom != 0 ? CssAtomRegistry.GetName(atom) : null;
+        return arenaState.GetElementIdString(node);
     }
 
     /// <summary>

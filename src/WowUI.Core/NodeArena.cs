@@ -426,12 +426,19 @@ public sealed class NodeArena
     private int _listenerMutationVersion;
     private int _hoverTransitionVersion;
     private uint _layoutDirtyVersion;
+    private uint _destroyedNodesVersion;
     private List<WowComponent>? _mountedComponents;
 
     /// <summary>
     /// Monotonically increasing counter incremented whenever <see cref="MarkDirty"/> marks a node with <see cref="DirtyFlags.Layout"/>.
     /// </summary>
     public uint LayoutDirtyVersion => _layoutDirtyVersion;
+
+    /// <summary>
+    /// Monotonically increasing counter incremented whenever a live node is destroyed via <see cref="DestroySubtree"/>,
+    /// allowing consumers to detect 1:1 equal-count node replacements where <see cref="ActiveCount"/> stays unchanged.
+    /// </summary>
+    public uint DestroyedNodesVersion => _destroyedNodesVersion;
 
     /// <summary>
     /// Lightweight hook notified whenever a live node is destroyed via <see cref="DestroySubtree"/>,
@@ -792,6 +799,7 @@ public sealed class NodeArena
         _routedListeners[root.Index] = default;
         _freeSlots.Push(root.Index);
         ActiveCount--;
+        _destroyedNodesVersion++;
         NodeDestroyed?.Invoke(root);
     }
 

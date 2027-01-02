@@ -846,6 +846,7 @@ public sealed class LayoutStyleTable
             in NodeScrollState next,
             bool offsetClamped);
         public abstract void OnStateCleared(object observer, NodeArena arena, NodeId node, in NodeScrollState prev);
+        public abstract void OnNodeDestroyed(object observer, NodeId node);
     }
 
     private sealed class ScrollBoundsHooksImpl : ScrollBoundsHooks
@@ -854,6 +855,7 @@ public sealed class LayoutStyleTable
 
         public override void BeginPass(object observer) => ((ScrollBoundsObserver)observer).BeginPass();
         public override int EndPassAndFlush(object observer, NodeArena arena) => ((ScrollBoundsObserver)observer).EndPassAndFlush(arena);
+        public override void OnNodeDestroyed(object observer, NodeId node) => ((ScrollBoundsObserver)observer).RemoveNode(node);
 
         public override void OnBoundsUpdated(
             object observer,
@@ -1029,6 +1031,48 @@ public sealed class LayoutStyleTable
             }
         }
 
+        public void RemoveNode(NodeId node)
+        {
+            var key = node.RawValue;
+            var entries = _listeners;
+            var count = _listenerCount;
+            if (entries is not null && count > 0)
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    if (entries[i].NodeRaw == key)
+                    {
+                        var last = count - 1;
+                        if (i < last)
+                        {
+                            entries[i] = entries[last];
+                        }
+                        entries[last] = default;
+                        _listenerCount = last;
+                        break;
+                    }
+                }
+            }
+
+            var pending = _pending;
+            var pCount = _pendingCount;
+            if (pending is not null && pCount > 0)
+            {
+                for (var i = pCount - 1; i >= 0; i--)
+                {
+                    if (pending[i].Node == node)
+                    {
+                        var last = --_pendingCount;
+                        if (i < last)
+                        {
+                            pending[i] = pending[last];
+                        }
+                        pending[last] = default;
+                    }
+                }
+            }
+        }
+
         public void NotifyOrQueue(NodeArena arena, NodeId node, in ScrollBounds bounds, bool offsetClamped)
         {
             var handler = Find(node.RawValue);
@@ -1174,7 +1218,45 @@ public sealed class LayoutStyleTable
     public static LayoutStyleTable For(NodeArena arena)
     {
         ArgumentNullException.ThrowIfNull(arena);
-        return Tables.GetValue(arena, static a => new LayoutStyleTable(a.Capacity));
+        return Tables.GetValue(arena, static a =>
+        {
+            var table = new LayoutStyleTable(a.Capacity);
+            a.NodeDestroyed += table.OnNodeDestroyed;
+            return table;
+        });
+    }
+
+    /// <summary>Returns the number of active scroll offset listeners currently tracked on <paramref name="arena"/>.</summary>
+    public static int GetScrollOffsetListenerCount(NodeArena arena)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        return Tables.TryGetValue(arena, out var table) ? (table._scrollOffsetListeners?.Count ?? 0) : 0;
+    }
+
+    /// <summary>Returns the number of active scroll bounds listeners currently tracked on <paramref name="arena"/>.</summary>
+    public static int GetScrollBoundsListenerCount(NodeArena arena)
+    {
+        ArgumentNullException.ThrowIfNull(arena);
+        return Tables.TryGetValue(arena, out var table) && table._scrollObserver is ScrollBoundsObserver obs
+            ? (obs.HasListeners ? 1 : 0)
+            : 0;
+    }
+
+    private void OnNodeDestroyed(NodeId node)
+    {
+        _scrollOffsetListeners?.Remove(node.RawValue);
+        if (_scrollObserver is not null)
+        {
+            s_scrollBoundsHooks?.OnNodeDestroyed(_scrollObserver, node);
+        }
+
+        var idx = node.Index;
+        if ((uint)idx < (uint)_generations.Length && _generations[idx] == node.Generation)
+        {
+            _hasStyle[idx] = false;
+            _styles[idx] = default;
+            _scrollStates[idx] = default;
+        }
     }
 
     /// <summary>Attempts to retrieve an existing <see cref="LayoutStyleTable"/> for <paramref name="arena"/> without allocating one.</summary>

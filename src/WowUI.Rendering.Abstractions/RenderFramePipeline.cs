@@ -216,6 +216,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
     private float _lastScaleFactor;
     private float _currentScaleFactor = 1f;
     private int _lastActiveNodes;
+    private uint _lastSeenDestroyedVersion;
     private long _lastSeenReactiveNotifications;
     private long _lastSeenImageRegistryVersion;
     private bool _manualActiveAnimations;
@@ -1059,6 +1060,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         Images = imageRegistry ?? new ImageSourceRegistry();
         _lastSeenReactiveNotifications = reactive.TotalNotifications;
         _lastSeenImageRegistryVersion = Images.MutationVersion;
+        _lastSeenDestroyedVersion = arena.DestroyedNodesVersion;
 
         if (_layout.TextMeasurer is EstimatedTextMeasurer && _backend.TextMeasurer is { } backendMeasurer)
         {
@@ -1071,7 +1073,75 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
             Animations = animations;
         }
 
+        AttachWeakDestroyListener(arena, this);
         NodeImageBinding.AttachPipeline(arena, this);
+    }
+
+    private static void AttachWeakDestroyListener(NodeArena arena, RenderFramePipeline pipeline)
+    {
+        var weak = new WeakReference<RenderFramePipeline>(pipeline);
+        Action<NodeId>? handler = null;
+        handler = id =>
+        {
+            if (weak.TryGetTarget(out var target))
+            {
+                target.OnArenaNodeDestroyed(id);
+            }
+            else
+            {
+                arena.NodeDestroyed -= handler;
+            }
+        };
+        arena.NodeDestroyed += handler;
+    }
+
+    private void OnArenaNodeDestroyed(NodeId node)
+    {
+        var rawId = node.RawValue;
+        _nodeTextStyles.Remove(rawId);
+        _baselineAlignedRows.Remove(rawId);
+        _nodeClips.Remove(rawId);
+        _nodeTransforms.Remove(rawId);
+        _nodeBoxShadows.Remove(rawId);
+        _nodeGradients.Remove(rawId);
+        _nodeImages.Remove(rawId);
+        if (_boundaryCache.Remove(rawId))
+        {
+            _retiredBoundaryIds.Add(rawId);
+        }
+
+        if (_scrollIndicators.Count > 0)
+        {
+            for (var i = _scrollIndicators.Count - 1; i >= 0; i--)
+            {
+                if (_scrollIndicators[i].Node == node)
+                {
+                    _scrollIndicators.RemoveAt(i);
+                }
+            }
+            if (_scrollIndicators.Count == 0)
+            {
+                _hasScrollIndicatorTimestamp = false;
+            }
+        }
+
+        if (_caretCacheNode == node)
+        {
+            _caretCacheNode = NodeId.None;
+            _caretCacheText = null;
+            _caretCacheStyle = null;
+        }
+        if (_scrolledInputNode == node)
+        {
+            _scrolledInputNode = NodeId.None;
+            _scrolledInputOffsetX = 0f;
+        }
+        if (_overscrollNode == node)
+        {
+            _overscrollNode = NodeId.None;
+            _overscrollOffsetX = 0f;
+            _overscrollOffsetY = 0f;
+        }
     }
 
     void IAnimationTransformSink.OnCompositorTransformChanged(NodeId node, in NodeCompositorTransform transform)
@@ -1207,7 +1277,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         if (Images.MutationVersion != _lastSeenImageRegistryVersion) return true;
         if (!_hasRenderedFrame || root != _lastRoot) return true;
         if (viewportWidth != _lastViewportWidth || viewportHeight != _lastViewportHeight || scaleFactor != _lastScaleFactor) return true;
-        if (_arena.ActiveCount != _lastActiveNodes) return true;
+        if (_arena.ActiveCount != _lastActiveNodes || _arena.DestroyedNodesVersion != _lastSeenDestroyedVersion) return true;
         if (IsCaretBlinkDue()) return true;
 
         return _arena.GetDirty(root) != DirtyFlags.None;
@@ -1330,7 +1400,9 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
             || viewportWidth != _lastViewportWidth
             || viewportHeight != _lastViewportHeight
             || scaleFactor != _lastScaleFactor;
-        var treeCountChanged = !_hasRenderedFrame || _arena.ActiveCount != _lastActiveNodes;
+        var treeCountChanged = !_hasRenderedFrame
+            || _arena.ActiveCount != _lastActiveNodes
+            || _arena.DestroyedNodesVersion != _lastSeenDestroyedVersion;
         var currentImageVersion = Images.MutationVersion;
         var imageRegistryChanged = !_hasRenderedFrame || currentImageVersion != _lastSeenImageRegistryVersion;
         var scrollIndicatorChanged = AdvanceScrollIndicators(explicitDeltaMs);
@@ -1472,6 +1544,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         _lastViewportHeight = viewportHeight;
         _lastScaleFactor = scaleFactor;
         _lastActiveNodes = _arena.ActiveCount;
+        _lastSeenDestroyedVersion = _arena.DestroyedNodesVersion;
         _lastSeenImageRegistryVersion = currentImageVersion;
 
         var allocAfter = GC.GetAllocatedBytesForCurrentThread();
