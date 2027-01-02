@@ -46,7 +46,8 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
         long FontEpoch,
         float LetterSpacing,
         CssWordBreak WordBreak,
-        CssOverflowWrap OverflowWrap);
+        CssOverflowWrap OverflowWrap,
+        CssFontStyle FontStyle);
 
     private readonly record struct StyledToken(
         string Text,
@@ -980,13 +981,15 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             FontManager.FontEpoch,
             request.LetterSpacing,
             request.WordBreak,
-            request.OverflowWrap);
+            request.OverflowWrap,
+            request.FontStyle);
         if (_textMetricsCache.TryGetValue(key, out var cached))
         {
             return cached;
         }
 
         var style = request.FontWeight != 400
+            || request.FontStyle != CssFontStyle.Normal
             || request.LineHeight > 0f
             || !string.IsNullOrEmpty(request.FontFamily)
             || request.LetterSpacing != 0f
@@ -995,6 +998,7 @@ public sealed class SkiaWasmRenderBackend : IRenderBackend, IRichTextMeasurer, I
             ? new TextParagraphStyle
             {
                 FontWeight = request.FontWeight,
+                FontStyle = request.FontStyle == CssFontStyle.Italic ? TextFontStyle.Italic : TextFontStyle.Normal,
                 LineHeight = request.LineHeight,
                 FontFamily = request.FontFamily,
                 LetterSpacing = request.LetterSpacing,

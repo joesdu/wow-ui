@@ -227,7 +227,8 @@ internal sealed class ManagedFallbackTextEngine : IGpuTextEngine, ITextMeasurer
         string Family,
         int LetterSpacingQuarterPx,
         CssWordBreak WordBreak,
-        CssOverflowWrap OverflowWrap);
+        CssOverflowWrap OverflowWrap,
+        CssFontStyle FontStyle);
 
     private readonly record struct RichMeasureCacheKey(
         string Text,
@@ -407,7 +408,8 @@ internal sealed class ManagedFallbackTextEngine : IGpuTextEngine, ITextMeasurer
             family,
             (int)MathF.Round(request.LetterSpacing * 4f),
             request.WordBreak,
-            request.OverflowWrap);
+            request.OverflowWrap,
+            request.FontStyle);
 
         lock (_lock)
         {
@@ -421,7 +423,8 @@ internal sealed class ManagedFallbackTextEngine : IGpuTextEngine, ITextMeasurer
                 return cached;
             }
 
-            var primaryFace = ResolveFaceLocked(family, request.FontWeight, TextFontStyle.Normal);
+            var textFontStyle = request.FontStyle == CssFontStyle.Italic ? TextFontStyle.Italic : TextFontStyle.Normal;
+            var primaryFace = ResolveFaceLocked(family, request.FontWeight, textFontStyle);
             TextMetrics result;
             if (primaryFace is null)
             {
@@ -1388,6 +1391,7 @@ internal sealed class ManagedFallbackTextEngine : IGpuTextEngine, ITextMeasurer
             return new TextMetrics(0f, lineHeight, baseline, 1, 0f, 0f);
         }
 
+        var textFontStyle = request.FontStyle == CssFontStyle.Italic ? TextFontStyle.Italic : TextFontStyle.Normal;
         var clusters = _clusterScratch;
         clusters.Clear();
         AppendTextRunClustersLocked(
@@ -1395,7 +1399,7 @@ internal sealed class ManagedFallbackTextEngine : IGpuTextEngine, ITextMeasurer
             0,
             fontSize,
             request.FontWeight,
-            TextFontStyle.Normal,
+            textFontStyle,
             family,
             explicitFallbackChain: null,
             0xFFFF_FFFFu,

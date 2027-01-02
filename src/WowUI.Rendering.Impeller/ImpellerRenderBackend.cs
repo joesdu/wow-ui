@@ -98,7 +98,8 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         int MaxWidthQuarterPx,
         float LetterSpacing,
         CssWordBreak WordBreak,
-        CssOverflowWrap OverflowWrap);
+        CssOverflowWrap OverflowWrap,
+        CssFontStyle FontStyle);
     private readonly record struct SingleLineParagraphKey(string Text, float FontSize, uint ColorRgba);
     private readonly record struct CachedNativeLayer(
         uint Version,
@@ -4182,6 +4183,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         }
 
         var style = request.FontWeight != 400
+            || request.FontStyle != CssFontStyle.Normal
             || request.LineHeight > 0f
             || !string.IsNullOrEmpty(request.FontFamily)
             || request.LetterSpacing != 0f
@@ -4190,6 +4192,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
             ? new TextParagraphStyle
             {
                 FontWeight = request.FontWeight,
+                FontStyle = request.FontStyle == CssFontStyle.Italic ? TextFontStyle.Italic : TextFontStyle.Normal,
                 LineHeight = request.LineHeight,
                 FontFamily = request.FontFamily,
                 LetterSpacing = request.LetterSpacing,
@@ -4360,12 +4363,16 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var align = style?.Alignment ?? TextAlignment.Left;
+        var letterSpacing = style?.LetterSpacing ?? 0f;
+        var wordBreak = style?.WordBreak ?? CssWordBreak.Normal;
+        var overflowWrap = style?.OverflowWrap ?? CssOverflowWrap.Normal;
+        var cssFontStyle = style?.FontStyle == TextFontStyle.Italic ? CssFontStyle.Italic : CssFontStyle.Normal;
         var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
         var layoutWidth = hasConstraint ? MathF.Ceiling(maxWidth) : UnconstrainedParagraphWidth;
 
         if (string.IsNullOrEmpty(text))
         {
-            var emptyReq = new TextMeasureRequest(string.Empty, baseSize, float.PositiveInfinity, baseWeight, baseLineHeight, family);
+            var emptyReq = new TextMeasureRequest(string.Empty, baseSize, float.PositiveInfinity, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, cssFontStyle);
             var emptyMetrics = MeasureTextCached(in emptyReq);
             var lineH = emptyMetrics.Height > 0f ? emptyMetrics.Height : baseSize * 1.4f;
             var emptyX = EstimatedTextCaretMeasurer.ComputeAlignedLineLeft(0f, maxWidth, align);
@@ -4377,10 +4384,10 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         // Single-line unconstrained fast path when there are no newlines and text fits inside maxWidth.
         if (text.IndexOf('\n') < 0)
         {
-            var fullW = EstimatedTextCaretMeasurer.MeasureUnwrappedWidth(_textMeasurer, text, baseSize, baseWeight, baseLineHeight, family);
+            var fullW = EstimatedTextCaretMeasurer.MeasureUnwrappedWidth(_textMeasurer, text, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, cssFontStyle);
             if (!hasConstraint || fullW <= layoutWidth)
             {
-                var lineReq = new TextMeasureRequest(text, baseSize, layoutWidth, baseWeight, baseLineHeight, family);
+                var lineReq = new TextMeasureRequest(text, baseSize, layoutWidth, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, cssFontStyle);
                 var lineMetricsSingle = MeasureTextCached(in lineReq);
                 var lineH = lineMetricsSingle.Height > 0f ? lineMetricsSingle.Height : baseSize * 1.4f;
                 var left = EstimatedTextCaretMeasurer.ComputeAlignedLineLeft(fullW, maxWidth, align);
@@ -4388,7 +4395,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                     ? 0f
                     : (clamped == text.Length
                         ? fullW
-                        : EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, 0, clamped, baseSize, baseWeight, baseLineHeight, family));
+                        : EstimatedTextCaretMeasurer.MeasureCaretAdvanceInLine(_textMeasurer, text, 0, text.Length, clamped, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, cssFontStyle));
                 return new TextCaretGeometry(left + offsetX, 0f, lineH, lineH);
             }
         }
@@ -4464,15 +4471,20 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         }
         else
         {
-            var prefixX = EstimatedTextCaretMeasurer.MeasurePrefixWidth(
+            var prefixX = EstimatedTextCaretMeasurer.MeasureCaretAdvanceInLine(
                 _textMeasurer,
                 text,
                 lineStartUtf16,
-                Math.Max(0, clamped - lineStartUtf16),
+                lineEndUtf16,
+                clamped,
                 baseSize,
                 baseWeight,
                 baseLineHeight,
-                family);
+                family,
+                letterSpacing,
+                wordBreak,
+                overflowWrap,
+                cssFontStyle);
             caretX = chosenLeft + prefixX;
         }
 
@@ -4499,20 +4511,24 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var align = style?.Alignment ?? TextAlignment.Left;
+        var letterSpacing = style?.LetterSpacing ?? 0f;
+        var wordBreak = style?.WordBreak ?? CssWordBreak.Normal;
+        var overflowWrap = style?.OverflowWrap ?? CssOverflowWrap.Normal;
+        var cssFontStyle = style?.FontStyle == TextFontStyle.Italic ? CssFontStyle.Italic : CssFontStyle.Normal;
         var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
         var layoutWidth = hasConstraint ? MathF.Ceiling(maxWidth) : UnconstrainedParagraphWidth;
 
         if (text.IndexOf('\n') < 0)
         {
-            var fullW = EstimatedTextCaretMeasurer.MeasureUnwrappedWidth(_textMeasurer, text, baseSize, baseWeight, baseLineHeight, family);
+            var fullW = EstimatedTextCaretMeasurer.MeasureUnwrappedWidth(_textMeasurer, text, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, cssFontStyle);
             if (!hasConstraint || fullW <= layoutWidth)
             {
-                var lineReq = new TextMeasureRequest(text, baseSize, layoutWidth, baseWeight, baseLineHeight, family);
+                var lineReq = new TextMeasureRequest(text, baseSize, layoutWidth, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, cssFontStyle);
                 var lineM = MeasureTextCached(in lineReq);
                 var lineH = lineM.Height > 0f ? lineM.Height : baseSize * 1.4f;
                 var left = EstimatedTextCaretMeasurer.ComputeAlignedLineLeft(fullW, maxWidth, align);
-                var x0 = start == 0 ? 0f : EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, 0, start, baseSize, baseWeight, baseLineHeight, family);
-                var x1 = end == text.Length ? fullW : EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, 0, end, baseSize, baseWeight, baseLineHeight, family);
+                var x0 = start == 0 ? 0f : EstimatedTextCaretMeasurer.MeasureCaretAdvanceInLine(_textMeasurer, text, 0, text.Length, start, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, cssFontStyle);
+                var x1 = end == text.Length ? fullW : EstimatedTextCaretMeasurer.MeasureCaretAdvanceInLine(_textMeasurer, text, 0, text.Length, end, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, cssFontStyle);
                 destination[0] = new LayoutRect(left + x0, 0f, MathF.Max(1f, x1 - x0), lineH);
                 return 1;
             }
@@ -4551,10 +4567,10 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                 var segEnd = Math.Min(end, e16);
                 var x0 = segStart <= s16
                     ? 0f
-                    : EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, s16, segStart - s16, baseSize, baseWeight, baseLineHeight, family);
+                    : EstimatedTextCaretMeasurer.MeasureCaretAdvanceInLine(_textMeasurer, text, s16, e16, segStart, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, cssFontStyle);
                 var x1 = segEnd >= e16 && (segEnd == 0 || !char.IsWhiteSpace(text[segEnd - 1]))
                     ? w
-                    : EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, s16, Math.Max(0, segEnd - s16), baseSize, baseWeight, baseLineHeight, family);
+                    : EstimatedTextCaretMeasurer.MeasureCaretAdvanceInLine(_textMeasurer, text, s16, e16, segEnd, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, cssFontStyle);
                 var rectW = MathF.Max(end > e16 ? baseSize * 0.35f : 1f, x1 - x0);
                 destination[written++] = new LayoutRect(left + x0, accTop, rectW, h);
             }
@@ -4579,6 +4595,10 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
+        var letterSpacing = style?.LetterSpacing ?? 0f;
+        var wordBreak = style?.WordBreak ?? CssWordBreak.Normal;
+        var overflowWrap = style?.OverflowWrap ?? CssOverflowWrap.Normal;
+        var cssFontStyle = style?.FontStyle == TextFontStyle.Italic ? CssFontStyle.Italic : CssFontStyle.Normal;
         var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
         var layoutWidth = hasConstraint ? MathF.Ceiling(maxWidth) : UnconstrainedParagraphWidth;
 
@@ -4599,6 +4619,7 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
         var chosenStart16 = 0;
         var chosenEnd16 = text.Length;
         var chosenLeft = 0f;
+        var chosenWidth = 0f;
         for (var i = 0; i < lineCount; i++)
         {
             var idx = (ulong)i;
@@ -4609,31 +4630,27 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                 chosenStart16 = Utf8ToUtf16Offset(text, (int)lineMetrics.GetCodeUnitStartIndex(idx));
                 chosenEnd16 = Utf8ToUtf16Offset(text, (int)lineMetrics.GetCodeUnitEndIndex(idx));
                 chosenLeft = SanitizeNonNegative((float)lineMetrics.GetLeft(idx));
+                chosenWidth = SanitizeNonNegative((float)lineMetrics.GetWidth(idx));
                 break;
             }
             accTop += h;
         }
 
-        var localX = x - chosenLeft;
-        if (localX <= 0f || chosenEnd16 <= chosenStart16) return chosenStart16;
-
-        var prevIndex = chosenStart16;
-        var prevX = 0f;
-        var span = text.AsSpan();
-        while (prevIndex < chosenEnd16)
-        {
-            var step = Math.Max(1, StringInfo.GetNextTextElementLength(span[prevIndex..chosenEnd16]));
-            var nextIndex = Math.Min(chosenEnd16, prevIndex + step);
-            var nextX = EstimatedTextCaretMeasurer.MeasurePrefixWidth(_textMeasurer, text, chosenStart16, nextIndex - chosenStart16, baseSize, baseWeight, baseLineHeight, family);
-            if (localX < (prevX + nextX) * 0.5f)
-            {
-                return prevIndex;
-            }
-            prevIndex = nextIndex;
-            prevX = nextX;
-        }
-
-        return chosenEnd16;
+        return EstimatedTextCaretMeasurer.HitTestLineCaretIndex(
+            _textMeasurer,
+            text,
+            chosenStart16,
+            chosenEnd16,
+            chosenWidth,
+            x - chosenLeft,
+            baseSize,
+            baseWeight,
+            baseLineHeight,
+            family,
+            letterSpacing,
+            wordBreak,
+            overflowWrap,
+            cssFontStyle);
     }
 
     private static int Utf16ToUtf8Offset(string text, int utf16Index)
@@ -4717,7 +4734,8 @@ public sealed partial class ImpellerRenderBackend : IRenderBackend, IRichTextMea
                 widthBucket,
                 request.LetterSpacing,
                 request.WordBreak,
-                request.OverflowWrap);
+                request.OverflowWrap,
+                request.FontStyle);
 
             lock (_metricsCacheLock)
             {

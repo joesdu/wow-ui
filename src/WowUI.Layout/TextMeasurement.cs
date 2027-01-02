@@ -13,7 +13,8 @@ public readonly record struct TextMeasureRequest(
     string? FontFamily = null,
     float LetterSpacing = 0f,
     CssWordBreak WordBreak = CssWordBreak.Normal,
-    CssOverflowWrap OverflowWrap = CssOverflowWrap.Normal);
+    CssOverflowWrap OverflowWrap = CssOverflowWrap.Normal,
+    CssFontStyle FontStyle = CssFontStyle.Normal);
 
 /// <summary>Measured typography geometry returned by an <see cref="ITextMeasurer"/> implementation.</summary>
 public readonly record struct TextMetrics(
@@ -152,6 +153,20 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
             MaxIntrinsicWidth: maxIntrinsic);
     }
 
+    /// <summary>
+    /// Zero-allocation span width estimation (including trailing whitespace and CSS <c>letter-spacing</c>)
+    /// used by headless layout and caret/selection hit-testing without allocating substrings.
+    /// </summary>
+    public static float MeasureUnwrappedSpan(ReadOnlySpan<char> span, float fontSize, float letterSpacing = 0f)
+    {
+        if (span.IsEmpty)
+        {
+            return 0f;
+        }
+        var effectiveSize = fontSize > 0f ? fontSize : 14f;
+        return MeasureSpanWidthWithSpacing(span, effectiveSize, letterSpacing);
+    }
+
     private static float MeasureSpanWidthWithSpacing(ReadOnlySpan<char> span, float fontSize, float letterSpacing)
     {
         var w = MeasureSpanWidth(span, fontSize);
@@ -234,15 +249,15 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
                 {
                     while (i < line.Length && char.IsWhiteSpace(line[i])) i++;
                 }
-                else if (IsWideCharacter(ch) && wordBreak != CssWordBreak.KeepAll)
+                else if (wordBreak != CssWordBreak.KeepAll && IsBreakableWideAt(line, i, out var wideStep))
                 {
-                    i += GetNextCodePointLength(line, i);
+                    i += wideStep;
                 }
                 else
                 {
                     while (i < line.Length
                         && !char.IsWhiteSpace(line[i])
-                        && (wordBreak == CssWordBreak.KeepAll || !IsWideCharacter(line[i]))
+                        && (wordBreak == CssWordBreak.KeepAll || !IsBreakableWideAt(line, i, out _))
                         && TryReadEmojiClusterLength(line, i) == 0)
                     {
                         i += GetNextCodePointLength(line, i);
@@ -253,6 +268,7 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
             var token = line[tokenStart..i];
             var tokenWidth = isSingleEmojiCluster ? fontSize : MeasureSpanWidthWithSpacing(token, fontSize, letterSpacing);
             var isWhitespaceToken = !isSingleEmojiCluster && char.IsWhiteSpace(token[0]);
+            var interTokenSpacing = currentLineWidth > 0f ? letterSpacing : 0f;
             _ = overflowWrap;
 
             if (currentLineWidth == 0f)
@@ -263,12 +279,12 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
                 }
                 else
                 {
-                    BreakLongToken(token, fontSize, maxWidth, ref currentLineWidth, ref totalLines, ref longestLine);
+                    BreakLongToken(token, fontSize, letterSpacing, maxWidth, ref currentLineWidth, ref totalLines, ref longestLine);
                 }
             }
-            else if (currentLineWidth + tokenWidth <= maxWidth)
+            else if (currentLineWidth + interTokenSpacing + tokenWidth <= maxWidth)
             {
-                currentLineWidth += tokenWidth;
+                currentLineWidth = MathF.Max(0f, currentLineWidth + interTokenSpacing + tokenWidth);
             }
             else
             {
@@ -284,7 +300,7 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
                     }
                     else
                     {
-                        BreakLongToken(token, fontSize, maxWidth, ref currentLineWidth, ref totalLines, ref longestLine);
+                        BreakLongToken(token, fontSize, letterSpacing, maxWidth, ref currentLineWidth, ref totalLines, ref longestLine);
                     }
                 }
             }
@@ -297,6 +313,7 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
     private static void BreakLongToken(
         ReadOnlySpan<char> token,
         float fontSize,
+        float letterSpacing,
         float maxWidth,
         ref float currentLineWidth,
         ref int totalLines,
@@ -321,7 +338,8 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
                     : EstimateCharWidth(token[c], fontSize);
             }
 
-            if (currentLineWidth > 0f && currentLineWidth + cw > maxWidth)
+            var addW = currentLineWidth > 0f ? (cw + letterSpacing) : cw;
+            if (currentLineWidth > 0f && currentLineWidth + addW > maxWidth + 0.01f)
             {
                 totalLines++;
                 if (currentLineWidth > longestLine) longestLine = currentLineWidth;
@@ -329,7 +347,7 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
             }
             else
             {
-                currentLineWidth += cw;
+                currentLineWidth = MathF.Max(0f, currentLineWidth + addW);
             }
 
             c += step;
@@ -383,13 +401,13 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
                 current = 0f;
                 i++;
             }
-            else if (IsWideCharacter(ch))
+            else if (IsBreakableWideAt(span, i, out var wideStep))
             {
                 if (current > maxToken) maxToken = current;
                 current = 0f;
                 var wide = fontSize;
                 if (wide > maxToken) maxToken = wide;
-                i++;
+                i += wideStep;
             }
             else
             {
@@ -423,7 +441,28 @@ public sealed class EstimatedTextMeasurer : ITextMeasurer
     }
 
     private static bool IsWideCharacter(char ch)
-        => ch is >= '\u2E80' and <= '\uFFEF';
+        => ch is >= '\u2E80' and <= '\uFFEF' && !char.IsSurrogate(ch);
+
+    private static bool IsBreakableWideAt(ReadOnlySpan<char> span, int index, out int charLen)
+    {
+        var ch = span[index];
+        if (IsWideCharacter(ch))
+        {
+            charLen = 1;
+            return true;
+        }
+        if (char.IsHighSurrogate(ch) && index + 1 < span.Length && char.IsLowSurrogate(span[index + 1]))
+        {
+            var cp = char.ConvertToUtf32(ch, span[index + 1]);
+            if (cp is >= 0x20000 and <= 0x3FFFF)
+            {
+                charLen = 2;
+                return true;
+            }
+        }
+        charLen = 1;
+        return false;
+    }
 
     private static int GetNextCodePointLength(ReadOnlySpan<char> span, int index)
         => char.IsHighSurrogate(span[index]) && index + 1 < span.Length && char.IsLowSurrogate(span[index + 1]) ? 2 : 1;

@@ -100,7 +100,8 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         string Family,
         int LetterSpacingQuarterPx,
         CssWordBreak WordBreak,
-        CssOverflowWrap OverflowWrap);
+        CssOverflowWrap OverflowWrap,
+        CssFontStyle FontStyle);
 
     private readonly record struct RichMeasureCacheKey(
         string Text,
@@ -377,7 +378,8 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
             family,
             (int)MathF.Round(request.LetterSpacing * 4f),
             request.WordBreak,
-            request.OverflowWrap);
+            request.OverflowWrap,
+            request.FontStyle);
 
         lock (_lock)
         {
@@ -1130,7 +1132,8 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
         string family,
         bool hasMaxWidth)
     {
-        var baseFont = GetOrCreateLogicalFontLocked(family, fontSize, request.FontWeight, TextFontStyle.Normal);
+        var fontStyle = request.FontStyle == CssFontStyle.Italic ? TextFontStyle.Italic : TextFontStyle.Normal;
+        var baseFont = GetOrCreateLogicalFontLocked(family, fontSize, request.FontWeight, fontStyle);
         var naturalLineH = baseFont.Ascent + baseFont.Descent + baseFont.Leading;
         var lineHeight = request.LineHeight > 0f
             ? fontSize * request.LineHeight
@@ -1149,7 +1152,7 @@ internal sealed unsafe partial class AppleCoreTextEngine : IGpuTextEngine, IText
             0,
             fontSize,
             request.FontWeight,
-            TextFontStyle.Normal,
+            fontStyle,
             family,
             explicitFallbackChain: null,
             0xFFFF_FFFFu,

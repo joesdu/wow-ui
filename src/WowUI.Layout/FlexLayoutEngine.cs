@@ -2702,13 +2702,14 @@ public sealed class FlexLayoutEngine(ITextMeasurer? textMeasurer = null)
         {
             effectiveMaxWidth = float.PositiveInfinity;
         }
+        var cssFontStyle = CssFontStyle.Normal;
         var letterSpacing = 0f;
         var wordBreak = CssWordBreak.Normal;
         var overflowWrap = CssOverflowWrap.Normal;
         if (StyleResolver.TryGetComputedTypographyExtras(
                 arena,
                 node,
-                out _,
+                out cssFontStyle,
                 out _,
                 out _,
                 out var textTransform,
@@ -2755,7 +2756,8 @@ public sealed class FlexLayoutEngine(ITextMeasurer? textMeasurer = null)
             FontFamily: fontFamily,
             LetterSpacing: letterSpacing,
             WordBreak: wordBreak,
-            OverflowWrap: overflowWrap);
+            OverflowWrap: overflowWrap,
+            FontStyle: cssFontStyle);
         return _textMeasurer.Measure(in req);
     }
 

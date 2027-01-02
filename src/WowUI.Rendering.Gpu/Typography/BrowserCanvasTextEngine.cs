@@ -74,7 +74,8 @@ internal sealed class BrowserCanvasTextEngine : IGpuTextEngine, ITextMeasurer
         string Family,
         int LetterSpacingQuarterPx,
         CssWordBreak WordBreak,
-        CssOverflowWrap OverflowWrap);
+        CssOverflowWrap OverflowWrap,
+        CssFontStyle FontStyle);
 
     private readonly record struct RichMeasureCacheKey(
         string Text,
@@ -285,7 +286,8 @@ internal sealed class BrowserCanvasTextEngine : IGpuTextEngine, ITextMeasurer
                 normalizedFamily,
                 (int)MathF.Round(request.LetterSpacing * 4f),
                 request.WordBreak,
-                request.OverflowWrap);
+                request.OverflowWrap,
+                request.FontStyle);
 
             if (_measureCache.TryGetValue(cacheKey, out var cached))
             {
@@ -997,11 +999,13 @@ internal sealed class BrowserCanvasTextEngine : IGpuTextEngine, ITextMeasurer
         float fontSize,
         string family)
     {
+        var isItalic = request.FontStyle == CssFontStyle.Italic;
+        var fontStyle = isItalic ? TextFontStyle.Italic : TextFontStyle.Normal;
         ResolveLineMetricsLocked(
             family,
             fontSize,
             request.FontWeight,
-            isItalic: false,
+            isItalic,
             request.LineHeight,
             out var lineHeight,
             out var baseline);
@@ -1018,7 +1022,7 @@ internal sealed class BrowserCanvasTextEngine : IGpuTextEngine, ITextMeasurer
             baseUtf16Offset: 0,
             fontSize,
             request.FontWeight,
-            TextFontStyle.Normal,
+            fontStyle,
             family,
             colorRgba: 0xFFFF_FFFFu,
             backgroundRgba: 0u,

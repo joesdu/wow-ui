@@ -356,7 +356,11 @@ public static class EstimatedTextCaretMeasurer
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var align = style?.Alignment ?? TextAlignment.Left;
-        var singleLineHeight = MeasureSingleLineHeight(effectiveMeasurer, baseSize, baseWeight, baseLineHeight, family);
+        var letterSpacing = style?.LetterSpacing ?? 0f;
+        var wordBreak = style?.WordBreak ?? CssWordBreak.Normal;
+        var overflowWrap = style?.OverflowWrap ?? CssOverflowWrap.Normal;
+        var fontStyle = ToCssFontStyle(style?.FontStyle ?? TextFontStyle.Normal);
+        var singleLineHeight = MeasureSingleLineHeight(effectiveMeasurer, baseSize, baseWeight, baseLineHeight, family, fontStyle);
 
         if (string.IsNullOrEmpty(text))
         {
@@ -369,7 +373,7 @@ public static class EstimatedTextCaretMeasurer
         // Single-line fast path (zero line-list allocation when no newline and fits within maxWidth).
         if (text.IndexOf('\n') < 0)
         {
-            var fullW = MeasureUnwrappedWidth(effectiveMeasurer, text, baseSize, baseWeight, baseLineHeight, family);
+            var fullW = MeasureUnwrappedWidth(effectiveMeasurer, text, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, fontStyle);
             var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
             if (!hasConstraint || fullW <= maxWidth)
             {
@@ -378,12 +382,12 @@ public static class EstimatedTextCaretMeasurer
                     ? 0f
                     : (clamped == text.Length
                         ? fullW
-                        : MeasurePrefixWidth(effectiveMeasurer, text, 0, clamped, baseSize, baseWeight, baseLineHeight, family));
+                        : MeasureCaretAdvanceInLine(effectiveMeasurer, text, 0, text.Length, clamped, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, fontStyle));
                 return new TextCaretGeometry(left + offsetX, 0f, singleLineHeight, singleLineHeight);
             }
         }
 
-        var lines = BuildWrappedLines(text, baseSize, maxWidth, baseWeight, baseLineHeight, family, align, singleLineHeight, effectiveMeasurer);
+        var lines = BuildWrappedLines(text, baseSize, maxWidth, baseWeight, baseLineHeight, family, align, singleLineHeight, effectiveMeasurer, letterSpacing, wordBreak, overflowWrap, fontStyle);
         var paraHeight = lines.Count * singleLineHeight;
 
         var lineIdx = FindLineForOffset(lines, clamped, text);
@@ -392,7 +396,7 @@ public static class EstimatedTextCaretMeasurer
             ? 0f
             : (clamped >= line.End
                 ? line.Width
-                : MeasurePrefixWidth(effectiveMeasurer, text, line.Start, clamped - line.Start, baseSize, baseWeight, baseLineHeight, family));
+                : MeasureCaretAdvanceInLine(effectiveMeasurer, text, line.Start, line.End, clamped, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, fontStyle));
 
         return new TextCaretGeometry(line.Left + xOffset, line.Top, line.Height, paraHeight);
     }
@@ -420,23 +424,27 @@ public static class EstimatedTextCaretMeasurer
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var align = style?.Alignment ?? TextAlignment.Left;
-        var singleLineHeight = MeasureSingleLineHeight(effectiveMeasurer, baseSize, baseWeight, baseLineHeight, family);
+        var letterSpacing = style?.LetterSpacing ?? 0f;
+        var wordBreak = style?.WordBreak ?? CssWordBreak.Normal;
+        var overflowWrap = style?.OverflowWrap ?? CssOverflowWrap.Normal;
+        var fontStyle = ToCssFontStyle(style?.FontStyle ?? TextFontStyle.Normal);
+        var singleLineHeight = MeasureSingleLineHeight(effectiveMeasurer, baseSize, baseWeight, baseLineHeight, family, fontStyle);
 
         if (text.IndexOf('\n') < 0)
         {
-            var fullW = MeasureUnwrappedWidth(effectiveMeasurer, text, baseSize, baseWeight, baseLineHeight, family);
+            var fullW = MeasureUnwrappedWidth(effectiveMeasurer, text, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, fontStyle);
             var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
             if (!hasConstraint || fullW <= maxWidth)
             {
                 var left = ComputeAlignedLineLeft(fullW, maxWidth, align);
-                var x0 = start == 0 ? 0f : MeasurePrefixWidth(effectiveMeasurer, text, 0, start, baseSize, baseWeight, baseLineHeight, family);
-                var x1 = end == text.Length ? fullW : MeasurePrefixWidth(effectiveMeasurer, text, 0, end, baseSize, baseWeight, baseLineHeight, family);
+                var x0 = start == 0 ? 0f : MeasureCaretAdvanceInLine(effectiveMeasurer, text, 0, text.Length, start, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, fontStyle);
+                var x1 = end == text.Length ? fullW : MeasureCaretAdvanceInLine(effectiveMeasurer, text, 0, text.Length, end, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, fontStyle);
                 destination[0] = new LayoutRect(left + x0, 0f, MathF.Max(1f, x1 - x0), singleLineHeight);
                 return 1;
             }
         }
 
-        var lines = BuildWrappedLines(text, baseSize, maxWidth, baseWeight, baseLineHeight, family, align, singleLineHeight, effectiveMeasurer);
+        var lines = BuildWrappedLines(text, baseSize, maxWidth, baseWeight, baseLineHeight, family, align, singleLineHeight, effectiveMeasurer, letterSpacing, wordBreak, overflowWrap, fontStyle);
         var written = 0;
         for (var i = 0; i < lines.Count && written < destination.Length; i++)
         {
@@ -448,10 +456,10 @@ public static class EstimatedTextCaretMeasurer
             var segEnd = Math.Min(end, line.End);
             var x0 = segStart <= line.Start
                 ? 0f
-                : MeasurePrefixWidth(effectiveMeasurer, text, line.Start, segStart - line.Start, baseSize, baseWeight, baseLineHeight, family);
+                : MeasureCaretAdvanceInLine(effectiveMeasurer, text, line.Start, line.End, segStart, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, fontStyle);
             var x1 = segEnd >= line.End
                 ? line.Width
-                : MeasurePrefixWidth(effectiveMeasurer, text, line.Start, segEnd - line.Start, baseSize, baseWeight, baseLineHeight, family);
+                : MeasureCaretAdvanceInLine(effectiveMeasurer, text, line.Start, line.End, segEnd, baseSize, baseWeight, baseLineHeight, family, letterSpacing, wordBreak, overflowWrap, fontStyle);
             var width = MathF.Max(end > line.End ? baseSize * 0.35f : 1f, x1 - x0);
             destination[written++] = new LayoutRect(line.Left + x0, line.Top, width, line.Height);
         }
@@ -477,9 +485,13 @@ public static class EstimatedTextCaretMeasurer
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
         var align = style?.Alignment ?? TextAlignment.Left;
-        var singleLineHeight = MeasureSingleLineHeight(effectiveMeasurer, baseSize, baseWeight, baseLineHeight, family);
+        var letterSpacing = style?.LetterSpacing ?? 0f;
+        var wordBreak = style?.WordBreak ?? CssWordBreak.Normal;
+        var overflowWrap = style?.OverflowWrap ?? CssOverflowWrap.Normal;
+        var fontStyle = ToCssFontStyle(style?.FontStyle ?? TextFontStyle.Normal);
+        var singleLineHeight = MeasureSingleLineHeight(effectiveMeasurer, baseSize, baseWeight, baseLineHeight, family, fontStyle);
 
-        var lines = BuildWrappedLines(text, baseSize, maxWidth, baseWeight, baseLineHeight, family, align, singleLineHeight, effectiveMeasurer);
+        var lines = BuildWrappedLines(text, baseSize, maxWidth, baseWeight, baseLineHeight, family, align, singleLineHeight, effectiveMeasurer, letterSpacing, wordBreak, overflowWrap, fontStyle);
         if (lines.Count == 0) return 0;
 
         var lineIdx = y <= 0f
@@ -487,26 +499,87 @@ public static class EstimatedTextCaretMeasurer
             : Math.Clamp((int)(y / MathF.Max(1f, singleLineHeight)), 0, lines.Count - 1);
         var line = lines[lineIdx];
 
-        var localX = x - line.Left;
-        if (localX <= 0f || line.End <= line.Start) return line.Start;
+        return HitTestLineCaretIndex(
+            effectiveMeasurer,
+            text,
+            line.Start,
+            line.End,
+            line.Width,
+            x - line.Left,
+            baseSize,
+            baseWeight,
+            baseLineHeight,
+            family,
+            letterSpacing,
+            wordBreak,
+            overflowWrap,
+            fontStyle);
+    }
 
-        var prevIndex = line.Start;
-        var prevX = 0f;
-        var span = text.AsSpan();
-        while (prevIndex < line.End)
+    /// <summary>
+    /// Binary-searches (<c>O(log L)</c>) the closest grapheme-aligned UTF-16 caret offset for line-local X coordinate
+    /// <paramref name="localX"/> within <c>text[lineStart..lineEnd]</c>.
+    /// </summary>
+    public static int HitTestLineCaretIndex(
+        ITextMeasurer measurer,
+        string text,
+        int lineStart,
+        int lineEnd,
+        float lineWidth,
+        float localX,
+        float fontSize,
+        int fontWeight,
+        float lineHeight,
+        string? fontFamily,
+        float letterSpacing = 0f,
+        CssWordBreak wordBreak = CssWordBreak.Normal,
+        CssOverflowWrap overflowWrap = CssOverflowWrap.Normal,
+        CssFontStyle fontStyle = CssFontStyle.Normal)
+    {
+        if (localX <= 0f || lineEnd <= lineStart) return lineStart;
+        var totalW = lineWidth > 0f
+            ? lineWidth
+            : MeasurePrefixWidth(measurer, text, lineStart, lineEnd - lineStart, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
+        if (localX >= totalW)
         {
-            var step = Math.Max(1, StringInfo.GetNextTextElementLength(span[prevIndex..line.End]));
-            var nextIndex = Math.Min(line.End, prevIndex + step);
-            var nextX = MeasurePrefixWidth(effectiveMeasurer, text, line.Start, nextIndex - line.Start, baseSize, baseWeight, baseLineHeight, family);
-            if (localX < (prevX + nextX) * 0.5f)
-            {
-                return prevIndex;
-            }
-            prevIndex = nextIndex;
-            prevX = nextX;
+            var prevBeforeEnd = PreviousGraphemeBoundaryInLine(text, lineStart, lineEnd);
+            var prevX = prevBeforeEnd <= lineStart
+                ? 0f
+                : MeasureCaretAdvanceInLine(measurer, text, lineStart, lineEnd, prevBeforeEnd, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
+            return localX < (prevX + totalW) * 0.5f ? prevBeforeEnd : lineEnd;
         }
 
-        return line.End;
+        var lo = lineStart;
+        var hi = lineEnd;
+        var loX = 0f;
+        var hiX = totalW;
+        while (lo < hi)
+        {
+            var probe = lo + ((hi - lo) >> 1);
+            var mid = SnapToGraphemeBoundaryInLine(text, lineStart, lineEnd, probe);
+            if (mid <= lo)
+            {
+                mid = NextGraphemeBoundaryInLine(text, lineEnd, lo);
+            }
+            if (mid >= hi)
+            {
+                return localX < (loX + hiX) * 0.5f ? lo : hi;
+            }
+
+            var midX = MeasureCaretAdvanceInLine(measurer, text, lineStart, lineEnd, mid, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
+            if (localX < midX)
+            {
+                hi = mid;
+                hiX = midX;
+            }
+            else
+            {
+                lo = mid;
+                loX = midX;
+            }
+        }
+
+        return lo;
     }
 
     /// <summary>Computes the horizontal origin offset for a line of <paramref name="lineWidth"/> inside <paramref name="maxWidth"/> under <paramref name="alignment"/>.</summary>
@@ -521,41 +594,115 @@ public static class EstimatedTextCaretMeasurer
         };
     }
 
-    private static float MeasureSingleLineHeight(ITextMeasurer measurer, float fontSize, int fontWeight, float lineHeight, string? fontFamily)
+    internal static CssFontStyle ToCssFontStyle(TextFontStyle fontStyle)
+        => fontStyle == TextFontStyle.Italic ? CssFontStyle.Italic : CssFontStyle.Normal;
+
+    private static float MeasureSingleLineHeight(
+        ITextMeasurer measurer,
+        float fontSize,
+        int fontWeight,
+        float lineHeight,
+        string? fontFamily,
+        CssFontStyle fontStyle = CssFontStyle.Normal)
     {
-        var req = new TextMeasureRequest(string.Empty, fontSize, float.PositiveInfinity, fontWeight, lineHeight, fontFamily);
+        var req = new TextMeasureRequest(
+            string.Empty,
+            fontSize,
+            float.PositiveInfinity,
+            fontWeight,
+            lineHeight,
+            fontFamily,
+            FontStyle: fontStyle);
         var metrics = measurer.Measure(in req);
         return metrics.Height > 0f ? metrics.Height : (lineHeight > 0f ? fontSize * lineHeight : fontSize * 1.4f);
     }
 
     /// <summary>Measures the exact advance width of a single unwrapped run including any trailing whitespace.</summary>
-    public static float MeasureUnwrappedWidth(ITextMeasurer measurer, string text, float fontSize, int fontWeight, float lineHeight, string? fontFamily)
+    public static float MeasureUnwrappedWidth(
+        ITextMeasurer measurer,
+        string text,
+        float fontSize,
+        int fontWeight,
+        float lineHeight,
+        string? fontFamily,
+        float letterSpacing = 0f,
+        CssWordBreak wordBreak = CssWordBreak.Normal,
+        CssOverflowWrap overflowWrap = CssOverflowWrap.Normal,
+        CssFontStyle fontStyle = CssFontStyle.Normal)
     {
         if (string.IsNullOrEmpty(text)) return 0f;
+        if (measurer is EstimatedTextMeasurer)
+        {
+            return EstimatedTextMeasurer.MeasureUnwrappedSpan(text.AsSpan(), fontSize, letterSpacing);
+        }
+
         if (char.IsWhiteSpace(text[^1]))
         {
             // Appending a visible sentinel guarantees trailing spaces are never trimmed by native paragraph measurers.
-            var probeReq = new TextMeasureRequest(text + "i", fontSize, float.PositiveInfinity, fontWeight, lineHeight, fontFamily);
-            var sentinelReq = new TextMeasureRequest("i", fontSize, float.PositiveInfinity, fontWeight, lineHeight, fontFamily);
+            var probeReq = new TextMeasureRequest(text + "i", fontSize, float.PositiveInfinity, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
+            var sentinelReq = new TextMeasureRequest("i", fontSize, float.PositiveInfinity, fontWeight, lineHeight, fontFamily, 0f, wordBreak, overflowWrap, fontStyle);
             var withProbe = measurer.Measure(in probeReq);
             var onlyProbe = measurer.Measure(in sentinelReq);
-            return MathF.Max(0f, MathF.Max(withProbe.Width, withProbe.MaxIntrinsicWidth) - MathF.Max(onlyProbe.Width, onlyProbe.MaxIntrinsicWidth));
+            return MathF.Max(0f, MathF.Max(withProbe.Width, withProbe.MaxIntrinsicWidth) - MathF.Max(onlyProbe.Width, onlyProbe.MaxIntrinsicWidth) - letterSpacing);
         }
 
-        var req = new TextMeasureRequest(text, fontSize, float.PositiveInfinity, fontWeight, lineHeight, fontFamily);
+        var req = new TextMeasureRequest(text, fontSize, float.PositiveInfinity, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
         var m = measurer.Measure(in req);
         return MathF.Max(m.Width, m.MaxIntrinsicWidth);
     }
 
     /// <summary>Measures the advance width of substring <c>text[start..(start+length)]</c> without trailing-whitespace trimming.</summary>
-    public static float MeasurePrefixWidth(ITextMeasurer measurer, string text, int start, int length, float fontSize, int fontWeight, float lineHeight, string? fontFamily)
+    public static float MeasurePrefixWidth(
+        ITextMeasurer measurer,
+        string text,
+        int start,
+        int length,
+        float fontSize,
+        int fontWeight,
+        float lineHeight,
+        string? fontFamily,
+        float letterSpacing = 0f,
+        CssWordBreak wordBreak = CssWordBreak.Normal,
+        CssOverflowWrap overflowWrap = CssOverflowWrap.Normal,
+        CssFontStyle fontStyle = CssFontStyle.Normal)
     {
         if (length <= 0 || start >= text.Length) return 0f;
         var clampedLen = Math.Min(length, text.Length - start);
+        if (measurer is EstimatedTextMeasurer)
+        {
+            return EstimatedTextMeasurer.MeasureUnwrappedSpan(text.AsSpan(start, clampedLen), fontSize, letterSpacing);
+        }
         var slice = start == 0 && clampedLen == text.Length
             ? text
             : text.Substring(start, clampedLen);
-        return MeasureUnwrappedWidth(measurer, slice, fontSize, fontWeight, lineHeight, fontFamily);
+        return MeasureUnwrappedWidth(measurer, slice, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
+    }
+
+    /// <summary>Measures the in-line caret advance from <paramref name="lineStart"/> to <paramref name="caretOffset"/> including inter-character <paramref name="letterSpacing"/>.</summary>
+    public static float MeasureCaretAdvanceInLine(
+        ITextMeasurer measurer,
+        string text,
+        int lineStart,
+        int lineEnd,
+        int caretOffset,
+        float fontSize,
+        int fontWeight,
+        float lineHeight,
+        string? fontFamily,
+        float letterSpacing = 0f,
+        CssWordBreak wordBreak = CssWordBreak.Normal,
+        CssOverflowWrap overflowWrap = CssOverflowWrap.Normal,
+        CssFontStyle fontStyle = CssFontStyle.Normal)
+    {
+        var len = caretOffset - lineStart;
+        if (len <= 0) return 0f;
+        var prefixW = MeasurePrefixWidth(measurer, text, lineStart, len, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
+        // Inside a line with CSS letter-spacing, the trailing inter-character gap belongs after this prefix when more characters follow on the same line.
+        if (letterSpacing != 0f && caretOffset < lineEnd)
+        {
+            prefixW = MathF.Max(0f, prefixW + letterSpacing);
+        }
+        return prefixW;
     }
 
     private static List<WrappedLine> BuildWrappedLines(
@@ -567,7 +714,11 @@ public static class EstimatedTextCaretMeasurer
         string? fontFamily,
         TextAlignment align,
         float singleLineHeight,
-        ITextMeasurer measurer)
+        ITextMeasurer measurer,
+        float letterSpacing = 0f,
+        CssWordBreak wordBreak = CssWordBreak.Normal,
+        CssOverflowWrap overflowWrap = CssOverflowWrap.Normal,
+        CssFontStyle fontStyle = CssFontStyle.Normal)
     {
         var lines = new List<WrappedLine>(4);
         var hasConstraint = float.IsFinite(maxWidth) && maxWidth > 0f;
@@ -591,51 +742,63 @@ public static class EstimatedTextCaretMeasurer
             }
             else
             {
-                var unwrappedW = MeasurePrefixWidth(measurer, text, pos, hardLen, fontSize, fontWeight, lineHeight, fontFamily);
+                var unwrappedW = MeasurePrefixWidth(measurer, text, pos, hardLen, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
                 if (!hasConstraint || unwrappedW <= maxWidth)
                 {
                     var left = ComputeAlignedLineLeft(unwrappedW, maxWidth, align);
                     lines.Add(new WrappedLine(pos, hardEnd, hardEndWithNl, lines.Count * singleLineHeight, singleLineHeight, unwrappedW, left));
                 }
+                else if (wordBreak == CssWordBreak.BreakAll)
+                {
+                    EmitCharacterWrappedRange(lines, text, pos, hardEnd, hardEndWithNl, fontSize, maxWidth, fontWeight, lineHeight, fontFamily, align, singleLineHeight, measurer, letterSpacing, wordBreak, overflowWrap, fontStyle);
+                }
                 else
                 {
-                    // Greedy word wrap matching EstimatedTextMeasurer token boundaries.
                     var segStart = pos;
                     var cur = pos;
-                    var curWidth = 0f;
                     while (cur < hardEnd)
                     {
                         var tokStart = cur;
-                        var ch = text[cur];
-                        if (char.IsWhiteSpace(ch))
-                        {
-                            while (cur < hardEnd && char.IsWhiteSpace(text[cur])) cur++;
-                        }
-                        else if (IsWideChar(ch))
-                        {
-                            cur++;
-                        }
-                        else
-                        {
-                            while (cur < hardEnd && !char.IsWhiteSpace(text[cur]) && !IsWideChar(text[cur])) cur++;
-                        }
+                        cur = NextWrapTokenEnd(text, cur, hardEnd, wordBreak);
+                        var isWs = char.IsWhiteSpace(text[tokStart]);
+                        var candidateW = MeasurePrefixWidth(measurer, text, segStart, cur - segStart, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
 
-                        var tokW = MeasurePrefixWidth(measurer, text, tokStart, cur - tokStart, fontSize, fontWeight, lineHeight, fontFamily);
-                        if (curWidth > 0f && curWidth + tokW > maxWidth && !char.IsWhiteSpace(text[tokStart]))
+                        if (tokStart > segStart && candidateW > maxWidth && !isWs)
                         {
-                            var lineW = MeasurePrefixWidth(measurer, text, segStart, tokStart - segStart, fontSize, fontWeight, lineHeight, fontFamily);
+                            var lineW = MeasurePrefixWidth(measurer, text, segStart, tokStart - segStart, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
                             var left = ComputeAlignedLineLeft(lineW, maxWidth, align);
                             lines.Add(new WrappedLine(segStart, tokStart, tokStart, lines.Count * singleLineHeight, singleLineHeight, lineW, left));
                             segStart = tokStart;
-                            curWidth = tokW;
+                            candidateW = MeasurePrefixWidth(measurer, text, segStart, cur - segStart, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
                         }
-                        else
+
+                        // Emergency/anywhere character-level break when a single non-whitespace token exceeds maxWidth at line start
+                        if (segStart == tokStart && !isWs && candidateW > maxWidth)
                         {
-                            curWidth += tokW;
+                            var isFinalInHardLine = cur >= hardEnd;
+                            segStart = EmitOverflowingTokenLines(
+                                lines,
+                                text,
+                                tokStart,
+                                cur,
+                                isFinalInHardLine ? hardEndWithNl : cur,
+                                emitFinalRemainder: false,
+                                fontSize,
+                                maxWidth,
+                                fontWeight,
+                                lineHeight,
+                                fontFamily,
+                                align,
+                                singleLineHeight,
+                                measurer,
+                                letterSpacing,
+                                wordBreak,
+                                overflowWrap,
+                                fontStyle);
                         }
                     }
 
-                    var lastW = MeasurePrefixWidth(measurer, text, segStart, hardEnd - segStart, fontSize, fontWeight, lineHeight, fontFamily);
+                    var lastW = MeasurePrefixWidth(measurer, text, segStart, hardEnd - segStart, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
                     var lastLeft = ComputeAlignedLineLeft(lastW, maxWidth, align);
                     lines.Add(new WrappedLine(segStart, hardEnd, hardEndWithNl, lines.Count * singleLineHeight, singleLineHeight, lastW, lastLeft));
                 }
@@ -646,6 +809,278 @@ public static class EstimatedTextCaretMeasurer
         }
 
         return lines;
+    }
+
+    private static void EmitCharacterWrappedRange(
+        List<WrappedLine> lines,
+        string text,
+        int start,
+        int hardEnd,
+        int hardEndWithNl,
+        float fontSize,
+        float maxWidth,
+        int fontWeight,
+        float lineHeight,
+        string? fontFamily,
+        TextAlignment align,
+        float singleLineHeight,
+        ITextMeasurer measurer,
+        float letterSpacing,
+        CssWordBreak wordBreak,
+        CssOverflowWrap overflowWrap,
+        CssFontStyle fontStyle)
+    {
+        var remStart = EmitOverflowingTokenLines(
+            lines,
+            text,
+            start,
+            hardEnd,
+            hardEndWithNl,
+            emitFinalRemainder: true,
+            fontSize,
+            maxWidth,
+            fontWeight,
+            lineHeight,
+            fontFamily,
+            align,
+            singleLineHeight,
+            measurer,
+            letterSpacing,
+            wordBreak,
+            overflowWrap,
+            fontStyle);
+        _ = remStart;
+    }
+
+    private static int EmitOverflowingTokenLines(
+        List<WrappedLine> lines,
+        string text,
+        int tokenStart,
+        int tokenEnd,
+        int finalEndWithNl,
+        bool emitFinalRemainder,
+        float fontSize,
+        float maxWidth,
+        int fontWeight,
+        float lineHeight,
+        string? fontFamily,
+        TextAlignment align,
+        float singleLineHeight,
+        ITextMeasurer measurer,
+        float letterSpacing,
+        CssWordBreak wordBreak,
+        CssOverflowWrap overflowWrap,
+        CssFontStyle fontStyle)
+    {
+        var segStart = tokenStart;
+        while (segStart < tokenEnd)
+        {
+            var remW = MeasurePrefixWidth(measurer, text, segStart, tokenEnd - segStart, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
+            if (remW <= maxWidth)
+            {
+                if (emitFinalRemainder)
+                {
+                    var left = ComputeAlignedLineLeft(remW, maxWidth, align);
+                    lines.Add(new WrappedLine(segStart, tokenEnd, finalEndWithNl, lines.Count * singleLineHeight, singleLineHeight, remW, left));
+                    return tokenEnd;
+                }
+                return segStart;
+            }
+
+            // Binary-search the longest non-empty grapheme prefix of [segStart .. tokenEnd] that fits <= maxWidth
+            var firstNext = NextGraphemeBoundaryInLine(text, tokenEnd, segStart);
+            var lo = firstNext;
+            var hi = tokenEnd;
+            var bestEnd = firstNext;
+            while (lo <= hi)
+            {
+                var probe = lo + ((hi - lo) >> 1);
+                var mid = SnapToGraphemeBoundaryInLine(text, segStart, tokenEnd, probe);
+                if (mid < lo)
+                {
+                    mid = NextGraphemeBoundaryInLine(text, tokenEnd, lo - 1);
+                }
+                if (mid <= bestEnd || mid > hi)
+                {
+                    if (mid == lo && mid <= tokenEnd)
+                    {
+                        var lw = MeasurePrefixWidth(measurer, text, segStart, mid - segStart, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
+                        if (lw <= maxWidth + 0.01f) bestEnd = mid;
+                    }
+                    break;
+                }
+
+                var w = MeasurePrefixWidth(measurer, text, segStart, mid - segStart, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
+                if (w <= maxWidth + 0.01f)
+                {
+                    bestEnd = mid;
+                    lo = NextGraphemeBoundaryInLine(text, tokenEnd, mid);
+                    if (lo <= mid) break;
+                }
+                else
+                {
+                    hi = mid - 1;
+                }
+            }
+
+            if (bestEnd >= tokenEnd)
+            {
+                if (emitFinalRemainder)
+                {
+                    var left = ComputeAlignedLineLeft(remW, maxWidth, align);
+                    lines.Add(new WrappedLine(segStart, tokenEnd, finalEndWithNl, lines.Count * singleLineHeight, singleLineHeight, remW, left));
+                    return tokenEnd;
+                }
+                return segStart;
+            }
+
+            var fitW = MeasurePrefixWidth(measurer, text, segStart, bestEnd - segStart, fontSize, fontWeight, lineHeight, fontFamily, letterSpacing, wordBreak, overflowWrap, fontStyle);
+            var fitLeft = ComputeAlignedLineLeft(fitW, maxWidth, align);
+            lines.Add(new WrappedLine(segStart, bestEnd, bestEnd, lines.Count * singleLineHeight, singleLineHeight, fitW, fitLeft));
+            segStart = bestEnd;
+        }
+
+        return segStart;
+    }
+
+    private static int NextWrapTokenEnd(string text, int pos, int limit, CssWordBreak wordBreak)
+    {
+        var ch = text[pos];
+        if (char.IsWhiteSpace(ch))
+        {
+            var cur = pos + 1;
+            while (cur < limit && char.IsWhiteSpace(text[cur])) cur++;
+            return cur;
+        }
+
+        var span = text.AsSpan(0, limit);
+        if (IsBreakableWideOrEmojiClusterAt(span, pos, wordBreak, out var clusterLen))
+        {
+            return Math.Min(limit, pos + clusterLen);
+        }
+
+        var walk = pos + Math.Max(1, StringInfo.GetNextTextElementLength(span[pos..]));
+        while (walk < limit && !char.IsWhiteSpace(text[walk]) && !IsBreakableWideOrEmojiClusterAt(span, walk, wordBreak, out _))
+        {
+            walk += Math.Max(1, StringInfo.GetNextTextElementLength(span[walk..]));
+        }
+        return Math.Min(limit, walk);
+    }
+
+    private static bool IsBreakableWideOrEmojiClusterAt(ReadOnlySpan<char> span, int index, CssWordBreak wordBreak, out int clusterLen)
+    {
+        clusterLen = Math.Max(1, StringInfo.GetNextTextElementLength(span[index..]));
+        var c0 = span[index];
+        if (char.IsHighSurrogate(c0) && index + 1 < span.Length && char.IsLowSurrogate(span[index + 1]))
+        {
+            var cp = char.ConvertToUtf32(c0, span[index + 1]);
+            // Supplementary CJK Ideographs (Ext B..I + Compatibility Ideographs Supplement)
+            if (cp is (>= 0x20000 and <= 0x323AF))
+            {
+                return wordBreak != CssWordBreak.KeepAll;
+            }
+            // Emoji / pictographs / regional indicators
+            if (cp is (>= 0x1F000 and <= 0x1FAFF))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        // BMP emoji / dingbats / keycaps (with VS16 or ZWJ continuation)
+        if (clusterLen > 1 && (c0 is (>= '\u2300' and <= '\u27BF') or '\u2B50' or '\u2B55' || span[index + 1] is '\uFE0F' or '\u20E3'))
+        {
+            return true;
+        }
+
+        return wordBreak != CssWordBreak.KeepAll && IsWideChar(c0);
+    }
+
+    internal static int FindLocalGraphemeAnchor(ReadOnlySpan<char> span, int minBound, int target)
+    {
+        var idx = Math.Clamp(target, minBound, span.Length);
+        while (idx > minBound)
+        {
+            var prev = span[idx - 1];
+            if (prev == '\n')
+            {
+                return idx;
+            }
+            if (idx < span.Length)
+            {
+                var cur = span[idx];
+                if (IsStandaloneGraphemeSafeChar(prev) && IsStandaloneGraphemeSafeChar(cur) && !(prev == '\r' && cur == '\n'))
+                {
+                    return idx;
+                }
+            }
+            idx--;
+        }
+        return minBound;
+    }
+
+    private static bool IsStandaloneGraphemeSafeChar(char c)
+        => (c is >= ' ' and <= '~') || (c is >= '\u4E00' and <= '\u9FFF');
+
+    private static int NextGraphemeBoundaryInLine(string text, int lineEnd, int index)
+    {
+        if (index >= lineEnd) return lineEnd;
+        var span = text.AsSpan(0, lineEnd);
+        if (index + 1 < lineEnd
+            && IsStandaloneGraphemeSafeChar(span[index])
+            && IsStandaloneGraphemeSafeChar(span[index + 1]))
+        {
+            return index + 1;
+        }
+        var step = Math.Max(1, StringInfo.GetNextTextElementLength(span[index..]));
+        return Math.Min(lineEnd, index + step);
+    }
+
+    private static int PreviousGraphemeBoundaryInLine(string text, int lineStart, int index)
+    {
+        if (index <= lineStart) return lineStart;
+        var span = text.AsSpan(0, index);
+        if (index - 1 >= lineStart
+            && IsStandaloneGraphemeSafeChar(span[index - 1])
+            && (index - 1 == lineStart || IsStandaloneGraphemeSafeChar(span[index - 2]) || span[index - 2] == '\n'))
+        {
+            return index - 1;
+        }
+        var anchor = FindLocalGraphemeAnchor(text.AsSpan(0, lineStart + (index - lineStart)), lineStart, index - 1);
+        var fullSpan = text.AsSpan(0, index);
+        var cursor = anchor;
+        while (cursor < index)
+        {
+            var len = Math.Max(1, StringInfo.GetNextTextElementLength(fullSpan[cursor..]));
+            if (cursor + len >= index)
+            {
+                return cursor;
+            }
+            cursor += len;
+        }
+        return lineStart;
+    }
+
+    private static int SnapToGraphemeBoundaryInLine(string text, int lineStart, int lineEnd, int index)
+    {
+        if (index <= lineStart) return lineStart;
+        if (index >= lineEnd) return lineEnd;
+        var span = text.AsSpan(0, lineEnd);
+        if (IsStandaloneGraphemeSafeChar(span[index - 1]) && IsStandaloneGraphemeSafeChar(span[index]))
+        {
+            return index;
+        }
+        var anchor = FindLocalGraphemeAnchor(span, lineStart, index);
+        var cursor = anchor;
+        while (cursor < lineEnd)
+        {
+            if (cursor == index) return cursor;
+            var len = Math.Max(1, StringInfo.GetNextTextElementLength(span[cursor..]));
+            var next = Math.Min(lineEnd, cursor + len);
+            if (index < next) return cursor;
+            cursor = next;
+        }
+        return lineEnd;
     }
 
     private static int FindLineForOffset(List<WrappedLine> lines, int utf16Offset, string text)
@@ -795,7 +1230,19 @@ public static class TextBaselineAligner
                     || (!string.IsNullOrEmpty(runFamily) && runFamily.Contains("mono", StringComparison.OrdinalIgnoreCase));
                 var widthFactor = isMonoOrChip ? 1.06f : 1.0f;
 
-                var req = new TextMeasureRequest(span.Text, runSize, float.PositiveInfinity, runWeight, runLineHeight, runFamily);
+                var runFontStyle = EstimatedTextCaretMeasurer.ToCssFontStyle(
+                    span.FontStyle != TextFontStyle.Normal ? span.FontStyle : style.FontStyle);
+                var req = new TextMeasureRequest(
+                    span.Text,
+                    runSize,
+                    float.PositiveInfinity,
+                    runWeight,
+                    runLineHeight,
+                    runFamily,
+                    style.LetterSpacing,
+                    style.WordBreak,
+                    style.OverflowWrap,
+                    runFontStyle);
                 var m = measurer.Measure(in req);
                 var spanScaledW = m.Width * widthFactor;
                 if (m.MinIntrinsicWidth * widthFactor > minIntrinsic) minIntrinsic = m.MinIntrinsicWidth * widthFactor;
@@ -841,7 +1288,11 @@ public static class TextBaselineAligner
                             float.PositiveInfinity,
                             runWeight,
                             runLineHeight,
-                            runFamily);
+                            runFamily,
+                            style.LetterSpacing,
+                            style.WordBreak,
+                            style.OverflowWrap,
+                            runFontStyle);
                         tokenW = measurer.Measure(in tokReq).Width * widthFactor;
                     }
 
@@ -906,7 +1357,17 @@ public static class TextBaselineAligner
                 DidExceedMaxLines: exceeded);
         }
 
-        var plainReq = new TextMeasureRequest(plainText ?? string.Empty, baseSize, maxWidth, baseWeight, baseLineHeight, style?.FontFamily);
+        var plainReq = new TextMeasureRequest(
+            plainText ?? string.Empty,
+            baseSize,
+            maxWidth,
+            baseWeight,
+            baseLineHeight,
+            style?.FontFamily,
+            style?.LetterSpacing ?? 0f,
+            style?.WordBreak ?? CssWordBreak.Normal,
+            style?.OverflowWrap ?? CssOverflowWrap.Normal,
+            EstimatedTextCaretMeasurer.ToCssFontStyle(style?.FontStyle ?? TextFontStyle.Normal));
         var plain = measurer.Measure(in plainReq);
         var plainRawLines = Math.Max(1, plain.LineCount);
         var plainExceeded = maxLines > 0 && plainRawLines > maxLines;

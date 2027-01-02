@@ -31,9 +31,11 @@ public enum ClipboardPasteOutcome : byte
 /// </summary>
 public sealed class TextEditModel
 {
-    private readonly List<EditSnapshot> _undoStack = [];
-    private readonly List<EditSnapshot> _redoStack = [];
+    private const int MaxCoalescedTypingChars = 64;
+    private readonly List<EditDelta> _undoStack = [];
+    private readonly List<EditDelta> _redoStack = [];
     private int _compositionReplaceEnd = -1;
+    private bool _canCoalesceNextTyping;
 
     public TextEditModel(string? initialText = null, bool isMultiline = false)
     {
@@ -144,12 +146,13 @@ public sealed class TextEditModel
 
         if (recordUndo)
         {
-            PushUndoSnapshot();
+            PushUndoDelta(0, Text, normalized, CaretIndex, SelectionAnchor, allowCoalesce: false);
         }
         else
         {
             _undoStack.Clear();
             _redoStack.Clear();
+            _canCoalesceNextTyping = false;
         }
 
         Text = normalized;
@@ -375,7 +378,9 @@ public sealed class TextEditModel
     }
 
     /// <summary>Inserts <paramref name="input"/> at the caret (replacing any active selection) and pushes an undo entry.</summary>
-    public bool InsertText(string input)
+    public bool InsertText(string input) => InsertTextCore(input, coalesceTyping: false);
+
+    private bool InsertTextCore(string input, bool coalesceTyping)
     {
         if (IsReadOnly || string.IsNullOrEmpty(input))
         {
@@ -410,11 +415,19 @@ public sealed class TextEditModel
         }
 
         var compositionCleared = ClearCompositionSilently();
-        PushUndoSnapshot();
+        var removedText = end > start ? Text.Substring(start, end - start) : string.Empty;
+        var canCoalesceThis = coalesceTyping
+            && !compositionCleared
+            && start == end
+            && normalized.Length <= 4
+            && !IsTypingUndoBreak(normalized);
+
+        PushUndoDelta(start, removedText, normalized, CaretIndex, SelectionAnchor, allowCoalesce: canCoalesceThis);
         Text = string.Concat(Text.AsSpan(0, start), normalized.AsSpan(), Text.AsSpan(end));
         var nextCaret = start + normalized.Length;
         CaretIndex = nextCaret;
         SelectionAnchor = nextCaret;
+        _canCoalesceNextTyping = canCoalesceThis;
         TextChanged?.Invoke();
         SelectionChanged?.Invoke();
         if (compositionCleared)
@@ -422,6 +435,19 @@ public sealed class TextEditModel
             CompositionChanged?.Invoke();
         }
         return true;
+    }
+
+    private static bool IsTypingUndoBreak(string normalized)
+    {
+        for (var i = 0; i < normalized.Length; i++)
+        {
+            var c = normalized[i];
+            if (c is '\r' or '\n' || char.IsWhiteSpace(c))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>Deletes the active selection, or the complete grapheme cluster immediately before the caret.</summary>
@@ -477,10 +503,17 @@ public sealed class TextEditModel
         }
 
         var compositionCleared = ClearCompositionSilently();
-        _redoStack.Add(new EditSnapshot(Text, CaretIndex, SelectionAnchor));
-        var snapshot = _undoStack[^1];
+        _canCoalesceNextTyping = false;
+        var delta = _undoStack[^1];
         _undoStack.RemoveAt(_undoStack.Count - 1);
-        RestoreSnapshot(snapshot);
+
+        var insertedLen = delta.InsertedText.Length;
+        var safeStart = Math.Clamp(delta.EditStart, 0, Text.Length);
+        var safeEnd = Math.Clamp(safeStart + insertedLen, safeStart, Text.Length);
+        var nextText = string.Concat(Text.AsSpan(0, safeStart), delta.RemovedText.AsSpan(), Text.AsSpan(safeEnd));
+
+        _redoStack.Add(delta with { CaretAfter = CaretIndex, AnchorAfter = SelectionAnchor });
+        ApplyRestoredState(nextText, delta.CaretBefore, delta.AnchorBefore);
         if (compositionCleared)
         {
             CompositionChanged?.Invoke();
@@ -497,10 +530,17 @@ public sealed class TextEditModel
         }
 
         var compositionCleared = ClearCompositionSilently();
-        _undoStack.Add(new EditSnapshot(Text, CaretIndex, SelectionAnchor));
-        var snapshot = _redoStack[^1];
+        _canCoalesceNextTyping = false;
+        var delta = _redoStack[^1];
         _redoStack.RemoveAt(_redoStack.Count - 1);
-        RestoreSnapshot(snapshot);
+
+        var removedLen = delta.RemovedText.Length;
+        var safeStart = Math.Clamp(delta.EditStart, 0, Text.Length);
+        var safeEnd = Math.Clamp(safeStart + removedLen, safeStart, Text.Length);
+        var nextText = string.Concat(Text.AsSpan(0, safeStart), delta.InsertedText.AsSpan(), Text.AsSpan(safeEnd));
+
+        _undoStack.Add(delta with { Coalesceable = false });
+        ApplyRestoredState(nextText, delta.CaretAfter, delta.AnchorAfter);
         if (compositionCleared)
         {
             CompositionChanged?.Invoke();
@@ -721,7 +761,7 @@ public sealed class TextEditModel
     }
 
     /// <summary>Handles a text input string delivered from <c>WM_CHAR</c> or platform text events.</summary>
-    public bool HandleTextInput(string text) => InsertText(text);
+    public bool HandleTextInput(string text) => InsertTextCore(text, coalesceTyping: true);
 
     /// <summary>Begins an IME composition session anchored at the current selection/caret without mutating <see cref="Text"/>.</summary>
     public bool BeginComposition()
@@ -1113,22 +1153,46 @@ public sealed class TextEditModel
             return 0;
         }
 
-        var prevIndex = 0;
-        var prevX = 0f;
-        while (prevIndex < Text.Length)
+        var lineEnd = Text.Length;
+        var fullW = MeasureRangeWidth(measurer, Text, 0, lineEnd, fontSize);
+        if (x >= fullW)
         {
-            var nextIndex = NextGraphemeIndex(Text, prevIndex);
-            var nextX = MeasurePrefixWidth(measurer, Text, nextIndex, fontSize);
-            var midpoint = (prevX + nextX) * 0.5f;
-            if (x < midpoint)
-            {
-                return prevIndex;
-            }
-            prevIndex = nextIndex;
-            prevX = nextX;
+            var prevBeforeEnd = PreviousGraphemeIndex(Text, lineEnd);
+            var prevEndW = prevBeforeEnd <= 0 ? 0f : MeasureRangeWidth(measurer, Text, 0, prevBeforeEnd, fontSize);
+            return x < (prevEndW + fullW) * 0.5f ? prevBeforeEnd : lineEnd;
         }
 
-        return Text.Length;
+        var lo = 0;
+        var hi = lineEnd;
+        var loX = 0f;
+        var hiX = fullW;
+        while (lo < hi)
+        {
+            var probe = lo + ((hi - lo) >> 1);
+            var mid = SnapToGraphemeBoundary(Text, probe, roundUp: false);
+            if (mid <= lo)
+            {
+                mid = NextGraphemeIndex(Text, lo);
+            }
+            if (mid >= hi)
+            {
+                return x < (loX + hiX) * 0.5f ? lo : hi;
+            }
+
+            var midX = MeasureRangeWidth(measurer, Text, 0, mid, fontSize);
+            if (x < midX)
+            {
+                hi = mid;
+                hiX = midX;
+            }
+            else
+            {
+                lo = mid;
+                loX = midX;
+            }
+        }
+
+        return lo;
     }
 
     /// <summary>Positions the caret (or extends the selection) at logical coordinate <paramref name="x"/> using <paramref name="measurer"/>.</summary>
@@ -1177,6 +1241,10 @@ public sealed class TextEditModel
         if (index <= 0)
         {
             if (text.Length == 0) return 0;
+            if (text.Length == 1 || (IsFastBoundaryChar(text[0]) && IsFastBoundaryChar(text[1])))
+            {
+                return 1;
+            }
             return Math.Min(text.Length, Math.Max(1, StringInfo.GetNextTextElementLength(text.AsSpan())));
         }
         if (index >= text.Length)
@@ -1184,7 +1252,14 @@ public sealed class TextEditModel
             return text.Length;
         }
 
-        // Align to cluster boundary first if index is inside a grapheme cluster.
+        if (IsFastBoundaryChar(text[index - 1])
+            && IsFastBoundaryChar(text[index])
+            && (index + 1 >= text.Length || IsFastBoundaryChar(text[index + 1]) || text[index + 1] is '\r' or '\n'))
+        {
+            return index + 1;
+        }
+
+        // Align to cluster boundary first using a local UAX #29 safe anchor rather than scanning from 0.
         var start = SnapToGraphemeBoundary(text, index, roundUp: false);
         var len = Math.Max(1, StringInfo.GetNextTextElementLength(text.AsSpan(start)));
         return Math.Min(text.Length, start + len);
@@ -1201,7 +1276,15 @@ public sealed class TextEditModel
 
         var target = Math.Min(index, text.Length);
         var span = text.AsSpan();
-        var cursor = 0;
+        if (target >= 1
+            && IsFastBoundaryChar(span[target - 1])
+            && (target == span.Length || IsFastBoundaryChar(span[target]) || span[target] is '\r' or '\n')
+            && (target == 1 || IsFastBoundaryChar(span[target - 2]) || span[target - 2] == '\n'))
+        {
+            return target - 1;
+        }
+
+        var cursor = FindLocalSafeAnchor(span, target - 1);
         while (cursor < target)
         {
             var len = Math.Max(1, StringInfo.GetNextTextElementLength(span[cursor..]));
@@ -1228,7 +1311,13 @@ public sealed class TextEditModel
         }
 
         var span = text.AsSpan();
-        var cursor = 0;
+        if (span[index - 1] == '\n'
+            || (IsFastBoundaryChar(span[index - 1]) && (IsFastBoundaryChar(span[index]) || span[index] is '\r' or '\n')))
+        {
+            return index;
+        }
+
+        var cursor = FindLocalSafeAnchor(span, index);
         while (cursor < text.Length)
         {
             if (cursor == index)
@@ -1246,6 +1335,32 @@ public sealed class TextEditModel
         return text.Length;
     }
 
+    private static bool IsFastBoundaryChar(char c)
+        => (c is >= ' ' and <= '~') || (c is >= '\u4E00' and <= '\u9FFF');
+
+    private static int FindLocalSafeAnchor(ReadOnlySpan<char> span, int index)
+    {
+        var idx = Math.Clamp(index, 0, span.Length);
+        while (idx > 0)
+        {
+            var prev = span[idx - 1];
+            if (prev == '\n')
+            {
+                return idx;
+            }
+            if (idx < span.Length)
+            {
+                var cur = span[idx];
+                if (IsFastBoundaryChar(prev) && (IsFastBoundaryChar(cur) || cur is '\r' or '\n'))
+                {
+                    return idx;
+                }
+            }
+            idx--;
+        }
+        return 0;
+    }
+
     private bool DeleteRange(int start, int end)
     {
         if (start >= end || start < 0 || end > Text.Length)
@@ -1254,10 +1369,12 @@ public sealed class TextEditModel
         }
 
         var compositionCleared = ClearCompositionSilently();
-        PushUndoSnapshot();
+        var removed = Text.Substring(start, end - start);
+        PushUndoDelta(start, removed, string.Empty, CaretIndex, SelectionAnchor, allowCoalesce: false);
         Text = string.Concat(Text.AsSpan(0, start), Text.AsSpan(end));
         CaretIndex = start;
         SelectionAnchor = start;
+        _canCoalesceNextTyping = false;
         TextChanged?.Invoke();
         SelectionChanged?.Invoke();
         if (compositionCleared)
@@ -1267,9 +1384,43 @@ public sealed class TextEditModel
         return true;
     }
 
-    private void PushUndoSnapshot()
+    private void PushUndoDelta(
+        int editStart,
+        string removedText,
+        string insertedText,
+        int caretBefore,
+        int anchorBefore,
+        bool allowCoalesce)
     {
-        _undoStack.Add(new EditSnapshot(Text, CaretIndex, SelectionAnchor));
+        var caretAfter = editStart + insertedText.Length;
+        if (allowCoalesce && _canCoalesceNextTyping && _undoStack.Count > 0)
+        {
+            var top = _undoStack[^1];
+            if (top.Coalesceable
+                && top.RemovedText.Length == 0
+                && top.EditStart + top.InsertedText.Length == editStart
+                && top.InsertedText.Length + insertedText.Length <= MaxCoalescedTypingChars)
+            {
+                _undoStack[^1] = top with
+                {
+                    InsertedText = top.InsertedText + insertedText,
+                    CaretAfter = caretAfter,
+                    AnchorAfter = caretAfter
+                };
+                _redoStack.Clear();
+                return;
+            }
+        }
+
+        _undoStack.Add(new EditDelta(
+            editStart,
+            removedText,
+            insertedText,
+            caretBefore,
+            anchorBefore,
+            caretAfter,
+            caretAfter,
+            allowCoalesce));
         if (_undoStack.Count > MaxUndoDepth)
         {
             _undoStack.RemoveAt(0);
@@ -1277,13 +1428,15 @@ public sealed class TextEditModel
         _redoStack.Clear();
     }
 
-    private void RestoreSnapshot(EditSnapshot snapshot)
+    private void ApplyRestoredState(string restoredText, int caret, int anchor)
     {
-        var textChanged = !string.Equals(Text, snapshot.Text, StringComparison.Ordinal);
-        var selChanged = CaretIndex != snapshot.CaretIndex || SelectionAnchor != snapshot.SelectionAnchor;
-        Text = snapshot.Text;
-        CaretIndex = SnapToGraphemeBoundary(Text, snapshot.CaretIndex);
-        SelectionAnchor = SnapToGraphemeBoundary(Text, snapshot.SelectionAnchor);
+        var textChanged = !string.Equals(Text, restoredText, StringComparison.Ordinal);
+        var nextCaret = SnapToGraphemeBoundary(restoredText, caret);
+        var nextAnchor = SnapToGraphemeBoundary(restoredText, anchor);
+        var selChanged = CaretIndex != nextCaret || SelectionAnchor != nextAnchor;
+        Text = restoredText;
+        CaretIndex = nextCaret;
+        SelectionAnchor = nextAnchor;
 
         if (textChanged) TextChanged?.Invoke();
         if (selChanged || textChanged) SelectionChanged?.Invoke();
@@ -1293,6 +1446,10 @@ public sealed class TextEditModel
     {
         var compositionCleared = ClearCompositionSilently();
         var selectionChanged = SelectionAnchor != anchor || CaretIndex != caret;
+        if (selectionChanged)
+        {
+            _canCoalesceNextTyping = false;
+        }
         SelectionAnchor = anchor;
         CaretIndex = caret;
 
@@ -1340,7 +1497,24 @@ public sealed class TextEditModel
             return 0f;
         }
 
-        var metrics = measurer.Measure(new TextMeasureRequest(text[lineStart..clamped], fontSize));
+        return MeasureRangeWidth(measurer, text, lineStart, clamped - lineStart, fontSize);
+    }
+
+    private static float MeasureRangeWidth(ITextMeasurer measurer, string text, int start, int length, float fontSize)
+    {
+        if (length <= 0 || start >= text.Length)
+        {
+            return 0f;
+        }
+
+        var clampedLen = Math.Min(length, text.Length - start);
+        if (measurer is EstimatedTextMeasurer)
+        {
+            return EstimatedTextMeasurer.MeasureUnwrappedSpan(text.AsSpan(start, clampedLen), fontSize);
+        }
+
+        var slice = start == 0 && clampedLen == text.Length ? text : text.Substring(start, clampedLen);
+        var metrics = measurer.Measure(new TextMeasureRequest(slice, fontSize));
         return metrics.Width;
     }
 
@@ -1423,5 +1597,13 @@ public sealed class TextEditModel
         return 2;
     }
 
-    private readonly record struct EditSnapshot(string Text, int CaretIndex, int SelectionAnchor);
+    private readonly record struct EditDelta(
+        int EditStart,
+        string RemovedText,
+        string InsertedText,
+        int CaretBefore,
+        int AnchorBefore,
+        int CaretAfter,
+        int AnchorAfter,
+        bool Coalesceable);
 }

@@ -3448,7 +3448,21 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         var baseWeight = style is { FontWeight: > 0 } ? style.FontWeight : 400;
         var baseLineHeight = style?.LineHeight ?? 0f;
         var family = style?.FontFamily;
-        return EstimatedTextCaretMeasurer.MeasureUnwrappedWidth(_layout.TextMeasurer, text, baseSize, baseWeight, baseLineHeight, family);
+        var letterSpacing = style?.LetterSpacing ?? 0f;
+        var wordBreak = style?.WordBreak ?? CssWordBreak.Normal;
+        var overflowWrap = style?.OverflowWrap ?? CssOverflowWrap.Normal;
+        var fontStyle = EstimatedTextCaretMeasurer.ToCssFontStyle(style?.FontStyle ?? TextFontStyle.Normal);
+        return EstimatedTextCaretMeasurer.MeasureUnwrappedWidth(
+            _layout.TextMeasurer,
+            text,
+            baseSize,
+            baseWeight,
+            baseLineHeight,
+            family,
+            letterSpacing,
+            wordBreak,
+            overflowWrap,
+            fontStyle);
     }
 
     private float ClearSingleLineInputScrollIfOwned(NodeId node)
@@ -3540,7 +3554,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
             float.PositiveInfinity,
             style is { FontWeight: > 0 } ? style.FontWeight : 400,
             style?.LineHeight ?? 0f,
-            style?.FontFamily);
+            style?.FontFamily,
+            style?.LetterSpacing ?? 0f,
+            style?.WordBreak ?? CssWordBreak.Normal,
+            style?.OverflowWrap ?? CssOverflowWrap.Normal,
+            EstimatedTextCaretMeasurer.ToCssFontStyle(style?.FontStyle ?? TextFontStyle.Normal));
         var lineProbeMetrics = _layout.TextMeasurer.Measure(in lineProbeReq);
         var lineH = _caretCacheGeom.Height > 0f ? _caretCacheGeom.Height : lineProbeMetrics.Height;
         _caretCacheAlphabeticBaseline = lineProbeMetrics.AlphabeticBaseline > 0f

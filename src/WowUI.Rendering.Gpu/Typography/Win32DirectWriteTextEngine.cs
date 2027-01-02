@@ -141,7 +141,8 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
         string Family,
         int LetterSpacingQuarterPx,
         CssWordBreak WordBreak,
-        CssOverflowWrap OverflowWrap);
+        CssOverflowWrap OverflowWrap,
+        CssFontStyle FontStyle);
 
     private readonly record struct RichMeasureCacheKey(
         string Text,
@@ -540,7 +541,8 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
             family,
             (int)MathF.Round(request.LetterSpacing * 4f),
             request.WordBreak,
-            request.OverflowWrap);
+            request.OverflowWrap,
+            request.FontStyle);
 
         lock (_lock)
         {
@@ -1233,6 +1235,7 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
         var style = new TextParagraphStyle
         {
             FontWeight = request.FontWeight,
+            FontStyle = request.FontStyle == CssFontStyle.Italic ? TextFontStyle.Italic : TextFontStyle.Normal,
             LineHeight = request.LineHeight,
             FontFamily = family,
             LetterSpacing = request.LetterSpacing,
