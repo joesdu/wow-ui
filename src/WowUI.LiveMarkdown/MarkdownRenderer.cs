@@ -1096,8 +1096,9 @@ public sealed class MarkdownRenderer : WowComponent, INotifyPropertyChanged, ITh
     {
         var isStreamingAppend = e.ChangeKind == ObservableStringChangeKind.Append && e.StartIndex > 0;
         Parser.ApplyChange(in e);
-        var clampedStart = Math.Clamp(e.StartIndex, 0, Parser.Document.Source.Length);
-        var clampedLen = Math.Clamp(e.Length, 0, Math.Max(0, Parser.Document.Source.Length - clampedStart));
+        var docLength = Parser.Document.SourceLength;
+        var clampedStart = Math.Clamp(e.StartIndex, 0, docLength);
+        var clampedLen = Math.Clamp(e.Length, 0, Math.Max(0, docLength - clampedStart));
         RefreshVisualTree(new MarkdownSourceSpan(clampedStart, clampedLen), isStreamingAppend, forceVisualSync: false);
     }
 
@@ -1855,7 +1856,8 @@ public sealed class MarkdownRenderer : WowComponent, INotifyPropertyChanged, ITh
         }
         else
         {
-            charOffset = Math.Clamp(pipeline.HitTestTextCaret(chosenNode, viewportX, viewportY), 0, chosen.Text.Length);
+            var rawHit = pipeline.HitTestTextCaret(chosenNode, viewportX, viewportY);
+            charOffset = Math.Clamp(chosen.MapVisualCaretOffsetToLogical(rawHit), 0, chosen.Text.Length);
         }
 
         return true;

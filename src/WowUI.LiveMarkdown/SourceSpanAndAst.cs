@@ -254,9 +254,62 @@ public sealed record MarkdownFootnoteDefinition(
     int Index,
     IReadOnlyList<MarkdownBlock> Blocks) : MarkdownBlock;
 
-/// <summary>An immutable parsed Markdown document snapshot.</summary>
-public sealed record MarkdownDocument(IReadOnlyList<MarkdownBlock> Blocks, string Source) : MarkdownSyntaxNode
+/// <summary>An immutable parsed Markdown document snapshot with on-demand source text materialization during streaming.</summary>
+public sealed record MarkdownDocument : MarkdownSyntaxNode
 {
+    private string? _materializedSource;
+    private readonly IReadOnlyList<string>? _sourceChunks;
+    private readonly int _sourceChunkCount;
+    private readonly int _lazySourceLength;
+
+    /// <summary>Initializes an immutable <see cref="MarkdownDocument"/> with an already-materialized <paramref name="Source"/> string.</summary>
+    public MarkdownDocument(IReadOnlyList<MarkdownBlock> Blocks, string Source)
+    {
+        this.Blocks = Blocks ?? [];
+        _materializedSource = Source ?? string.Empty;
+        _lazySourceLength = _materializedSource.Length;
+    }
+
+    internal MarkdownDocument(
+        IReadOnlyList<MarkdownBlock> blocks,
+        IReadOnlyList<string> sourceChunks,
+        int sourceChunkCount,
+        int sourceLength)
+    {
+        Blocks = blocks ?? [];
+        _sourceChunks = sourceChunks;
+        _sourceChunkCount = sourceChunkCount;
+        _lazySourceLength = sourceLength;
+        if (sourceLength <= 0)
+        {
+            _materializedSource = string.Empty;
+        }
+        else if (sourceChunkCount == 1 && sourceChunks.Count > 0 && sourceChunks[0].Length == sourceLength)
+        {
+            _materializedSource = sourceChunks[0];
+        }
+    }
+
+    /// <summary>Top-level immutable Markdown syntax blocks.</summary>
+    public IReadOnlyList<MarkdownBlock> Blocks { get; init; }
+
+    /// <summary>UTF-16 character length of <see cref="Source"/> without forcing string materialization.</summary>
+    public int SourceLength => _materializedSource?.Length ?? _lazySourceLength;
+
+    /// <summary>Full Markdown source text corresponding to this snapshot (lazily materialized once if streamed).</summary>
+    public string Source
+    {
+        get => _materializedSource ??= MaterializeChunkPrefix(_sourceChunks, _sourceChunkCount, _lazySourceLength);
+        init => _materializedSource = value ?? string.Empty;
+    }
+
+    /// <summary>Deconstructs this document into its <paramref name="Blocks"/> and <paramref name="Source"/>.</summary>
+    public void Deconstruct(out IReadOnlyList<MarkdownBlock> Blocks, out string Source)
+    {
+        Blocks = this.Blocks;
+        Source = this.Source;
+    }
+
     /// <summary>Monotonically increasing source snapshot version used by renderers and text projections.</summary>
     public long SourceVersion { get; init; }
 
@@ -274,6 +327,49 @@ public sealed record MarkdownDocument(IReadOnlyList<MarkdownBlock> Blocks, strin
         Span = MarkdownSourceSpan.Empty,
         SourceVersion = 0
     };
+
+    /// <inheritdoc />
+    public bool Equals(MarkdownDocument? other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        if (other is null) return false;
+        return Span == other.Span
+            && SourceVersion == other.SourceVersion
+            && SourceLength == other.SourceLength
+            && Blocks.Count == other.Blocks.Count
+            && string.Equals(Source, other.Source, StringComparison.Ordinal)
+            && Blocks.SequenceEqual(other.Blocks);
+    }
+
+    /// <inheritdoc />
+    public override int GetHashCode()
+        => HashCode.Combine(Span, SourceVersion, SourceLength, Blocks.Count);
+
+    internal static string MaterializeChunkPrefix(IReadOnlyList<string>? chunks, int chunkCount, int totalLength)
+    {
+        if (totalLength <= 0 || chunks is null || chunkCount <= 0)
+        {
+            return string.Empty;
+        }
+        if (chunkCount == 1 && chunks[0].Length == totalLength)
+        {
+            return chunks[0];
+        }
+
+        return string.Create(totalLength, (chunks, chunkCount), static (dst, state) =>
+        {
+            var pos = 0;
+            var count = Math.Min(state.chunkCount, state.chunks.Count);
+            for (var i = 0; i < count && pos < dst.Length; i++)
+            {
+                var part = state.chunks[i];
+                if (string.IsNullOrEmpty(part)) continue;
+                var copyLen = Math.Min(part.Length, dst.Length - pos);
+                part.AsSpan(0, copyLen).CopyTo(dst.Slice(pos, copyLen));
+                pos += copyLen;
+            }
+        });
+    }
 }
 
 /// <summary>Custom block parser extension hook invoked by <see cref="MarkdownPipeline"/>.</summary>

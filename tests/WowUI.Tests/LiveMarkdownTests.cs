@@ -1955,6 +1955,147 @@ public sealed class LiveMarkdownTests
         renderer.Unmount(arena);
     }
 
+    [Fact]
+    public void Issue80_StreamingLazySourceAndIncrementalCodeHighlight_FootnoteAndPostRuleLinkReuse_AndCodeBlockSelectionSearchPreserveSyntaxAndLineNumbers()
+    {
+        // 1. Lazy source materialization & incremental unclosed code block highlighting during token streaming:
+        //    Historical intermediate snapshots must remain immutable even when Source is read AFTER more chunks arrive,
+        //    and streaming 1,500 4-char tokens into ObservableStringBuilder + MarkdownRenderer must stay linear (not ~900 MB O(N^2)).
+        var streamParser = new MarkdownStreamingParser();
+        streamParser.AppendChunk("# Title\n\n");
+        var snap1 = streamParser.Document;
+        streamParser.AppendChunk("Paragraph two.\n");
+        var snap2 = streamParser.Document;
+        Assert.Equal("# Title\n\n", snap1.Source);
+        Assert.Equal("# Title\n\nParagraph two.\n", snap2.Source);
+
+        var builder = new ObservableStringBuilder();
+        using var streamRenderer = new MarkdownRenderer
+        {
+            MarkdownBuilder = builder,
+            ShowCodeBlockLineNumbers = true
+        };
+
+        var allocBefore = GC.GetAllocatedBytesForCurrentThread();
+        builder.Append("```csharp\n");
+        for (var lineIdx = 0; lineIdx < 200; lineIdx++)
+        {
+            builder.Append("public int ");
+            builder.Append($"Val{lineIdx}");
+            builder.Append(" => ");
+            builder.Append($"{lineIdx};\n");
+        }
+        var allocDuringUnclosedCodeStream = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+        // 800 streaming token appends (~6.6 KB source): linear lazy chunks + incremental line highlighting stays well under 16 MB
+        Assert.True(
+            allocDuringUnclosedCodeStream < 16L * 1024 * 1024,
+            $"Expected linear allocation during 800-token streaming unclosed code block, got {allocDuringUnclosedCodeStream / 1024.0:F1} KB.");
+
+        var streamedCodeNode = Assert.IsType<CodeBlockNode>(Assert.Single(streamRenderer.DocumentNode.Children));
+        Assert.Equal(200, streamedCodeNode.Control.HighlightedLines.Count);
+
+        // 2a. Prefix block reuse must preserve inline footnote reference indices ([^b]=1, [^a]=2) without swap or collision
+        var fnParser = new MarkdownStreamingParser();
+        fnParser.AppendChunk("See [^b] and [^a].\n\n");
+        fnParser.AppendChunk("[^a]: First\n\n");
+        fnParser.AppendChunk("[^b]: Sec");
+        fnParser.AppendChunk("ond\n");
+        Assert.Equal(1, fnParser.ReusedPrefixBlockCount);
+        Assert.Equal(2, fnParser.Document.Footnotes.Count);
+        Assert.Equal(1, fnParser.Document.Footnotes["b"].Index);
+        Assert.Equal(2, fnParser.Document.Footnotes["a"].Index);
+
+        var fnParserWithConfirmed = new MarkdownStreamingParser();
+        fnParserWithConfirmed.AppendChunk("See [^b] and [^a].\n\n");
+        fnParserWithConfirmed.AppendChunk("[^a]: First\n\n---\n\n");
+        fnParserWithConfirmed.AppendChunk("[^b]: Sec");
+        fnParserWithConfirmed.AppendChunk("ond\n");
+        Assert.True(fnParserWithConfirmed.ReusedPrefixBlockCount >= 2);
+        Assert.Equal(1, fnParserWithConfirmed.Document.Footnotes["b"].Index);
+        Assert.Equal(2, fnParserWithConfirmed.Document.Footnotes["a"].Index);
+
+        var fullFnParser = new MarkdownStreamingParser();
+        fullFnParser.Reset(fnParser.Document.Source);
+        Assert.Equal(fullFnParser.Document.Footnotes["b"].Index, fnParser.Document.Footnotes["b"].Index);
+        Assert.Equal(fullFnParser.Document.Footnotes["a"].Index, fnParser.Document.Footnotes["a"].Index);
+
+        // 2b. Link reference definitions immediately following --- thematic breaks, GFM pipe tables, or $$ display math blocks
+        var refParser = new MarkdownStreamingParser();
+        refParser.AppendChunk("Visit [WowUI][home], [Docs][docs], and [Spec][spec].\n\n");
+        refParser.AppendChunk("---\n");
+        refParser.AppendChunk("[home]: https://wowui.dev\n\n");
+        refParser.AppendChunk("| K | V |\n|---|---|\n| 1 | 2 |\n");
+        refParser.AppendChunk("[docs]: https://wowui.dev/docs\n\n");
+        refParser.AppendChunk("$$\nx^2 + y^2 = z^2\n$$\n");
+        refParser.AppendChunk("[spec]: https://wowui.dev/spec\n");
+
+        Assert.True(refParser.Document.LinkDefinitions.ContainsKey("home"));
+        Assert.True(refParser.Document.LinkDefinitions.ContainsKey("docs"));
+        Assert.True(refParser.Document.LinkDefinitions.ContainsKey("spec"));
+        var firstPara = Assert.IsType<MarkdownParagraph>(refParser.Document.Blocks[0]);
+        var parsedLinks = firstPara.Inlines.OfType<MarkdownLink>().ToList();
+        Assert.Equal(3, parsedLinks.Count);
+        Assert.Equal("https://wowui.dev", parsedLinks[0].Destination);
+        Assert.Equal("https://wowui.dev/docs", parsedLinks[1].Destination);
+        Assert.Equal("https://wowui.dev/spec", parsedLinks[2].Destination);
+
+        // 3. CodeBlock with ShowCodeBlockLineNumbers = true must preserve syntax colors AND line numbers during selection, search, and reveal
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var backend = new HeadlessCountingBackend();
+        var scheduler = new ReactiveScheduler();
+        var pipeline = new RenderFramePipeline(arena, scheduler, new FlexLayoutEngine(), backend);
+        using var renderer = new MarkdownRenderer
+        {
+            Markdown = "```csharp\nint count = 42;\nreturn count;\n```",
+            ShowCodeBlockLineNumbers = true,
+            CodeBlockColorTheme = CodeBlockThemeName.DarkPlus
+        };
+        renderer.AttachRenderPipeline(pipeline);
+        _ = renderer.Mount(arena, root);
+        var resolvedTheme = ThemeEngine.Resolve(new ThemeConfig());
+        renderer.ApplyTheme(arena, resolvedTheme, new StyleSheetCache());
+        _ = pipeline.TickFrame(root, 600f, 300f);
+
+        var cbNode = Assert.IsType<CodeBlockNode>(Assert.Single(renderer.DocumentNode.Children));
+        var contentTb = cbNode.Control.ContentTextBlock;
+        var contentNode = FindArenaNode(arena, cbNode.Control.NodeId, "CodeBlockContent");
+        var palette = SyntaxHighlighting.GetTheme(CodeBlockThemeName.DarkPlus);
+
+        // ApplyTextSearch("return") highlights "return" while preserving "  1  " / "  2  " line numbers and keyword coloring
+        var searchMatches = renderer.ApplyTextSearch("return");
+        Assert.Single(searchMatches);
+        _ = pipeline.TickFrame(root, 600f, 300f);
+
+        var searchStyle = pipeline.GetNodeTextStyle(contentNode);
+        Assert.NotNull(searchStyle?.Spans);
+        Assert.Contains(searchStyle!.Spans!, r => r.Text == "  1  " && r.ColorRgba == palette.LineNumberRgba && r.BackgroundRgba == 0u);
+        Assert.Contains(searchStyle.Spans!, r => r.Text == "  2  " && r.ColorRgba == palette.LineNumberRgba && r.BackgroundRgba == 0u);
+        Assert.Contains(searchStyle.Spans!, r => r.Text == "int" && r.ColorRgba == palette.KeywordRgba);
+        Assert.Contains(searchStyle.Spans!, r => r.Text == "return" && r.ColorRgba == palette.KeywordRgba && r.BackgroundRgba != 0u);
+
+        // Selection over "return" (logical offset 16, length 6) preserves line numbers, syntax colors, and clean copyable SelectedText
+        renderer.ClearTextSearch();
+        contentTb.Select(16, 6);
+        Assert.Equal("return", contentTb.SelectedText);
+        Assert.Equal("return", renderer.SelectedText);
+        renderer.ApplyTheme(arena, resolvedTheme, new StyleSheetCache());
+        var selStyle = pipeline.GetNodeTextStyle(contentNode);
+        Assert.NotNull(selStyle?.Spans);
+        Assert.Contains(selStyle!.Spans!, r => r.Text == "  1  " && r.ColorRgba == palette.LineNumberRgba && r.BackgroundRgba == 0u);
+        Assert.Contains(selStyle.Spans!, r => r.Text == "  2  " && r.ColorRgba == palette.LineNumberRgba && r.BackgroundRgba == 0u);
+        Assert.Contains(selStyle.Spans!, r => r.Text == "int" && r.ColorRgba == palette.KeywordRgba);
+        Assert.Contains(selStyle.Spans!, r => r.Text == "return" && r.ColorRgba == palette.KeywordRgba && r.BackgroundRgba != 0u);
+
+        // Visual-to-logical hit-test mapping strips "  1  " (5 chars) and "  2  " (5 chars) accurately
+        Assert.Equal(0, contentTb.MapVisualCaretOffsetToLogical(2));   // inside line 1 gutter -> logical 0
+        Assert.Equal(4, contentTb.MapVisualCaretOffsetToLogical(9));   // "  1  int |count" -> logical 4
+        Assert.Equal(16, contentTb.MapVisualCaretOffsetToLogical(23)); // inside line 2 gutter -> logical 16
+        Assert.Equal(22, contentTb.MapVisualCaretOffsetToLogical(32)); // after "  2  return" -> logical 22
+
+        renderer.Unmount(arena);
+    }
+
     private static NodeId FindArenaNode(NodeArena arena, NodeId parent, string debugName)
     {
         var child = arena.GetTopology(parent).FirstChild;

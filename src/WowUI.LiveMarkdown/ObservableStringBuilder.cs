@@ -24,14 +24,92 @@ public enum ObservableStringChangeKind : byte
 /// API-aligned with <c>LiveMarkdown.Avalonia.ObservableStringBuilderChangedEventArgs</c>.
 /// </summary>
 [SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "Zero-allocation value-type event args aligned with LiveMarkdown.Avalonia public API.")]
-public readonly record struct ObservableStringBuilderChangedEventArgs(
-    string NewString,
-    int StartIndex,
-    int Length,
-    ObservableStringChangeKind ChangeKind = ObservableStringChangeKind.Append)
+public readonly record struct ObservableStringBuilderChangedEventArgs
 {
+    private readonly string? _eagerNewString;
+    private readonly IReadOnlyList<string>? _chunkLog;
+    private readonly int _chunkStartIndex;
+    private readonly int _chunkCount;
+    private readonly int _totalLength;
+
+    /// <summary>Initializes event arguments with an explicit materialized <paramref name="NewString"/>.</summary>
+    public ObservableStringBuilderChangedEventArgs(
+        string NewString,
+        int StartIndex,
+        int Length,
+        ObservableStringChangeKind ChangeKind = ObservableStringChangeKind.Append)
+    {
+        _eagerNewString = NewString ?? string.Empty;
+        _totalLength = _eagerNewString.Length;
+        this.StartIndex = StartIndex;
+        this.Length = Length;
+        this.ChangeKind = ChangeKind;
+    }
+
+    internal ObservableStringBuilderChangedEventArgs(
+        IReadOnlyList<string> chunkLog,
+        int chunkStartIndex,
+        int chunkCount,
+        int totalLength,
+        int startIndex,
+        int length,
+        ObservableStringChangeKind changeKind,
+        string? cachedString = null)
+    {
+        _eagerNewString = cachedString;
+        _chunkLog = chunkLog;
+        _chunkStartIndex = chunkStartIndex;
+        _chunkCount = chunkCount;
+        _totalLength = totalLength;
+        StartIndex = startIndex;
+        Length = length;
+        ChangeKind = changeKind;
+    }
+
+    /// <summary>Full updated string snapshot (lazily materialized on demand during token streaming).</summary>
+    public string NewString => _eagerNewString ?? MarkdownDocument.MaterializeChunkPrefix(_chunkLog, _chunkCount, _totalLength);
+
+    /// <summary>UTF-16 start offset of the mutation.</summary>
+    public int StartIndex { get; init; }
+
+    /// <summary>Number of UTF-16 characters affected by the mutation.</summary>
+    public int Length { get; init; }
+
+    /// <summary>Kind of mutation performed on the builder.</summary>
+    public ObservableStringChangeKind ChangeKind { get; init; }
+
+    /// <summary>Total UTF-16 length of the updated string without forcing <see cref="NewString"/> materialization.</summary>
+    public int TotalLength => _eagerNewString?.Length ?? _totalLength;
+
     /// <summary>Alias for <see cref="StartIndex"/> matching change-offset conventions.</summary>
     public int Offset => StartIndex;
+
+    internal bool HasChunkDelta => _chunkLog is not null && _chunkCount > _chunkStartIndex;
+    internal IReadOnlyList<string>? ChunkLog => _chunkLog;
+    internal int ChunkStartIndex => _chunkStartIndex;
+    internal int ChunkEndExclusive => _chunkCount;
+    internal string? CachedMaterializedString => _eagerNewString;
+
+    /// <summary>Deconstructs this event payload into its positional components.</summary>
+    public void Deconstruct(out string NewString, out int StartIndex, out int Length, out ObservableStringChangeKind ChangeKind)
+    {
+        NewString = this.NewString;
+        StartIndex = this.StartIndex;
+        Length = this.Length;
+        ChangeKind = this.ChangeKind;
+    }
+
+    /// <inheritdoc />
+    public bool Equals(ObservableStringBuilderChangedEventArgs other)
+        => StartIndex == other.StartIndex
+           && Length == other.Length
+           && ChangeKind == other.ChangeKind
+           && TotalLength == other.TotalLength
+           && string.Equals(NewString, other.NewString, StringComparison.Ordinal);
+
+    /// <inheritdoc />
+    public override int GetHashCode()
+        => HashCode.Combine(StartIndex, Length, ChangeKind, TotalLength);
 }
 
 /// <summary>Delegate invoked when an <see cref="ObservableStringBuilder"/> mutates its text.</summary>
@@ -52,17 +130,20 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
     private static readonly PropertyChangedEventArgs TextChangedArgs = new(nameof(Text));
 
     private readonly StringBuilder _builder;
+    private List<string>? _appendChunks;
     private string? _cachedString;
     private int _batchDepth;
     private bool _batchDirty;
     private int _batchStartIndex;
     private int _batchEndIndex;
+    private int _batchStartChunkIndex;
     private ObservableStringChangeKind _batchKind;
 
     /// <summary>Initializes an empty <see cref="ObservableStringBuilder"/>.</summary>
     public ObservableStringBuilder()
     {
         _builder = new StringBuilder();
+        _appendChunks = [];
         _cachedString = string.Empty;
     }
 
@@ -70,6 +151,7 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
     public ObservableStringBuilder(int capacity)
     {
         _builder = new StringBuilder(capacity);
+        _appendChunks = [];
         _cachedString = string.Empty;
     }
 
@@ -77,6 +159,7 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
     public ObservableStringBuilder(string? initialText)
     {
         _builder = string.IsNullOrEmpty(initialText) ? new StringBuilder() : new StringBuilder(initialText);
+        _appendChunks = string.IsNullOrEmpty(initialText) ? [] : [initialText];
         _cachedString = initialText ?? string.Empty;
     }
 
@@ -108,14 +191,15 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
 
         var start = _builder.Length;
         _builder.Append(value);
+        var chunkStart = RecordAppendedChunk(value);
         if (start == 0)
         {
             _cachedString = value;
-            NotifyChanged(0, value.Length, ObservableStringChangeKind.Append, preserveCached: true);
+            NotifyChanged(0, value.Length, ObservableStringChangeKind.Append, preserveCached: true, appendChunkStart: chunkStart);
         }
         else
         {
-            NotifyChanged(start, value.Length, ObservableStringChangeKind.Append);
+            NotifyChanged(start, value.Length, ObservableStringChangeKind.Append, appendChunkStart: chunkStart);
         }
         return this;
     }
@@ -130,7 +214,17 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
 
         var start = _builder.Length;
         _builder.Append(value);
-        NotifyChanged(start, value.Length, ObservableStringChangeKind.Append);
+        var chunkStr = value.ToString();
+        var chunkStart = RecordAppendedChunk(chunkStr);
+        if (start == 0)
+        {
+            _cachedString = chunkStr;
+            NotifyChanged(0, value.Length, ObservableStringChangeKind.Append, preserveCached: true, appendChunkStart: chunkStart);
+        }
+        else
+        {
+            NotifyChanged(start, value.Length, ObservableStringChangeKind.Append, appendChunkStart: chunkStart);
+        }
         return this;
     }
 
@@ -139,7 +233,8 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
     {
         var start = _builder.Length;
         _builder.Append(value);
-        NotifyChanged(start, 1, ObservableStringChangeKind.Append);
+        var chunkStart = RecordAppendedChunk(value.ToString());
+        NotifyChanged(start, 1, ObservableStringChangeKind.Append, appendChunkStart: chunkStart);
         return this;
     }
 
@@ -148,7 +243,8 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
     {
         var start = _builder.Length;
         _builder.Append('\n');
-        NotifyChanged(start, 1, ObservableStringChangeKind.Append);
+        var chunkStart = RecordAppendedChunk("\n");
+        NotifyChanged(start, 1, ObservableStringChangeKind.Append, appendChunkStart: chunkStart);
         return this;
     }
 
@@ -156,12 +252,16 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
     public ObservableStringBuilder AppendLine(string? value)
     {
         var start = _builder.Length;
+        var chunkStart = _appendChunks?.Count ?? -1;
         if (!string.IsNullOrEmpty(value))
         {
             _builder.Append(value);
+            _ = RecordAppendedChunk(value);
         }
         _builder.Append('\n');
-        NotifyChanged(start, _builder.Length - start, ObservableStringChangeKind.Append);
+        var nlIdx = RecordAppendedChunk("\n");
+        if (chunkStart < 0) chunkStart = nlIdx;
+        NotifyChanged(start, _builder.Length - start, ObservableStringChangeKind.Append, appendChunkStart: chunkStart);
         return this;
     }
 
@@ -262,9 +362,11 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
         else if (prevLen > 0 && next.Length > prevLen && MatchesBuilderPrefix(next.AsSpan(0, prevLen)))
         {
             var appendLen = next.Length - prevLen;
-            _builder.Append(next.AsSpan(prevLen, appendLen));
+            var suffix = next.Substring(prevLen, appendLen);
+            _builder.Append(suffix);
+            var chunkStart = RecordAppendedChunk(suffix);
             _cachedString = next;
-            NotifyChanged(prevLen, appendLen, ObservableStringChangeKind.Append, preserveCached: true);
+            NotifyChanged(prevLen, appendLen, ObservableStringChangeKind.Append, preserveCached: true, appendChunkStart: chunkStart);
             return this;
         }
 
@@ -275,6 +377,7 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
 
         _builder.Clear();
         _builder.Append(next);
+        _appendChunks = [next];
         _cachedString = next;
         NotifyChanged(0, next.Length, ObservableStringChangeKind.Replace, preserveCached: true);
         return this;
@@ -290,6 +393,7 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
 
         var oldLength = _builder.Length;
         _builder.Clear();
+        _appendChunks = [];
         _cachedString = string.Empty;
         NotifyChanged(0, oldLength, ObservableStringChangeKind.Clear, preserveCached: true);
         return this;
@@ -306,6 +410,7 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
             _batchDirty = false;
             _batchStartIndex = int.MaxValue;
             _batchEndIndex = 0;
+            _batchStartChunkIndex = _appendChunks?.Count ?? -1;
             _batchKind = ObservableStringChangeKind.Append;
         }
         _batchDepth++;
@@ -349,15 +454,35 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
         return offset == prefix.Length;
     }
 
+    private int RecordAppendedChunk(string chunk)
+    {
+        if (_appendChunks is null)
+        {
+            return -1;
+        }
+        var idx = _appendChunks.Count;
+        _appendChunks.Add(chunk);
+        return idx;
+    }
+
     private void NotifyChanged(
         int startIndex,
         int length,
         ObservableStringChangeKind kind,
-        bool preserveCached = false)
+        bool preserveCached = false,
+        int appendChunkStart = -1)
     {
         if (!preserveCached)
         {
             _cachedString = null;
+        }
+
+        if (kind is not ObservableStringChangeKind.Append and not ObservableStringChangeKind.Clear)
+        {
+            if (kind != ObservableStringChangeKind.Replace || !preserveCached)
+            {
+                _appendChunks = null;
+            }
         }
 
         Version++;
@@ -369,6 +494,7 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
                 _batchDirty = true;
                 _batchStartIndex = startIndex;
                 _batchEndIndex = startIndex + length;
+                _batchStartChunkIndex = appendChunkStart;
                 _batchKind = kind;
             }
             else
@@ -378,17 +504,19 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
                 if (kind == ObservableStringChangeKind.Clear && _builder.Length == 0)
                 {
                     _batchStartIndex = 0;
+                    _batchStartChunkIndex = 0;
                     _batchKind = ObservableStringChangeKind.Clear;
                 }
                 else if (_batchKind != ObservableStringChangeKind.Append || kind != ObservableStringChangeKind.Append)
                 {
                     _batchKind = ObservableStringChangeKind.Replace;
+                    _batchStartChunkIndex = -1;
                 }
             }
             return;
         }
 
-        RaiseNotifications(startIndex, length, kind);
+        RaiseNotifications(startIndex, length, kind, appendChunkStart);
     }
 
     private void EndBatch()
@@ -413,15 +541,34 @@ public sealed class ObservableStringBuilder : INotifyPropertyChanged
             {
                 length = Math.Clamp(_batchEndIndex - start, 0, Math.Max(0, currentLen - start));
             }
-            RaiseNotifications(start, length, _batchKind);
+            RaiseNotifications(start, length, _batchKind, _batchKind == ObservableStringChangeKind.Append ? _batchStartChunkIndex : -1);
         }
     }
 
-    private void RaiseNotifications(int startIndex, int length, ObservableStringChangeKind kind)
+    private void RaiseNotifications(int startIndex, int length, ObservableStringChangeKind kind, int appendChunkStart)
     {
         if (Changed is not null)
         {
-            var args = new ObservableStringBuilderChangedEventArgs(ToString(), startIndex, length, kind);
+            ObservableStringBuilderChangedEventArgs args;
+            if (kind == ObservableStringChangeKind.Append
+                && _appendChunks is not null
+                && appendChunkStart >= 0
+                && appendChunkStart <= _appendChunks.Count)
+            {
+                args = new ObservableStringBuilderChangedEventArgs(
+                    _appendChunks,
+                    appendChunkStart,
+                    _appendChunks.Count,
+                    _builder.Length,
+                    startIndex,
+                    length,
+                    kind,
+                    _cachedString);
+            }
+            else
+            {
+                args = new ObservableStringBuilderChangedEventArgs(ToString(), startIndex, length, kind);
+            }
             Changed.Invoke(in args);
         }
 

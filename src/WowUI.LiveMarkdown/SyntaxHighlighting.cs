@@ -933,43 +933,87 @@ public sealed class SyntaxHighlighter(SyntaxDefinitionRegistry? registry = null)
 
     /// <summary>Tokenizes <paramref name="code"/> line by line while preserving whitespace, CRLF accuracy, and multiline block-comment state.</summary>
     public IReadOnlyList<SyntaxHighlightedLine> HighlightLines(string? language, string code)
+        => HighlightLinesIncremental(language, code, previousNormalizedCode: null, previousLines: null, previousCleanPrefixLines: 0, out _, out _);
+
+    /// <summary>
+    /// Incrementally tokenizes <paramref name="code"/> line by line, reusing committed prefix lines from
+    /// <paramref name="previousLines"/> in O(1) when <paramref name="code"/> appends to <paramref name="previousNormalizedCode"/>
+    /// and the lexer was in ground state at the prefix boundary.
+    /// </summary>
+    internal IReadOnlyList<SyntaxHighlightedLine> HighlightLinesIncremental(
+        string? language,
+        string code,
+        string? previousNormalizedCode,
+        IReadOnlyList<SyntaxHighlightedLine>? previousLines,
+        int previousCleanPrefixLines,
+        out string normalizedCode,
+        out int cleanPrefixLines)
     {
         ArgumentNullException.ThrowIfNull(code);
         if (code.Length == 0)
         {
+            normalizedCode = string.Empty;
+            cleanPrefixLines = 0;
             return [];
         }
 
-        // Normalize CRLF/CR to LF BEFORE tokenizing so token offsets and line slices stay 100% aligned.
-        var normalized = code.Contains('\r')
+        normalizedCode = code.Contains('\r')
             ? code.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')
             : code;
 
+        var reuseLineCount = 0;
+        var resumeCharOffset = 0;
+        if (!string.IsNullOrEmpty(previousNormalizedCode)
+            && previousLines is { Count: > 1 }
+            && previousCleanPrefixLines > 0
+            && normalizedCode.Length >= previousNormalizedCode.Length
+            && normalizedCode.AsSpan().StartsWith(previousNormalizedCode.AsSpan(), StringComparison.Ordinal))
+        {
+            var candidateReuse = Math.Min(previousCleanPrefixLines, previousLines.Count - 1);
+            var offset = 0;
+            for (var r = 0; r < candidateReuse; r++)
+            {
+                offset += previousLines[r].RawText.Length + 1; // +1 for '\n'
+            }
+            if (offset > 0 && offset <= previousNormalizedCode.Length && normalizedCode[offset - 1] == '\n')
+            {
+                reuseLineCount = candidateReuse;
+                resumeCharOffset = offset;
+            }
+        }
+
+        var tailCode = resumeCharOffset > 0 ? normalizedCode.Substring(resumeCharOffset) : normalizedCode;
         var definition = _registry.Resolve(language);
-        var allTokens = new List<SyntaxTokenSpan>(Math.Max(16, normalized.Length / 4));
-        Tokenize(definition, normalized, includeWhitespace: true, allTokens);
+        var tailTokens = new List<SyntaxTokenSpan>(Math.Max(16, tailCode.Length / 4));
+        Tokenize(definition, tailCode, includeWhitespace: true, tailTokens);
 
-        var rawLines = normalized.Split('\n');
-        var result = ImmutableArray.CreateBuilder<SyntaxHighlightedLine>(rawLines.Length);
+        var rawTailLines = tailCode.Split('\n');
+        var totalLineCount = reuseLineCount + rawTailLines.Length;
+        var result = ImmutableArray.CreateBuilder<SyntaxHighlightedLine>(totalLineCount);
+        for (var r = 0; r < reuseLineCount; r++)
+        {
+            result.Add(previousLines![r]);
+        }
 
+        cleanPrefixLines = reuseLineCount;
         var lineStart = 0;
         var tokIdx = 0;
-        for (var lineNum = 0; lineNum < rawLines.Length; lineNum++)
+        for (var tailLineIdx = 0; tailLineIdx < rawTailLines.Length; tailLineIdx++)
         {
-            var rawLine = rawLines[lineNum];
+            var rawLine = rawTailLines[tailLineIdx];
             var lineEnd = lineStart + rawLine.Length;
             var lineTokens = new List<SyntaxTokenSpan>(8);
 
-            // Split/slice tokens that cross line boundaries (e.g. multiline block comments or strings)
-            while (tokIdx < allTokens.Count && allTokens[tokIdx].Start + allTokens[tokIdx].Length <= lineStart)
+            while (tokIdx < tailTokens.Count && tailTokens[tokIdx].Start + tailTokens[tokIdx].Length <= lineStart)
             {
                 tokIdx++;
             }
 
             var probe = tokIdx;
-            while (probe < allTokens.Count && allTokens[probe].Start < lineEnd)
+            var crossedLineEnd = false;
+            while (probe < tailTokens.Count && tailTokens[probe].Start < lineEnd)
             {
-                var tok = allTokens[probe];
+                var tok = tailTokens[probe];
                 var segStart = Math.Max(tok.Start, lineStart);
                 var segEnd = Math.Min(tok.Start + tok.Length, lineEnd);
                 if (segEnd > segStart)
@@ -986,11 +1030,17 @@ public sealed class SyntaxHighlighter(SyntaxDefinitionRegistry? registry = null)
                 }
                 else
                 {
+                    crossedLineEnd = true;
                     break;
                 }
             }
 
-            result.Add(new SyntaxHighlightedLine(lineNum + 1, rawLine, lineTokens.ToImmutableArray()));
+            var globalLineIndex = reuseLineCount + tailLineIdx;
+            result.Add(new SyntaxHighlightedLine(globalLineIndex + 1, rawLine, lineTokens.ToImmutableArray()));
+            if (!crossedLineEnd && tailLineIdx < rawTailLines.Length - 1)
+            {
+                cleanPrefixLines = globalLineIndex + 1;
+            }
             lineStart = lineEnd + 1; // +1 for '\n'
         }
 

@@ -827,8 +827,23 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
         {
             if (ReferenceEquals(field, value)) return;
             field = value;
+            _cachedOverrideVisualText = null;
             _contentVersion++;
         } }
+
+    /// <summary>Optional per-span mask marking non-selectable gutter prefixes (such as code block line numbers) in <see cref="ParagraphStyleOverride"/>.</summary>
+    internal bool[]? ParagraphStyleGutterSpans { get; set
+        {
+            if (ReferenceEquals(field, value)) return;
+            field = value;
+            _cachedOverrideVisualText = null;
+            _contentVersion++;
+        } }
+
+    private string? _cachedOverrideVisualText;
+    private IReadOnlyList<TextSpanRun>? _lastRenderedOverrideSpans;
+    private bool[]? _lastRenderedGutterSpans;
+    private readonly List<int> _cutScratch = new(8);
 
     /// <summary>Optional predicate suppressing link clicks right after a drag-selection gesture.</summary>
     internal Func<bool>? SuppressClickPredicate { get; set; }
@@ -896,21 +911,26 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
     /// <summary>Sets plain text directly (convenience helper for headings, labels, and code lines).</summary>
     public void SetPlainText(string text, MarkdownSourceSpan sourceSpan)
     {
+        var safeText = text ?? string.Empty;
         SourceSpan = sourceSpan;
         if (_inlines.Count == 1 && _inlines[0] is RunInline existingRun
             && !existingRun.IsBold && !existingRun.IsItalic && !existingRun.IsStrikethrough
-            && string.Equals(existingRun.Text, text, StringComparison.Ordinal))
+            && string.Equals(existingRun.Text, safeText, StringComparison.Ordinal))
         {
             existingRun.SourceSpan = sourceSpan;
             return;
         }
 
         _inlines.Clear();
-        if (!string.IsNullOrEmpty(text))
+        if (safeText.Length > 0)
         {
-            _inlines.Add(new RunInline(text) { SourceSpan = sourceSpan });
+            _inlines.Add(new RunInline(safeText) { SourceSpan = sourceSpan });
         }
-        RebuildFlattenedState();
+        _hoveredLink = null;
+        _links.Clear();
+        Text = safeText;
+        SelectionStart = AlignSurrogateFloor(Text, Math.Clamp(SelectionStart, 0, Text.Length));
+        SelectionEnd = AlignSurrogateCeiling(Text, Math.Clamp(SelectionEnd, 0, Text.Length));
         _contentVersion++;
     }
 
@@ -930,6 +950,7 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
         {
             FinishReveal();
         }
+        SyncIfAlreadyMounted();
     }
 
     /// <summary>Selects the range between <paramref name="anchorOffset"/> and <paramref name="focusOffset"/> in either direction.</summary>
@@ -959,6 +980,7 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
         {
             FinishReveal();
         }
+        SyncIfAlreadyMounted();
     }
 
     /// <summary>Selects the word (identifier, number, CJK cluster, or punctuation run) at UTF-16 <paramref name="charOffset"/>.</summary>
@@ -1005,6 +1027,7 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
         {
             FinishReveal();
         }
+        SyncIfAlreadyMounted();
     }
 
     /// <summary>Clears any active selection on this block.</summary>
@@ -1017,6 +1040,16 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
         SelectionStart = 0;
         SelectionEnd = 0;
         _contentVersion++;
+        SyncIfAlreadyMounted();
+    }
+
+    private void SyncIfAlreadyMounted()
+    {
+        if (AttachedArena is { } arena && _lastSyncedTheme is { } theme)
+        {
+            SyncToArena(arena, _lastPipeline, theme, _activeTextNode == NodeId ? NodeId.None : _activeTextNode, _lastSyncedOmitLoadedImages);
+            _lastPipeline?.RequestFrame();
+        }
     }
 
     /// <summary>Replaces all highlights matching <paramref name="highlightName"/>.</summary>
@@ -1356,6 +1389,45 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
         var visibleText = visibleCap < effectiveFullText.Length
             ? effectiveFullText[..visibleCap]
             : effectiveFullText;
+
+        TextParagraphStyle? resolvedOverrideStyle = null;
+        if (ParagraphStyleOverride is { Spans: { Count: > 0 } baseOverrideSpans })
+        {
+            if (_highlights.Count == 0 && !HasSelection && visibleCap >= effectiveFullText.Length)
+            {
+                resolvedOverrideStyle = ParagraphStyleOverride;
+                _lastRenderedOverrideSpans = baseOverrideSpans;
+                _lastRenderedGutterSpans = ParagraphStyleGutterSpans;
+                if (ParagraphStyleGutterSpans is not null)
+                {
+                    _cachedOverrideVisualText ??= TextParagraphStyle.ConcatenateSpans(baseOverrideSpans);
+                    visibleText = _cachedOverrideVisualText;
+                }
+            }
+            else
+            {
+                resolvedOverrideStyle = BuildOverlayedParagraphStyleOverride(
+                    ParagraphStyleOverride,
+                    ParagraphStyleGutterSpans,
+                    effectiveFullText.Length,
+                    visibleCap,
+                    theme,
+                    out var renderedGutter,
+                    out var renderedVisualText);
+                _lastRenderedOverrideSpans = resolvedOverrideStyle.Spans;
+                _lastRenderedGutterSpans = renderedGutter;
+                if (renderedGutter is not null)
+                {
+                    visibleText = renderedVisualText;
+                }
+            }
+        }
+        else
+        {
+            _lastRenderedOverrideSpans = null;
+            _lastRenderedGutterSpans = null;
+        }
+
         arena.SetText(targetNode, visibleText);
 
         var isCodeBlockText = Classes.Contains("md-codeblock-text");
@@ -1427,14 +1499,240 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
 
         if (activePipeline is not null)
         {
-            var paragraphStyle = ParagraphStyleOverride is not null
-                && _highlights.Count == 0
-                && !HasSelection
-                && (RevealVisibleLength < 0 || RevealVisibleLength >= effectiveFullText.Length)
-                ? ParagraphStyleOverride
-                : BuildTextParagraphStyleCore(theme, omitLoadedImageAlt);
+            var paragraphStyle = resolvedOverrideStyle
+                ?? ParagraphStyleOverride
+                ?? BuildTextParagraphStyleCore(theme, omitLoadedImageAlt);
             activePipeline.SetNodeTextStyle(targetNode, paragraphStyle);
         }
+    }
+
+    /// <summary>Maps a visual UTF-16 caret offset returned by hit-testing back to logical <see cref="Text"/> coordinates (stripping any non-selectable gutter prefixes such as code-block line numbers).</summary>
+    public int MapVisualCaretOffsetToLogical(int visualOffset)
+    {
+        if (visualOffset <= 0)
+        {
+            return 0;
+        }
+        if (_lastRenderedGutterSpans is not { } gutterMask || _lastRenderedOverrideSpans is not { Count: > 0 } spans)
+        {
+            return Math.Clamp(visualOffset, 0, Text.Length);
+        }
+
+        var visualPos = 0;
+        var logicalPos = 0;
+        for (var i = 0; i < spans.Count; i++)
+        {
+            var len = spans[i].Text?.Length ?? 0;
+            if (len == 0) continue;
+            var isGutter = i < gutterMask.Length && gutterMask[i];
+            if (visualOffset <= visualPos + len)
+            {
+                var mapped = isGutter ? logicalPos : logicalPos + Math.Max(0, visualOffset - visualPos);
+                return Math.Clamp(mapped, 0, Text.Length);
+            }
+            visualPos += len;
+            if (!isGutter)
+            {
+                logicalPos += len;
+            }
+        }
+        return Math.Clamp(logicalPos, 0, Text.Length);
+    }
+
+    private TextParagraphStyle BuildOverlayedParagraphStyleOverride(
+        TextParagraphStyle baseStyle,
+        bool[]? baseGutterMask,
+        int totalLogicalLength,
+        int visibleCap,
+        MarkdownTheme theme,
+        out bool[]? outGutterMask,
+        out string outVisualText)
+    {
+        var baseSpans = baseStyle.Spans!;
+        var baseFontSize = FontSize > 0f ? FontSize : theme.BaseFontSize;
+        var baseFg = (Foreground ?? theme.Foreground).Packed;
+        var hasSelection = HasSelection;
+        var selStart = hasSelection ? Math.Min(SelectionStart, SelectionEnd) : 0;
+        var selEnd = hasSelection ? Math.Max(SelectionStart, SelectionEnd) : 0;
+        var hasHighlights = _highlights.Count > 0;
+
+        var trailingFadeStart = visibleCap;
+        if (RevealVisibleLength > 0 && RevealVisibleLength < totalLogicalLength && _revealTrailingOpacity < 0.999f)
+        {
+            trailingFadeStart = Math.Max(0, visibleCap - 1);
+            if (trailingFadeStart > 0 && trailingFadeStart < Text.Length && char.IsLowSurrogate(Text[trailingFadeStart]))
+            {
+                trailingFadeStart--;
+            }
+        }
+
+        var builder = ImmutableArray.CreateBuilder<TextSpanRun>(baseSpans.Count + 4);
+        var gutterBuilder = baseGutterMask is not null ? new List<bool>(baseSpans.Count + 4) : null;
+        var visualSb = baseGutterMask is not null ? new StringBuilder(totalLogicalLength + 32) : null;
+
+        var logicalPos = 0;
+        for (var i = 0; i < baseSpans.Count; i++)
+        {
+            var run = baseSpans[i];
+            var runText = run.Text ?? string.Empty;
+            if (runText.Length == 0)
+            {
+                continue;
+            }
+
+            var isGutter = baseGutterMask is not null && i < baseGutterMask.Length && baseGutterMask[i];
+            if (isGutter)
+            {
+                var showLineGutter = RevealVisibleLength < 0
+                    || (logicalPos == 0 ? visibleCap > 0 : logicalPos <= visibleCap);
+                if (showLineGutter)
+                {
+                    builder.Add(run);
+                    gutterBuilder?.Add(true);
+                    visualSb?.Append(runText);
+                }
+                continue;
+            }
+
+            var runStart = logicalPos;
+            var runEnd = runStart + runText.Length;
+            logicalPos = runEnd;
+            if (runStart >= visibleCap)
+            {
+                continue;
+            }
+
+            var clippedEnd = Math.Min(runEnd, visibleCap);
+            _cutScratch.Clear();
+            _cutScratch.Add(runStart);
+            _cutScratch.Add(AlignOverrideCut(runText, runStart, clippedEnd));
+
+            if (hasSelection)
+            {
+                if (selStart > runStart && selStart < clippedEnd) _cutScratch.Add(AlignOverrideCut(runText, runStart, selStart));
+                if (selEnd > runStart && selEnd < clippedEnd) _cutScratch.Add(AlignOverrideCut(runText, runStart, selEnd));
+            }
+            if (hasHighlights)
+            {
+                for (var h = 0; h < _highlights.Count; h++)
+                {
+                    var r = _highlights[h].Range;
+                    if (r.Start > runStart && r.Start < clippedEnd) _cutScratch.Add(AlignOverrideCut(runText, runStart, r.Start));
+                    if (r.End > runStart && r.End < clippedEnd) _cutScratch.Add(AlignOverrideCut(runText, runStart, r.End));
+                }
+            }
+            if (trailingFadeStart > runStart && trailingFadeStart < clippedEnd)
+            {
+                _cutScratch.Add(AlignOverrideCut(runText, runStart, trailingFadeStart));
+            }
+
+            if (_cutScratch.Count > 2)
+            {
+                _cutScratch.Sort();
+            }
+
+            for (var c = 0; c + 1 < _cutScratch.Count; c++)
+            {
+                var s = _cutScratch[c];
+                var e = _cutScratch[c + 1];
+                if (e <= s || s >= clippedEnd) continue;
+
+                var slice = (s == runStart && e == runEnd)
+                    ? runText
+                    : runText.Substring(s - runStart, e - s);
+                var fg = run.ColorRgba != 0u ? run.ColorRgba : baseFg;
+                var bg = run.BackgroundRgba;
+                var dec = run.Decorations;
+
+                if (hasHighlights)
+                {
+                    var bestPriority = int.MinValue;
+                    TextHighlightStyle? bestStyle = null;
+                    var isCustomHighlightStyle = false;
+                    for (var h = 0; h < _highlights.Count; h++)
+                    {
+                        var entry = _highlights[h];
+                        if (entry.Range.Start <= s && entry.Range.End >= e && entry.Priority >= bestPriority)
+                        {
+                            bestPriority = entry.Priority;
+                            if (HighlightStyles is not null && HighlightStyles.TryGet(entry.HighlightName, out var found))
+                            {
+                                bestStyle = found;
+                                isCustomHighlightStyle = true;
+                            }
+                            else
+                            {
+                                bestStyle = TextHighlightStyle.DefaultSearch;
+                                isCustomHighlightStyle = false;
+                            }
+                        }
+                    }
+
+                    if (bestStyle is not null)
+                    {
+                        if (bestStyle.Background.HasValue) bg = bestStyle.Background.Value.Packed;
+                        if (isCustomHighlightStyle && bestStyle.Foreground.HasValue) fg = bestStyle.Foreground.Value.Packed;
+                        if (bestStyle.Underline) dec |= TextDecorations.Underline;
+                    }
+                }
+
+                if (hasSelection && s >= selStart && e <= selEnd)
+                {
+                    bg = theme.SelectionBackground.Packed;
+                }
+
+                if (s >= trailingFadeStart && e == visibleCap && _revealTrailingOpacity < 0.999f)
+                {
+                    fg = ScaleAlpha(fg, _revealTrailingOpacity);
+                }
+
+                builder.Add(new TextSpanRun(
+                    slice,
+                    fg,
+                    run.FontSize > 0f ? run.FontSize : baseFontSize,
+                    run.FontWeight,
+                    run.FontStyle,
+                    run.FontFamily,
+                    bg,
+                    run.LineHeight > 0f ? run.LineHeight : baseStyle.LineHeight,
+                    dec));
+                gutterBuilder?.Add(false);
+                visualSb?.Append(slice);
+            }
+        }
+
+        outGutterMask = gutterBuilder?.ToArray();
+        outVisualText = visualSb?.ToString() ?? string.Empty;
+        return new TextParagraphStyle
+        {
+            FontWeight = baseStyle.FontWeight,
+            FontStyle = baseStyle.FontStyle,
+            LineHeight = baseStyle.LineHeight,
+            MaxLines = baseStyle.MaxLines,
+            Ellipsis = baseStyle.Ellipsis,
+            FontFamily = baseStyle.FontFamily,
+            FontFallbackChain = baseStyle.FontFallbackChain,
+            Alignment = baseStyle.Alignment,
+            BaselineAlignment = baseStyle.BaselineAlignment,
+            TargetBaselineOffset = baseStyle.TargetBaselineOffset,
+            Decorations = baseStyle.Decorations,
+            DecorationColorRgba = baseStyle.DecorationColorRgba,
+            LetterSpacing = baseStyle.LetterSpacing,
+            TextShadow = baseStyle.TextShadow,
+            WordBreak = baseStyle.WordBreak,
+            OverflowWrap = baseStyle.OverflowWrap,
+            Spans = builder.ToImmutable()
+        }.CreateImmutableSnapshot();
+    }
+
+    private static int AlignOverrideCut(string runText, int runStart, int globalCut)
+    {
+        var rel = globalCut - runStart;
+        if (rel > 0 && rel < runText.Length && char.IsLowSurrogate(runText[rel]) && char.IsHighSurrogate(runText[rel - 1]))
+        {
+            return globalCut + 1;
+        }
+        return globalCut;
     }
 
     private void BindClickEvents(NodeArena arena, NodeId targetNode)
@@ -1952,10 +2250,34 @@ public sealed class MarkdownTextBlock : MarkdownVisualControl
 /// </summary>
 public sealed class CodeBlock : MarkdownVisualControl
 {
+    private static readonly string[] s_cachedLineNumberPrefixes = BuildCachedLineNumberPrefixes();
+
+    private static string[] BuildCachedLineNumberPrefixes()
+    {
+        var arr = new string[512];
+        for (var i = 0; i < arr.Length; i++)
+        {
+            arr[i] = string.Create(CultureInfo.InvariantCulture, $"{i + 1,3}  ");
+        }
+        return arr;
+    }
+
+    private static string FormatLineNumberPrefix(int lineNumber)
+        => (uint)(lineNumber - 1) < (uint)s_cachedLineNumberPrefixes.Length
+            ? s_cachedLineNumberPrefixes[lineNumber - 1]
+            : string.Create(CultureInfo.InvariantCulture, $"{lineNumber,3}  ");
+
     private readonly SyntaxHighlighter _highlighter;
     private bool _needsRehighlight = true;
+    private string? _lastNormalizedHighlightedCode;
+    private int _lastCleanHighlightedPrefixLines;
+
+    private readonly List<TextSpanRun> _cachedPrefixRuns = [];
+    private readonly List<bool> _cachedPrefixGutterFlags = [];
+    private int _cachedPrefixLineCount;
 
     private TextParagraphStyle? _cachedParagraphStyle;
+    private bool[]? _cachedGutterSpans;
     private CodeBlockColorTheme? _cachedStylePalette;
     private float _cachedStyleFontSize;
     private string? _cachedStyleFontFamily;
@@ -1994,6 +2316,7 @@ public sealed class CodeBlock : MarkdownVisualControl
             field = next;
             _needsRehighlight = true;
             _cachedParagraphStyle = null;
+            _cachedGutterSpans = null;
             IsCopied = false;
             ContentTextBlock.SetPlainText(field, ContentTextBlock.SourceSpan);
         }
@@ -2009,7 +2332,13 @@ public sealed class CodeBlock : MarkdownVisualControl
             if (string.Equals(field, next, StringComparison.Ordinal)) return;
             field = next;
             _needsRehighlight = true;
+            _lastNormalizedHighlightedCode = null;
+            _lastCleanHighlightedPrefixLines = 0;
+            _cachedPrefixRuns.Clear();
+            _cachedPrefixGutterFlags.Clear();
+            _cachedPrefixLineCount = 0;
             _cachedParagraphStyle = null;
+            _cachedGutterSpans = null;
         }
     } = string.Empty;
 
@@ -2049,6 +2378,7 @@ public sealed class CodeBlock : MarkdownVisualControl
             if (field == value) return;
             field = value;
             _cachedParagraphStyle = null;
+            _cachedGutterSpans = null;
         }
     }
 
@@ -2071,7 +2401,14 @@ public sealed class CodeBlock : MarkdownVisualControl
         {
             if (_needsRehighlight)
             {
-                field = _highlighter.HighlightLines(Language, Code);
+                field = _highlighter.HighlightLinesIncremental(
+                    Language,
+                    Code,
+                    _lastNormalizedHighlightedCode,
+                    field,
+                    _lastCleanHighlightedPrefixLines,
+                    out _lastNormalizedHighlightedCode,
+                    out _lastCleanHighlightedPrefixLines);
                 _needsRehighlight = false;
             }
             return field;
@@ -2169,41 +2506,46 @@ public sealed class CodeBlock : MarkdownVisualControl
         }
 
         var lines = HighlightedLines;
-        var runs = new List<TextSpanRun>(Math.Max(8, lines.Count * 4));
+        var styleConfigUnchanged = ReferenceEquals(_cachedStylePalette, palette)
+            && _cachedStyleFontSize.Equals(fontSize)
+            && _cachedStyleLineNumbers == ShowLineNumbers
+            && string.Equals(_cachedStyleFontFamily, theme.MonospaceFontFamily, StringComparison.Ordinal);
 
-        for (var i = 0; i < lines.Count; i++)
+        if (!styleConfigUnchanged
+            || _cachedPrefixLineCount > _lastCleanHighlightedPrefixLines
+            || _cachedPrefixLineCount > lines.Count)
         {
-            if (i > 0)
-            {
-                runs.Add(new TextSpanRun("\n", palette.ForegroundRgba, fontSize, 400, TextFontStyle.Normal, theme.MonospaceFontFamily));
-            }
+            _cachedPrefixRuns.Clear();
+            _cachedPrefixGutterFlags.Clear();
+            _cachedPrefixLineCount = 0;
+        }
 
-            var line = lines[i];
-            if (ShowLineNumbers)
-            {
-                var num = string.Create(CultureInfo.InvariantCulture, $"{line.LineNumber,3}  ");
-                runs.Add(new TextSpanRun(num, palette.LineNumberRgba, fontSize, 400, TextFontStyle.Normal, theme.MonospaceFontFamily));
-            }
+        while (_cachedPrefixLineCount < _lastCleanHighlightedPrefixLines && _cachedPrefixLineCount < lines.Count)
+        {
+            AppendLineRuns(lines[_cachedPrefixLineCount], _cachedPrefixLineCount > 0, palette, fontSize, theme.MonospaceFontFamily, ShowLineNumbers, _cachedPrefixRuns, ShowLineNumbers ? _cachedPrefixGutterFlags : null);
+            _cachedPrefixLineCount++;
+        }
 
-            if (line.Tokens.Count == 0 && line.RawText.Length > 0)
-            {
-                runs.Add(new TextSpanRun(line.RawText, palette.ForegroundRgba, fontSize, 400, TextFontStyle.Normal, theme.MonospaceFontFamily));
-                continue;
-            }
+        var totalEstimatedRuns = _cachedPrefixRuns.Count + Math.Max(4, (lines.Count - _cachedPrefixLineCount) * 4);
+        var runs = new List<TextSpanRun>(totalEstimatedRuns);
+        if (_cachedPrefixRuns.Count > 0)
+        {
+            runs.AddRange(_cachedPrefixRuns);
+        }
 
-            for (var t = 0; t < line.Tokens.Count; t++)
+        List<bool>? gutterFlags = null;
+        if (ShowLineNumbers)
+        {
+            gutterFlags = new List<bool>(totalEstimatedRuns);
+            if (_cachedPrefixGutterFlags.Count > 0)
             {
-                var tok = line.Tokens[t];
-                var slant = tok.Kind == SyntaxTokenKind.Comment ? TextFontStyle.Italic : TextFontStyle.Normal;
-                var weight = tok.Kind == SyntaxTokenKind.Keyword ? 600 : 400;
-                runs.Add(new TextSpanRun(
-                    tok.Text,
-                    palette.GetTokenColor(tok.Kind),
-                    fontSize,
-                    weight,
-                    slant,
-                    theme.MonospaceFontFamily));
+                gutterFlags.AddRange(_cachedPrefixGutterFlags);
             }
+        }
+
+        for (var i = _cachedPrefixLineCount; i < lines.Count; i++)
+        {
+            AppendLineRuns(lines[i], i > 0, palette, fontSize, theme.MonospaceFontFamily, ShowLineNumbers, runs, gutterFlags);
         }
 
         var built = new TextParagraphStyle
@@ -2214,11 +2556,57 @@ public sealed class CodeBlock : MarkdownVisualControl
         }.CreateImmutableSnapshot();
 
         _cachedParagraphStyle = built;
+        _cachedGutterSpans = gutterFlags?.ToArray();
         _cachedStylePalette = palette;
         _cachedStyleFontSize = fontSize;
         _cachedStyleFontFamily = theme.MonospaceFontFamily;
         _cachedStyleLineNumbers = ShowLineNumbers;
         return built;
+    }
+
+    private static void AppendLineRuns(
+        SyntaxHighlightedLine line,
+        bool prependNewline,
+        CodeBlockColorTheme palette,
+        float fontSize,
+        string fontFamily,
+        bool showLineNumbers,
+        List<TextSpanRun> runs,
+        List<bool>? gutterFlags)
+    {
+        if (prependNewline)
+        {
+            runs.Add(new TextSpanRun("\n", palette.ForegroundRgba, fontSize, 400, TextFontStyle.Normal, fontFamily));
+            gutterFlags?.Add(false);
+        }
+
+        if (showLineNumbers)
+        {
+            runs.Add(new TextSpanRun(FormatLineNumberPrefix(line.LineNumber), palette.LineNumberRgba, fontSize, 400, TextFontStyle.Normal, fontFamily));
+            gutterFlags!.Add(true);
+        }
+
+        if (line.Tokens.Count == 0 && line.RawText.Length > 0)
+        {
+            runs.Add(new TextSpanRun(line.RawText, palette.ForegroundRgba, fontSize, 400, TextFontStyle.Normal, fontFamily));
+            gutterFlags?.Add(false);
+            return;
+        }
+
+        for (var t = 0; t < line.Tokens.Count; t++)
+        {
+            var tok = line.Tokens[t];
+            var slant = tok.Kind == SyntaxTokenKind.Comment ? TextFontStyle.Italic : TextFontStyle.Normal;
+            var weight = tok.Kind == SyntaxTokenKind.Keyword ? 600 : 400;
+            runs.Add(new TextSpanRun(
+                tok.Text,
+                palette.GetTokenColor(tok.Kind),
+                fontSize,
+                weight,
+                slant,
+                fontFamily));
+            gutterFlags?.Add(false);
+        }
     }
 
     internal override void DetachNode()
@@ -2347,7 +2735,9 @@ public sealed class CodeBlock : MarkdownVisualControl
         var codeFontSize = MathF.Max(11f, theme.BaseFontSize * 0.9f);
         ContentTextBlock.FontSize = codeFontSize;
         ContentTextBlock.Foreground = ColorRgba.FromPacked(palette.ForegroundRgba);
-        ContentTextBlock.ParagraphStyleOverride = BuildHighlightedParagraphStyle(theme);
+        var highlightedStyle = BuildHighlightedParagraphStyle(theme);
+        ContentTextBlock.ParagraphStyleGutterSpans = _cachedGutterSpans;
+        ContentTextBlock.ParagraphStyleOverride = highlightedStyle;
         if (forceSync)
         {
             ContentTextBlock.ForceMarkDirty();

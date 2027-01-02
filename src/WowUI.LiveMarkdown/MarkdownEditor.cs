@@ -16,7 +16,11 @@ public sealed class MarkdownStreamingParser
     private const int MaxNestingDepth = 64;
 
     private readonly record struct SourceLine(string Text, int StartOffset, int RawLength);
-    private readonly record struct CachedTopLevelBlock(MarkdownBlock Block, int StartLine, int EndLineExclusive);
+    private readonly record struct CachedTopLevelBlock(
+        MarkdownBlock Block,
+        int StartLine,
+        int EndLineExclusive,
+        KeyValuePair<string, int>[]? FootnoteIndicesAfterBlock = null);
 
     private sealed class ListWithOptionalTailView<T>(List<T> backing) : IReadOnlyList<T>
     {
@@ -63,6 +67,7 @@ public sealed class MarkdownStreamingParser
     }
 
     private readonly StringBuilder _source = new();
+    private List<string> _sourceChunks = [];
     private readonly StringBuilder _partial = new();
     private readonly List<SourceLine> _lines = [];
     private readonly List<string> _lineTexts = [];
@@ -137,7 +142,7 @@ public sealed class MarkdownStreamingParser
         {
             return;
         }
-        AppendChunkCore(chunk.AsSpan(), _source.Length == 0 ? chunk : null);
+        AppendChunkCore(chunk.AsSpan(), _source.Length == 0 ? chunk : null, chunkString: chunk);
     }
 
     /// <summary>Appends a streaming character span and incrementally publishes an updated document snapshot.</summary>
@@ -147,10 +152,11 @@ public sealed class MarkdownStreamingParser
         {
             return;
         }
-        AppendChunkCore(chunk, knownFullSource: null);
+        var chunkStr = chunk.ToString();
+        AppendChunkCore(chunk, _source.Length == 0 ? chunkStr : null, chunkString: chunkStr);
     }
 
-    internal void AppendChunkCore(ReadOnlySpan<char> chunk, string? knownFullSource)
+    internal void AppendChunkCore(ReadOnlySpan<char> chunk, string? knownFullSource, string? chunkString = null)
     {
         if (chunk.IsEmpty)
         {
@@ -160,6 +166,7 @@ public sealed class MarkdownStreamingParser
         var prevCommittedLineCount = _lines.Count;
         var changeStart = _source.Length;
         _source.Append(chunk);
+        _sourceChunks.Add(chunkString ?? chunk.ToString());
         AppendLinesIncremental(chunk, changeStart);
         Publish(new MarkdownSourceSpan(changeStart, chunk.Length), allowPrefixReuse: true, knownFullSource, prevCommittedLineCount);
     }
@@ -177,6 +184,7 @@ public sealed class MarkdownStreamingParser
     public void Reset(string? source = null)
     {
         _source.Clear();
+        _sourceChunks = [];
         _partial.Clear();
         _lines.Clear();
         _lineTexts.Clear();
@@ -194,6 +202,7 @@ public sealed class MarkdownStreamingParser
         if (!string.IsNullOrEmpty(source))
         {
             _source.Append(source);
+            _sourceChunks.Add(source);
             AppendLinesIncremental(source.AsSpan(), 0);
             Publish(new MarkdownSourceSpan(0, source.Length), allowPrefixReuse: false, knownFullSource: source);
         }
@@ -205,18 +214,47 @@ public sealed class MarkdownStreamingParser
 
     /// <summary>
     /// Applies a change notification emitted by an <see cref="ObservableStringBuilder"/>,
-    /// taking the O(1) prefix-reuse fast path for append-only token streaming.
+    /// taking the O(1) prefix-reuse fast path for append-only token streaming without materializing full source strings.
     /// </summary>
     public void ApplyChange(in ObservableStringBuilderChangedEventArgs change)
     {
         if (change.ChangeKind == ObservableStringChangeKind.Append
             && change.StartIndex == _source.Length
-            && change.NewString.Length == change.StartIndex + change.Length)
+            && change.TotalLength == change.StartIndex + change.Length)
         {
-            if (change.Length > 0)
+            if (change.Length <= 0)
             {
-                AppendChunkCore(change.NewString.AsSpan(change.StartIndex, change.Length), knownFullSource: change.NewString);
+                return;
             }
+
+            if (change.HasChunkDelta && change.ChunkLog is { } chunkLog)
+            {
+                var startChunk = change.ChunkStartIndex;
+                var endChunk = change.ChunkEndExclusive;
+                if (endChunk - startChunk == 1)
+                {
+                    var single = chunkLog[startChunk];
+                    AppendChunkCore(single.AsSpan(), change.CachedMaterializedString, chunkString: single);
+                    return;
+                }
+
+                var prevCommitted = _lines.Count;
+                var changeStart = _source.Length;
+                for (var c = startChunk; c < endChunk; c++)
+                {
+                    var part = chunkLog[c];
+                    if (string.IsNullOrEmpty(part)) continue;
+                    var offset = _source.Length;
+                    _source.Append(part);
+                    _sourceChunks.Add(part);
+                    AppendLinesIncremental(part.AsSpan(), offset);
+                }
+                Publish(new MarkdownSourceSpan(changeStart, change.Length), allowPrefixReuse: true, change.CachedMaterializedString, prevCommitted);
+                return;
+            }
+
+            var materialized = change.NewString;
+            AppendChunkCore(materialized.AsSpan(change.StartIndex, change.Length), knownFullSource: materialized);
             return;
         }
 
@@ -253,6 +291,12 @@ public sealed class MarkdownStreamingParser
     }
 
     private bool _refScanInParagraph;
+    private bool _refScanInMath;
+    private string _refScanMathCloseToken = string.Empty;
+    private bool _refScanInTable;
+    private bool _refScanPrevPipeHeaderCandidate;
+    private bool _refScanInIndentedCode;
+    private bool _refScanInFootnoteBody;
     private readonly Dictionary<string, MarkdownLinkDefinition> _lastScannedLinkDefs = new(StringComparer.OrdinalIgnoreCase);
 
     private void ResetRefScanState()
@@ -264,6 +308,12 @@ public sealed class MarkdownStreamingParser
         _refScanFenceChar = '\0';
         _refScanFenceLen = 0;
         _refScanInParagraph = false;
+        _refScanInMath = false;
+        _refScanMathCloseToken = string.Empty;
+        _refScanInTable = false;
+        _refScanPrevPipeHeaderCandidate = false;
+        _refScanInIndentedCode = false;
+        _refScanInFootnoteBody = false;
     }
 
     private void AppendLinesIncremental(ReadOnlySpan<char> chunk, int chunkStartOffset)
@@ -363,11 +413,17 @@ public sealed class MarkdownStreamingParser
         // Incrementally scan only newly committed lines for reference link definitions
         AdvanceCommittedReferenceScan();
         MarkdownLinkDefinition? partialLinkDef = null;
-        if (_partial.Length > 0 && !_refScanInFence && !_refScanInParagraph)
+        if (_partial.Length > 0 && !_refScanInFence && !_refScanInMath && !_refScanInParagraph)
         {
             var tailLine = _linesView[totalLineCount - 1];
             var strippedTail = StripContainerPrefixesForRefScan(tailLine.Text, out var strippedDelta);
-            if (!TryFence(strippedTail, out _, out _, out _, out _)
+            var remainsInTable = _refScanInTable && strippedTail.Contains('|') && !StartsInterruptingBlock(strippedTail, _pipeline, _committedLinkDefs);
+            var remainsInFootnote = _refScanInFootnoteBody && HasIndent(strippedTail, 2);
+            var remainsInIndentedCode = _refScanInIndentedCode && HasIndent(strippedTail, 4);
+            if (!remainsInTable
+                && !remainsInFootnote
+                && !remainsInIndentedCode
+                && !TryFence(strippedTail, out _, out _, out _, out _)
                 && TryParseLinkDefinition(strippedTail, tailLine.StartOffset + strippedDelta, out var pDef)
                 && !_committedLinkDefs.ContainsKey(pDef.Label))
             {
@@ -458,6 +514,19 @@ public sealed class MarkdownStreamingParser
                 startLine = entry.EndLineExclusive;
                 reusedBlocks++;
             }
+
+            if (reusedBlocks > 0)
+            {
+                var lastSnapshot = newCached[reusedBlocks - 1].FootnoteIndicesAfterBlock;
+                if (lastSnapshot is not null)
+                {
+                    for (var s = 0; s < lastSnapshot.Length; s++)
+                    {
+                        var kv = lastSnapshot[s];
+                        currentFootnoteIndices[kv.Key] = kv.Value;
+                    }
+                }
+            }
         }
 
         var ctx = new BlockParseContext(
@@ -470,8 +539,8 @@ public sealed class MarkdownStreamingParser
             _lineOffsetsView,
             depth: 0);
 
-        var suffixEntries = ParseBlocksWithLines(ctx, startLine, totalLineCount);
-        if (reusedBlocks > 0 && currentFootnotes.Count != _footnotes.Count)
+        var suffixEntries = ParseBlocksWithLines(ctx, startLine, totalLineCount, captureFootnoteSnapshots: true);
+        if (reusedBlocks > 0 && !HaveSameFootnoteKeys(currentFootnotes, _footnotes))
         {
             reusedBlocks = 0;
             newCached.Clear();
@@ -487,7 +556,7 @@ public sealed class MarkdownStreamingParser
                 _lineTextsView,
                 _lineOffsetsView,
                 depth: 0);
-            suffixEntries = ParseBlocksWithLines(ctx, 0, totalLineCount);
+            suffixEntries = ParseBlocksWithLines(ctx, 0, totalLineCount, captureFootnoteSnapshots: true);
         }
 
         for (var i = 0; i < suffixEntries.Count; i++)
@@ -525,14 +594,22 @@ public sealed class MarkdownStreamingParser
         LastChangeSpan = changeSpan;
         SourceVersion++;
 
-        var fullSource = knownFullSource ?? _source.ToString();
-        Document = new MarkdownDocument(blocks.ToImmutable(), fullSource)
-        {
-            Span = new MarkdownSourceSpan(0, fullSource.Length),
-            SourceVersion = SourceVersion,
-            LinkDefinitions = _cachedLinkDefsDict,
-            Footnotes = _cachedFootnotesDict
-        };
+        var totalSourceLen = _source.Length;
+        Document = knownFullSource is not null
+            ? new MarkdownDocument(blocks.ToImmutable(), knownFullSource)
+            {
+                Span = new MarkdownSourceSpan(0, knownFullSource.Length),
+                SourceVersion = SourceVersion,
+                LinkDefinitions = _cachedLinkDefsDict,
+                Footnotes = _cachedFootnotesDict
+            }
+            : new MarkdownDocument(blocks.ToImmutable(), _sourceChunks, _sourceChunks.Count, totalSourceLen)
+            {
+                Span = new MarkdownSourceSpan(0, totalSourceLen),
+                SourceVersion = SourceVersion,
+                LinkDefinitions = _cachedLinkDefsDict,
+                Footnotes = _cachedFootnotesDict
+            };
 
         DocumentChanged?.Invoke(Document);
     }
@@ -553,11 +630,63 @@ public sealed class MarkdownStreamingParser
                 continue;
             }
 
+            if (_refScanInMath)
+            {
+                var trimmedMath = stripped.Trim();
+                if (trimmedMath.Equals(_refScanMathCloseToken, StringComparison.Ordinal)
+                    || (trimmedMath.EndsWith(_refScanMathCloseToken, StringComparison.Ordinal) && trimmedMath.Length > _refScanMathCloseToken.Length))
+                {
+                    _refScanInMath = false;
+                    _refScanMathCloseToken = string.Empty;
+                }
+                continue;
+            }
+
             if (string.IsNullOrWhiteSpace(stripped))
             {
                 _refScanInParagraph = false;
+                _refScanInTable = false;
+                _refScanPrevPipeHeaderCandidate = false;
+                _refScanInIndentedCode = false;
+                _refScanInFootnoteBody = false;
                 continue;
             }
+
+            if (_refScanInFootnoteBody)
+            {
+                if (HasIndent(stripped, 2))
+                {
+                    continue;
+                }
+                _refScanInFootnoteBody = false;
+            }
+
+            if (_refScanInIndentedCode)
+            {
+                if (HasIndent(stripped, 4))
+                {
+                    continue;
+                }
+                _refScanInIndentedCode = false;
+            }
+
+            if (_refScanInTable)
+            {
+                if (stripped.Contains('|') && !StartsInterruptingBlock(stripped, _pipeline, _committedLinkDefs))
+                {
+                    continue;
+                }
+                _refScanInTable = false;
+            }
+
+            if (_refScanPrevPipeHeaderCandidate && _pipeline.EnableTables && TryParseTableSeparator(stripped, out _))
+            {
+                _refScanPrevPipeHeaderCandidate = false;
+                _refScanInParagraph = false;
+                _refScanInTable = true;
+                continue;
+            }
+            _refScanPrevPipeHeaderCandidate = false;
 
             if (TryFence(stripped, out var fChar, out var fLen, out _, out _))
             {
@@ -565,6 +694,43 @@ public sealed class MarkdownStreamingParser
                 _refScanFenceChar = fChar;
                 _refScanFenceLen = fLen;
                 _refScanInParagraph = false;
+                continue;
+            }
+
+            if (_pipeline.EnableMathematics
+                && TryDisplayMathOpen(stripped, _pipeline.EnableBracketMathematics, _committedLinkDefs, out _, out var mathInlineClosed, out var mathCloseToken))
+            {
+                _refScanInParagraph = false;
+                if (!mathInlineClosed)
+                {
+                    _refScanInMath = true;
+                    _refScanMathCloseToken = mathCloseToken;
+                }
+                continue;
+            }
+
+            if (_refScanInParagraph && _pipeline.EnableSetextHeadings && TrySetextUnderline(stripped, out _))
+            {
+                _refScanInParagraph = false;
+                continue;
+            }
+
+            if (IsRule(stripped) || TryHeading(stripped, out _, out _, out _))
+            {
+                _refScanInParagraph = false;
+                continue;
+            }
+
+            if (_pipeline.EnableFootnotes && TryFootnoteDefinition(stripped, out _, out _))
+            {
+                _refScanInParagraph = false;
+                _refScanInFootnoteBody = true;
+                continue;
+            }
+
+            if (!_refScanInParagraph && _pipeline.EnableIndentedCodeBlocks && HasIndent(stripped, 4))
+            {
+                _refScanInIndentedCode = true;
                 continue;
             }
 
@@ -576,8 +742,8 @@ public sealed class MarkdownStreamingParser
                 continue;
             }
 
-            var trimmedStart = stripped.AsSpan().TrimStart();
-            _refScanInParagraph = trimmedStart.Length > 0 && trimmedStart[0] != '#';
+            _refScanInParagraph = true;
+            _refScanPrevPipeHeaderCandidate = _pipeline.EnableTables && stripped.Contains('|');
         }
     }
 
@@ -609,6 +775,18 @@ public sealed class MarkdownStreamingParser
 
         strippedChars = i;
         return i == 0 ? line : line[i..];
+    }
+
+    private static bool HaveSameFootnoteKeys(
+        Dictionary<string, MarkdownFootnoteDefinition> a,
+        Dictionary<string, MarkdownFootnoteDefinition> b)
+    {
+        if (a.Count != b.Count) return false;
+        foreach (var key in a.Keys)
+        {
+            if (!b.ContainsKey(key)) return false;
+        }
+        return true;
     }
 
     private static bool AreFootnotesEqual(
@@ -672,9 +850,11 @@ public sealed class MarkdownStreamingParser
     private static List<CachedTopLevelBlock> ParseBlocksWithLines(
         BlockParseContext ctx,
         int start,
-        int end)
+        int end,
+        bool captureFootnoteSnapshots = false)
     {
         var result = new List<CachedTopLevelBlock>();
+        var stampedCount = 0;
         var lines = ctx.Lines;
         var pipeline = ctx.Pipeline;
 
@@ -700,6 +880,11 @@ public sealed class MarkdownStreamingParser
         var i = start;
         while (i < end)
         {
+            if (captureFootnoteSnapshots && stampedCount < result.Count)
+            {
+                StampFootnoteIndices(result, ref stampedCount, ctx.FootnoteIndices);
+            }
+
             var line = lines[i];
             if (string.IsNullOrWhiteSpace(line.Text))
             {
@@ -790,25 +975,25 @@ public sealed class MarkdownStreamingParser
             {
                 var blockStart = i;
                 i++;
-                var body = new StringBuilder();
+                var contentStart = i;
                 var closed = false;
                 while (i < end)
                 {
                     if (IsClosingFence(lines[i].Text, fenceChar, fenceLen))
                     {
                         closed = true;
-                        i++;
                         break;
                     }
-                    if (body.Length > 0)
-                    {
-                        body.Append('\n');
-                    }
-                    body.Append(lines[i].Text);
                     i++;
                 }
 
-                var code = body.ToString();
+                var contentEnd = i;
+                if (closed)
+                {
+                    i++;
+                }
+
+                var code = JoinSourceLinesLf(lines, contentStart, contentEnd);
                 var span = ComputeLineRangeSpan(lines, blockStart, i);
                 MarkdownBlock block;
                 if (pipeline.EnableMermaid && language.Equals("mermaid", StringComparison.OrdinalIgnoreCase))
@@ -1246,7 +1431,76 @@ public sealed class MarkdownStreamingParser
             }
         }
 
+        if (captureFootnoteSnapshots && stampedCount < result.Count)
+        {
+            StampFootnoteIndices(result, ref stampedCount, ctx.FootnoteIndices);
+        }
+
         return result;
+    }
+
+    private static string JoinSourceLinesLf(IReadOnlyList<SourceLine> lines, int start, int endExclusive)
+    {
+        var count = endExclusive - start;
+        if (count <= 0)
+        {
+            return string.Empty;
+        }
+        if (count == 1)
+        {
+            return lines[start].Text;
+        }
+
+        var totalLen = count - 1;
+        for (var k = start; k < endExclusive; k++)
+        {
+            totalLen += lines[k].Text.Length;
+        }
+        if (totalLen <= 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Create(totalLen, (lines, start, endExclusive), static (dst, state) =>
+        {
+            var pos = 0;
+            for (var k = state.start; k < state.endExclusive; k++)
+            {
+                if (k > state.start)
+                {
+                    dst[pos++] = '\n';
+                }
+                var t = state.lines[k].Text;
+                if (t.Length > 0)
+                {
+                    t.AsSpan().CopyTo(dst.Slice(pos, t.Length));
+                    pos += t.Length;
+                }
+            }
+        });
+    }
+
+    private static void StampFootnoteIndices(
+        List<CachedTopLevelBlock> entries,
+        ref int stampedCount,
+        Dictionary<string, int> footnoteIndices)
+    {
+        KeyValuePair<string, int>[]? snap = null;
+        if (footnoteIndices.Count > 0)
+        {
+            snap = new KeyValuePair<string, int>[footnoteIndices.Count];
+            var k = 0;
+            foreach (var kv in footnoteIndices)
+            {
+                snap[k++] = kv;
+            }
+        }
+
+        while (stampedCount < entries.Count)
+        {
+            entries[stampedCount] = entries[stampedCount] with { FootnoteIndicesAfterBlock = snap };
+            stampedCount++;
+        }
     }
 
     private static ImmutableArray<MarkdownBlock> ParseSubBlocks(BlockParseContext parentCtx, List<SourceLine> subLines)
