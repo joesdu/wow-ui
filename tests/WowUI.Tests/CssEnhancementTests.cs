@@ -1,3 +1,7 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using System.Reflection;
+using System.Runtime.Loader;
 using WowUI.Compiler.Core;
 using WowUI.Core;
 using WowUI.DevTools;
@@ -1683,6 +1687,285 @@ public sealed class CssEnhancementTests
         Assert.Equal(3f, ts.OffsetY);
         Assert.Equal(4f, ts.BlurRadius);
         Assert.Equal(ColorRgba.FromHex("#1677FF").Packed, ts.Color.Packed);
+    }
+
+    [Fact]
+    public void Issue76_HoverAndClassToggle_DoNotTriggerWindowWideResponsiveCallbacksOrRedundantExtendedRelayout()
+    {
+        // 1. ExtendedLayoutStyle & GridTemplateAreas value equality + LayoutStyleTable.Set short-circuit
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var grid = arena.CreateNode(ElementTag.Div, "Grid");
+        var btn = arena.CreateNode(ElementTag.Button, "Btn");
+        arena.AppendChild(root, grid);
+        arena.AppendChild(grid, btn);
+        arena.SetBoundaries(grid, NodeBoundaryFlags.RelayoutBoundary | NodeBoundaryFlags.RepaintBoundary);
+
+        var extA = new ExtendedLayoutStyle { Display = LayoutDisplayMode.Grid };
+        extA.SetGridTemplateColumns("1fr 2fr");
+        extA.SetGridTemplateAreas("\"hdr hdr\" \"nav main\"");
+        extA.SetGap(12f, 16f);
+
+        var extB = new ExtendedLayoutStyle { Display = LayoutDisplayMode.Grid };
+        extB.SetGridTemplateColumns("1fr 2fr");
+        extB.SetGridTemplateAreas("\"hdr hdr\" \"nav main\"");
+        extB.SetGap(12f, 16f);
+
+        Assert.Equal(extA, extB);
+        Assert.True(extA == extB);
+
+        LayoutStyleTable.SetStyle(arena, grid, in extA);
+        var layout = new FlexLayoutEngine();
+        layout.ComputeLayout(arena, root, 800f, 600f);
+        arena.ClearDirty(root, DirtyFlags.All);
+        arena.ClearDirty(grid, DirtyFlags.All);
+        arena.ClearDirty(btn, DirtyFlags.All);
+
+        var layoutVerBefore = arena.LayoutDirtyVersion;
+        LayoutStyleTable.SetStyle(arena, grid, in extB);
+        Assert.Equal(layoutVerBefore, arena.LayoutDirtyVersion);
+        Assert.Equal(DirtyFlags.None, arena.GetDirty(grid) & DirtyFlags.Layout);
+        Assert.Equal(DirtyFlags.None, arena.GetDirty(root) & (DirtyFlags.Layout | DirtyFlags.SubtreeDirty));
+
+        // 2. Hover frame in a window with responsive callbacks must invoke 0 callbacks and perform 0 relayouts
+        var theme = ThemeEngine.Resolve(new ThemeConfig());
+        var scope = CssAtomRegistry.Intern("scope:Issue76Hover");
+        const string hoverDocSource = """
+            @namespace Demo.Issue76
+            <template><div class="grid"><button class="btn" /></div></template>
+            <style scoped>
+            .grid {
+              --gap: 12px;
+              --btn-bg: #1677FF;
+              width: 400px;
+              height: 200px;
+              background: #FFFFFF;
+            }
+            .grid.wide-gap {
+              --gap: 28px;
+            }
+            .btn {
+              width: 120px;
+              height: 36px;
+              color: #222222;
+              background: var(--btn-bg);
+            }
+            .btn:hover {
+              color: #FFFFFF;
+            }
+            .btn.alt-var {
+              --btn-bg: #52C41A;
+            }
+            </style>
+            """;
+        var hoverEval = HotReloadStyleEvaluator.EvaluateStyle("Issue76Hover.wowui", hoverDocSource, scope, in theme);
+        Assert.True(hoverEval.Succeeded);
+
+        arena.ToggleClass(grid, CssAtomRegistry.Intern("grid"), true);
+        arena.ToggleClass(btn, CssAtomRegistry.Intern("btn"), true);
+        StyleResolver.SetSubtreeScope(arena, root, scope);
+        StyleResolver.RegisterScopedStyleSheet(arena, hoverEval.StyleSheet!);
+
+        var callbackCount = 0;
+        void ApplyResponsiveGrid()
+        {
+            callbackCount++;
+            var next = extA;
+            if (StyleResolver.TryExpandCustomProperties(arena, grid, "var(--gap)", out var expandedGap)
+                && ExtendedLayoutCssApplier.TryApply(arena, grid, ref next, "row-gap", expandedGap))
+            {
+                LayoutStyleTable.SetStyle(arena, grid, in next);
+            }
+        }
+
+        using var reg = StyleResolver.RegisterResponsiveLayoutCallback(arena, ApplyResponsiveGrid);
+        using var backend = new SkiaWasmRenderBackend();
+        var scheduler = new ReactiveScheduler();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+        pipeline.StyleRecalcHook = () => StyleResolver.ResolveDirtyTree(arena, root);
+
+        StyleResolver.SetViewportSize(arena, 800f, 600f);
+        StyleResolver.ResolveTree(arena, root);
+        ApplyResponsiveGrid();
+        var initialFrame = pipeline.TickFrame(root, 800f, 600f, 1f);
+        Assert.False(initialFrame.Skipped);
+        Assert.True(initialFrame.NodesLaidOut > 0);
+        callbackCount = 0;
+
+        // Pure visual :hover transition -> 0 responsive layout callbacks, PaintOnly impact, NodesLaidOut == 0!
+        arena.UpdatePointerHover(btn, 20f, 10f);
+        var hoverStats = StyleResolver.ResolveDirtyTree(arena, root);
+        Assert.Equal(0, callbackCount);
+        Assert.Equal(StyleChangeImpact.PaintOnly, hoverStats.Impact);
+        pipeline.RequestFrame();
+        var hoverFrame = pipeline.TickFrame(root, 800f, 600f, 1f);
+        Assert.False(hoverFrame.Skipped);
+        Assert.Equal(0, hoverFrame.NodesLaidOut);
+
+        // Clear hover first so .btn's background returns to var(--btn-bg), then mutate paint-only --btn-bg:
+        // responsive callback runs once, unchanged ExtendedLayoutStyle keeps Impact == PaintOnly and NodesLaidOut == 0
+        arena.UpdatePointerHover(NodeId.None, -1f, -1f);
+        _ = StyleResolver.ResolveDirtyTree(arena, root);
+        _ = pipeline.TickFrame(root, 800f, 600f, 1f);
+        Assert.Equal(0, callbackCount);
+
+        arena.ToggleClass(btn, CssAtomRegistry.Intern("alt-var"), true);
+        var paintVarStats = StyleResolver.ResolveDirtyTree(arena, root);
+        Assert.Equal(1, callbackCount);
+        Assert.Equal(StyleChangeImpact.PaintOnly, paintVarStats.Impact);
+        pipeline.RequestFrame();
+        var paintVarFrame = pipeline.TickFrame(root, 800f, 600f, 1f);
+        Assert.Equal(0, paintVarFrame.NodesLaidOut);
+
+        // Changing layout-affecting custom property (--gap) updates ExtendedLayoutStyle and triggers relayout
+        callbackCount = 0;
+        arena.ToggleClass(grid, CssAtomRegistry.Intern("wide-gap"), true);
+        var layoutVarStats = StyleResolver.ResolveDirtyTree(arena, root);
+        Assert.Equal(1, callbackCount);
+        Assert.True((layoutVarStats.Impact & StyleChangeImpact.LayoutAffecting) != 0);
+        Assert.Equal(28f, LayoutStyleTable.GetStyle(arena, grid).RowGap);
+
+        // 3. Compiler codegen & runtime coalescing: non-extended classes skip refresh, combinators coalesce K mutations into 1 pass
+        const string simpleExtCompSource = """
+            @namespace Demo.Issue76Gen
+            <template>
+              <div class="list">
+                <div class="row" class:selected={SelA.Value} class:expanded={ExpA.Value} />
+                <div class="row" class:selected={SelB.Value} class:expanded={ExpB.Value} />
+              </div>
+            </template>
+            <script>
+            public readonly Signal<bool> SelA = new(false);
+            public readonly Signal<bool> SelB = new(false);
+            public readonly Signal<bool> ExpA = new(false);
+            public readonly Signal<bool> ExpB = new(false);
+            </script>
+            <style scoped>
+            .list { overflow-y: scroll; }
+            .row { min-height: 24px; background: #FFFFFF; }
+            .row.selected { background: #E6F4FF; }
+            .row.expanded { min-height: 64px; }
+            </style>
+            """;
+        var simpleDoc = WowUiParser.Parse("SimpleExtList.wowui", simpleExtCompSource);
+        Assert.Empty(simpleDoc.Diagnostics);
+        var simpleCode = WowUiCodeEmitter.EmitComponentCode(simpleDoc);
+        // "selected" is not in extended layout selectors -> compact single-expression effect, no tree refresh
+        Assert.DoesNotContain("__ScheduleExtLayoutRefresh", simpleCode, StringComparison.Ordinal);
+        Assert.Contains("__RefreshExtLayoutNode", simpleCode, StringComparison.Ordinal);
+
+        const string combinatorExtCompSource = """
+            @namespace Demo.Issue76Gen
+            <template>
+              <div class="list" class:compact={IsCompact.Value}>
+                <div class="row" class:selected={Row0.Value} class:pinned={Pin0.Value}><text>0</text></div>
+                <div class="row" class:selected={Row1.Value} class:pinned={Pin1.Value}><text>1</text></div>
+                <div class="row" class:selected={Row2.Value} class:pinned={Pin2.Value}><text>2</text></div>
+              </div>
+            </template>
+            <script>
+            public readonly Signal<bool> IsCompact = new(false);
+            public readonly Signal<bool> Row0 = new(false);
+            public readonly Signal<bool> Row1 = new(false);
+            public readonly Signal<bool> Row2 = new(false);
+            public readonly Signal<bool> Pin0 = new(false);
+            public readonly Signal<bool> Pin1 = new(false);
+            public readonly Signal<bool> Pin2 = new(false);
+            </script>
+            <style scoped>
+            .list { display: flex; flex-direction: column; width: 300px; }
+            .list .row { min-height: 32px; background: #FFFFFF; }
+            .list.compact .row { min-height: 20px; }
+            .list .row.pinned { order: -1; }
+            .row.selected { background: #BAE0FF; }
+            </style>
+            """;
+        var combDoc = WowUiParser.Parse("CombExtList.wowui", combinatorExtCompSource);
+        Assert.Empty(combDoc.Diagnostics);
+        var combCode = WowUiCodeEmitter.EmitComponentCode(combDoc);
+        Assert.Contains("__ScheduleExtLayoutRefresh", combCode, StringComparison.Ordinal);
+
+        var refs = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
+            .Select(a => a.Location)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(p => MetadataReference.CreateFromFile(p))
+            .ToArray();
+        var compilation = CSharpCompilation.Create(
+            "Issue76DynamicAsm",
+            [
+                CSharpSyntaxTree.ParseText(simpleCode, new CSharpParseOptions(LanguageVersion.Preview)),
+                CSharpSyntaxTree.ParseText(combCode, new CSharpParseOptions(LanguageVersion.Preview))
+            ],
+            refs,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        using var peStream = new MemoryStream();
+        var emitResult = compilation.Emit(peStream);
+        Assert.True(emitResult.Success, string.Join(Environment.NewLine, emitResult.Diagnostics.Select(d => d.ToString())));
+        peStream.Position = 0;
+
+        var alc = new AssemblyLoadContext("Issue76DynamicAlc", isCollectible: true);
+        try
+        {
+            var asm = alc.LoadFromStream(peStream);
+            var combType = asm.GetType("Demo.Issue76Gen.CombExtList")!;
+            var compArena = new NodeArena();
+            var compRoot = compArena.CreateNode(ElementTag.Root, "Host");
+            var compSched = new ReactiveScheduler();
+            var compLayout = new FlexLayoutEngine();
+            using var compBackend = new SkiaWasmRenderBackend();
+            var compPipeline = new RenderFramePipeline(compArena, compSched, compLayout, compBackend);
+            compPipeline.StyleRecalcHook = () => StyleResolver.ResolveDirtyTree(compArena, compRoot);
+            var cache = new StyleSheetCache();
+
+            WowComponent comp;
+            using (compSched.EnterScope())
+            {
+                comp = (WowComponent)Activator.CreateInstance(combType)!;
+                comp.Mount(compArena, compRoot);
+                combType.GetMethod("ApplyTheme", [typeof(NodeArena), typeof(ResolvedTheme).MakeByRefType(), typeof(StyleSheetCache)])!
+                    .Invoke(comp, [compArena, theme, cache]);
+                compSched.FlushFrame();
+            }
+            compPipeline.TickFrame(compRoot, 300f, 300f, 1f);
+
+            // Toggling K=3 pure-visual .selected classes in one frame causes 0 layout invalidations (NodesLaidOut == 0)!
+            using (compSched.EnterScope())
+            {
+                ((Signal<bool>)combType.GetField("Row0")!.GetValue(comp)!).Value = true;
+                ((Signal<bool>)combType.GetField("Row1")!.GetValue(comp)!).Value = true;
+                ((Signal<bool>)combType.GetField("Row2")!.GetValue(comp)!).Value = true;
+                compSched.FlushFrame();
+            }
+            compPipeline.RequestFrame();
+            var selFrame = compPipeline.TickFrame(compRoot, 300f, 300f, 1f);
+            Assert.Equal(0, selFrame.NodesLaidOut);
+
+            // Toggling multiple layout-affecting combinator signals in one frame coalesces cleanly and updates layout
+            using (compSched.EnterScope())
+            {
+                ((Signal<bool>)combType.GetField("Pin2")!.GetValue(comp)!).Value = true;
+                ((Signal<bool>)combType.GetField("IsCompact")!.GetValue(comp)!).Value = true;
+                compSched.FlushFrame();
+            }
+            compPipeline.RequestFrame();
+            var pinFrame = compPipeline.TickFrame(compRoot, 300f, 300f, 1f);
+            Assert.True(pinFrame.NodesLaidOut > 0);
+            var listNode = comp.RootNode;
+            var r0 = compArena.GetTopology(listNode).FirstChild;
+            var r1 = compArena.GetTopology(r0).NextSibling;
+            var r2 = compArena.GetTopology(r1).NextSibling;
+            Assert.Equal(0f, compArena.GetBoxModel(r2).BorderBox.Y, precision: 1);
+            Assert.Equal(20f, compArena.GetBoxModel(r0).BorderBox.Height, precision: 1);
+
+            comp.Unmount(compArena);
+            comp.Dispose();
+        }
+        finally
+        {
+            alc.Unload();
+        }
     }
 
     private sealed class DictionaryFileResolver(string projectRoot, Dictionary<string, string> files) : IWowUiExternalFileResolver

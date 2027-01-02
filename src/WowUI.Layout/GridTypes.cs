@@ -41,7 +41,7 @@ public enum GridAutoRepeatMode : byte
 }
 
 /// <summary>Immutable parsed CSS <c>grid-template-areas</c> named area map.</summary>
-public sealed class GridTemplateAreas
+public sealed class GridTemplateAreas : IEquatable<GridTemplateAreas>
 {
     private readonly Dictionary<string, GridPlacement> _areas;
 
@@ -143,6 +143,46 @@ public sealed class GridTemplateAreas
         }
         return token.Length > 0;
     }
+
+    /// <inheritdoc />
+    public bool Equals(GridTemplateAreas? other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        if (other is null
+            || RowCount != other.RowCount
+            || ColumnCount != other.ColumnCount
+            || _areas.Count != other._areas.Count)
+        {
+            return false;
+        }
+
+        foreach (var kv in _areas)
+        {
+            if (!other._areas.TryGetValue(kv.Key, out var otherPlacement) || kv.Value != otherPlacement)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <inheritdoc />
+    public override bool Equals(object? obj) => obj is GridTemplateAreas other && Equals(other);
+
+    /// <inheritdoc />
+    public override int GetHashCode()
+    {
+        var areaHash = 0;
+        foreach (var kv in _areas)
+        {
+            areaHash ^= HashCode.Combine(StringComparer.Ordinal.GetHashCode(kv.Key), kv.Value);
+        }
+        return HashCode.Combine(RowCount, ColumnCount, _areas.Count, areaHash);
+    }
+
+    public static bool operator ==(GridTemplateAreas? left, GridTemplateAreas? right) => Equals(left, right);
+    public static bool operator !=(GridTemplateAreas? left, GridTemplateAreas? right) => !Equals(left, right);
 }
 
 /// <summary>Unit discriminant for CSS Grid track sizing functions.</summary>

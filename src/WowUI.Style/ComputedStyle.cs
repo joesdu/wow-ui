@@ -1379,18 +1379,28 @@ internal sealed class ArenaStyleState
     private Dictionary<string, string>?[]? _inlineCustomProps;
 
     public bool HasAnyCustomProperties { get; private set; }
+    public uint CustomPropertiesVersion { get; private set; }
+    public uint LastResolvedCustomPropertiesVersion { get; set; }
 
     public void SetInlineCustomProperty(NodeArena arena, NodeId node, string name, string? value)
     {
         var idx = EnsureSlot(arena, node);
         if (value is null)
         {
-            _inlineCustomProps?[idx]?.Remove(name);
+            if (_inlineCustomProps?[idx]?.Remove(name) == true)
+            {
+                CustomPropertiesVersion++;
+            }
             return;
         }
         HasAnyCustomProperties = true;
         _inlineCustomProps ??= new Dictionary<string, string>?[_generations.Length];
-        (_inlineCustomProps[idx] ??= [with(StringComparer.Ordinal)])[name] = value;
+        var map = _inlineCustomProps[idx] ??= [with(StringComparer.Ordinal)];
+        if (!map.TryGetValue(name, out var existing) || !string.Equals(existing, value, StringComparison.Ordinal))
+        {
+            map[name] = value;
+            CustomPropertiesVersion++;
+        }
     }
 
     public string? GetEffectiveCustomProperty(NodeId node, string name)
@@ -1411,6 +1421,7 @@ internal sealed class ArenaStyleState
         Dictionary<string, string>? ruleCustomProps,
         Dictionary<string, string>? inlineDeclCustomProps)
     {
+        var prevMap = _customProps is not null && (uint)slot < (uint)_customProps.Length ? _customProps[slot] : null;
         var parent = arena.GetTopology(node).Parent;
         Dictionary<string, string>? parentMap = null;
         if (!parent.IsNone && _customProps is not null && (uint)parent.Index < (uint)_generations.Length && _generations[parent.Index] == parent.Generation)
@@ -1422,6 +1433,10 @@ internal sealed class ArenaStyleState
         if (parentMap is null && ruleCustomProps is null && inlineDeclCustomProps is null && explicitInlineMap is null)
         {
             if (_customProps is not null) _customProps[slot] = null;
+            if (!CustomPropertyMapsEqual(prevMap, null))
+            {
+                CustomPropertiesVersion++;
+            }
             return null;
         }
 
@@ -1432,6 +1447,10 @@ internal sealed class ArenaStyleState
         if (ruleCustomProps is null && inlineDeclCustomProps is null && explicitInlineMap is null)
         {
             _customProps[slot] = parentMap;
+            if (!CustomPropertyMapsEqual(prevMap, parentMap))
+            {
+                CustomPropertiesVersion++;
+            }
             return parentMap;
         }
 
@@ -1451,7 +1470,30 @@ internal sealed class ArenaStyleState
             foreach (var kv in explicitInlineMap) merged[kv.Key] = kv.Value;
         }
         _customProps[slot] = merged;
+        if (!CustomPropertyMapsEqual(prevMap, merged))
+        {
+            CustomPropertiesVersion++;
+        }
         return merged;
+    }
+
+    private static bool CustomPropertyMapsEqual(Dictionary<string, string>? a, Dictionary<string, string>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        var aCount = a?.Count ?? 0;
+        var bCount = b?.Count ?? 0;
+        if (aCount != bCount) return false;
+        if (aCount == 0) return true;
+
+        foreach (var kv in a!)
+        {
+            if (!b!.TryGetValue(kv.Key, out var bVal) || !string.Equals(kv.Value, bVal, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public float ViewportWidth { get; private set; }

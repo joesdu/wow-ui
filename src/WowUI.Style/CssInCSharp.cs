@@ -3391,6 +3391,7 @@ public static class StyleResolver
             var recomputed = 0;
             var visited = 0;
             var expansions = 0;
+            var fontOrBoxChanged = false;
             var child = arena.GetTopology(node).FirstChild;
             while (!child.IsNone)
             {
@@ -3402,7 +3403,7 @@ public static class StyleResolver
                     parentBoxSizeChanged: false,
                     ancClass, ancAttr, ancState,
                     childExpansion, changedInherited, in finalComputed,
-                    ref recomputed, ref visited, ref expansions);
+                    ref recomputed, ref visited, ref expansions, ref fontOrBoxChanged);
                 child = arena.GetTopology(child).NextSibling;
             }
         }
@@ -3441,11 +3442,16 @@ public static class StyleResolver
 
         ushort cachedScopeId = 0;
         ResolvedStyleSheet? cachedScopedSheet = null;
-        return ResolveRegisteredTreeCore(
+        var treeImpact = ResolveRegisteredTreeCore(
             arena, arenaState, root,
             hasCombinators,
             initialClassMask, initialAttrMask, initialStateMask,
             ref cachedScopeId, ref cachedScopedSheet, ref nodesResolved);
+        if (arena.GetTopology(root).Parent.IsNone)
+        {
+            arenaState.LastResolvedCustomPropertiesVersion = arenaState.CustomPropertiesVersion;
+        }
+        return treeImpact;
     }
 
     /// <summary>
@@ -3477,18 +3483,24 @@ public static class StyleResolver
             var fullImpact = ResolveTree(arena, root, out var resolvedNodes);
             if (arenaState.HasResponsiveLayoutCallbacks)
             {
+                var layoutVerBefore = arena.LayoutDirtyVersion;
                 arenaState.InvokeResponsiveLayoutCallbacks();
-                fullImpact |= StyleChangeImpact.LayoutAffecting;
+                if (arena.LayoutDirtyVersion != layoutVerBefore)
+                {
+                    fullImpact |= StyleChangeImpact.LayoutAffecting;
+                }
             }
             arenaState.LastResolvedRootFontSizeVersion = arenaState.RootFontSizeVersion;
             arenaState.LastResolvedViewportVersion = arenaState.ViewportVersion;
             arenaState.LastResolvedMediaVersion = arenaState.MediaVersion;
+            arenaState.LastResolvedCustomPropertiesVersion = arenaState.CustomPropertiesVersion;
             return new StyleRecalcStats(fullImpact, resolvedNodes, resolvedNodes, 0);
         }
 
         var recomputed = 0;
         var visited = 0;
         var expansions = 0;
+        var fontOrBoxSizeChanged = false;
         var dummyParentStyle = ComputedStyle.Default;
         var impact = ResolveDirtyRegisteredTreeCore(
             arena, arenaState, root,
@@ -3500,15 +3512,22 @@ public static class StyleResolver
             expansion: default,
             incomingInherited: InheritedPropertyFlags.None,
             in dummyParentStyle,
-            ref recomputed, ref visited, ref expansions);
-        if ((recomputed > 0 || rootFontSizeChanged) && arenaState.HasResponsiveLayoutCallbacks)
+            ref recomputed, ref visited, ref expansions, ref fontOrBoxSizeChanged);
+        var effectiveRootFontChanged = rootFontSizeChanged || arenaState.RootFontSizeVersion != arenaState.LastResolvedRootFontSizeVersion;
+        var customPropsChanged = arenaState.CustomPropertiesVersion != arenaState.LastResolvedCustomPropertiesVersion;
+        if ((effectiveRootFontChanged || customPropsChanged || fontOrBoxSizeChanged) && arenaState.HasResponsiveLayoutCallbacks)
         {
+            var layoutVerBefore = arena.LayoutDirtyVersion;
             arenaState.InvokeResponsiveLayoutCallbacks();
-            impact |= StyleChangeImpact.LayoutAffecting;
+            if (arena.LayoutDirtyVersion != layoutVerBefore)
+            {
+                impact |= StyleChangeImpact.LayoutAffecting;
+            }
         }
         arenaState.LastResolvedRootFontSizeVersion = arenaState.RootFontSizeVersion;
         arenaState.LastResolvedViewportVersion = arenaState.ViewportVersion;
         arenaState.LastResolvedMediaVersion = arenaState.MediaVersion;
+        arenaState.LastResolvedCustomPropertiesVersion = arenaState.CustomPropertiesVersion;
 
         return new StyleRecalcStats(impact, recomputed, visited, expansions);
     }
@@ -3946,7 +3965,8 @@ public static class StyleResolver
         in ComputedStyle parentComputed,
         ref int recomputed,
         ref int visited,
-        ref int expansions)
+        ref int expansions,
+        ref bool fontOrBoxSizeChanged)
     {
         if (!arena.IsAlive(node)) return StyleChangeImpact.None;
         visited++;
@@ -4015,6 +4035,10 @@ public static class StyleResolver
             {
                 rootFontSizeChanged = true;
             }
+            if ((changedInherited & InheritedPropertyFlags.FontSize) != 0 || selfBoxSizeChanged)
+            {
+                fontOrBoxSizeChanged = true;
+            }
 
             if (hasAnyCombinators && isStyleDirty)
             {
@@ -4040,6 +4064,10 @@ public static class StyleResolver
             nextInherited = arenaState.ApplyInheritedValuesToNode(arena, node, in parentComputed, incomingInherited, out var inhImpact);
             impact |= inhImpact;
             nextParentStyle = parentComputed;
+            if ((nextInherited & InheritedPropertyFlags.FontSize) != 0)
+            {
+                fontOrBoxSizeChanged = true;
+            }
         }
 
         var childExpansion = combinedExpansion.StepToChildren();
@@ -4081,7 +4109,7 @@ public static class StyleResolver
                 rootFontSizeChanged, selfBoxSizeChanged,
                 nextClassMask, nextAttrMask, nextStateMask,
                 childExpansion, nextInherited, in nextParentStyle,
-                ref recomputed, ref visited, ref expansions);
+                ref recomputed, ref visited, ref expansions, ref fontOrBoxSizeChanged);
             if (childWasDirty) propagateSiblingDirty = true;
             child = arena.GetTopology(child).NextSibling;
         }

@@ -268,6 +268,8 @@ public sealed class ReactiveScheduler
     private readonly HashSet<IReactiveObserver> _scheduled = [];
     private readonly List<IReactiveObserver> _batchedQueue = [];
     private readonly HashSet<IReactiveObserver> _batchedSet = [];
+    private readonly List<Action> _afterFlushQueue = [];
+    private readonly HashSet<Action> _afterFlushSet = [];
     private readonly Queue<Action> _uiFrameActions = new();
     private readonly List<IReactiveNotifiedResettable> _notifiedComputeds = [];
     private readonly Lock _actionLock = new();
@@ -465,6 +467,27 @@ public sealed class ReactiveScheduler
         FrameWorkEnqueued?.Invoke();
     }
 
+    /// <summary>
+    /// Schedules <paramref name="action"/> to execute once at the end of the active <see cref="FlushFrame"/> pass
+    /// after all dirty reactive effects have recomputed, or executes it immediately when not currently flushing.
+    /// Duplicate registrations of the same delegate instance within a flush pass are coalesced in O(1).
+    /// </summary>
+    public void ScheduleAfterFlush(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        VerifyAccess(nameof(ScheduleAfterFlush));
+        if (!IsFlushing)
+        {
+            action();
+            return;
+        }
+
+        if (_afterFlushSet.Add(action))
+        {
+            _afterFlushQueue.Add(action);
+        }
+    }
+
     /// <summary>Drains queued frame actions and flushes all dirty signals/effects once per frame on the owner thread.</summary>
     public int FlushFrame()
     {
@@ -538,9 +561,23 @@ public sealed class ReactiveScheduler
                     }
                 }
             }
+
+            while (_afterFlushQueue.Count > 0)
+            {
+                var afterCount = _afterFlushQueue.Count;
+                for (var i = 0; i < afterCount; i++)
+                {
+                    var postAction = _afterFlushQueue[i];
+                    _afterFlushSet.Remove(postAction);
+                    postAction();
+                }
+                _afterFlushQueue.RemoveRange(0, afterCount);
+            }
         }
         finally
         {
+            _afterFlushQueue.Clear();
+            _afterFlushSet.Clear();
             _notifiedComputeds.Clear();
             RestoreAmbientCurrent(prevAmbient);
             IsFlushing = false;

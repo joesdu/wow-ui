@@ -425,7 +425,13 @@ public sealed class NodeArena
     private NodeId _focusedInputNode = NodeId.None;
     private int _listenerMutationVersion;
     private int _hoverTransitionVersion;
+    private uint _layoutDirtyVersion;
     private List<WowComponent>? _mountedComponents;
+
+    /// <summary>
+    /// Monotonically increasing counter incremented whenever <see cref="MarkDirty"/> marks a node with <see cref="DirtyFlags.Layout"/>.
+    /// </summary>
+    public uint LayoutDirtyVersion => _layoutDirtyVersion;
 
     /// <summary>
     /// Lightweight hook notified whenever a live node is destroyed via <see cref="DestroySubtree"/>,
@@ -1338,6 +1344,10 @@ public sealed class NodeArena
     public void MarkDirty(NodeId id, DirtyFlags flags)
     {
         EnsureAlive(id);
+        if ((flags & DirtyFlags.Layout) != 0)
+        {
+            _layoutDirtyVersion++;
+        }
         _dirty[id.Index] |= flags;
 
         // Propagate SubtreeDirty upward, stopping Layout propagation at RelayoutBoundary

@@ -476,7 +476,7 @@ public enum LayoutBoxSizing : byte
 /// All fields default to zero-initialized CSS defaults so <c>default(ExtendedLayoutStyle)</c> is valid
 /// and preserves 100% backward compatibility with <see cref="NodeArena.GetLayoutSpec"/>.
 /// </summary>
-public struct ExtendedLayoutStyle
+public struct ExtendedLayoutStyle : IEquatable<ExtendedLayoutStyle>
 {
     /// <summary>Whether <see cref="FlexDirection"/> overrides <see cref="NodeLayoutSpec.IsFlexRow"/>.</summary>
     public bool HasFlexDirection;
@@ -723,6 +723,94 @@ public struct ExtendedLayoutStyle
 
     /// <summary>Default CSS initial values.</summary>
     public static ExtendedLayoutStyle Default => default;
+
+    /// <summary>Compares two <see cref="ExtendedLayoutStyle"/> values by reference without stack-copying.</summary>
+    public readonly bool Equals(in ExtendedLayoutStyle other)
+        => Display == other.Display
+            && Position == other.Position
+            && OverflowX == other.OverflowX
+            && OverflowY == other.OverflowY
+            && HasFlexDirection == other.HasFlexDirection
+            && FlexDirection == other.FlexDirection
+            && FlexWrap == other.FlexWrap
+            && HasJustifyContent == other.HasJustifyContent
+            && JustifyContent == other.JustifyContent
+            && HasAlignItems == other.HasAlignItems
+            && AlignItems == other.AlignItems
+            && AlignSelf == other.AlignSelf
+            && AlignContent == other.AlignContent
+            && Order == other.Order
+            && Width == other.Width
+            && Height == other.Height
+            && MinWidth == other.MinWidth
+            && MaxWidth == other.MaxWidth
+            && MinHeight == other.MinHeight
+            && MaxHeight == other.MaxHeight
+            && FlexBasis == other.FlexBasis
+            && HasFlexShrink == other.HasFlexShrink
+            && FlexShrink.Equals(other.FlexShrink)
+            && HasRowGap == other.HasRowGap
+            && RowGap.Equals(other.RowGap)
+            && HasColumnGap == other.HasColumnGap
+            && ColumnGap.Equals(other.ColumnGap)
+            && AutoMargins == other.AutoMargins
+            && InsetTop == other.InsetTop
+            && InsetRight == other.InsetRight
+            && InsetBottom == other.InsetBottom
+            && InsetLeft == other.InsetLeft
+            && HasZIndex == other.HasZIndex
+            && ZIndex == other.ZIndex
+            && BoxSizing == other.BoxSizing
+            && AspectRatio.Equals(other.AspectRatio)
+            && GridAutoFlow == other.GridAutoFlow
+            && JustifyItems == other.JustifyItems
+            && JustifySelf == other.JustifySelf
+            && GridAutoRows == other.GridAutoRows
+            && GridAutoColumns == other.GridAutoColumns
+            && GridPlacement == other.GridPlacement
+            && GridTemplateColumns == other.GridTemplateColumns
+            && GridTemplateRows == other.GridTemplateRows
+            && string.Equals(GridAreaName, other.GridAreaName, StringComparison.Ordinal)
+            && Equals(GridTemplateAreas, other.GridTemplateAreas);
+
+    /// <inheritdoc />
+    public readonly bool Equals(ExtendedLayoutStyle other) => Equals(in other);
+
+    /// <inheritdoc />
+    public override readonly bool Equals(object? obj) => obj is ExtendedLayoutStyle other && Equals(in other);
+
+    /// <inheritdoc />
+    public override readonly int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Display);
+        hash.Add(Position);
+        hash.Add(OverflowX);
+        hash.Add(OverflowY);
+        hash.Add(HasFlexDirection);
+        hash.Add(FlexDirection);
+        hash.Add(FlexWrap);
+        hash.Add(Width);
+        hash.Add(Height);
+        hash.Add(MinWidth);
+        hash.Add(MaxWidth);
+        hash.Add(MinHeight);
+        hash.Add(MaxHeight);
+        hash.Add(FlexBasis);
+        hash.Add(HasRowGap);
+        hash.Add(RowGap);
+        hash.Add(HasColumnGap);
+        hash.Add(ColumnGap);
+        hash.Add(HasZIndex);
+        hash.Add(ZIndex);
+        hash.Add(GridPlacement);
+        hash.Add(GridTemplateColumns);
+        hash.Add(GridTemplateRows);
+        return hash.ToHashCode();
+    }
+
+    public static bool operator ==(ExtendedLayoutStyle left, ExtendedLayoutStyle right) => left.Equals(in right);
+    public static bool operator !=(ExtendedLayoutStyle left, ExtendedLayoutStyle right) => !left.Equals(in right);
 }
 
 /// <summary>
@@ -1274,11 +1362,15 @@ public sealed class LayoutStyleTable
         return ref _styles[idx];
     }
 
-    /// <summary>Sets <paramref name="node"/>'s extended layout style and marks it <see cref="DirtyFlags.Layout"/>.</summary>
+    /// <summary>Sets <paramref name="node"/>'s extended layout style and marks it <see cref="DirtyFlags.Layout"/> when changed.</summary>
     public void Set(NodeArena arena, NodeId node, in ExtendedLayoutStyle style)
     {
         ArgumentNullException.ThrowIfNull(arena);
         var idx = EnsureSlot(arena, node);
+        if (_hasStyle[idx] && _styles[idx].Equals(in style))
+        {
+            return;
+        }
         _hasStyle[idx] = true;
         _styles[idx] = style;
         arena.MarkDirty(node, DirtyFlags.Layout);

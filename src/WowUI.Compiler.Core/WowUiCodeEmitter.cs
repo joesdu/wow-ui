@@ -154,6 +154,7 @@ public static class WowUiCodeEmitter
             : null;
         var hasExtendedLayout = extendedLayoutRules != null && extendedLayoutRules.Count > 0;
         var hasDynamicExtendedLayout = HasDynamicExtendedLayoutRules(extendedLayoutRules);
+        var extSelectorInfo = AnalyzeExtendedLayoutSelectors(extendedLayoutRules);
         var hasInlineExtLayout = HasInlineExtLayoutBindings(doc.TemplateRootNodes);
         var extLayoutRefreshMethod = hasInlineExtLayout ? "__RefreshExtendedLayout" : "ApplyExtendedLayoutTree";
 
@@ -367,7 +368,7 @@ public static class WowUiCodeEmitter
                 }
             }
         }
-        var emitCtx = new EmitContext(doc.FilePath, declaredSignals, declaredValueRoots, hasExtendedLayout, hasInlineExtLayout, styleKeyExpr);
+        var emitCtx = new EmitContext(doc.FilePath, declaredSignals, declaredValueRoots, hasExtendedLayout, hasInlineExtLayout, extSelectorInfo, styleKeyExpr);
         if (hasExtendedLayout)
         {
             if (hasInlineExtLayout)
@@ -1173,12 +1174,23 @@ public static class WowUiCodeEmitter
         public bool IsIndex { get; } = isIndex;
     }
 
+    private sealed class ExtLayoutSelectorAnalysis
+    {
+        public bool HasCombinators { get; set; }
+        public bool MatchesAnyClass { get; set; }
+        public bool HasIdSelectors { get; set; }
+        public bool HasPseudoSelectors { get; set; }
+        public HashSet<string> Classes { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> Attributes { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
     private sealed class EmitContext(
         string filePath,
         HashSet<string> declaredSignalNames,
         HashSet<string> declaredValueRoots,
         bool hasExtendedLayout,
         bool hasInlineExtLayout,
+        ExtLayoutSelectorAnalysis extSelectorInfo,
         string styleKeyExpr = "StyleKey")
     {
         public string FilePath { get; } = filePath;
@@ -1186,8 +1198,37 @@ public static class WowUiCodeEmitter
         public HashSet<string> DeclaredValueRoots { get; } = declaredValueRoots;
         public bool HasExtendedLayout { get; } = hasExtendedLayout;
         public bool HasInlineExtLayout { get; } = hasInlineExtLayout;
+        public ExtLayoutSelectorAnalysis ExtSelectorInfo { get; } = extSelectorInfo;
         public string ExtLayoutRefreshMethod => HasInlineExtLayout ? "__RefreshExtendedLayout" : "ApplyExtendedLayoutTree";
+        public bool NeedsExtLayoutNodeRefresh { get; set; }
+        public bool NeedsExtLayoutScheduledRefresh { get; set; }
         public string StyleKeyExpr { get; } = styleKeyExpr;
+
+        public bool NeedsExtLayoutForClass(string cls)
+            => HasExtendedLayout && (ExtSelectorInfo.MatchesAnyClass || ExtSelectorInfo.Classes.Contains(cls));
+
+        public bool NeedsExtLayoutForState()
+            => HasExtendedLayout && ExtSelectorInfo.HasPseudoSelectors;
+
+        public bool NeedsExtLayoutForId()
+            => HasExtendedLayout && ExtSelectorInfo.HasIdSelectors;
+
+        public bool NeedsExtLayoutForAttribute(string attrName)
+            => HasExtendedLayout && ExtSelectorInfo.Attributes.Contains(attrName);
+
+        public void AppendDynamicExtLayoutRefresh(StringBuilder sb, string varName)
+        {
+            if (ExtSelectorInfo.HasCombinators)
+            {
+                NeedsExtLayoutScheduledRefresh = true;
+                sb.Append(" __ScheduleExtLayoutRefresh(__arena);");
+            }
+            else
+            {
+                NeedsExtLayoutNodeRefresh = true;
+                sb.Append(" __RefreshExtLayoutNode(__arena, ").Append(varName).Append(");");
+            }
+        }
         public int NodeCounter { get; set; }
         public int ComponentCounter { get; set; }
         public int SlotCounter { get; set; }
@@ -1751,8 +1792,9 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "        foreach (var __kv in __inlineExt)");
             AppendLf(sb, "        {");
             AppendLf(sb, "            if (!arena.IsAlive(__kv.Value.Node)) continue;");
-            AppendLf(sb, "            ref var __ext = ref global::WowUI.Layout.LayoutStyleTable.Edit(arena, __kv.Value.Node);");
+            AppendLf(sb, "            var __ext = global::WowUI.Layout.LayoutStyleTable.GetStyle(arena, __kv.Value.Node);");
             AppendLf(sb, "            __kv.Value.ApplyTo(ref __ext);");
+            AppendLf(sb, "            global::WowUI.Layout.LayoutStyleTable.SetStyle(arena, __kv.Value.Node, in __ext);");
             AppendLf(sb, "        }");
             AppendLf(sb, "    }");
             AppendLf(sb, "    private void __SetExtLayoutLength(NodeArena arena, NodeId node, int slot, float px) => __SetExtLayoutLength(arena, node, slot, global::WowUI.Layout.LayoutLength.Px(px));");
@@ -1766,7 +1808,7 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "        entry.Mask |= (ushort)(1 << slot);");
             AppendLf(sb, "        switch (slot) { case 0: entry.InsetLeft = len; break; case 1: entry.InsetTop = len; break; case 2: entry.InsetRight = len; break; case 3: entry.InsetBottom = len; break; case 4: entry.MinWidth = len; break; case 5: entry.MaxWidth = len; break; case 6: entry.MinHeight = len; break; case 7: entry.MaxHeight = len; break; }");
             AppendLf(sb, "        map[node.RawValue] = entry;");
-            AppendLf(sb, "        if (arena.IsAlive(node)) { ref var ext = ref global::WowUI.Layout.LayoutStyleTable.Edit(arena, node); entry.ApplyTo(ref ext); }");
+            AppendLf(sb, "        if (arena.IsAlive(node)) { var ext = global::WowUI.Layout.LayoutStyleTable.GetStyle(arena, node); entry.ApplyTo(ref ext); global::WowUI.Layout.LayoutStyleTable.SetStyle(arena, node, in ext); }");
             AppendLf(sb, "    }");
             AppendLf(sb, "    private void __SetExtLayoutFlexShrink(NodeArena arena, NodeId node, float v)");
             AppendLf(sb, "    {");
@@ -1776,7 +1818,43 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "        entry.Mask |= (ushort)(1 << 8);");
             AppendLf(sb, "        entry.FlexShrink = v;");
             AppendLf(sb, "        map[node.RawValue] = entry;");
-            AppendLf(sb, "        if (arena.IsAlive(node)) { ref var ext = ref global::WowUI.Layout.LayoutStyleTable.Edit(arena, node); entry.ApplyTo(ref ext); }");
+            AppendLf(sb, "        if (arena.IsAlive(node)) { var ext = global::WowUI.Layout.LayoutStyleTable.GetStyle(arena, node); entry.ApplyTo(ref ext); global::WowUI.Layout.LayoutStyleTable.SetStyle(arena, node, in ext); }");
+            AppendLf(sb, "    }");
+        }
+
+        if (emitCtx.NeedsExtLayoutNodeRefresh)
+        {
+            sb.Append('\n');
+            AppendLf(sb, "    private void __RefreshExtLayoutNode(NodeArena arena, NodeId node)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (!__hasExtToken || node.IsNone || !arena.IsAlive(node)) return;");
+            if (emitCtx.HasInlineExtLayout)
+            {
+                AppendLf(sb, "        ApplyExtendedLayoutNode(arena, node, in __lastExtToken, __inlineExt);");
+            }
+            else
+            {
+                AppendLf(sb, "        ApplyExtendedLayoutNode(arena, node, in __lastExtToken);");
+            }
+            AppendLf(sb, "    }");
+        }
+
+        if (emitCtx.NeedsExtLayoutScheduledRefresh)
+        {
+            sb.Append('\n');
+            AppendLf(sb, "    private global::System.Action? __extFlushCallback;");
+            AppendLf(sb, "    private void __ScheduleExtLayoutRefresh(NodeArena arena)");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (!__hasExtToken || RootNode.IsNone || !arena.IsAlive(RootNode)) return;");
+            AppendLf(sb, "        ReactiveScheduler.Current.ScheduleAfterFlush(__extFlushCallback ??= __RunScheduledExtLayoutRefresh);");
+            AppendLf(sb, "    }");
+            AppendLf(sb, "    private void __RunScheduledExtLayoutRefresh()");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        var arena = HostNodeArena;");
+            AppendLf(sb, "        if (__hasExtToken && arena is not null && !RootNode.IsNone && arena.IsAlive(RootNode))");
+            AppendLf(sb, "        {");
+            sb.Append("            ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(arena, RootNode, in __lastExtToken);\n");
+            AppendLf(sb, "        }");
             AppendLf(sb, "    }");
         }
 
@@ -1876,6 +1954,7 @@ public static class WowUiCodeEmitter
             {
                 var cls = kv.Key["class:".Length..];
                 var expr = UnwrapBraces(kv.Value);
+                var needsExtRefresh = emitCtx.NeedsExtLayoutForClass(cls);
                 var inpcChains = ExtractInpcWatchChains(expr, emitCtx);
                 if (inpcChains.Count > 0)
                 {
@@ -1890,13 +1969,13 @@ public static class WowUiCodeEmitter
                       .Append(", CssAtomRegistry.Intern(\"").Append(EscapeString(cls)).Append("\"),");
                     AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                     sb.Append(");");
-                    if (emitCtx.HasExtendedLayout)
+                    if (needsExtRefresh)
                     {
-                        sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
+                        emitCtx.AppendDynamicExtLayoutRefresh(sb, varName);
                     }
                     sb.Append(" } finally { ").Append(inpcVar).Append(".End(); } })); }\n");
                 }
-                else if (loopLocalsReactive.Length > 0 || emitCtx.HasExtendedLayout)
+                else if (loopLocalsReactive.Length > 0 || needsExtRefresh)
                 {
                     sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
                       .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive)
@@ -1904,9 +1983,9 @@ public static class WowUiCodeEmitter
                       .Append(", CssAtomRegistry.Intern(\"").Append(EscapeString(cls)).Append("\"),");
                     AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                     sb.Append(");");
-                    if (emitCtx.HasExtendedLayout)
+                    if (needsExtRefresh)
                     {
-                        sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
+                        emitCtx.AppendDynamicExtLayoutRefresh(sb, varName);
                     }
                     sb.Append(" })); }\n");
                 }
@@ -1938,6 +2017,7 @@ public static class WowUiCodeEmitter
                 if (TryMapStateFlag(stateName, out var flagName))
                 {
                     var expr = UnwrapBraces(kv.Value);
+                    var needsExtRefresh = emitCtx.NeedsExtLayoutForState();
                     var inpcChains = ExtractInpcWatchChains(expr, emitCtx);
                     if (inpcChains.Count > 0)
                     {
@@ -1951,22 +2031,22 @@ public static class WowUiCodeEmitter
                         sb.Append("__arena.SetStateFlag(").Append(varName).Append(", ElementStateFlags.").Append(flagName).Append(',');
                         AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                         sb.Append(");");
-                        if (emitCtx.HasExtendedLayout)
+                        if (needsExtRefresh)
                         {
-                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
+                            emitCtx.AppendDynamicExtLayoutRefresh(sb, varName);
                         }
                         sb.Append(" } finally { ").Append(inpcVar).Append(".End(); } })); }\n");
                     }
-                    else if (loopLocalsReactive.Length > 0 || emitCtx.HasExtendedLayout)
+                    else if (loopLocalsReactive.Length > 0 || needsExtRefresh)
                     {
                         sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
                           .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive)
                           .Append("__arena.SetStateFlag(").Append(varName).Append(", ElementStateFlags.").Append(flagName).Append(',');
                         AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                         sb.Append(");");
-                        if (emitCtx.HasExtendedLayout)
+                        if (needsExtRefresh)
                         {
-                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
+                            emitCtx.AppendDynamicExtLayoutRefresh(sb, varName);
                         }
                         sb.Append(" })); }\n");
                     }
@@ -2088,13 +2168,14 @@ public static class WowUiCodeEmitter
                 if (IsSingleBraceExpression(rawVal))
                 {
                     var expr = UnwrapBraces(rawVal);
+                    var needsExtRefresh = emitCtx.NeedsExtLayoutForId();
                     sb.Append(indent).Append("{ var __arena = ").Append(ctxVar).Append(".Arena; ").Append(dispVar)
                       .Append(".Add(new ReactiveEffect(() => { ").Append(loopLocalsReactive).Append("var __v =");
                     AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                     sb.Append("; StyleResolver.SetElementId(__arena, ").Append(varName).Append(", __v?.ToString());");
-                    if (emitCtx.HasExtendedLayout)
+                    if (needsExtRefresh)
                     {
-                        sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
+                        emitCtx.AppendDynamicExtLayoutRefresh(sb, varName);
                     }
                     sb.Append(" })); }\n");
                 }
@@ -2111,6 +2192,7 @@ public static class WowUiCodeEmitter
                 if (IsSingleBraceExpression(rawVal))
                 {
                     var expr = UnwrapBraces(rawVal);
+                    var needsExtRefresh = emitCtx.NeedsExtLayoutForAttribute(attrName);
                     var inpcChains = ExtractInpcWatchChains(expr, emitCtx);
                     if (inpcChains.Count > 0)
                     {
@@ -2125,9 +2207,9 @@ public static class WowUiCodeEmitter
                         AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                         sb.Append("; StyleResolver.SetDataAttribute(__arena, ")
                           .Append(varName).Append(", \"").Append(EscapeString(attrName)).Append("\", $\"{__v}\");");
-                        if (emitCtx.HasExtendedLayout)
+                        if (needsExtRefresh)
                         {
-                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
+                            emitCtx.AppendDynamicExtLayoutRefresh(sb, varName);
                         }
                         sb.Append(" } finally { ").Append(inpcVar).Append(".End(); } })); }\n");
                     }
@@ -2138,9 +2220,9 @@ public static class WowUiCodeEmitter
                         AppendMappedExpression(sb, emitCtx.FilePath, expr, valueSpan, indentSpaces: 12, spaceIfUnmapped: true);
                         sb.Append("; StyleResolver.SetDataAttribute(__arena, ")
                           .Append(varName).Append(", \"").Append(EscapeString(attrName)).Append("\", $\"{__v}\");");
-                        if (emitCtx.HasExtendedLayout)
+                        if (needsExtRefresh)
                         {
-                            sb.Append(" if (__hasExtToken && !RootNode.IsNone) ").Append(emitCtx.ExtLayoutRefreshMethod).Append("(__arena, RootNode, in __lastExtToken);");
+                            emitCtx.AppendDynamicExtLayoutRefresh(sb, varName);
                         }
                         sb.Append(" })); }\n");
                     }
@@ -5756,6 +5838,7 @@ public static class WowUiCodeEmitter
 
     private sealed class ExtendedLayoutRuleEntry(
         string selectorExpr,
+        ParsedComplexSelector parsedSelector,
         int idSpecificity,
         int classLikeSpecificity,
         int typeSpecificity,
@@ -5765,6 +5848,7 @@ public static class WowUiCodeEmitter
         bool isImportant = false)
     {
         public string SelectorExpr { get; } = selectorExpr;
+        public ParsedComplexSelector ParsedSelector { get; } = parsedSelector;
         public int IdSpecificity { get; } = idSpecificity;
         public int ClassLikeSpecificity { get; } = classLikeSpecificity;
         public int TypeSpecificity { get; } = typeSpecificity;
@@ -5811,11 +5895,11 @@ public static class WowUiCodeEmitter
                 ComputeSelectorSpecificity(complex, out var idCount, out var classLike, out var typeCount);
                 if (normalExtDecls.Count > 0)
                 {
-                    entries.Add(new ExtendedLayoutRuleEntry(selExpr, idCount, classLike, typeCount, order++, normalExtDecls, rule.MediaQuery, isImportant: false));
+                    entries.Add(new ExtendedLayoutRuleEntry(selExpr, complex, idCount, classLike, typeCount, order++, normalExtDecls, rule.MediaQuery, isImportant: false));
                 }
                 if (importantExtDecls is { Count: > 0 })
                 {
-                    entries.Add(new ExtendedLayoutRuleEntry(selExpr, idCount, classLike, typeCount, order++, importantExtDecls, rule.MediaQuery, isImportant: true));
+                    entries.Add(new ExtendedLayoutRuleEntry(selExpr, complex, idCount, classLike, typeCount, order++, importantExtDecls, rule.MediaQuery, isImportant: true));
                 }
             }
         }
@@ -5835,6 +5919,86 @@ public static class WowUiCodeEmitter
         });
 
         return entries;
+    }
+
+    private static ExtLayoutSelectorAnalysis AnalyzeExtendedLayoutSelectors(List<ExtendedLayoutRuleEntry>? entries)
+    {
+        var analysis = new ExtLayoutSelectorAnalysis();
+        if (entries == null || entries.Count == 0) return analysis;
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            AnalyzeComplexSelectorForExtLayout(entries[i].ParsedSelector, analysis);
+        }
+
+        return analysis;
+    }
+
+    private static void AnalyzeComplexSelectorForExtLayout(ParsedComplexSelector complex, ExtLayoutSelectorAnalysis analysis)
+    {
+        if (complex.Segments.Count > 1)
+        {
+            analysis.HasCombinators = true;
+        }
+
+        for (var i = 0; i < complex.Segments.Count; i++)
+        {
+            var seg = complex.Segments[i];
+            if (seg.Ids.Count > 0)
+            {
+                analysis.HasIdSelectors = true;
+            }
+
+            for (var c = 0; c < seg.Classes.Count; c++)
+            {
+                analysis.Classes.Add(seg.Classes[c]);
+            }
+
+            for (var a = 0; a < seg.Attributes.Count; a++)
+            {
+                var attrName = seg.Attributes[a].Name;
+                if (string.Equals(attrName, "class", StringComparison.OrdinalIgnoreCase))
+                {
+                    analysis.MatchesAnyClass = true;
+                }
+                else if (string.Equals(attrName, "id", StringComparison.OrdinalIgnoreCase))
+                {
+                    analysis.HasIdSelectors = true;
+                }
+                else
+                {
+                    analysis.Attributes.Add(attrName);
+                }
+            }
+
+            for (var p = 0; p < seg.PseudoClasses.Count; p++)
+            {
+                var pseudo = seg.PseudoClasses[p];
+                var parenIdx = pseudo.IndexOf('(');
+                if (parenIdx > 0 && pseudo[pseudo.Length - 1] == ')')
+                {
+                    var fn = pseudo.Substring(0, parenIdx);
+                    var inner = pseudo.Substring(parenIdx + 1, pseudo.Length - parenIdx - 2).Trim();
+                    if (string.Equals(fn, "has", StringComparison.OrdinalIgnoreCase))
+                    {
+                        analysis.HasCombinators = true;
+                    }
+                    if ((string.Equals(fn, "not", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(fn, "is", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(fn, "where", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(fn, "has", StringComparison.OrdinalIgnoreCase))
+                        && CssSelectorParser.TryParseSelectorList(inner, out var innerList, out _))
+                    {
+                        for (var k = 0; k < innerList.Count; k++)
+                        {
+                            AnalyzeComplexSelectorForExtLayout(innerList[k], analysis);
+                        }
+                        continue;
+                    }
+                }
+                analysis.HasPseudoSelectors = true;
+            }
+        }
     }
 
     private static bool HasDynamicExtendedLayoutRules(List<ExtendedLayoutRuleEntry>? entries)
@@ -5930,21 +6094,46 @@ public static class WowUiCodeEmitter
             sb.Append("    };\n\n");
         }
 
-        sb.Append("    private static void ApplyExtendedLayoutTree(NodeArena arena, NodeId node, in ").Append(tokenType).Append(" token)\n");
-        AppendLf(sb, "    {");
-        AppendLf(sb, "        if (node.IsNone || !arena.IsAlive(node)) return;");
-        AppendLf(sb, "        ApplyExtendedLayoutNode(arena, node, in token);");
-        AppendLf(sb, "        var child = arena.GetTopology(node).FirstChild;");
-        AppendLf(sb, "        while (!child.IsNone)");
-        AppendLf(sb, "        {");
-        AppendLf(sb, "            ApplyExtendedLayoutTree(arena, child, in token);");
-        AppendLf(sb, "            child = arena.GetTopology(child).NextSibling;");
-        AppendLf(sb, "        }");
-        AppendLf(sb, "    }");
-        sb.Append('\n');
+        if (hasInlineExtLayout)
+        {
+            sb.Append("    private static void ApplyExtendedLayoutTree(NodeArena arena, NodeId node, in ").Append(tokenType).Append(" token, global::System.Collections.Generic.Dictionary<uint, __InlineExtLayout>? inlineExt = null)\n");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (node.IsNone || !arena.IsAlive(node)) return;");
+            AppendLf(sb, "        ApplyExtendedLayoutNode(arena, node, in token, inlineExt);");
+            AppendLf(sb, "        var child = arena.GetTopology(node).FirstChild;");
+            AppendLf(sb, "        while (!child.IsNone)");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            ApplyExtendedLayoutTree(arena, child, in token, inlineExt);");
+            AppendLf(sb, "            child = arena.GetTopology(child).NextSibling;");
+            AppendLf(sb, "        }");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+        }
+        else
+        {
+            sb.Append("    private static void ApplyExtendedLayoutTree(NodeArena arena, NodeId node, in ").Append(tokenType).Append(" token)\n");
+            AppendLf(sb, "    {");
+            AppendLf(sb, "        if (node.IsNone || !arena.IsAlive(node)) return;");
+            AppendLf(sb, "        ApplyExtendedLayoutNode(arena, node, in token);");
+            AppendLf(sb, "        var child = arena.GetTopology(node).FirstChild;");
+            AppendLf(sb, "        while (!child.IsNone)");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            ApplyExtendedLayoutTree(arena, child, in token);");
+            AppendLf(sb, "            child = arena.GetTopology(child).NextSibling;");
+            AppendLf(sb, "        }");
+            AppendLf(sb, "    }");
+            sb.Append('\n');
+        }
 
         var scopeArg = doc.StyleScoped ? $"{styleKeyExpr}.ScopeId" : "(ushort)0";
-        sb.Append("    private static void ApplyExtendedLayoutNode(NodeArena arena, NodeId node, in ").Append(tokenType).Append(" token)\n");
+        if (hasInlineExtLayout)
+        {
+            sb.Append("    private static void ApplyExtendedLayoutNode(NodeArena arena, NodeId node, in ").Append(tokenType).Append(" token, global::System.Collections.Generic.Dictionary<uint, __InlineExtLayout>? inlineExt = null)\n");
+        }
+        else
+        {
+            sb.Append("    private static void ApplyExtendedLayoutNode(NodeArena arena, NodeId node, in ").Append(tokenType).Append(" token)\n");
+        }
         AppendLf(sb, "    {");
         if (doc.StyleScoped)
         {
@@ -5982,6 +6171,15 @@ public static class WowUiCodeEmitter
             AppendLf(sb, "        }");
         }
 
+        if (hasInlineExtLayout)
+        {
+            AppendLf(sb, "        if (inlineExt is not null && inlineExt.TryGetValue(node.RawValue, out var __inl))");
+            AppendLf(sb, "        {");
+            AppendLf(sb, "            matched = true;");
+            AppendLf(sb, "            __inl.ApplyTo(ref ext);");
+            AppendLf(sb, "        }");
+        }
+
         AppendLf(sb, "        if (matched)");
         AppendLf(sb, "        {");
         AppendLf(sb, "            global::WowUI.Layout.LayoutStyleTable.SetStyle(arena, node, in ext);");
@@ -5996,7 +6194,7 @@ public static class WowUiCodeEmitter
         {
             sb.Append("    private void __RefreshExtendedLayout(NodeArena arena, NodeId node, in ").Append(tokenType).Append(" token)\n");
             AppendLf(sb, "    {");
-            AppendLf(sb, "        ApplyExtendedLayoutTree(arena, node, in token);");
+            AppendLf(sb, "        ApplyExtendedLayoutTree(arena, node, in token, __inlineExt);");
             AppendLf(sb, "        __ApplyInlineExtAll(arena);");
             AppendLf(sb, "    }");
             sb.Append('\n');
