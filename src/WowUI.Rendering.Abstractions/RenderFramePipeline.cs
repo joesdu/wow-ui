@@ -99,6 +99,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
     private readonly Dictionary<string, TextParagraphStyle> _fontFamilyStyleCache = [with(StringComparer.Ordinal)];
     private readonly Dictionary<(string FontFamily, TextParagraphStyle BaseStyle), TextParagraphStyle> _fontFamilyAlignedStyleCache = [];
     private Dictionary<CssFontMetricsStyleKey, TextParagraphStyle>? _cssFontMetricsStyleCache;
+    private Dictionary<CssTypographyExtrasStyleKey, TextParagraphStyle>? _cssTypographyExtrasStyleCache;
     private List<CssTextStyleCacheEntry>? _cssTextStyleCache;
     private List<CssGradientCacheEntry>? _cssGradientCache;
 
@@ -121,6 +122,52 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
                 BaseStyle is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(BaseStyle),
                 FontWeight,
                 LineHeightBits);
+    }
+
+    private readonly struct CssTypographyExtrasStyleKey(
+        TextParagraphStyle? baseStyle,
+        TextFontStyle fontStyle,
+        TextDecorations decorations,
+        uint decorationColorRgba,
+        int letterSpacingBits,
+        CssWordBreak wordBreak,
+        CssOverflowWrap overflowWrap,
+        TextShadowToken textShadow) : IEquatable<CssTypographyExtrasStyleKey>
+    {
+        public readonly TextParagraphStyle? BaseStyle = baseStyle;
+        public readonly TextFontStyle FontStyle = fontStyle;
+        public readonly TextDecorations Decorations = decorations;
+        public readonly uint DecorationColorRgba = decorationColorRgba;
+        public readonly int LetterSpacingBits = letterSpacingBits;
+        public readonly CssWordBreak WordBreak = wordBreak;
+        public readonly CssOverflowWrap OverflowWrap = overflowWrap;
+        public readonly TextShadowToken TextShadow = textShadow;
+
+        public bool Equals(CssTypographyExtrasStyleKey other)
+            => ReferenceEquals(BaseStyle, other.BaseStyle)
+               && FontStyle == other.FontStyle
+               && Decorations == other.Decorations
+               && DecorationColorRgba == other.DecorationColorRgba
+               && LetterSpacingBits == other.LetterSpacingBits
+               && WordBreak == other.WordBreak
+               && OverflowWrap == other.OverflowWrap
+               && TextShadow == other.TextShadow;
+
+        public override bool Equals(object? obj) => obj is CssTypographyExtrasStyleKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(BaseStyle is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(BaseStyle));
+            hash.Add(FontStyle);
+            hash.Add(Decorations);
+            hash.Add(DecorationColorRgba);
+            hash.Add(LetterSpacingBits);
+            hash.Add(WordBreak);
+            hash.Add(OverflowWrap);
+            hash.Add(TextShadow);
+            return hash.ToHashCode();
+        }
     }
 
     private readonly struct CssGradientCacheEntry(string css, GradientBrush? brush)
@@ -685,7 +732,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
     public TextParagraphStyle? GetNodeTextStyle(NodeId node)
         => !node.IsNone && _arena.IsAlive(node) && _nodeTextStyles.TryGetValue(node.RawValue, out var style) ? style : null;
 
-    /// <summary>Enables or disables alphabetic baseline alignment across direct text-bearing children of a FlexRow container.</summary>
+    /// <summary>Enables or disables alphabetic baseline alignment across direct children of a FlexRow container via layout.</summary>
     public void SetRowBaselineAlign(NodeId container, bool enabled)
     {
         if (container.IsNone) return;
@@ -696,16 +743,38 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
 
         if (_arena.IsAlive(container))
         {
-            _arena.MarkDirty(container, DirtyFlags.Paint);
+            if (enabled)
+            {
+                var ext = LayoutStyleTable.GetStyle(_arena, container);
+                ext.HasAlignItems = true;
+                ext.AlignItems = AlignItems.Baseline;
+                LayoutStyleTable.SetStyle(_arena, container, in ext);
+            }
+            else if (LayoutStyleTable.TryGetTable(_arena, out var table) && table is not null && table.HasStyle(_arena, container))
+            {
+                var ext = table.Get(_arena, container);
+                if (ext.HasAlignItems && ext.AlignItems == AlignItems.Baseline)
+                {
+                    ext.HasAlignItems = false;
+                    ext.AlignItems = AlignItems.Stretch;
+                    table.Set(_arena, container, in ext);
+                }
+            }
+            _arena.MarkDirty(container, DirtyFlags.Layout | DirtyFlags.Paint);
         }
         RequestFrameIfOutsidePrePaint();
     }
 
-    /// <summary>Returns true if alphabetic baseline alignment is enabled for <paramref name="container"/> (either explicitly or via <c>AlignItems == 4</c>).</summary>
+    /// <summary>Returns true if alphabetic baseline alignment is enabled for <paramref name="container"/> (either explicitly or via <c>AlignItems == 4</c> / <see cref="AlignItems.Baseline"/>).</summary>
     public bool IsRowBaselineAligned(NodeId container)
-        => !container.IsNone
-            && _arena.IsAlive(container)
-            && (_arena.GetLayoutSpec(container).AlignItems == 4 || _baselineAlignedRows.Contains(container.RawValue));
+    {
+        if (container.IsNone || !_arena.IsAlive(container)) return false;
+        if (_arena.GetLayoutSpec(container).AlignItems == 4 || _baselineAlignedRows.Contains(container.RawValue)) return true;
+        return LayoutStyleTable.TryGetTable(_arena, out var table)
+            && table is not null
+            && table.HasStyle(_arena, container)
+            && table.Get(_arena, container) is { HasAlignItems: true, AlignItems: AlignItems.Baseline };
+    }
 
     /// <summary>
     /// Enables or clears clipping for a node's subtree. When <paramref name="radius"/> is negative,
@@ -1112,6 +1181,11 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         {
             _cssFontMetricsStyleCache.Clear();
         }
+        if (_cssTypographyExtrasStyleCache is { Count: > 64 })
+        {
+            _cssTypographyExtrasStyleCache.Clear();
+        }
+        CssTextTransformCache.Trim();
     }
 
     /// <summary>Waits for any in-flight pipelined frames on the render backend to finish presenting.</summary>
@@ -2387,7 +2461,7 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
             {
                 if (!string.IsNullOrEmpty(text) && cssTextTransform != CssTextTransform.None)
                 {
-                    text = ApplyTextTransform(text, cssTextTransform);
+                    text = CssTextTransformCache.Apply(text, cssTextTransform);
                 }
 
                 var targetFontStyle = cssFontStyle == CssFontStyle.Italic ? TextFontStyle.Italic : (effectiveStyle?.FontStyle ?? TextFontStyle.Normal);
@@ -2401,37 +2475,15 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
                 var targetOverflowWrap = cssOverflowWrap != CssOverflowWrap.Normal ? cssOverflowWrap : (effectiveStyle?.OverflowWrap ?? CssOverflowWrap.Normal);
                 var targetTextShadow = cssTextShadow.HasShadow ? cssTextShadow : (effectiveStyle?.TextShadow ?? TextShadowToken.None);
 
-                if (targetFontStyle != (effectiveStyle?.FontStyle ?? TextFontStyle.Normal)
-                    || targetDecos != (effectiveStyle?.Decorations ?? TextDecorations.None)
-                    || targetDecoColor != (effectiveStyle?.DecorationColorRgba ?? 0u)
-                    || targetLetterSpacing != (effectiveStyle?.LetterSpacing ?? 0f)
-                    || targetWordBreak != (effectiveStyle?.WordBreak ?? CssWordBreak.Normal)
-                    || targetOverflowWrap != (effectiveStyle?.OverflowWrap ?? CssOverflowWrap.Normal)
-                    || targetTextShadow != (effectiveStyle?.TextShadow ?? TextShadowToken.None))
-                {
-                    effectiveStyle = new TextParagraphStyle
-                    {
-                        FontWeight = effectiveStyle?.FontWeight ?? 400,
-                        HasExplicitFontWeight = effectiveStyle?.HasExplicitFontWeight ?? false,
-                        FontStyle = targetFontStyle,
-                        LineHeight = effectiveStyle?.LineHeight ?? 0f,
-                        HasExplicitLineHeight = effectiveStyle?.HasExplicitLineHeight ?? false,
-                        MaxLines = effectiveStyle?.MaxLines ?? 0,
-                        Ellipsis = effectiveStyle?.Ellipsis,
-                        FontFamily = effectiveStyle?.FontFamily,
-                        FontFallbackChain = effectiveStyle?.FontFallbackChain,
-                        Alignment = effectiveStyle?.Alignment ?? TextAlignment.Left,
-                        BaselineAlignment = effectiveStyle?.BaselineAlignment ?? TextBaselineAlignment.Top,
-                        TargetBaselineOffset = effectiveStyle?.TargetBaselineOffset ?? float.NaN,
-                        Decorations = targetDecos,
-                        DecorationColorRgba = targetDecoColor,
-                        LetterSpacing = targetLetterSpacing,
-                        TextShadow = targetTextShadow,
-                        WordBreak = targetWordBreak,
-                        OverflowWrap = targetOverflowWrap,
-                        Spans = effectiveStyle?.Spans
-                    }.CreateImmutableSnapshot();
-                }
+                effectiveStyle = ApplyCssTypographyExtras(
+                    effectiveStyle,
+                    targetFontStyle,
+                    targetDecos,
+                    targetDecoColor,
+                    targetLetterSpacing,
+                    targetWordBreak,
+                    targetOverflowWrap,
+                    in targetTextShadow);
             }
 
             var hasInputState = false;
@@ -2621,28 +2673,10 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
             }
         }
 
-        ref var spec = ref _arena.GetLayoutSpec(node);
-        var isRowDirection = spec.IsFlexRow;
-        if (layoutExtTable is not null)
-        {
-            var dir = layoutExtTable.Get(_arena, node).FlexDirection;
-            if (dir is FlexDirection.Row or FlexDirection.RowReverse) isRowDirection = true;
-            else if (dir is FlexDirection.Column or FlexDirection.ColumnReverse) isRowDirection = false;
-        }
-        var alignChildrenByBaseline = isRowDirection
-            && (spec.AlignItems == 4 || (_baselineAlignedRows.Count > 0 && _baselineAlignedRows.Contains(node.RawValue)));
-
         var parentEstablishesContext = EstablishesStackingContext(node, layoutExtTable, pushedTransform, pushedSaveLayer, pushedClip, pushedOverflowClip, !ReferenceEquals(target, _displayList));
         var promotedBase = parentEstablishesContext ? _promotedZNodes.Count : -1;
 
-        if (alignChildrenByBaseline)
-        {
-            RecordBaselineAlignedRowChildren(node, box.ContentBox.Y, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, childOverflowClipDepth);
-        }
-        else
-        {
-            RecordChildrenInStackingOrder(node, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, childOverflowClipDepth, parentEstablishesContext, promotedBase);
-        }
+        RecordChildrenInStackingOrder(node, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, childOverflowClipDepth, parentEstablishesContext, promotedBase);
 
         if (parentEstablishesContext && _promotedZNodes.Count > promotedBase)
         {
@@ -2995,65 +3029,6 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         return a.DomIndex.CompareTo(b.DomIndex);
     }
 
-    private void RecordBaselineAlignedRowChildren(
-        NodeId rowNode,
-        float rowContentY,
-        DisplayList target,
-        LayoutStyleTable? layoutExtTable,
-        List<NodeId> deferredFixedSink,
-        float originOffsetX,
-        float originOffsetY,
-        int overflowClipDepth)
-    {
-        var sharedBaseline = 0f;
-        var hasTextChild = false;
-        var child = _arena.GetTopology(rowNode).FirstChild;
-        while (!child.IsNone)
-        {
-            if (layoutExtTable is null || !layoutExtTable.IsDisplayNone(child))
-            {
-                if (TryMeasureNodeAlphabeticBaseline(child, out var childBaseline))
-                {
-                    var childTopInset = _arena.GetBoxModel(child).ContentBox.Y - rowContentY;
-                    var total = childTopInset + childBaseline;
-                    if (total > sharedBaseline) sharedBaseline = total;
-                    hasTextChild = true;
-                }
-            }
-            child = _arena.GetTopology(child).NextSibling;
-        }
-
-        child = _arena.GetTopology(rowNode).FirstChild;
-        while (!child.IsNone)
-        {
-            if (layoutExtTable is not null && layoutExtTable.IsDisplayNone(child))
-            {
-                child = _arena.GetTopology(child).NextSibling;
-                continue;
-            }
-            if (hasTextChild && TryMeasureNodeAlphabeticBaseline(child, out var itemBaseline))
-            {
-                var childTopInset = _arena.GetBoxModel(child).ContentBox.Y - rowContentY;
-                var shiftY = MathF.Max(0f, sharedBaseline - (childTopInset + itemBaseline));
-                if (shiftY > 0.001f)
-                {
-                    target.PushTransform(0f, shiftY);
-                    RecordSubtree(child, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: itemBaseline, overflowClipDepth);
-                    target.PopTransform();
-                }
-                else
-                {
-                    RecordSubtree(child, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: itemBaseline, overflowClipDepth);
-                }
-            }
-            else
-            {
-                RecordSubtree(child, target, layoutExtTable, deferredFixedSink, originOffsetX, originOffsetY, allowBoundaryCache: true, inheritedBaselineTarget: float.NaN, overflowClipDepth);
-            }
-            child = _arena.GetTopology(child).NextSibling;
-        }
-    }
-
     private TextParagraphStyle? ResolveDirectTextAlignmentStyle(
         NodeId node,
         LayoutStyleTable? layoutExtTable,
@@ -3178,28 +3153,16 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
             || (wordBreak != CssWordBreak.Normal && style.WordBreak == CssWordBreak.Normal)
             || (overflowWrap != CssOverflowWrap.Normal && style.OverflowWrap == CssOverflowWrap.Normal))
         {
-            style = new TextParagraphStyle
-            {
-                FontWeight = style.FontWeight,
-                HasExplicitFontWeight = style.HasExplicitFontWeight,
-                FontStyle = style.FontStyle,
-                LineHeight = style.LineHeight,
-                HasExplicitLineHeight = style.HasExplicitLineHeight,
-                MaxLines = style.MaxLines,
-                Ellipsis = style.Ellipsis,
-                FontFamily = style.FontFamily,
-                FontFallbackChain = style.FontFallbackChain,
-                Alignment = style.Alignment,
-                BaselineAlignment = style.BaselineAlignment,
-                TargetBaselineOffset = style.TargetBaselineOffset,
-                Decorations = style.Decorations,
-                DecorationColorRgba = style.DecorationColorRgba,
-                LetterSpacing = style.LetterSpacing != 0f ? style.LetterSpacing : letterSpacing,
-                TextShadow = style.TextShadow,
-                WordBreak = style.WordBreak != CssWordBreak.Normal ? style.WordBreak : wordBreak,
-                OverflowWrap = style.OverflowWrap != CssOverflowWrap.Normal ? style.OverflowWrap : overflowWrap,
-                Spans = style.Spans
-            }.CreateImmutableSnapshot();
+            var shadow = style.TextShadow;
+            style = ApplyCssTypographyExtras(
+                style,
+                style.FontStyle,
+                style.Decorations,
+                style.DecorationColorRgba,
+                style.LetterSpacing != 0f ? style.LetterSpacing : letterSpacing,
+                style.WordBreak != CssWordBreak.Normal ? style.WordBreak : wordBreak,
+                style.OverflowWrap != CssOverflowWrap.Normal ? style.OverflowWrap : overflowWrap,
+                in shadow) ?? style;
         }
         var effectiveMaxW = float.IsFinite(maxWidth) && maxWidth > 0f ? MathF.Ceiling(maxWidth) : float.PositiveInfinity;
         var rich = _backend.RichTextMeasurer is { } richMeasurer
@@ -3214,46 +3177,6 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
             MinIntrinsicWidth: rich.MinIntrinsicWidth,
             MaxIntrinsicWidth: rich.MaxIntrinsicWidth);
         return true;
-    }
-
-    private bool TryMeasureNodeAlphabeticBaseline(NodeId node, out float alphabeticBaseline)
-    {
-        var text = _arena.GetText(node);
-        _nodeTextStyles.TryGetValue(node.RawValue, out var explicitStyle);
-        var style = explicitStyle;
-        var hasSpans = style?.Spans is { Count: > 0 };
-        if (!hasSpans && string.IsNullOrEmpty(text))
-        {
-            alphabeticBaseline = 0f;
-            return false;
-        }
-
-        ref var box = ref _arena.GetBoxModel(node);
-        ref var visual = ref _arena.GetVisualStyle(node);
-        if (visual.FontFamilyAtom != 0)
-        {
-            var nodeFontFamily = FontFamilyAtomRegistry.Resolve(visual.FontFamilyAtom);
-            if (!string.IsNullOrEmpty(nodeFontFamily))
-            {
-                style = ApplyNodeFontFamily(style, nodeFontFamily);
-            }
-        }
-        if (StyleResolver.TryGetComputedFontWeightAndLineHeight(
-                _arena, node,
-                out var cssFontWeight, out var cssLineHeight,
-                out var hasCssFontWeight, out var hasCssLineHeight))
-        {
-            style = ApplyCssFontWeightAndLineHeight(
-                style, explicitStyle,
-                cssFontWeight, hasCssFontWeight,
-                cssLineHeight, hasCssLineHeight);
-        }
-        var maxWidth = box.ContentBox.Width > 0f ? MathF.Ceiling(box.ContentBox.Width) : float.PositiveInfinity;
-        var metrics = _backend.RichTextMeasurer is { } richMeasurer
-            ? richMeasurer.MeasureRichText(text, visual.FontSize, maxWidth, style)
-            : TextBaselineAligner.EstimateRichText(text, visual.FontSize, maxWidth, style, _layout.TextMeasurer);
-        alphabeticBaseline = metrics.AlphabeticBaseline;
-        return alphabeticBaseline > 0f;
     }
 
     private NodeId ResolveActiveCaretNode()
@@ -3748,6 +3671,77 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         return created;
     }
 
+    private TextParagraphStyle? ApplyCssTypographyExtras(
+        TextParagraphStyle? effectiveStyle,
+        TextFontStyle targetFontStyle,
+        TextDecorations targetDecos,
+        uint targetDecoColor,
+        float targetLetterSpacing,
+        CssWordBreak targetWordBreak,
+        CssOverflowWrap targetOverflowWrap,
+        in TextShadowToken targetTextShadow)
+    {
+        var letterSpacingBits = BitConverter.SingleToInt32Bits(targetLetterSpacing);
+        var currentLetterSpacingBits = BitConverter.SingleToInt32Bits(effectiveStyle?.LetterSpacing ?? 0f);
+        if (targetFontStyle == (effectiveStyle?.FontStyle ?? TextFontStyle.Normal)
+            && targetDecos == (effectiveStyle?.Decorations ?? TextDecorations.None)
+            && targetDecoColor == (effectiveStyle?.DecorationColorRgba ?? 0u)
+            && letterSpacingBits == currentLetterSpacingBits
+            && targetWordBreak == (effectiveStyle?.WordBreak ?? CssWordBreak.Normal)
+            && targetOverflowWrap == (effectiveStyle?.OverflowWrap ?? CssOverflowWrap.Normal)
+            && targetTextShadow == (effectiveStyle?.TextShadow ?? TextShadowToken.None))
+        {
+            return effectiveStyle;
+        }
+
+        var key = new CssTypographyExtrasStyleKey(
+            effectiveStyle,
+            targetFontStyle,
+            targetDecos,
+            targetDecoColor,
+            letterSpacingBits,
+            targetWordBreak,
+            targetOverflowWrap,
+            targetTextShadow);
+        var cache = _cssTypographyExtrasStyleCache;
+        if (cache is not null && cache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var created = new TextParagraphStyle
+        {
+            FontWeight = effectiveStyle?.FontWeight ?? 400,
+            HasExplicitFontWeight = effectiveStyle?.HasExplicitFontWeight ?? false,
+            FontStyle = targetFontStyle,
+            LineHeight = effectiveStyle?.LineHeight ?? 0f,
+            HasExplicitLineHeight = effectiveStyle?.HasExplicitLineHeight ?? false,
+            MaxLines = effectiveStyle?.MaxLines ?? 0,
+            Ellipsis = effectiveStyle?.Ellipsis,
+            FontFamily = effectiveStyle?.FontFamily,
+            FontFallbackChain = effectiveStyle?.FontFallbackChain,
+            Alignment = effectiveStyle?.Alignment ?? TextAlignment.Left,
+            BaselineAlignment = effectiveStyle?.BaselineAlignment ?? TextBaselineAlignment.Top,
+            TargetBaselineOffset = effectiveStyle?.TargetBaselineOffset ?? float.NaN,
+            Decorations = targetDecos,
+            DecorationColorRgba = targetDecoColor,
+            LetterSpacing = targetLetterSpacing,
+            TextShadow = targetTextShadow,
+            WordBreak = targetWordBreak,
+            OverflowWrap = targetOverflowWrap,
+            Spans = effectiveStyle?.Spans
+        }.CreateImmutableSnapshot();
+
+        cache ??= new Dictionary<CssTypographyExtrasStyleKey, TextParagraphStyle>(16);
+        _cssTypographyExtrasStyleCache = cache;
+        if (cache.Count >= 256)
+        {
+            cache.Clear();
+        }
+        cache[key] = created;
+        return created;
+    }
+
     private GradientBrush? ResolveCachedCssGradient(string cssGradient)
     {
         var cache = _cssGradientCache;
@@ -3788,34 +3782,6 @@ public sealed class RenderFramePipeline : IAnimationTransformSink, INodeTextMeas
         out float dy)
     {
         LayoutStacking.ComputeStickyOffset(_arena, node, in ext, in nodeBorderBox, out dx, out dy);
-    }
-
-    private static string ApplyTextTransform(string text, CssTextTransform transform) => transform switch
-    {
-        CssTextTransform.Uppercase => text.ToUpperInvariant(),
-        CssTextTransform.Lowercase => text.ToLowerInvariant(),
-        CssTextTransform.Capitalize => CapitalizeWords(text),
-        _ => text
-    };
-
-    private static string CapitalizeWords(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return text;
-        var chars = text.ToCharArray();
-        var atWordStart = true;
-        for (var i = 0; i < chars.Length; i++)
-        {
-            if (char.IsWhiteSpace(chars[i]))
-            {
-                atWordStart = true;
-            }
-            else if (atWordStart)
-            {
-                chars[i] = char.ToUpperInvariant(chars[i]);
-                atWordStart = false;
-            }
-        }
-        return new string(chars);
     }
 
     private void RecordNodeBorder(

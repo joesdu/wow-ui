@@ -53,6 +53,7 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
     private const int MaxMeasureCacheEntries = 2048;
     private const int MaxTextFormatCacheEntries = 128;
     private const int MaxGlyphBearingCacheEntries = 16384;
+    private const int MaxShapedParagraphCacheEntries = 512;
 
     // ---- Verified Windows SDK COM Interface IIDs ----
     private static readonly Guid IidIUnknown = new("00000000-0000-0000-C000-000000000046");
@@ -78,11 +79,20 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
     private readonly List<FontRegistration> _deferred = [];
     private readonly List<nint> _customFontFiles = [];
     private readonly List<ScriptFontRun> _scriptRuns = [];
+    private readonly List<string> _fallbackChainScratch = [with(8)];
+    private readonly Func<string, FontScriptCoverage> _coverageLookup;
 
     private readonly Dictionary<TextFormatKey, nint> _textFormatCache = [];
     private readonly Dictionary<MeasureCacheKey, TextMetrics> _measureCache = [];
     private readonly Dictionary<RichMeasureCacheKey, RichTextMetrics> _richMeasureCache = [];
+    private readonly Dictionary<ShapedParagraphCacheKey, ShapedParagraphEntry> _shapedParagraphCache = [];
+    private readonly Dictionary<nint, ulong> _fontFaceIdentityCache = [];
     private readonly Dictionary<ulong, CachedGlyphBearing> _glyphBearings = [];
+    private readonly List<ShapedDecoration> _recordedDecorations = [];
+    private readonly List<ShapedGlyph> _recordedGlyphs = [];
+    private readonly List<nint> _recordedFaces = [];
+    private long _shapedParagraphCacheHits;
+    private long _shapedParagraphCacheMisses;
 
     private readonly ActiveDrawSession _drawSession = new();
     private GCHandle _drawSessionHandle;
@@ -148,6 +158,139 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
         CssWordBreak WordBreak,
         CssOverflowWrap OverflowWrap);
 
+    private readonly struct ShapedParagraphCacheKey(
+        string text,
+        int scaleMilli,
+        int fontSizeQuarterPx,
+        int maxWidthQuarterPx,
+        int fontWeight,
+        TextFontStyle fontStyle,
+        int lineHeightMilli,
+        uint maxLines,
+        string ellipsis,
+        string family,
+        TextAlignment alignment,
+        TextDecorations decorations,
+        int letterSpacingQuarterPx,
+        CssWordBreak wordBreak,
+        CssOverflowWrap overflowWrap,
+        TextParagraphStyle? complexStyleRef,
+        uint spanDefaultColorRgba) : IEquatable<ShapedParagraphCacheKey>
+    {
+        public readonly string Text = text;
+        public readonly int ScaleMilli = scaleMilli;
+        public readonly int FontSizeQuarterPx = fontSizeQuarterPx;
+        public readonly int MaxWidthQuarterPx = maxWidthQuarterPx;
+        public readonly int FontWeight = fontWeight;
+        public readonly TextFontStyle FontStyle = fontStyle;
+        public readonly int LineHeightMilli = lineHeightMilli;
+        public readonly uint MaxLines = maxLines;
+        public readonly string Ellipsis = ellipsis;
+        public readonly string Family = family;
+        public readonly TextAlignment Alignment = alignment;
+        public readonly TextDecorations Decorations = decorations;
+        public readonly int LetterSpacingQuarterPx = letterSpacingQuarterPx;
+        public readonly CssWordBreak WordBreak = wordBreak;
+        public readonly CssOverflowWrap OverflowWrap = overflowWrap;
+        public readonly TextParagraphStyle? ComplexStyleRef = complexStyleRef;
+        public readonly uint SpanDefaultColorRgba = spanDefaultColorRgba;
+
+        public bool Equals(ShapedParagraphCacheKey other)
+            => ScaleMilli == other.ScaleMilli
+               && FontSizeQuarterPx == other.FontSizeQuarterPx
+               && MaxWidthQuarterPx == other.MaxWidthQuarterPx
+               && FontWeight == other.FontWeight
+               && FontStyle == other.FontStyle
+               && LineHeightMilli == other.LineHeightMilli
+               && MaxLines == other.MaxLines
+               && Alignment == other.Alignment
+               && Decorations == other.Decorations
+               && LetterSpacingQuarterPx == other.LetterSpacingQuarterPx
+               && WordBreak == other.WordBreak
+               && OverflowWrap == other.OverflowWrap
+               && SpanDefaultColorRgba == other.SpanDefaultColorRgba
+               && ReferenceEquals(ComplexStyleRef, other.ComplexStyleRef)
+               && string.Equals(Text, other.Text, StringComparison.Ordinal)
+               && string.Equals(Family, other.Family, StringComparison.Ordinal)
+               && string.Equals(Ellipsis, other.Ellipsis, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is ShapedParagraphCacheKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(Text, StringComparer.Ordinal);
+            hash.Add(ScaleMilli);
+            hash.Add(FontSizeQuarterPx);
+            hash.Add(MaxWidthQuarterPx);
+            hash.Add(FontWeight);
+            hash.Add(FontStyle);
+            hash.Add(LineHeightMilli);
+            hash.Add(MaxLines);
+            hash.Add(Ellipsis, StringComparer.Ordinal);
+            hash.Add(Family, StringComparer.Ordinal);
+            hash.Add(Alignment);
+            hash.Add(Decorations);
+            hash.Add(LetterSpacingQuarterPx);
+            hash.Add(WordBreak);
+            hash.Add(OverflowWrap);
+            hash.Add(ComplexStyleRef is null ? 0 : RuntimeHelpers.GetHashCode(ComplexStyleRef));
+            hash.Add(SpanDefaultColorRgba);
+            return hash.ToHashCode();
+        }
+    }
+
+    private const byte ShapedColorDefaultForeground = 0;
+    private const byte ShapedColorExplicitRgba = 1;
+    private const byte ShapedColorPaletteScaleDefaultAlpha = 2;
+
+    private readonly record struct ShapedDecoration(
+        float LocalPhysX,
+        float LocalPhysY,
+        float WidthPhys,
+        float HeightPhys,
+        uint ColorRgba,
+        bool UsesDefaultDecorationColor);
+
+    private readonly record struct ShapedGlyph(
+        nint FontFace,
+        ulong FaceIdentity,
+        ushort GlyphIndex,
+        float FontSizePhys,
+        uint SizeQuarterPx,
+        float LocalOriginPhysX,
+        float LocalOriginPhysY,
+        uint ColorRgba,
+        byte ColorMode);
+
+    private sealed class ShapedParagraphEntry(
+        float paraHeightLogical,
+        float alphaBaselineLogical,
+        float ideoBaselineLogical,
+        ShapedDecoration[] decorations,
+        ShapedGlyph[] glyphs,
+        nint[] retainedFontFaces)
+    {
+        public readonly float ParaHeightLogical = paraHeightLogical;
+        public readonly float AlphaBaselineLogical = alphaBaselineLogical;
+        public readonly float IdeoBaselineLogical = ideoBaselineLogical;
+        public readonly ShapedDecoration[] Decorations = decorations;
+        public readonly ShapedGlyph[] Glyphs = glyphs;
+        private nint[]? _retainedFontFaces = retainedFontFaces;
+
+        public void ReleaseNativeFaces()
+        {
+            var faces = _retainedFontFaces;
+            if (faces is null) return;
+            _retainedFontFaces = null;
+            for (var i = 0; i < faces.Length; i++)
+            {
+                var f = faces[i];
+                ComRelease(ref f);
+            }
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct SpanEffectComObject
     {
@@ -165,15 +308,14 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
     private sealed class ActiveDrawSession
     {
         public Win32DirectWriteTextEngine? Engine;
-        public IGpuGlyphAtlasSink? Atlas;
-        public List<PositionedGlyphQuad>? OutputGlyphs;
-        public List<PositionedDecorationRect>? OutputDecorations;
-        public float OriginPhysX;
-        public float OriginPhysY;
+        public List<ShapedGlyph>? RecordedGlyphs;
+        public List<ShapedDecoration>? RecordedDecorations;
+        public List<nint>? RecordedFaces;
         public float ScaleFactor;
         public float MaxVisibleLocalY;
         public uint DefaultColorRgba;
         public uint DefaultDecorationColorRgba;
+        public bool RecordingPlainTemplate;
     }
 
     private Win32DirectWriteTextEngine(
@@ -188,10 +330,24 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
         _dwriteFactory2 = factory2;
         _dwriteFactory5 = factory5;
         _systemFontCollection = systemFontCollection;
+        _coverageLookup = LookupFamilyCoverageLocked;
         _fallbackParserEngine = new ManagedFallbackTextEngine(new FontRegistryOptions { IncludeSystemDefaultFonts = false }, isHeadless: true);
         _drawSessionHandle = GCHandle.Alloc(_drawSession, GCHandleType.Normal);
 
         InitializeFontCatalogLocked();
+    }
+
+    private FontScriptCoverage LookupFamilyCoverageLocked(string family)
+        => _familyCoverage.TryGetValue(family, out var coverage) ? coverage : FontScriptCoverage.None;
+
+    internal long ShapedParagraphCacheHits
+    {
+        get { lock (_lock) { return _shapedParagraphCacheHits; } }
+    }
+
+    internal long ShapedParagraphCacheMisses
+    {
+        get { lock (_lock) { return _shapedParagraphCacheMisses; } }
     }
 
     public FontRegistryOptions FontOptions { get; }
@@ -719,6 +875,34 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
 
             _ = EnsureFontsForTextLocked(fullText.AsSpan(), forceCjk: false, forceEmoji: false, style?.FontFamily);
 
+            var hasComplexStyle = hasSpans || style?.FontFallbackChain is { Count: > 0 };
+            var shapedKey = new ShapedParagraphCacheKey(
+                fullText,
+                scaleMilli: (int)MathF.Round(scale * 1000f),
+                fontSizeQuarterPx: (int)MathF.Round(baseSizeLogical * 4f),
+                maxWidthQuarterPx: hasBoxWidth ? (int)MathF.Round(maxWidthLogical * 4f) : -1,
+                fontWeight: style is { FontWeight: > 0 } ? style.FontWeight : 400,
+                fontStyle: style?.FontStyle ?? TextFontStyle.Normal,
+                lineHeightMilli: (int)MathF.Round((style?.LineHeight ?? 0f) * 1000f),
+                maxLines: style?.MaxLines ?? 0u,
+                ellipsis: style?.Ellipsis ?? string.Empty,
+                family: style?.FontFamily ?? string.Empty,
+                alignment: style?.Alignment ?? TextAlignment.Left,
+                decorations: style?.Decorations ?? TextDecorations.None,
+                letterSpacingQuarterPx: (int)MathF.Round((style?.LetterSpacing ?? 0f) * 4f),
+                wordBreak: style?.WordBreak ?? CssWordBreak.Normal,
+                overflowWrap: style?.OverflowWrap ?? CssOverflowWrap.Normal,
+                complexStyleRef: hasComplexStyle ? style : null,
+                spanDefaultColorRgba: hasSpans ? defaultColorRgba : 0u);
+
+            if (_shapedParagraphCache.TryGetValue(shapedKey, out var cachedParagraph))
+            {
+                _shapedParagraphCacheHits++;
+                ReplayShapedParagraphLocked(cachedParagraph, atlas, in drawBoxPhys, scale, style, defaultColorRgba, outputGlyphs, outputDecorations);
+                return;
+            }
+
+            var templateColor = hasSpans ? defaultColorRgba : 0xFFFF_FFFFu;
             nint layout = CreateConfiguredTextLayoutLocked(
                 fullText,
                 baseSizeLogical,
@@ -726,7 +910,7 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
                 hasBoxWidth,
                 style,
                 attachSpanEffects: true,
-                defaultColorRgba,
+                templateColor,
                 out var clampedHeightLogical,
                 out var firstBaselineLogical);
             if (layout == 0)
@@ -734,6 +918,11 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
                 return;
             }
 
+            ShapedParagraphEntry shapedEntry;
+            _recordedDecorations.Clear();
+            _recordedGlyphs.Clear();
+            _recordedFaces.Clear();
+            var facesTransferred = false;
             try
             {
                 DWRITE_TEXT_METRICS tm = default;
@@ -742,44 +931,30 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
                 var paraHeightLogical = clampedHeightLogical > 0f ? clampedHeightLogical : tm.Height;
                 var alphaBaselineLogical = firstBaselineLogical > 0f ? firstBaselineLogical : baseSizeLogical * 0.8f;
                 var ideoBaselineLogical = alphaBaselineLogical + (baseSizeLogical * 0.12f);
-                var targetOffsetPhys = style is not null && float.IsFinite(style.TargetBaselineOffset)
-                    ? style.TargetBaselineOffset * scale
-                    : float.NaN;
 
-                var drawOriginPhysY = TextBaselineAligner.ComputeParagraphDrawY(
-                    drawBoxPhys.Y,
-                    drawBoxPhys.Height,
-                    style?.BaselineAlignment ?? TextBaselineAlignment.Top,
-                    targetOffsetPhys,
-                    paraHeightLogical * scale,
-                    alphaBaselineLogical * scale,
-                    ideoBaselineLogical * scale);
-
-                // Emit span background chips and overline decorations via HitTestTextRange prior to glyph draw
+                // Record span background chips and overline decorations in paragraph-local physical coordinates
                 EmitSpanBackgroundsAndOverlinesLocked(
                     layout,
                     fullText.Length,
-                    drawBoxPhys.X,
-                    drawOriginPhysY,
                     scale,
                     baseSizeLogical,
-                    defaultColorRgba,
+                    templateColor,
                     clampedHeightLogical > 0f ? clampedHeightLogical : float.PositiveInfinity,
                     style,
-                    outputDecorations);
+                    recordingPlainTemplate: !hasSpans,
+                    _recordedDecorations);
 
                 _drawSession.Engine = this;
-                _drawSession.Atlas = atlas;
-                _drawSession.OutputGlyphs = outputGlyphs;
-                _drawSession.OutputDecorations = outputDecorations;
-                _drawSession.OriginPhysX = drawBoxPhys.X;
-                _drawSession.OriginPhysY = drawOriginPhysY;
+                _drawSession.RecordedGlyphs = _recordedGlyphs;
+                _drawSession.RecordedDecorations = _recordedDecorations;
+                _drawSession.RecordedFaces = _recordedFaces;
                 _drawSession.ScaleFactor = scale;
                 _drawSession.MaxVisibleLocalY = clampedHeightLogical > 0f ? clampedHeightLogical + 0.5f : float.PositiveInfinity;
-                _drawSession.DefaultColorRgba = defaultColorRgba;
-                _drawSession.DefaultDecorationColorRgba = style is { DecorationColorRgba: not 0u }
+                _drawSession.DefaultColorRgba = templateColor;
+                _drawSession.DefaultDecorationColorRgba = hasSpans && style is { DecorationColorRgba: not 0u }
                     ? style.DecorationColorRgba
-                    : defaultColorRgba;
+                    : templateColor;
+                _drawSession.RecordingPlainTemplate = !hasSpans;
 
                 try
                 {
@@ -788,15 +963,188 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
                 }
                 finally
                 {
-                    _drawSession.Atlas = null;
-                    _drawSession.OutputGlyphs = null;
-                    _drawSession.OutputDecorations = null;
+                    _drawSession.RecordedGlyphs = null;
+                    _drawSession.RecordedDecorations = null;
+                    _drawSession.RecordedFaces = null;
                 }
+
+                var decorationsArr = _recordedDecorations.Count > 0 ? _recordedDecorations.ToArray() : [];
+                var glyphsArr = _recordedGlyphs.Count > 0 ? _recordedGlyphs.ToArray() : [];
+                var facesArr = _recordedFaces.Count > 0 ? _recordedFaces.ToArray() : [];
+                facesTransferred = true;
+                _recordedDecorations.Clear();
+                _recordedGlyphs.Clear();
+                _recordedFaces.Clear();
+
+                shapedEntry = new ShapedParagraphEntry(
+                    paraHeightLogical,
+                    alphaBaselineLogical,
+                    ideoBaselineLogical,
+                    decorationsArr,
+                    glyphsArr,
+                    facesArr);
             }
             finally
             {
+                if (!facesTransferred)
+                {
+                    for (var i = 0; i < _recordedFaces.Count; i++)
+                    {
+                        var leakedFace = _recordedFaces[i];
+                        ComRelease(ref leakedFace);
+                    }
+                    _recordedFaces.Clear();
+                }
+
                 // Release IDWriteTextLayout BEFORE _spanEffectPool can be reused on next call
                 ComRelease(ref layout);
+            }
+
+            if (_shapedParagraphCache.Count >= MaxShapedParagraphCacheEntries)
+            {
+                ReleaseCachedShapedParagraphsLocked();
+            }
+            _shapedParagraphCache[shapedKey] = shapedEntry;
+            _shapedParagraphCacheMisses++;
+            ReplayShapedParagraphLocked(shapedEntry, atlas, in drawBoxPhys, scale, style, defaultColorRgba, outputGlyphs, outputDecorations);
+        }
+    }
+
+    private void ReplayShapedParagraphLocked(
+        ShapedParagraphEntry entry,
+        IGpuGlyphAtlasSink atlas,
+        in LayoutRect drawBoxPhys,
+        float scale,
+        TextParagraphStyle? style,
+        uint defaultColorRgba,
+        List<PositionedGlyphQuad> outputGlyphs,
+        List<PositionedDecorationRect> outputDecorations)
+    {
+        var targetOffsetPhys = style is not null && float.IsFinite(style.TargetBaselineOffset)
+            ? style.TargetBaselineOffset * scale
+            : float.NaN;
+
+        var drawOriginPhysY = TextBaselineAligner.ComputeParagraphDrawY(
+            drawBoxPhys.Y,
+            drawBoxPhys.Height,
+            style?.BaselineAlignment ?? TextBaselineAlignment.Top,
+            targetOffsetPhys,
+            entry.ParaHeightLogical * scale,
+            entry.AlphaBaselineLogical * scale,
+            entry.IdeoBaselineLogical * scale);
+
+        var originPhysX = drawBoxPhys.X;
+        var defaultDecoColor = style is { DecorationColorRgba: not 0u } ? style.DecorationColorRgba : defaultColorRgba;
+
+        var decs = entry.Decorations;
+        for (var i = 0; i < decs.Length; i++)
+        {
+            ref readonly var d = ref decs[i];
+            var decColor = d.UsesDefaultDecorationColor ? defaultDecoColor : d.ColorRgba;
+            if ((decColor >> 24) == 0u)
+            {
+                continue;
+            }
+            outputDecorations.Add(new PositionedDecorationRect(
+                originPhysX + d.LocalPhysX,
+                drawOriginPhysY + d.LocalPhysY,
+                d.WidthPhys,
+                d.HeightPhys,
+                decColor));
+        }
+
+        var defaultAlpha = (defaultColorRgba >> 24) & 0xFFu;
+        var glyphs = entry.Glyphs;
+        for (var i = 0; i < glyphs.Length; i++)
+        {
+            ref readonly var g = ref glyphs[i];
+            uint colorRgba;
+            switch (g.ColorMode)
+            {
+                case ShapedColorDefaultForeground:
+                    if (defaultAlpha == 0u) continue;
+                    colorRgba = defaultColorRgba;
+                    break;
+                case ShapedColorPaletteScaleDefaultAlpha:
+                    if (defaultAlpha == 0u) continue;
+                    if (defaultAlpha == 0xFFu)
+                    {
+                        colorRgba = g.ColorRgba;
+                    }
+                    else
+                    {
+                        var layerAlpha = (g.ColorRgba >> 24) & 0xFFu;
+                        var scaledAlpha = ((layerAlpha * defaultAlpha) + 127u) / 255u;
+                        if (scaledAlpha == 0u) continue;
+                        colorRgba = (g.ColorRgba & 0x00FF_FFFFu) | (scaledAlpha << 24);
+                    }
+                    break;
+                default:
+                    colorRgba = g.ColorRgba;
+                    if ((colorRgba >> 24) == 0u) continue;
+                    break;
+            }
+
+            var glyphOriginPhysX = originPhysX + g.LocalOriginPhysX;
+            var glyphOriginPhysY = drawOriginPhysY + g.LocalOriginPhysY;
+            var snappedQuarterX = (int)MathF.Floor((glyphOriginPhysX * 4f) + 0.5f);
+            var intX = snappedQuarterX >> 2;
+            var subBin = (uint)(snappedQuarterX & 3);
+            var intY = (int)MathF.Floor(glyphOriginPhysY + 0.5f);
+
+            var cacheKey = ComputeGlyphCacheKey(g.FaceIdentity, g.GlyphIndex, g.SizeQuarterPx, subBin);
+
+            if (atlas.TryGetGlyph(cacheKey, out var cachedRegion)
+                && _glyphBearings.TryGetValue(cacheKey, out var cachedBearing))
+            {
+                if (!cachedBearing.IsEmpty && cachedRegion.PixelWidth > 0 && cachedRegion.PixelHeight > 0)
+                {
+                    outputGlyphs.Add(new PositionedGlyphQuad(
+                        intX + cachedBearing.LeftPx,
+                        intY + cachedBearing.TopPx,
+                        cachedRegion.PixelWidth,
+                        cachedRegion.PixelHeight,
+                        cachedRegion.U0,
+                        cachedRegion.V0,
+                        cachedRegion.U1,
+                        cachedRegion.V1,
+                        colorRgba,
+                        cachedRegion.IsColorRgba));
+                }
+                continue;
+            }
+
+            if (_glyphBearings.TryGetValue(cacheKey, out var knownEmpty) && knownEmpty.IsEmpty)
+            {
+                continue;
+            }
+
+            if (TryRasterizeSingleGlyphLocked(
+                g.FontFace,
+                g.GlyphIndex,
+                g.FontSizePhys,
+                subBin * 0.25f,
+                cacheKey,
+                atlas,
+                out var region,
+                out var bearingLeft,
+                out var bearingTop,
+                out var isEmpty))
+            {
+                if (!isEmpty && region.PixelWidth > 0 && region.PixelHeight > 0)
+                {
+                    outputGlyphs.Add(new PositionedGlyphQuad(
+                        intX + bearingLeft,
+                        intY + bearingTop,
+                        region.PixelWidth,
+                        region.PixelHeight,
+                        region.U0,
+                        region.V0,
+                        region.U1,
+                        region.V1,
+                        colorRgba,
+                        IsColorGlyph: false));
+                }
             }
         }
     }
@@ -1392,14 +1740,13 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
     private static void EmitSpanBackgroundsAndOverlinesLocked(
         nint layout,
         int totalLength,
-        float originPhysX,
-        float originPhysY,
         float scale,
         float baseSizeLogical,
         uint defaultColorRgba,
         float maxVisibleLocalY,
         TextParagraphStyle? style,
-        List<PositionedDecorationRect> outputDecorations)
+        bool recordingPlainTemplate,
+        List<ShapedDecoration> recordedDecorations)
     {
         var baseDec = style?.Decorations ?? TextDecorations.None;
         var baseDecColor = style is { DecorationColorRgba: not 0u } ? style.DecorationColorRgba : defaultColorRgba;
@@ -1430,15 +1777,14 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
                         layout,
                         cursor,
                         len,
-                        originPhysX,
-                        originPhysY,
                         scale,
                         maxVisibleLocalY,
                         hasBg ? sp.BackgroundRgba : 0u,
                         hasOverline,
                         overlineColor,
+                        overlineUsesDefaultColor: false,
                         MathF.Max(1f, MathF.Round(runSize * scale * 0.075f)),
-                        outputDecorations);
+                        recordedDecorations);
                 }
 
                 cursor += len;
@@ -1452,15 +1798,14 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
                 layout,
                 0u,
                 (uint)totalLength,
-                originPhysX,
-                originPhysY,
                 scale,
                 maxVisibleLocalY,
                 backgroundRgba: 0u,
                 emitOverline: true,
                 baseDecColor,
+                overlineUsesDefaultColor: recordingPlainTemplate,
                 MathF.Max(1f, MathF.Round(baseSizeLogical * scale * 0.075f)),
-                outputDecorations);
+                recordedDecorations);
         }
     }
 
@@ -1468,15 +1813,14 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
         nint layout,
         uint startPos,
         uint length,
-        float originPhysX,
-        float originPhysY,
         float scale,
         float maxVisibleLocalY,
         uint backgroundRgba,
         bool emitOverline,
         uint overlineColor,
+        bool overlineUsesDefaultColor,
         float overlineThicknessPhys,
-        List<PositionedDecorationRect> outputDecorations)
+        List<ShapedDecoration> recordedDecorations)
     {
         uint count = 0u;
         _ = TextLayoutHitTestTextRange(layout, startPos, length, 0f, 0f, null, 0u, &count);
@@ -1501,18 +1845,18 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
                 continue;
             }
 
-            var px = originPhysX + (b.Left * scale);
-            var py = originPhysY + (b.Top * scale);
+            var px = b.Left * scale;
+            var py = b.Top * scale;
             var pw = b.Width * scale;
             var ph = b.Height * scale;
 
             if ((backgroundRgba >> 24) != 0u)
             {
-                outputDecorations.Add(new PositionedDecorationRect(px, py, pw, ph, backgroundRgba));
+                recordedDecorations.Add(new ShapedDecoration(px, py, pw, ph, backgroundRgba, UsesDefaultDecorationColor: false));
             }
             if (emitOverline)
             {
-                outputDecorations.Add(new PositionedDecorationRect(px, py + 0.5f, pw, overlineThicknessPhys, overlineColor));
+                recordedDecorations.Add(new ShapedDecoration(px, py + 0.5f, pw, overlineThicknessPhys, overlineColor, UsesDefaultDecorationColor: overlineUsesDefaultColor));
             }
         }
     }
@@ -1536,13 +1880,12 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
             return;
         }
 
-        var fgColor = session.DefaultColorRgba;
-        if (clientDrawingEffect != 0)
-        {
-            fgColor = ((SpanEffectComObject*)clientDrawingEffect)->ForegroundColorRgba;
-        }
+        var hasSpanEffect = clientDrawingEffect != 0;
+        var fgColor = hasSpanEffect
+            ? ((SpanEffectComObject*)clientDrawingEffect)->ForegroundColorRgba
+            : session.DefaultColorRgba;
 
-        if ((fgColor >> 24) == 0u)
+        if (!session.RecordingPlainTemplate && (fgColor >> 24) == 0u)
         {
             return;
         }
@@ -1580,16 +1923,39 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
                             break;
                         }
 
-                        var layerColor = colorRun->PaletteIndex == DWRITE_NO_PALETTE_INDEX
-                            ? fgColor
-                            : PackDWriteColorF(in colorRun->RunColor, fgAlpha);
+                        byte layerMode;
+                        uint layerColor;
+                        if (colorRun->PaletteIndex == DWRITE_NO_PALETTE_INDEX)
+                        {
+                            if (!hasSpanEffect && session.RecordingPlainTemplate)
+                            {
+                                layerMode = ShapedColorDefaultForeground;
+                                layerColor = 0u;
+                            }
+                            else
+                            {
+                                layerMode = ShapedColorExplicitRgba;
+                                layerColor = fgColor;
+                            }
+                        }
+                        else if (!hasSpanEffect && session.RecordingPlainTemplate)
+                        {
+                            layerMode = ShapedColorPaletteScaleDefaultAlpha;
+                            layerColor = PackDWriteColorF(in colorRun->RunColor, 1f);
+                        }
+                        else
+                        {
+                            layerMode = ShapedColorExplicitRgba;
+                            layerColor = PackDWriteColorF(in colorRun->RunColor, fgAlpha);
+                        }
 
-                        EmitSingleLayerGlyphRunLocked(
+                        RecordSingleLayerGlyphRunLocked(
                             session,
                             colorRun->BaselineOriginX,
                             colorRun->BaselineOriginY,
                             &colorRun->GlyphRun,
-                            layerColor);
+                            layerColor,
+                            layerMode);
                     }
                     return;
                 }
@@ -1600,33 +1966,60 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
             }
         }
 
-        EmitSingleLayerGlyphRunLocked(
+        var monoMode = !hasSpanEffect && session.RecordingPlainTemplate
+            ? ShapedColorDefaultForeground
+            : ShapedColorExplicitRgba;
+        RecordSingleLayerGlyphRunLocked(
             session,
             baselineOriginLogicalX,
             baselineOriginLogicalY,
             glyphRun,
-            fgColor);
+            monoMode == ShapedColorDefaultForeground ? 0u : fgColor,
+            monoMode);
     }
 
-    private void EmitSingleLayerGlyphRunLocked(
+    private ulong GetOrComputeFontFaceIdentityLocked(nint fontFace)
+    {
+        if (fontFace == 0) return 0UL;
+        if (_fontFaceIdentityCache.TryGetValue(fontFace, out var cached))
+        {
+            return cached;
+        }
+        var computed = ComputeStableFontFaceIdentity(fontFace);
+        _fontFaceIdentityCache[fontFace] = computed;
+        return computed;
+    }
+
+    private void RecordSingleLayerGlyphRunLocked(
         ActiveDrawSession session,
         float baselineOriginLogicalX,
         float baselineOriginLogicalY,
         DWRITE_GLYPH_RUN* glyphRun,
-        uint colorRgba)
+        uint colorRgba,
+        byte colorMode)
     {
-        var atlas = session.Atlas!;
-        var outputGlyphs = session.OutputGlyphs!;
-        var scale = session.ScaleFactor;
+        var recordedGlyphs = session.RecordedGlyphs;
+        var recordedFaces = session.RecordedFaces;
+        if (recordedGlyphs is null || recordedFaces is null)
+        {
+            return;
+        }
 
+        var scale = session.ScaleFactor;
         var fontFace = glyphRun->FontFace;
-        var faceIdentity = ComputeStableFontFaceIdentity(fontFace);
+        if (!recordedFaces.Contains(fontFace))
+        {
+            ComAddRef(fontFace);
+            recordedFaces.Add(fontFace);
+        }
+
+        var faceIdentity = GetOrComputeFontFaceIdentityLocked(fontFace);
         var fontSizePhys = MathF.Max(1f, glyphRun->FontEmSize * scale);
         var sizeQuarterPx = (uint)Math.Clamp((int)MathF.Round(fontSizePhys * 4f), 4, 4095);
 
         var isRtl = (glyphRun->BidiLevel & 1u) != 0u;
-        var curPhysX = session.OriginPhysX + (baselineOriginLogicalX * scale);
-        var basePhysY = session.OriginPhysY + (baselineOriginLogicalY * scale);
+        var curLocalPhysX = baselineOriginLogicalX * scale;
+        var baseLocalPhysY = baselineOriginLogicalY * scale;
 
         var count = glyphRun->GlyphCount;
         var indices = glyphRun->GlyphIndices;
@@ -1645,78 +2038,29 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
                 offAscPhys = offsets[i].AscenderOffset * scale;
             }
 
-            float glyphOriginPhysX;
+            float localOriginPhysX;
             if (isRtl)
             {
-                glyphOriginPhysX = curPhysX - advPhys - offAdvPhys;
-                curPhysX -= advPhys;
+                localOriginPhysX = curLocalPhysX - advPhys - offAdvPhys;
+                curLocalPhysX -= advPhys;
             }
             else
             {
-                glyphOriginPhysX = curPhysX + offAdvPhys;
-                curPhysX += advPhys;
+                localOriginPhysX = curLocalPhysX + offAdvPhys;
+                curLocalPhysX += advPhys;
             }
 
-            var glyphOriginPhysY = basePhysY - offAscPhys;
-            var snappedQuarterX = (int)MathF.Floor((glyphOriginPhysX * 4f) + 0.5f);
-            var intX = snappedQuarterX >> 2;
-            var subBin = (uint)(snappedQuarterX & 3);
-            var intY = (int)MathF.Floor(glyphOriginPhysY + 0.5f);
-
-            var cacheKey = ComputeGlyphCacheKey(faceIdentity, glyphIndex, sizeQuarterPx, subBin);
-
-            if (atlas.TryGetGlyph(cacheKey, out var cachedRegion)
-                && _glyphBearings.TryGetValue(cacheKey, out var cachedBearing))
-            {
-                if (!cachedBearing.IsEmpty && cachedRegion.PixelWidth > 0 && cachedRegion.PixelHeight > 0)
-                {
-                    outputGlyphs.Add(new PositionedGlyphQuad(
-                        intX + cachedBearing.LeftPx,
-                        intY + cachedBearing.TopPx,
-                        cachedRegion.PixelWidth,
-                        cachedRegion.PixelHeight,
-                        cachedRegion.U0,
-                        cachedRegion.V0,
-                        cachedRegion.U1,
-                        cachedRegion.V1,
-                        colorRgba,
-                        cachedRegion.IsColorRgba));
-                }
-                continue;
-            }
-
-            if (_glyphBearings.TryGetValue(cacheKey, out var knownEmpty) && knownEmpty.IsEmpty)
-            {
-                continue;
-            }
-
-            if (TryRasterizeSingleGlyphLocked(
+            var localOriginPhysY = baseLocalPhysY - offAscPhys;
+            recordedGlyphs.Add(new ShapedGlyph(
                 fontFace,
+                faceIdentity,
                 glyphIndex,
                 fontSizePhys,
-                subBin * 0.25f,
-                cacheKey,
-                atlas,
-                out var region,
-                out var bearingLeft,
-                out var bearingTop,
-                out var isEmpty))
-            {
-                if (!isEmpty && region.PixelWidth > 0 && region.PixelHeight > 0)
-                {
-                    outputGlyphs.Add(new PositionedGlyphQuad(
-                        intX + bearingLeft,
-                        intY + bearingTop,
-                        region.PixelWidth,
-                        region.PixelHeight,
-                        region.U0,
-                        region.V0,
-                        region.U1,
-                        region.V1,
-                        colorRgba,
-                        IsColorGlyph: false));
-                }
-            }
+                sizeQuarterPx,
+                localOriginPhysX,
+                localOriginPhysY,
+                colorRgba,
+                colorMode));
         }
     }
 
@@ -2252,16 +2596,17 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
             return;
         }
 
-        var fallbackChain = FontFallbackResolver.BuildFallbackChain(
+        FontFallbackResolver.BuildFallbackChain(
             style?.FontFamily,
             style?.FontFallbackChain,
             FontOptions.DefaultFallbackChain,
+            _fallbackChainScratch,
             FontOptions.PrimaryFamily);
         _scriptRuns.Clear();
         FontFallbackResolver.SegmentTextByScript(
             fullText.AsSpan(),
-            fallbackChain,
-            family => _familyCoverage.TryGetValue(family, out var coverage) ? coverage : FontScriptCoverage.None,
+            _fallbackChainScratch,
+            _coverageLookup,
             _scriptRuns,
             FontOptions.PrimaryFamily);
 
@@ -2657,8 +3002,19 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
         _textFormatCache.Clear();
     }
 
+    private void ReleaseCachedShapedParagraphsLocked()
+    {
+        foreach (var kvp in _shapedParagraphCache)
+        {
+            kvp.Value.ReleaseNativeFaces();
+        }
+        _shapedParagraphCache.Clear();
+        _fontFaceIdentityCache.Clear();
+    }
+
     private void ClearTypographyCachesLocked()
     {
+        ReleaseCachedShapedParagraphsLocked();
         _measureCache.Clear();
         _richMeasureCache.Clear();
         _resolvedFontStackCache.Clear();
@@ -2899,7 +3255,7 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
     {
         _ = thisPtr;
         var session = TryGetDrawSession(clientDrawingContext);
-        if (session?.Engine is { } engine && session.Atlas is not null && session.OutputGlyphs is not null)
+        if (session?.Engine is { } engine && session.RecordedGlyphs is not null)
         {
             engine.DrawGlyphRunCallbackLocked(
                 session,
@@ -2924,23 +3280,26 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
     {
         _ = thisPtr;
         var session = TryGetDrawSession(clientDrawingContext);
-        if (session?.OutputDecorations is { } decorations
+        if (session?.RecordedDecorations is { } decorations
             && underline != null
             && baselineOriginY <= session.MaxVisibleLocalY
             && underline->Width > 0f)
         {
-            var color = clientDrawingEffect != 0
+            var hasSpanEffect = clientDrawingEffect != 0;
+            var color = hasSpanEffect
                 ? ((SpanEffectComObject*)clientDrawingEffect)->DecorationColorRgba
                 : session.DefaultDecorationColorRgba;
-            if ((color >> 24) != 0u)
+            var usesDefaultDeco = !hasSpanEffect && session.RecordingPlainTemplate;
+            if (usesDefaultDeco || (color >> 24) != 0u)
             {
                 var s = session.ScaleFactor;
-                decorations.Add(new PositionedDecorationRect(
-                    session.OriginPhysX + (baselineOriginX * s),
-                    session.OriginPhysY + ((baselineOriginY + underline->Offset) * s),
+                decorations.Add(new ShapedDecoration(
+                    baselineOriginX * s,
+                    (baselineOriginY + underline->Offset) * s,
                     underline->Width * s,
                     MathF.Max(1f, underline->Thickness * s),
-                    color));
+                    usesDefaultDeco ? 0u : color,
+                    UsesDefaultDecorationColor: usesDefaultDeco));
             }
         }
         return S_OK;
@@ -2957,23 +3316,26 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
     {
         _ = thisPtr;
         var session = TryGetDrawSession(clientDrawingContext);
-        if (session?.OutputDecorations is { } decorations
+        if (session?.RecordedDecorations is { } decorations
             && strikethrough != null
             && baselineOriginY <= session.MaxVisibleLocalY
             && strikethrough->Width > 0f)
         {
-            var color = clientDrawingEffect != 0
+            var hasSpanEffect = clientDrawingEffect != 0;
+            var color = hasSpanEffect
                 ? ((SpanEffectComObject*)clientDrawingEffect)->DecorationColorRgba
                 : session.DefaultDecorationColorRgba;
-            if ((color >> 24) != 0u)
+            var usesDefaultDeco = !hasSpanEffect && session.RecordingPlainTemplate;
+            if (usesDefaultDeco || (color >> 24) != 0u)
             {
                 var s = session.ScaleFactor;
-                decorations.Add(new PositionedDecorationRect(
-                    session.OriginPhysX + (baselineOriginX * s),
-                    session.OriginPhysY + ((baselineOriginY + strikethrough->Offset) * s),
+                decorations.Add(new ShapedDecoration(
+                    baselineOriginX * s,
+                    (baselineOriginY + strikethrough->Offset) * s,
                     strikethrough->Width * s,
                     MathF.Max(1f, strikethrough->Thickness * s),
-                    color));
+                    usesDefaultDeco ? 0u : color,
+                    UsesDefaultDecorationColor: usesDefaultDeco));
             }
         }
         return S_OK;
@@ -3021,6 +3383,15 @@ internal sealed unsafe partial class Win32DirectWriteTextEngine : IGpuTextEngine
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int ComQueryInterface(nint obj, Guid* riid, nint* ppvObject)
         => ((delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)(*(nint**)obj)[0])(obj, riid, ppvObject);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ComAddRef(nint obj)
+    {
+        if (obj != 0)
+        {
+            _ = ((delegate* unmanaged[Stdcall]<nint, uint>)(*(nint**)obj)[1])(obj);
+        }
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void ComRelease(ref nint obj)

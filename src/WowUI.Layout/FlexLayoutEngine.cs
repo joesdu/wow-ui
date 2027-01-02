@@ -2719,7 +2719,7 @@ public sealed class FlexLayoutEngine(ITextMeasurer? textMeasurer = null)
         {
             if (textTransform != CssTextTransform.None && text.Length > 0)
             {
-                text = ApplyTextTransformForMeasure(text, textTransform);
+                text = CssTextTransformCache.Apply(text, textTransform);
             }
         }
         StyleResolver.TryGetComputedFontWeightAndLineHeight(
@@ -2757,34 +2757,6 @@ public sealed class FlexLayoutEngine(ITextMeasurer? textMeasurer = null)
             WordBreak: wordBreak,
             OverflowWrap: overflowWrap);
         return _textMeasurer.Measure(in req);
-    }
-
-    private static string ApplyTextTransformForMeasure(string text, CssTextTransform transform) => transform switch
-    {
-        CssTextTransform.Uppercase => text.ToUpperInvariant(),
-        CssTextTransform.Lowercase => text.ToLowerInvariant(),
-        CssTextTransform.Capitalize => CapitalizeWords(text),
-        _ => text
-    };
-
-    private static string CapitalizeWords(string text)
-    {
-        var chars = text.ToCharArray();
-        var atWordStart = true;
-        for (var i = 0; i < chars.Length; i++)
-        {
-            var c = chars[i];
-            if (char.IsWhiteSpace(c))
-            {
-                atWordStart = true;
-            }
-            else if (atWordStart)
-            {
-                chars[i] = char.ToUpperInvariant(c);
-                atWordStart = false;
-            }
-        }
-        return new string(chars);
     }
 
     /// <summary>

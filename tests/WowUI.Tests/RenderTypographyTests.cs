@@ -3,6 +3,7 @@ using WowUI.Layout;
 using WowUI.Reactive;
 using WowUI.Rendering.Abstractions;
 using WowUI.Rendering.Impeller;
+using WowUI.Style;
 using Xunit;
 
 namespace WowUI.Tests;
@@ -294,28 +295,15 @@ public sealed class RenderTypographyTests
         var richCmd = drawTexts[2];
 
         Assert.Equal("WowUI", bigCmd.Text);
-        Assert.Equal(TextBaselineAlignment.Alphabetic, bigCmd.TextStyle!.BaselineAlignment);
+        Assert.Null(bigCmd.TextStyle);
         Assert.Equal("中英文基线对齐", smallCmd.Text);
-        Assert.Equal(TextBaselineAlignment.Alphabetic, smallCmd.TextStyle!.BaselineAlignment);
+        Assert.Null(smallCmd.TextStyle);
 
-        // Track active Y transform at each DrawText command to confirm identical final baseline Y
-        float activeTranslateY = 0f;
-        float? bigBaselineY = null;
-        float? smallBaselineY = null;
-        for (var i = 0; i < backend.LastCommands.Count; i++)
-        {
-            var cmd = backend.LastCommands[i];
-            if (cmd.Kind == DisplayListCommandKind.PushTransform) activeTranslateY += cmd.Rect.Y;
-            else if (cmd.Kind == DisplayListCommandKind.PopTransform) activeTranslateY = 0f;
-            else if (cmd.Kind == DisplayListCommandKind.DrawText && cmd.Text == "WowUI")
-                bigBaselineY = activeTranslateY + cmd.Rect.Y + cmd.TextStyle!.TargetBaselineOffset;
-            else if (cmd.Kind == DisplayListCommandKind.DrawText && cmd.Text == "中英文基线对齐")
-                smallBaselineY = activeTranslateY + cmd.Rect.Y + cmd.TextStyle!.TargetBaselineOffset;
-        }
-
-        Assert.NotNull(bigBaselineY);
-        Assert.NotNull(smallBaselineY);
-        Assert.Equal(bigBaselineY!.Value, smallBaselineY!.Value, precision: 3);
+        // FlexLayoutEngine positions baseline-aligned children directly in BorderBox/ContentBox without paint-time PushTransform shifts
+        Assert.DoesNotContain(backend.LastCommands, static c => c.Kind == DisplayListCommandKind.PushTransform);
+        var bigBaselineY = bigCmd.Rect.Y + (32f * 0.8f);
+        var smallBaselineY = smallCmd.Rect.Y + (14f * 0.8f);
+        Assert.Equal(bigBaselineY, smallBaselineY, precision: 3);
 
         // Rich node preserves spans, maxLines, and ellipsis
         Assert.Equal("Bold 中文片段", richCmd.Text);
@@ -445,6 +433,99 @@ public sealed class RenderTypographyTests
 
         Assert.NotEmpty(spy.ObservedWeights);
         Assert.All(spy.ObservedWeights, static w => Assert.Equal(400, w));
+    }
+
+    [Fact]
+    public void Issue77_BaselineRow_PreservesAlignSelfOrderAndZIndex_AndCachesCssTypographyExtras()
+    {
+        var arena = new NodeArena();
+        var scheduler = new ReactiveScheduler();
+        var layout = new FlexLayoutEngine();
+        using var backend = new RecordingRenderBackend();
+        var pipeline = new RenderFramePipeline(arena, scheduler, layout, backend);
+
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var row = arena.CreateNode(ElementTag.Div, "BaselineRow");
+        arena.GetLayoutSpec(row) = new NodeLayoutSpec
+        {
+            IsFlexRow = true,
+            HasExplicitWidth = true,
+            Width = 500f,
+            HasExplicitHeight = true,
+            Height = 80f,
+            AlignItems = 4 // Baseline
+        };
+        arena.AppendChild(root, row);
+
+        // Child A: big 36px text with z-index: 10 (must paint LAST despite being first in DOM)
+        var bigZ = arena.CreateNode(ElementTag.Text, "BigZ10");
+        arena.GetVisualStyle(bigZ).FontSize = 36f;
+        arena.SetText(bigZ, "Big");
+        arena.AppendChild(row, bigZ);
+        var extBig = new ExtendedLayoutStyle();
+        extBig.SetZIndex(10);
+        LayoutStyleTable.SetStyle(arena, bigZ, in extBig);
+
+        // Child B: small 12px text with align-self: flex-start and order: -1 (must NOT be shifted down to baseline, and paints before normal order:0)
+        var topSelf = arena.CreateNode(ElementTag.Text, "TopSelf");
+        arena.GetVisualStyle(topSelf).FontSize = 12f;
+        arena.SetText(topSelf, "hello world");
+        arena.AppendChild(row, topSelf);
+        LayoutStyleTable.SetStyle(arena, topSelf, new ExtendedLayoutStyle
+        {
+            AlignSelf = AlignSelf.Start,
+            Order = -1
+        });
+
+        // Child C: normal 14px baseline sibling with CSS-04 typography extras + text-transform: capitalize
+        var styledItem = arena.CreateNode(ElementTag.Text, "StyledBaseline");
+        arena.GetVisualStyle(styledItem).FontSize = 14f;
+        arena.SetText(styledItem, "styled item");
+        arena.ToggleClass(styledItem, CssAtomRegistry.Intern("issue77-styled"), true);
+        arena.AppendChild(row, styledItem);
+
+        var sheet = new StyleSheetBuilder(scopeId: 0);
+        sheet.Rule(".issue77-styled")
+            .FontStyle(CssFontStyle.Italic)
+            .TextDecoration(CssTextDecorationLine.Underline | CssTextDecorationLine.LineThrough)
+            .TextDecorationColor(ColorRgba.FromHex("#1677FF"))
+            .TextTransform(CssTextTransform.Capitalize)
+            .LetterSpacing(1.5f)
+            .TextShadow(new TextShadowToken(1f, 2f, 3f, ColorRgba.FromHex("#33000000")));
+        StyleResolver.AddGlobalStyleSheet(arena, sheet.Build());
+        StyleResolver.ResolveTree(arena, root);
+
+        pipeline.TickFrame(root, 500f, 80f);
+        var cmds1 = backend.LastCommands.Where(static c => c.Kind == DisplayListCommandKind.DrawText).ToList();
+        Assert.Equal(3, cmds1.Count);
+
+        // Stacking & order: TopSelf (order -1, z auto) -> StyledBaseline (order 0, z auto) -> BigZ10 (z-index 10)
+        Assert.Equal("hello world", cmds1[0].Text);
+        Assert.Equal("Styled Item", cmds1[1].Text);
+        Assert.Equal("Big", cmds1[2].Text);
+
+        // align-self: flex-start child stays pinned to top (Y == 0), matching its layout BorderBox and HitTest!
+        Assert.Equal(0f, cmds1[0].Rect.Y, precision: 2);
+        Assert.Equal(arena.GetBoxModel(topSelf).ContentBox.Y, cmds1[0].Rect.Y, precision: 2);
+        Assert.Equal(topSelf, layout.HitTest(arena, root, cmds1[0].Rect.X + 2f, 2f));
+
+        // Baseline-aligned 14px child is shifted down by FlexLayoutEngine to match 36px child's baseline
+        Assert.True(cmds1[1].Rect.Y > 15f);
+        var styleFrame1 = cmds1[1].TextStyle;
+        var textFrame1 = cmds1[1].Text;
+        Assert.NotNull(styleFrame1);
+
+        // Second frame repaint reuses the exact cached TextParagraphStyle snapshot and transformed string reference
+        arena.MarkDirty(styledItem, DirtyFlags.Paint);
+        pipeline.RequestFrame();
+        pipeline.TickFrame(root, 500f, 80f);
+        var cmds2 = backend.LastCommands.Where(static c => c.Kind == DisplayListCommandKind.DrawText).ToList();
+        Assert.True(ReferenceEquals(styleFrame1, cmds2[1].TextStyle));
+        Assert.True(ReferenceEquals(textFrame1, cmds2[1].Text));
+
+        // Already-uppercase string takes zero-alloc no-op fast path returning the exact input reference
+        const string alreadyUpper = "WOWUI GPU 120FPS";
+        Assert.True(ReferenceEquals(alreadyUpper, CssTextTransformCache.Apply(alreadyUpper, CssTextTransform.Uppercase)));
     }
 }
 

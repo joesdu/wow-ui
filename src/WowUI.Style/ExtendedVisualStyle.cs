@@ -422,3 +422,144 @@ public static class CssBackdropFilterParser
         return true;
     }
 }
+
+/// <summary>
+/// Zero-allocation steady-state cache and no-op fast path for CSS <c>text-transform</c> string conversions
+/// shared by <c>FlexLayoutEngine</c> and <c>RenderFramePipeline</c>.
+/// </summary>
+public static class CssTextTransformCache
+{
+    private const int MaxEntries = 512;
+    private static readonly Lock s_lock = new();
+    private static readonly Dictionary<(string Source, CssTextTransform Transform), string> s_cache = new(64);
+
+    [ThreadStatic] private static string? t_lastSource;
+    [ThreadStatic] private static CssTextTransform t_lastTransform;
+    [ThreadStatic] private static string? t_lastResult;
+
+    /// <summary>Applies <paramref name="transform"/> to <paramref name="text"/> with zero steady-state allocations.</summary>
+    public static string Apply(string text, CssTextTransform transform)
+    {
+        if (string.IsNullOrEmpty(text) || transform == CssTextTransform.None)
+        {
+            return text;
+        }
+
+        if (ReferenceEquals(t_lastSource, text) && t_lastTransform == transform && t_lastResult is not null)
+        {
+            return t_lastResult;
+        }
+
+        if (IsAlreadyTransformed(text.AsSpan(), transform))
+        {
+            t_lastSource = text;
+            t_lastTransform = transform;
+            t_lastResult = text;
+            return text;
+        }
+
+        string transformed;
+        lock (s_lock)
+        {
+            if (!s_cache.TryGetValue((text, transform), out transformed!))
+            {
+                transformed = transform switch
+                {
+                    CssTextTransform.Uppercase => text.ToUpperInvariant(),
+                    CssTextTransform.Lowercase => text.ToLowerInvariant(),
+                    CssTextTransform.Capitalize => CapitalizeWords(text),
+                    _ => text
+                };
+                if (s_cache.Count >= MaxEntries)
+                {
+                    s_cache.Clear();
+                }
+                s_cache[(text, transform)] = transformed;
+            }
+        }
+
+        t_lastSource = text;
+        t_lastTransform = transform;
+        t_lastResult = transformed;
+        return transformed;
+    }
+
+    /// <summary>Clears cached transformed strings when trimming idle memory.</summary>
+    public static void Trim()
+    {
+        t_lastSource = null;
+        t_lastResult = null;
+        lock (s_lock)
+        {
+            s_cache.Clear();
+        }
+    }
+
+    private static bool IsAlreadyTransformed(ReadOnlySpan<char> span, CssTextTransform transform)
+    {
+        switch (transform)
+        {
+            case CssTextTransform.Uppercase:
+                for (var i = 0; i < span.Length; i++)
+                {
+                    var c = span[i];
+                    if (char.ToUpperInvariant(c) != c) return false;
+                }
+                return true;
+
+            case CssTextTransform.Lowercase:
+                for (var i = 0; i < span.Length; i++)
+                {
+                    var c = span[i];
+                    if (char.ToLowerInvariant(c) != c) return false;
+                }
+                return true;
+
+            case CssTextTransform.Capitalize:
+            {
+                var atWordStart = true;
+                for (var i = 0; i < span.Length; i++)
+                {
+                    var c = span[i];
+                    if (char.IsWhiteSpace(c))
+                    {
+                        atWordStart = true;
+                    }
+                    else if (atWordStart)
+                    {
+                        if (char.ToUpperInvariant(c) != c) return false;
+                        atWordStart = false;
+                    }
+                }
+                return true;
+            }
+
+            default:
+                return true;
+        }
+    }
+
+    private static string CapitalizeWords(string text)
+        => string.Create(text.Length, text, static (dst, src) =>
+        {
+            var atWordStart = true;
+            for (var i = 0; i < src.Length; i++)
+            {
+                var c = src[i];
+                if (char.IsWhiteSpace(c))
+                {
+                    dst[i] = c;
+                    atWordStart = true;
+                }
+                else if (atWordStart)
+                {
+                    dst[i] = char.ToUpperInvariant(c);
+                    atWordStart = false;
+                }
+                else
+                {
+                    dst[i] = c;
+                }
+            }
+        });
+}

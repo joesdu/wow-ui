@@ -302,6 +302,172 @@ public sealed class PerfZeroAllocTests(ITestOutputHelper output)
         Assert.Equal(0L, frameBytes);
     }
 
+    /// <summary>
+    /// Steady-state layout, DisplayList recording, and Windows DirectWrite paragraph shaping for CSS-04 typography extras
+    /// (italic, underline/strikethrough/overline, letter-spacing, text-transform, text-shadow), baseline-aligned rows,
+    /// and scrolling/recolored paragraphs must allocate 0 bytes.
+    /// </summary>
+    [Fact]
+    public void TickFrame_CssTypographyExtrasTextTransformBaselineAndDirectWriteShaping_AllocateNothing()
+    {
+        var arena = new NodeArena();
+        var root = arena.CreateNode(ElementTag.Root, "Root");
+        var row = arena.CreateNode(ElementTag.Div, "BaselineRow");
+        var lead = arena.CreateNode(ElementTag.Text, "Lead");
+        var decorated = arena.CreateNode(ElementTag.Text, "Decorated");
+        arena.AppendChild(root, row);
+        arena.AppendChild(row, lead);
+        arena.AppendChild(row, decorated);
+        arena.GetLayoutSpec(row) = new NodeLayoutSpec
+        {
+            IsFlexRow = true,
+            HasExplicitWidth = true,
+            Width = 640f,
+            HasExplicitHeight = true,
+            Height = 64f,
+            Gap = 12f,
+            AlignItems = 4
+        };
+        arena.SetText(lead, "Headline 28");
+        arena.SetText(decorated, "italic underline letter spacing");
+        arena.ToggleClass(lead, CssAtomRegistry.Intern("perf-base-lead"), true);
+        arena.ToggleClass(decorated, CssAtomRegistry.Intern("perf-typo-extras"), true);
+
+        var builder = new StyleSheetBuilder(scopeId: 0);
+        builder.Rule(".perf-base-lead").FontSize(28f).FontWeight(700);
+        builder.Rule(".perf-typo-extras")
+            .FontSize(14f)
+            .FontStyle(CssFontStyle.Italic)
+            .TextDecoration(CssTextDecorationLine.Underline | CssTextDecorationLine.LineThrough | CssTextDecorationLine.Overline)
+            .TextDecorationColor(ColorRgba.FromHex("#1677FF"))
+            .TextTransform(CssTextTransform.Capitalize)
+            .LetterSpacing(1.25f)
+            .WordBreak(CssWordBreak.BreakAll)
+            .OverflowWrap(CssOverflowWrap.Anywhere)
+            .TextShadow(new TextShadowToken(1f, 1f, 2f, ColorRgba.FromHex("#40000000")));
+        StyleResolver.AddGlobalStyleSheet(arena, builder.Build());
+        StyleResolver.ResolveTree(arena, root);
+
+        using var backend = new CountingBackend();
+        var layout = new FlexLayoutEngine();
+        var pipeline = new RenderFramePipeline(arena, new ReactiveScheduler(), layout, backend);
+        Assert.False(pipeline.TickFrame(root, 800, 600).Skipped);
+
+        for (var i = 0; i < Warmup; i++)
+        {
+            arena.MarkDirty(lead, DirtyFlags.Layout | DirtyFlags.Paint);
+            arena.MarkDirty(decorated, DirtyFlags.Layout | DirtyFlags.Paint);
+            pipeline.TickFrame(root, 800, 600);
+        }
+
+        long frameBytes = 0;
+        var pipelineSample = SteadyAllocationMeasure.Sample(() =>
+        {
+            frameBytes = 0;
+            for (var i = 0; i < Frames; i++)
+            {
+                arena.MarkDirty(lead, DirtyFlags.Layout | DirtyFlags.Paint);
+                arena.MarkDirty(decorated, DirtyFlags.Layout | DirtyFlags.Paint);
+                var frame = pipeline.TickFrame(root, 800, 600);
+                frameBytes += frame.ManagedAllocatedBytesDelta;
+            }
+        }, () => frameBytes == 0L);
+
+        AssertSteady("CSS-04 TypographyExtras + TextTransform + BaselineRow layout & repaint", Frames, pipelineSample);
+        Assert.Equal(0L, frameBytes);
+
+        if (OperatingSystem.IsWindows() && Win32DirectWriteTextEngine.TryCreate(FontRegistryOptions.Default, out var dwrite) && dwrite is not null)
+        {
+            using (dwrite)
+            {
+                var atlas = new PrepopulatedAtlasSink();
+                var glyphs = new List<PositionedGlyphQuad>(64);
+                var decos = new List<PositionedDecorationRect>(16);
+                var dwriteStyle = new TextParagraphStyle
+                {
+                    FontWeight = 500,
+                    FontStyle = TextFontStyle.Italic,
+                    Decorations = TextDecorations.Underline | TextDecorations.LineThrough | TextDecorations.Overline,
+                    DecorationColorRgba = 0xFF1677FFu,
+                    LetterSpacing = 1.25f
+                }.CreateImmutableSnapshot();
+
+                // Warm all 4 quarter-pixel X sub-bins so subpixel scrolling hits 100% cached glyphs + shaped paragraph
+                for (var i = 0; i < Warmup; i++)
+                {
+                    glyphs.Clear();
+                    decos.Clear();
+                    var scrollX = 12f + ((i & 3) * 0.25f);
+                    var scrollY = 20f + i;
+                    var color = (i & 1) == 0 ? 0xFF1F1F1Fu : 0xCC4096FFu;
+                    dwrite.LayoutAndRasterizeParagraph(
+                        "Italic Underline DirectWrite Cache 缓存测试",
+                        new LayoutRect(scrollX, scrollY, 420f, 32f),
+                        14f,
+                        color,
+                        1.25f,
+                        dwriteStyle,
+                        atlas,
+                        glyphs,
+                        decos);
+                }
+
+                Assert.NotEmpty(glyphs);
+                Assert.NotEmpty(decos);
+                var hitsBefore = dwrite.ShapedParagraphCacheHits;
+                var missesBefore = dwrite.ShapedParagraphCacheMisses;
+
+                var dwriteSample = SteadyAllocationMeasure.Sample(() =>
+                {
+                    for (var i = 0; i < Frames; i++)
+                    {
+                        glyphs.Clear();
+                        decos.Clear();
+                        var scrollX = 12f + ((i & 3) * 0.25f);
+                        var scrollY = 40f + (i * 0.5f);
+                        var color = (i & 1) == 0 ? 0xFF1F1F1Fu : 0xCC4096FFu;
+                        dwrite.LayoutAndRasterizeParagraph(
+                            "Italic Underline DirectWrite Cache 缓存测试",
+                            new LayoutRect(scrollX, scrollY, 420f, 32f),
+                            14f,
+                            color,
+                            1.25f,
+                            dwriteStyle,
+                            atlas,
+                            glyphs,
+                            decos);
+                    }
+                });
+
+                AssertSteady("Win32DirectWriteTextEngine shaped paragraph cache", Frames, dwriteSample);
+                Assert.Equal(missesBefore, dwrite.ShapedParagraphCacheMisses);
+                Assert.True(dwrite.ShapedParagraphCacheHits - hitsBefore >= Frames);
+            }
+        }
+    }
+
+    private sealed class PrepopulatedAtlasSink : IGpuGlyphAtlasSink
+    {
+        private readonly Dictionary<ulong, GpuAtlasRegion> _regions = new(128);
+
+        public bool TryGetGlyph(ulong glyphCacheKey, out GpuAtlasRegion region)
+            => _regions.TryGetValue(glyphCacheKey, out region);
+
+        public bool TryInsertAlphaGlyph(ulong glyphCacheKey, int width, int height, ReadOnlySpan<byte> alphaPixels, out GpuAtlasRegion region)
+        {
+            region = new GpuAtlasRegion(0f, 0f, 0.1f, 0.1f, width, height, IsColorRgba: false);
+            _regions[glyphCacheKey] = region;
+            return true;
+        }
+
+        public bool TryInsertColorGlyph(ulong glyphCacheKey, int width, int height, ReadOnlySpan<byte> premulRgbaPixels, out GpuAtlasRegion region)
+        {
+            region = new GpuAtlasRegion(0f, 0f, 0.1f, 0.1f, width, height, IsColorRgba: true);
+            _regions[glyphCacheKey] = region;
+            return true;
+        }
+    }
+
     private static (NodeArena Arena, NodeId Root) CreateTree()
     {
         var arena = new NodeArena();
