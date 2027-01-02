@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace WowUI.Reporting;
 
@@ -241,6 +242,9 @@ public sealed class ReportRecord
 
     public bool TryGetField(string name, out ReportValue value) => _fields.TryGetValue(name, out value);
 
+    public bool TryGetField(ReadOnlySpan<char> name, out ReportValue value)
+        => _fields.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out value);
+
     public IReadOnlyList<ReportRecord> GetRelationRows(string? relationKey)
         => !string.IsNullOrWhiteSpace(relationKey) && _relations is not null && _relations.TryGetValue(relationKey, out var rows)
             ? rows
@@ -377,9 +381,101 @@ public sealed class TypedReportDataSource<TItem> : IReportDataSource
     }
 }
 
+internal readonly struct AggregateCacheKey : IEquatable<AggregateCacheKey>
+{
+    public readonly object ScopeRef;
+    public readonly ReportAggregateKind Kind;
+    public readonly string NormalizedExpr;
+    public readonly string CustomName;
+    public readonly int PageNumber;
+    public readonly int TotalPages;
+    private readonly int _hash;
+
+    public AggregateCacheKey(
+        object scopeRef,
+        ReportAggregateKind kind,
+        string normalizedExpr,
+        string customName,
+        int pageNumber,
+        int totalPages)
+    {
+        ScopeRef = scopeRef;
+        Kind = kind;
+        NormalizedExpr = normalizedExpr;
+        CustomName = customName;
+        PageNumber = pageNumber;
+        TotalPages = totalPages;
+
+        var hc = new HashCode();
+        hc.Add(RuntimeHelpers.GetHashCode(scopeRef));
+        hc.Add((int)kind);
+        hc.Add(normalizedExpr, StringComparer.Ordinal);
+        hc.Add(customName, StringComparer.OrdinalIgnoreCase);
+        hc.Add(pageNumber);
+        hc.Add(totalPages);
+        _hash = hc.ToHashCode();
+    }
+
+    public bool Equals(AggregateCacheKey other)
+        => ReferenceEquals(ScopeRef, other.ScopeRef)
+           && Kind == other.Kind
+           && PageNumber == other.PageNumber
+           && TotalPages == other.TotalPages
+           && string.Equals(NormalizedExpr, other.NormalizedExpr, StringComparison.Ordinal)
+           && string.Equals(CustomName, other.CustomName, StringComparison.OrdinalIgnoreCase);
+
+    public override bool Equals(object? obj) => obj is AggregateCacheKey other && Equals(other);
+    public override int GetHashCode() => _hash;
+}
+
+internal readonly struct SubreportCacheKey : IEquatable<SubreportCacheKey>
+{
+    public readonly ReportElementDefinition Element;
+    public readonly ReportRecord? Record;
+    public readonly int SubreportDepth;
+    public readonly int PageCapacityBucketMm;
+    private readonly int _hash;
+
+    public SubreportCacheKey(ReportElementDefinition element, ReportRecord? record, int subreportDepth, int pageCapacityBucketMm)
+    {
+        Element = element;
+        Record = record;
+        SubreportDepth = subreportDepth;
+        PageCapacityBucketMm = pageCapacityBucketMm;
+        _hash = HashCode.Combine(
+            RuntimeHelpers.GetHashCode(element),
+            record is null ? 0 : RuntimeHelpers.GetHashCode(record),
+            subreportDepth,
+            pageCapacityBucketMm);
+    }
+
+    public bool Equals(SubreportCacheKey other)
+        => ReferenceEquals(Element, other.Element)
+           && ReferenceEquals(Record, other.Record)
+           && SubreportDepth == other.SubreportDepth
+           && PageCapacityBucketMm == other.PageCapacityBucketMm;
+
+    public override bool Equals(object? obj) => obj is SubreportCacheKey other && Equals(other);
+    public override int GetHashCode() => _hash;
+}
+
+internal sealed class ReportRenderSession
+{
+    public readonly Dictionary<AggregateCacheKey, ReportValue> AggregateCache = [];
+    public readonly Dictionary<SubreportCacheKey, ReportRenderedDocument> SubreportCache = [];
+    public long ExpressionEvaluationCount;
+    public int AggregateEvaluationCount;
+    public int SubreportRenderCount;
+}
+
 /// <summary>Evaluation context supplied to <see cref="ReportExpressionEvaluator"/>.</summary>
 public sealed class ReportEvaluationContext
 {
+    private Dictionary<AggregateCacheKey, ReportValue>? _localAggregateCache;
+    private bool _hasIterationOverride;
+    private ReportRecord? _iterationRecord;
+    private int _iterationRowIndex;
+
     public ReportRecord? CurrentRecord { get; init; }
     public IReadOnlyList<ReportRecord> ScopeRecords { get; init; } = [];
     public IReadOnlyDictionary<string, ReportValue> Parameters { get; init; } = new Dictionary<string, ReportValue>();
@@ -388,6 +484,19 @@ public sealed class ReportEvaluationContext
     public int TotalPages { get; init; } = 1;
     public int RowIndex { get; init; }
     public ReportValue GroupKey { get; init; } = ReportValue.Null;
+
+    internal ReportRenderSession? RenderSession { get; init; }
+    internal ReportRecord? EffectiveRecord => _hasIterationOverride ? _iterationRecord : CurrentRecord;
+    internal int EffectiveRowIndex => _hasIterationOverride ? _iterationRowIndex : RowIndex;
+    internal Dictionary<AggregateCacheKey, ReportValue> GetOrCreateAggregateCache()
+        => RenderSession is not null ? RenderSession.AggregateCache : (_localAggregateCache ??= []);
+
+    internal void SetIterationRow(ReportRecord? record, int rowIndex)
+    {
+        _hasIterationOverride = true;
+        _iterationRecord = record;
+        _iterationRowIndex = rowIndex;
+    }
 }
 
 /// <summary>
@@ -402,7 +511,26 @@ public static class ReportExpressionEvaluator
     {
         ArgumentNullException.ThrowIfNull(context);
         if (string.IsNullOrWhiteSpace(expression)) return ReportValue.Null;
-        var parser = new Parser(expression.AsSpan().Trim(), context);
+
+        if (context.RenderSession is { } session)
+        {
+            session.ExpressionEvaluationCount++;
+        }
+
+        return EvaluateSubExpression(expression, context);
+    }
+
+    private static ReportValue EvaluateSubExpression(string? expression, ReportEvaluationContext context)
+    {
+        if (string.IsNullOrWhiteSpace(expression)) return ReportValue.Null;
+
+        var trimmed = expression.AsSpan().Trim();
+        if (TryExtractSimpleBracketField(trimmed, out var simpleField))
+        {
+            return ResolveFieldOrSystemVarSpan(simpleField, context);
+        }
+
+        var parser = new Parser(trimmed, context);
         return parser.ParseOr();
     }
 
@@ -420,95 +548,287 @@ public static class ReportExpressionEvaluator
     {
         ArgumentNullException.ThrowIfNull(context);
         var rows = context.ScopeRecords;
-        var trimmedExpr = fieldOrExpression?.Trim();
-        if (kind == ReportAggregateKind.Count && (string.IsNullOrEmpty(trimmedExpr) || trimmedExpr == "*"))
+        var trimmedExpr = fieldOrExpression?.Trim() ?? string.Empty;
+        if (kind == ReportAggregateKind.Count && (trimmedExpr.Length == 0 || trimmedExpr == "*"))
         {
             return ReportValue.FromNumber(rows.Count);
         }
 
-        var values = new List<ReportValue>(rows.Count);
-        for (var i = 0; i < rows.Count; i++)
+        var normCustom = kind == ReportAggregateKind.Custom ? (customName?.Trim() ?? string.Empty) : string.Empty;
+        var pageDependent = MentionsPageVariables(trimmedExpr);
+        var cache = context.GetOrCreateAggregateCache();
+        var cacheKey = new AggregateCacheKey(
+            rows,
+            kind,
+            trimmedExpr,
+            normCustom,
+            pageDependent ? context.PageNumber : 0,
+            pageDependent ? context.TotalPages : 0);
+
+        if (cache.TryGetValue(cacheKey, out var cachedResult))
         {
-            var rowCtx = new ReportEvaluationContext
-            {
-                CurrentRecord = rows[i],
-                ScopeRecords = rows,
-                Parameters = context.Parameters,
-                CustomAggregators = context.CustomAggregators,
-                PageNumber = context.PageNumber,
-                TotalPages = context.TotalPages,
-                RowIndex = i + 1,
-                GroupKey = context.GroupKey
-            };
-            var v = string.IsNullOrEmpty(trimmedExpr) || trimmedExpr == "*"
-                ? ReportValue.FromNumber(1)
-                : Evaluate(trimmedExpr, rowCtx);
-            if (!v.IsNull) values.Add(v);
+            return cachedResult;
         }
 
-        switch (kind)
+        if (context.RenderSession is { } session)
         {
-            case ReportAggregateKind.Count:
-                return ReportValue.FromNumber(values.Count);
+            session.AggregateEvaluationCount++;
+        }
 
-            case ReportAggregateKind.Sum:
-            {
-                var sum = 0d;
-                for (var i = 0; i < values.Count; i++)
-                {
-                    if (values[i].TryGetNumber(out var n)) sum += n;
-                }
-                return ReportValue.FromNumber(sum);
-            }
+        var computed = ComputeAggregateUncached(kind, trimmedExpr, normCustom, rows, context);
+        cache[cacheKey] = computed;
+        return computed;
+    }
 
-            case ReportAggregateKind.Average:
+    private static ReportValue ComputeAggregateUncached(
+        ReportAggregateKind kind,
+        string trimmedExpr,
+        string normCustom,
+        IReadOnlyList<ReportRecord> rows,
+        ReportEvaluationContext context)
+    {
+        if (rows.Count == 0)
+        {
+            return kind switch
             {
-                var sum = 0d;
-                var cnt = 0;
-                for (var i = 0; i < values.Count; i++)
-                {
-                    if (values[i].TryGetNumber(out var n)) { sum += n; cnt++; }
-                }
-                return cnt == 0 ? ReportValue.FromNumber(0d) : ReportValue.FromNumber(sum / cnt);
-            }
-
-            case ReportAggregateKind.Min:
-            {
-                if (values.Count == 0) return ReportValue.Null;
-                var min = values[0];
-                for (var i = 1; i < values.Count; i++)
-                {
-                    if (values[i].CompareTo(min) < 0) min = values[i];
-                }
-                return min;
-            }
-
-            case ReportAggregateKind.Max:
-            {
-                if (values.Count == 0) return ReportValue.Null;
-                var max = values[0];
-                for (var i = 1; i < values.Count; i++)
-                {
-                    if (values[i].CompareTo(max) > 0) max = values[i];
-                }
-                return max;
-            }
-
-            case ReportAggregateKind.Custom:
-            {
-                if (!string.IsNullOrWhiteSpace(customName)
+                ReportAggregateKind.Count or ReportAggregateKind.Sum or ReportAggregateKind.Average => ReportValue.FromNumber(0d),
+                ReportAggregateKind.Custom when normCustom.Length > 0
                     && context.CustomAggregators is not null
-                    && context.CustomAggregators.TryGetValue(customName, out var fn))
-                {
-                    return fn(values);
-                }
+                    && context.CustomAggregators.TryGetValue(normCustom, out var emptyFn) => emptyFn([]),
+                _ => ReportValue.Null
+            };
+        }
+
+        var isWildcard = trimmedExpr.Length == 0 || trimmedExpr == "*";
+        ReadOnlySpan<char> simpleFieldSpan = default;
+        var isSimpleField = !isWildcard && TryExtractSimpleBracketField(trimmedExpr.AsSpan(), out simpleFieldSpan);
+        var simpleFieldName = isSimpleField ? simpleFieldSpan.ToString() : string.Empty;
+
+        // Custom aggregator requires materializing the non-null ReportValue list once per scope.
+        if (kind == ReportAggregateKind.Custom)
+        {
+            if (normCustom.Length == 0
+                || context.CustomAggregators is null
+                || !context.CustomAggregators.TryGetValue(normCustom, out var fn))
+            {
                 return ReportValue.Null;
             }
 
-            default:
-                return values.Count > 0 ? values[0] : ReportValue.Null;
+            var values = new List<ReportValue>(rows.Count);
+            ReportEvaluationContext? iterCtx = null;
+            for (var i = 0; i < rows.Count; i++)
+            {
+                ReportValue v;
+                if (isWildcard)
+                {
+                    v = ReportValue.FromNumber(1);
+                }
+                else if (isSimpleField)
+                {
+                    v = ResolveSimpleFieldForAggregateRow(rows[i], i + 1, simpleFieldName, context);
+                }
+                else
+                {
+                    iterCtx ??= CreateReusableRowContext(rows, context);
+                    iterCtx.SetIterationRow(rows[i], i + 1);
+                    v = EvaluateWithoutSessionCounter(trimmedExpr.AsSpan(), iterCtx);
+                }
+
+                if (!v.IsNull)
+                {
+                    values.Add(v);
+                }
+            }
+            return fn(values);
         }
+
+        // Streaming zero-list-allocation accumulation for Count / Sum / Average / Min / Max
+        var nonNullCount = 0;
+        var numericCount = 0;
+        var sum = 0d;
+        var best = ReportValue.Null;
+        var hasBest = false;
+        ReportEvaluationContext? streamCtx = null;
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            ReportValue v;
+            if (isWildcard)
+            {
+                v = ReportValue.FromNumber(1);
+            }
+            else if (isSimpleField)
+            {
+                v = ResolveSimpleFieldForAggregateRow(rows[i], i + 1, simpleFieldName, context);
+            }
+            else
+            {
+                streamCtx ??= CreateReusableRowContext(rows, context);
+                streamCtx.SetIterationRow(rows[i], i + 1);
+                v = EvaluateWithoutSessionCounter(trimmedExpr.AsSpan(), streamCtx);
+            }
+
+            if (v.IsNull)
+            {
+                continue;
+            }
+
+            nonNullCount++;
+            switch (kind)
+            {
+                case ReportAggregateKind.Sum:
+                case ReportAggregateKind.Average:
+                    if (v.TryGetNumber(out var n))
+                    {
+                        sum += n;
+                        numericCount++;
+                    }
+                    break;
+
+                case ReportAggregateKind.Min:
+                    if (!hasBest || v.CompareTo(best) < 0)
+                    {
+                        best = v;
+                        hasBest = true;
+                    }
+                    break;
+
+                case ReportAggregateKind.Max:
+                    if (!hasBest || v.CompareTo(best) > 0)
+                    {
+                        best = v;
+                        hasBest = true;
+                    }
+                    break;
+
+                default:
+                    if (!hasBest)
+                    {
+                        best = v;
+                        hasBest = true;
+                    }
+                    break;
+            }
+        }
+
+        return kind switch
+        {
+            ReportAggregateKind.Count => ReportValue.FromNumber(nonNullCount),
+            ReportAggregateKind.Sum => ReportValue.FromNumber(sum),
+            ReportAggregateKind.Average => numericCount == 0 ? ReportValue.FromNumber(0d) : ReportValue.FromNumber(sum / numericCount),
+            ReportAggregateKind.Min or ReportAggregateKind.Max => hasBest ? best : ReportValue.Null,
+            _ => hasBest ? best : ReportValue.Null
+        };
     }
+
+    private static ReportEvaluationContext CreateReusableRowContext(
+        IReadOnlyList<ReportRecord> rows,
+        ReportEvaluationContext parentContext) => new()
+        {
+            ScopeRecords = rows,
+            Parameters = parentContext.Parameters,
+            CustomAggregators = parentContext.CustomAggregators,
+            PageNumber = parentContext.PageNumber,
+            TotalPages = parentContext.TotalPages,
+            GroupKey = parentContext.GroupKey,
+            RenderSession = parentContext.RenderSession
+        };
+
+    private static ReportValue EvaluateWithoutSessionCounter(ReadOnlySpan<char> trimmedExpr, ReportEvaluationContext rowContext)
+    {
+        var parser = new Parser(trimmedExpr, rowContext);
+        return parser.ParseOr();
+    }
+
+    private static bool TryExtractSimpleBracketField(ReadOnlySpan<char> trimmed, out ReadOnlySpan<char> fieldName)
+    {
+        if (trimmed.Length >= 3 && trimmed[0] == '[' && trimmed[^1] == ']')
+        {
+            var inner = trimmed[1..^1];
+            if (inner.IndexOfAny('[', ']') < 0)
+            {
+                fieldName = inner.Trim();
+                return fieldName.Length > 0;
+            }
+        }
+
+        fieldName = default;
+        return false;
+    }
+
+    private static bool MentionsPageVariables(string expr)
+        => expr.Length > 0
+           && (expr.Contains("PageNumber", StringComparison.OrdinalIgnoreCase)
+               || expr.Contains("TotalPages", StringComparison.OrdinalIgnoreCase));
+
+    private static ReportValue ResolveSimpleFieldForAggregateRow(
+        ReportRecord record,
+        int oneBasedRowIndex,
+        string fieldName,
+        ReportEvaluationContext context)
+    {
+        if (record.TryGetField(fieldName, out var fv))
+        {
+            return fv;
+        }
+
+        if (fieldName.Equals("RowIndex", StringComparison.OrdinalIgnoreCase))
+            return ReportValue.FromNumber(oneBasedRowIndex);
+        if (fieldName.Equals("PageNumber", StringComparison.OrdinalIgnoreCase))
+            return ReportValue.FromNumber(context.PageNumber);
+        if (fieldName.Equals("TotalPages", StringComparison.OrdinalIgnoreCase))
+            return ReportValue.FromNumber(context.TotalPages);
+        if (fieldName.Equals("GroupKey", StringComparison.OrdinalIgnoreCase))
+            return context.GroupKey;
+        if (fieldName.Equals("GroupCount", StringComparison.OrdinalIgnoreCase))
+            return ReportValue.FromNumber(context.ScopeRecords.Count);
+        if (context.Parameters.TryGetValue(fieldName, out var pv))
+            return pv;
+
+        return ReportValue.Null;
+    }
+
+    private static ReportValue ResolveFieldOrSystemVarSpan(ReadOnlySpan<char> name, ReportEvaluationContext ctx)
+    {
+        if (ctx.EffectiveRecord is { } rec && rec.TryGetField(name, out var recVal))
+        {
+            // Check system variables first only if name could match one of the 5 reserved identifiers
+            if (!IsReservedSystemVariable(name))
+            {
+                return recVal;
+            }
+        }
+
+        if (name.Equals("PageNumber", StringComparison.OrdinalIgnoreCase))
+            return ReportValue.FromNumber(ctx.PageNumber);
+        if (name.Equals("TotalPages", StringComparison.OrdinalIgnoreCase))
+            return ReportValue.FromNumber(ctx.TotalPages);
+        if (name.Equals("RowIndex", StringComparison.OrdinalIgnoreCase))
+            return ReportValue.FromNumber(ctx.EffectiveRowIndex);
+        if (name.Equals("GroupKey", StringComparison.OrdinalIgnoreCase))
+            return ctx.GroupKey;
+        if (name.Equals("GroupCount", StringComparison.OrdinalIgnoreCase))
+            return ReportValue.FromNumber(ctx.ScopeRecords.Count);
+
+        if (ctx.EffectiveRecord is { } record && record.TryGetField(name, out var fv))
+            return fv;
+        if (ctx.Parameters is Dictionary<string, ReportValue> dict
+            && dict.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var pvFast))
+        {
+            return pvFast;
+        }
+        if (ctx.Parameters.Count > 0 && ctx.Parameters.TryGetValue(name.ToString(), out var pv))
+            return pv;
+        return ReportValue.Null;
+    }
+
+    private static bool IsReservedSystemVariable(ReadOnlySpan<char> name)
+        => name.Length is >= 8 and <= 10
+           && (name.Equals("PageNumber", StringComparison.OrdinalIgnoreCase)
+               || name.Equals("TotalPages", StringComparison.OrdinalIgnoreCase)
+               || name.Equals("RowIndex", StringComparison.OrdinalIgnoreCase)
+               || name.Equals("GroupKey", StringComparison.OrdinalIgnoreCase)
+               || name.Equals("GroupCount", StringComparison.OrdinalIgnoreCase));
 
     private ref struct Parser(ReadOnlySpan<char> src, ReportEvaluationContext ctx)
     {
@@ -758,9 +1078,9 @@ public static class ReportExpressionEvaluator
                 _pos++;
                 var start = _pos;
                 while (_pos < _src.Length && _src[_pos] != ']') _pos++;
-                var fieldName = _src[start.._pos].Trim().ToString();
+                var fieldSpan = _src[start.._pos].Trim();
                 if (_pos < _src.Length && _src[_pos] == ']') _pos++;
-                return ResolveFieldOrSystemVar(fieldName);
+                return ResolveFieldOrSystemVarSpan(fieldSpan, _ctx);
             }
 
             if (ch == '@')
@@ -768,8 +1088,15 @@ public static class ReportExpressionEvaluator
                 _pos++;
                 var start = _pos;
                 while (_pos < _src.Length && (char.IsLetterOrDigit(_src[_pos]) || _src[_pos] == '_')) _pos++;
-                var paramName = _src[start.._pos].ToString();
-                return _ctx.Parameters.TryGetValue(paramName, out var pv) ? pv : ReportValue.Null;
+                var paramSpan = _src[start.._pos];
+                if (_ctx.Parameters is Dictionary<string, ReportValue> dict
+                    && dict.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(paramSpan, out var pvFast))
+                {
+                    return pvFast;
+                }
+                return _ctx.Parameters.Count > 0 && _ctx.Parameters.TryGetValue(paramSpan.ToString(), out var pv)
+                    ? pv
+                    : ReportValue.Null;
             }
 
             if (ch is '\'' or '"')
@@ -942,10 +1269,10 @@ public static class ReportExpressionEvaluator
                 if (rawArgs.Count == 1) return ComputeAggregate(ReportAggregateKind.Min, rawArgs[0], _ctx);
                 if (rawArgs.Count >= 2)
                 {
-                    var best = Evaluate(rawArgs[0], _ctx);
+                    var best = EvaluateSubExpression(rawArgs[0], _ctx);
                     for (var i = 1; i < rawArgs.Count; i++)
                     {
-                        var cur = Evaluate(rawArgs[i], _ctx);
+                        var cur = EvaluateSubExpression(rawArgs[i], _ctx);
                         if (!cur.IsNull && (best.IsNull || CompareValuesForExpression(cur, best) < 0)) best = cur;
                     }
                     return best;
@@ -956,10 +1283,10 @@ public static class ReportExpressionEvaluator
                 if (rawArgs.Count == 1) return ComputeAggregate(ReportAggregateKind.Max, rawArgs[0], _ctx);
                 if (rawArgs.Count >= 2)
                 {
-                    var best = Evaluate(rawArgs[0], _ctx);
+                    var best = EvaluateSubExpression(rawArgs[0], _ctx);
                     for (var i = 1; i < rawArgs.Count; i++)
                     {
-                        var cur = Evaluate(rawArgs[i], _ctx);
+                        var cur = EvaluateSubExpression(rawArgs[i], _ctx);
                         if (!cur.IsNull && (best.IsNull || CompareValuesForExpression(cur, best) > 0)) best = cur;
                     }
                     return best;
@@ -967,29 +1294,29 @@ public static class ReportExpressionEvaluator
             }
             if (funcName.Equals("Custom", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)
             {
-                var customName = Evaluate(rawArgs[0], _ctx).ToFormattedString();
+                var customName = EvaluateSubExpression(rawArgs[0], _ctx).ToFormattedString();
                 var fieldExpr = rawArgs.Count > 1 ? rawArgs[1] : null;
                 return ComputeAggregate(ReportAggregateKind.Custom, fieldExpr, _ctx, customName);
             }
 
             if (funcName.Equals("IIf", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 3)
             {
-                var cond = Evaluate(rawArgs[0], _ctx).AsBoolean();
-                return Evaluate(cond ? rawArgs[1] : rawArgs[2], _ctx);
+                var cond = EvaluateSubExpression(rawArgs[0], _ctx).AsBoolean();
+                return EvaluateSubExpression(cond ? rawArgs[1] : rawArgs[2], _ctx);
             }
 
             if (funcName.Equals("Format", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)
             {
-                var val = Evaluate(rawArgs[0], _ctx);
-                var fmt = rawArgs.Count > 1 ? Evaluate(rawArgs[1], _ctx).ToFormattedString() : null;
+                var val = EvaluateSubExpression(rawArgs[0], _ctx);
+                var fmt = rawArgs.Count > 1 ? EvaluateSubExpression(rawArgs[1], _ctx).ToFormattedString() : null;
                 return ReportValue.FromText(val.ToFormattedString(fmt));
             }
 
             if (funcName.Equals("Round", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)
             {
-                Evaluate(rawArgs[0], _ctx).TryGetNumber(out var n);
+                EvaluateSubExpression(rawArgs[0], _ctx).TryGetNumber(out var n);
                 var digits = 0;
-                if (rawArgs.Count > 1 && Evaluate(rawArgs[1], _ctx).TryGetNumber(out var d))
+                if (rawArgs.Count > 1 && EvaluateSubExpression(rawArgs[1], _ctx).TryGetNumber(out var d))
                 {
                     digits = Math.Clamp((int)Math.Round(d), 0, 10);
                 }
@@ -998,23 +1325,23 @@ public static class ReportExpressionEvaluator
 
             if (funcName.Equals("Abs", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)
             {
-                Evaluate(rawArgs[0], _ctx).TryGetNumber(out var n);
+                EvaluateSubExpression(rawArgs[0], _ctx).TryGetNumber(out var n);
                 return ReportValue.FromNumber(Math.Abs(n));
             }
 
             if (funcName.Equals("Upper", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)
-                return ReportValue.FromText(Evaluate(rawArgs[0], _ctx).ToFormattedString().ToUpperInvariant());
+                return ReportValue.FromText(EvaluateSubExpression(rawArgs[0], _ctx).ToFormattedString().ToUpperInvariant());
             if (funcName.Equals("Lower", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)
-                return ReportValue.FromText(Evaluate(rawArgs[0], _ctx).ToFormattedString().ToLowerInvariant());
+                return ReportValue.FromText(EvaluateSubExpression(rawArgs[0], _ctx).ToFormattedString().ToLowerInvariant());
             if (funcName.Equals("Trim", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)
-                return ReportValue.FromText(Evaluate(rawArgs[0], _ctx).ToFormattedString().Trim());
+                return ReportValue.FromText(EvaluateSubExpression(rawArgs[0], _ctx).ToFormattedString().Trim());
             if (funcName.Equals("IsNullOrEmpty", StringComparison.OrdinalIgnoreCase) && rawArgs.Count >= 1)
-                return ReportValue.FromBoolean(string.IsNullOrEmpty(Evaluate(rawArgs[0], _ctx).ToFormattedString()));
+                return ReportValue.FromBoolean(string.IsNullOrEmpty(EvaluateSubExpression(rawArgs[0], _ctx).ToFormattedString()));
 
             if (funcName.Equals("Concat", StringComparison.OrdinalIgnoreCase))
             {
                 var sb = new System.Text.StringBuilder();
-                for (var i = 0; i < rawArgs.Count; i++) sb.Append(Evaluate(rawArgs[i], _ctx).ToFormattedString());
+                for (var i = 0; i < rawArgs.Count; i++) sb.Append(EvaluateSubExpression(rawArgs[i], _ctx).ToFormattedString());
                 return ReportValue.FromText(sb.ToString());
             }
 
@@ -1022,24 +1349,7 @@ public static class ReportExpressionEvaluator
         }
 
         private ReportValue ResolveFieldOrSystemVar(string name)
-        {
-            if (name.Equals("PageNumber", StringComparison.OrdinalIgnoreCase))
-                return ReportValue.FromNumber(_ctx.PageNumber);
-            if (name.Equals("TotalPages", StringComparison.OrdinalIgnoreCase))
-                return ReportValue.FromNumber(_ctx.TotalPages);
-            if (name.Equals("RowIndex", StringComparison.OrdinalIgnoreCase))
-                return ReportValue.FromNumber(_ctx.RowIndex);
-            if (name.Equals("GroupKey", StringComparison.OrdinalIgnoreCase))
-                return _ctx.GroupKey;
-            if (name.Equals("GroupCount", StringComparison.OrdinalIgnoreCase))
-                return ReportValue.FromNumber(_ctx.ScopeRecords.Count);
-
-            if (_ctx.CurrentRecord is not null && _ctx.CurrentRecord.TryGetField(name, out var fv))
-                return fv;
-            if (_ctx.Parameters.TryGetValue(name, out var pv))
-                return pv;
-            return ReportValue.Null;
-        }
+            => ResolveFieldOrSystemVarSpan(name.AsSpan(), _ctx);
 
         private void SkipWs()
         {

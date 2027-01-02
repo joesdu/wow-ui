@@ -15,13 +15,25 @@ public sealed class ReportRenderedDocument(
     ReportDefinition definition,
     IReadOnlyList<PrintablePage> pages,
     TabularExportSheet tabularSheet,
-    PrintOptions printOptions)
+    PrintOptions printOptions,
+    int subreportRenderCount = 0,
+    int aggregateEvaluationCount = 0,
+    long expressionEvaluationCount = 0)
 {
     public ReportDefinition Definition { get; } = definition;
     public IReadOnlyList<PrintablePage> Pages { get; } = pages;
     public TabularExportSheet TabularSheet { get; } = tabularSheet;
     public PrintOptions PrintOptions { get; } = printOptions;
     public int PageCount => Pages.Count;
+
+    /// <summary>Total embedded subreport layout executions performed during this render pass.</summary>
+    public int SubreportRenderCount { get; } = subreportRenderCount;
+
+    /// <summary>Total distinct scoped aggregate sweeps executed during this render pass (excluding cache hits).</summary>
+    public int AggregateEvaluationCount { get; } = aggregateEvaluationCount;
+
+    /// <summary>Total top-level formula/visibility evaluations executed during this render pass.</summary>
+    public long ExpressionEvaluationCount { get; } = expressionEvaluationCount;
 
     public byte[] ExportPdf(PrintOptions? overrideOptions = null)
         => PdfExporter.ExportPages(Pages, overrideOptions ?? PrintOptions);
@@ -87,6 +99,7 @@ public sealed class ReportDocumentEngine
         int? knownTotalPages = null;
         if (HasTotalPagesInVisibleExpressions(definition))
         {
+            var drySession = new ReportRenderSession();
             var dryRun = RenderCore(
                 definition,
                 dataSource,
@@ -96,10 +109,13 @@ public sealed class ReportDocumentEngine
                 subreportDepth: 0,
                 embeddedSubreport: false,
                 knownTotalPages: null,
-                buildTabularSheet: false);
+                buildTabularSheet: false,
+                session: drySession,
+                embeddedPageCapacityMm: null);
             knownTotalPages = dryRun.PageCount;
         }
 
+        var renderSession = new ReportRenderSession();
         return RenderCore(
             definition,
             dataSource,
@@ -109,7 +125,9 @@ public sealed class ReportDocumentEngine
             subreportDepth: 0,
             embeddedSubreport: false,
             knownTotalPages: knownTotalPages,
-            buildTabularSheet: true);
+            buildTabularSheet: true,
+            session: renderSession,
+            embeddedPageCapacityMm: null);
     }
 
     private ReportRenderedDocument RenderCore(
@@ -121,7 +139,9 @@ public sealed class ReportDocumentEngine
         int subreportDepth,
         bool embeddedSubreport,
         int? knownTotalPages,
-        bool buildTabularSheet)
+        bool buildTabularSheet,
+        ReportRenderSession session,
+        float? embeddedPageCapacityMm)
     {
         var paper = definition.ResolvePaperSize();
         var rawMargins = embeddedSubreport ? PrintPageMargins.Zero : definition.Margins;
@@ -155,10 +175,25 @@ public sealed class ReportDocumentEngine
             ? Math.Clamp(SanitizeNonNegativeFloat(pageFooterBand.HeightMm, 0f), 0f, pageHeightMm * 0.35f)
             : 0f;
         var footerTopMm = MathF.Max(topMarginMm + 12f, pageHeightMm - bottomMarginMm - pageFooterReserveMm);
-        var usableBottomMm = footerTopMm;
+        var usableBottomMm = embeddedSubreport && embeddedPageCapacityMm.HasValue
+            ? embeddedPageCapacityMm.Value
+            : footerTopMm;
+        var pageHeaderEstimateMm = pageHeaderBand is not null
+            ? MathF.Max(0f, SanitizeNonNegativeFloat(pageHeaderBand.HeightMm, 0f))
+            : 0f;
+        var freshPageBodyTopMm = topMarginMm + pageHeaderEstimateMm;
+        var singlePageBodyCapacityMm = float.IsFinite(usableBottomMm)
+            ? MathF.Max(24f, usableBottomMm - freshPageBodyTopMm)
+            : 250f;
 
         var draftPages = new List<DraftPage>();
         var tabularColumns = buildTabularSheet ? BuildTabularExportColumns(definition, detailBand, dataSource) : [];
+        var tabularColumnElementIndices = buildTabularSheet && detailBand is not null
+            ? BuildTabularColumnElementIndexMap(tabularColumns, detailBand)
+            : [];
+        var detailEvalScratch = buildTabularSheet && detailBand is not null && detailBand.Elements.Count > 0
+            ? new CapturedBandElementValue[detailBand.Elements.Count]
+            : [];
         var tabularRows = new List<IReadOnlyList<TabularExportCell>>(buildTabularSheet ? sorted.Count + 8 : 0);
         TabularExportCell[]? tabularSummaryRow = null;
 
@@ -175,10 +210,10 @@ public sealed class ReportDocumentEngine
 
             if (pageHeaderBand is not null)
             {
-                var phCtx = MakeContext(null, sorted, mergedParams, pNum, Pass1TotalPages(pNum), 0, ReportValue.Null);
+                var phCtx = MakeContext(null, sorted, mergedParams, pNum, Pass1TotalPages(pNum), 0, ReportValue.Null, session);
                 if (ReportExpressionEvaluator.EvaluateCondition(pageHeaderBand.VisibleExpression, phCtx))
                 {
-                    EmitBandIntoPage(dp, StartNewPage, usableBottomMm, pageHeaderBand, phCtx, contentLeftMm, contentWidthMm, deferTotalPages: true, subreportDepth, isBodyBand: false);
+                    EmitBandIntoPage(dp, StartNewPage, usableBottomMm, freshPageBodyTopMm, singlePageBodyCapacityMm, pageHeaderBand, phCtx, contentLeftMm, contentWidthMm, deferTotalPages: true, subreportDepth, isBodyBand: false, capturedValues: default);
                 }
             }
             return dp;
@@ -186,40 +221,54 @@ public sealed class ReportDocumentEngine
 
         var currentPage = StartNewPage();
 
-        void EnsureSpaceAndEmitBand(ReportBandDefinition band, ReportEvaluationContext ctx, float extraKeepWithNextMm)
+        bool EnsureSpaceAndEmitBand(
+            ReportBandDefinition band,
+            ReportEvaluationContext ctx,
+            float extraKeepWithNextMm,
+            Span<CapturedBandElementValue> capturedValues = default)
         {
             var checkCtx = WithPageNumbers(ctx, currentPage.PageNumber, Pass1TotalPages(currentPage.PageNumber));
             if (!ReportExpressionEvaluator.EvaluateCondition(band.VisibleExpression, checkCtx))
             {
-                return;
+                return false;
             }
 
-            var neededH = EstimateBandHeightMm(band, checkCtx, subreportDepth);
+            var neededH = EstimateBandHeightMm(band, checkCtx, subreportDepth, singlePageBodyCapacityMm);
             var keepThreshold = neededH + MathF.Max(0f, extraKeepWithNextMm);
             if (currentPage.HasBodyContent && currentPage.CursorYMm + keepThreshold > usableBottomMm)
             {
                 currentPage = StartNewPage();
             }
 
-            var emitCtx = WithPageNumbers(ctx, currentPage.PageNumber, Pass1TotalPages(currentPage.PageNumber));
+            var emitCtx = currentPage.PageNumber == checkCtx.PageNumber
+                ? checkCtx
+                : WithPageNumbers(ctx, currentPage.PageNumber, Pass1TotalPages(currentPage.PageNumber));
+            if (!capturedValues.IsEmpty)
+            {
+                capturedValues.Clear();
+            }
             currentPage = EmitBandIntoPage(
                 currentPage,
                 StartNewPage,
                 usableBottomMm,
+                freshPageBodyTopMm,
+                singlePageBodyCapacityMm,
                 band,
                 emitCtx,
                 contentLeftMm,
                 contentWidthMm,
                 deferTotalPages: true,
                 subreportDepth,
-                isBodyBand: true);
+                isBodyBand: true,
+                capturedValues: capturedValues);
+            return true;
         }
 
         // 1. ReportHeader (once at top of page 1)
         if (reportHeaderBand is not null)
         {
-            var rhCtx = MakeContext(sorted.Count > 0 ? sorted[0] : null, sorted, mergedParams, currentPage.PageNumber, Pass1TotalPages(currentPage.PageNumber), 0, ReportValue.Null);
-            EnsureSpaceAndEmitBand(reportHeaderBand, rhCtx, 0f);
+            var rhCtx = MakeContext(sorted.Count > 0 ? sorted[0] : null, sorted, mergedParams, currentPage.PageNumber, Pass1TotalPages(currentPage.PageNumber), 0, ReportValue.Null, session);
+            _ = EnsureSpaceAndEmitBand(reportHeaderBand, rhCtx, 0f);
         }
 
         // 2. Grouped or flat Detail rows
@@ -235,11 +284,21 @@ public sealed class ReportDocumentEngine
                 detailBand,
                 mergedParams,
                 tabularColumns,
+                tabularColumnElementIndices,
+                detailEvalScratch,
                 tabularRows,
                 buildTabularSheet,
                 subreportDepth,
+                singlePageBodyCapacityMm,
+                session,
                 ref rowCounter,
-                EnsureSpaceAndEmitBand);
+                (band, ctx, keepMm) =>
+                {
+                    var capture = buildTabularSheet && ReferenceEquals(band, detailBand)
+                        ? detailEvalScratch.AsSpan()
+                        : Span<CapturedBandElementValue>.Empty;
+                    return EnsureSpaceAndEmitBand(band, ctx, keepMm, capture);
+                });
         }
         else if (detailBand is not null)
         {
@@ -247,11 +306,12 @@ public sealed class ReportDocumentEngine
             {
                 rowCounter++;
                 var rec = sorted[i];
-                var dCtx = MakeContext(rec, sorted, mergedParams, currentPage.PageNumber, Pass1TotalPages(currentPage.PageNumber), rowCounter, ReportValue.Null);
-                EnsureSpaceAndEmitBand(detailBand, dCtx, 0f);
-                if (buildTabularSheet && ReportExpressionEvaluator.EvaluateCondition(detailBand.VisibleExpression, dCtx))
+                var dCtx = MakeContext(rec, sorted, mergedParams, currentPage.PageNumber, Pass1TotalPages(currentPage.PageNumber), rowCounter, ReportValue.Null, session);
+                var capture = buildTabularSheet ? detailEvalScratch.AsSpan() : Span<CapturedBandElementValue>.Empty;
+                var emitted = EnsureSpaceAndEmitBand(detailBand, dCtx, 0f, capture);
+                if (emitted && buildTabularSheet)
                 {
-                    AppendTabularRow(tabularColumns, tabularRows, detailBand, dCtx);
+                    AppendTabularRow(tabularColumns, tabularColumnElementIndices, capture, tabularRows, detailBand, dCtx);
                 }
             }
         }
@@ -259,17 +319,17 @@ public sealed class ReportDocumentEngine
         // Ensure Table elements placed in ReportHeader/ReportFooter or single-table layouts also populate TabularSheet
         if (buildTabularSheet && tabularRows.Count == 0 && sorted.Count > 0 && detailBand is null)
         {
-            PopulateFallbackTabularRows(tabularColumns, tabularRows, sorted, mergedParams);
+            PopulateFallbackTabularRows(tabularColumns, tabularRows, sorted, mergedParams, session);
         }
 
         // 3. ReportFooter (once after all records)
         if (reportFooterBand is not null)
         {
-            var rfCtx = MakeContext(null, sorted, mergedParams, currentPage.PageNumber, Pass1TotalPages(draftPages.Count), rowCounter, ReportValue.Null);
-            EnsureSpaceAndEmitBand(reportFooterBand, rfCtx, 0f);
+            var rfCtx = MakeContext(null, sorted, mergedParams, currentPage.PageNumber, Pass1TotalPages(draftPages.Count), rowCounter, ReportValue.Null, session);
+            _ = EnsureSpaceAndEmitBand(reportFooterBand, rfCtx, 0f);
             if (buildTabularSheet)
             {
-                var finalRfCtx = MakeContext(null, sorted, mergedParams, currentPage.PageNumber, draftPages.Count, rowCounter, ReportValue.Null);
+                var finalRfCtx = MakeContext(null, sorted, mergedParams, currentPage.PageNumber, draftPages.Count, rowCounter, ReportValue.Null, session);
                 tabularSummaryRow = TryBuildTabularSummaryRow(tabularColumns, reportFooterBand, finalRfCtx);
             }
         }
@@ -283,10 +343,10 @@ public sealed class ReportDocumentEngine
             if (pageFooterBand is not null)
             {
                 dp.CursorYMm = footerTopMm;
-                var pfCtx = MakeContext(null, sorted, mergedParams, dp.PageNumber, totalPages, rowCounter, ReportValue.Null);
+                var pfCtx = MakeContext(null, sorted, mergedParams, dp.PageNumber, totalPages, rowCounter, ReportValue.Null, session);
                 if (ReportExpressionEvaluator.EvaluateCondition(pageFooterBand.VisibleExpression, pfCtx))
                 {
-                    _ = EmitBandIntoPage(dp, StartNewPage, pageHeightMm, pageFooterBand, pfCtx, contentLeftMm, contentWidthMm, deferTotalPages: false, subreportDepth, isBodyBand: false);
+                    _ = EmitBandIntoPage(dp, StartNewPage, pageHeightMm, freshPageBodyTopMm, singlePageBodyCapacityMm, pageFooterBand, pfCtx, contentLeftMm, contentWidthMm, deferTotalPages: false, subreportDepth, isBodyBand: false, capturedValues: default);
                 }
             }
 
@@ -316,7 +376,14 @@ public sealed class ReportDocumentEngine
             definition.Title,
             tabularSummaryRow);
 
-        return new ReportRenderedDocument(definition, finalPages, sheet, basePrintOpts);
+        return new ReportRenderedDocument(
+            definition,
+            finalPages,
+            sheet,
+            basePrintOpts,
+            subreportRenderCount: session.SubreportRenderCount,
+            aggregateEvaluationCount: session.AggregateEvaluationCount,
+            expressionEvaluationCount: session.ExpressionEvaluationCount);
     }
 
     private void EmitGroupedRecordsRecursive(
@@ -327,11 +394,15 @@ public sealed class ReportDocumentEngine
         ReportBandDefinition? detailBand,
         Dictionary<string, ReportValue> parameters,
         List<TabularExportColumn> tabularColumns,
+        int[] tabularColumnElementIndices,
+        CapturedBandElementValue[] detailEvalScratch,
         List<IReadOnlyList<TabularExportCell>> tabularRows,
         bool buildTabularSheet,
         int subreportDepth,
+        float singlePageBodyCapacityMm,
+        ReportRenderSession session,
         ref int rowCounter,
-        Action<ReportBandDefinition, ReportEvaluationContext, float> emitBand)
+        Func<ReportBandDefinition, ReportEvaluationContext, float, bool> emitBand)
     {
         if (groupDepth >= groups.Count)
         {
@@ -340,11 +411,11 @@ public sealed class ReportDocumentEngine
             {
                 rowCounter++;
                 var rec = scopeRecords[i];
-                var dCtx = MakeContext(rec, scopeRecords, parameters, 1, 1, rowCounter, activeGroupKey);
-                emitBand(detailBand, dCtx, 0f);
-                if (buildTabularSheet && ReportExpressionEvaluator.EvaluateCondition(detailBand.VisibleExpression, dCtx))
+                var dCtx = MakeContext(rec, scopeRecords, parameters, 1, 1, rowCounter, activeGroupKey, session);
+                var emitted = emitBand(detailBand, dCtx, 0f);
+                if (emitted && buildTabularSheet)
                 {
-                    AppendTabularRow(tabularColumns, tabularRows, detailBand, dCtx);
+                    AppendTabularRow(tabularColumns, tabularColumnElementIndices, detailEvalScratch, tabularRows, detailBand, dCtx);
                 }
             }
             return;
@@ -370,7 +441,7 @@ public sealed class ReportDocumentEngine
         {
             var (gKey, gRows) = buckets[b];
             var gFirst = gRows.Count > 0 ? gRows[0] : null;
-            var gCtx = MakeContext(gFirst, gRows, parameters, 1, 1, rowCounter, gKey);
+            var gCtx = MakeContext(gFirst, gRows, parameters, 1, 1, rowCounter, gKey, session);
 
             if (grpDef.HeaderBand is not null)
             {
@@ -378,13 +449,13 @@ public sealed class ReportDocumentEngine
                 var keepNextMm = 0f;
                 if (groupDepth + 1 == groups.Count && detailBand is not null && gFirst is not null)
                 {
-                    var firstDetailCtx = MakeContext(gFirst, gRows, parameters, 1, 1, rowCounter + 1, gKey);
+                    var firstDetailCtx = MakeContext(gFirst, gRows, parameters, 1, 1, rowCounter + 1, gKey, session);
                     if (ReportExpressionEvaluator.EvaluateCondition(detailBand.VisibleExpression, firstDetailCtx))
                     {
-                        keepNextMm = MathF.Min(40f, EstimateBandHeightMm(detailBand, firstDetailCtx, subreportDepth));
+                        keepNextMm = MathF.Min(40f, EstimateBandHeightMm(detailBand, firstDetailCtx, subreportDepth, singlePageBodyCapacityMm));
                     }
                 }
-                emitBand(grpDef.HeaderBand, gCtx, keepNextMm);
+                _ = emitBand(grpDef.HeaderBand, gCtx, keepNextMm);
             }
 
             EmitGroupedRecordsRecursive(
@@ -395,21 +466,29 @@ public sealed class ReportDocumentEngine
                 detailBand,
                 parameters,
                 tabularColumns,
+                tabularColumnElementIndices,
+                detailEvalScratch,
                 tabularRows,
                 buildTabularSheet,
                 subreportDepth,
+                singlePageBodyCapacityMm,
+                session,
                 ref rowCounter,
                 emitBand);
 
             if (grpDef.FooterBand is not null)
             {
-                var gfCtx = MakeContext(gFirst, gRows, parameters, 1, 1, rowCounter, gKey);
-                emitBand(grpDef.FooterBand, gfCtx, 0f);
+                var gfCtx = MakeContext(gFirst, gRows, parameters, 1, 1, rowCounter, gKey, session);
+                _ = emitBand(grpDef.FooterBand, gfCtx, 0f);
             }
         }
     }
 
-    private float EstimateBandHeightMm(ReportBandDefinition band, ReportEvaluationContext ctx, int subreportDepth)
+    private float EstimateBandHeightMm(
+        ReportBandDefinition band,
+        ReportEvaluationContext ctx,
+        int subreportDepth,
+        float singlePageBodyCapacityMm)
     {
         var maxH = MathF.Max(2f, SanitizePositiveFloat(band.HeightMm, 8f, 1f));
         for (var i = 0; i < band.Elements.Count; i++)
@@ -425,21 +504,47 @@ public sealed class ReportDocumentEngine
 
             if (el.Kind == ReportElementKind.Subreport && el.Subreport is not null && subreportDepth < MaxSubreportDepth)
             {
-                var childDoc = RenderEmbeddedSubreport(el, ctx, subreportDepth + 1);
-                if (childDoc.Pages.Count == 1)
+                var childDoc = GetOrRenderEmbeddedSubreport(el, ctx, subreportDepth + 1, singlePageBodyCapacityMm);
+                if (childDoc.Pages.Count == 0 || childDoc.Pages[0].Elements.Count == 0)
                 {
-                    var subMaxBottom = 0f;
+                    bottom = MathF.Max(bottom, elY);
+                }
+                else
+                {
                     var firstPageEls = childDoc.Pages[0].Elements;
+                    var subMaxBottom = 0f;
+                    var firstClusterMinY = float.MaxValue;
                     for (var s = 0; s < firstPageEls.Count; s++)
                     {
-                        subMaxBottom = MathF.Max(subMaxBottom, firstPageEls[s].YMm + firstPageEls[s].HeightMm);
+                        var sy = firstPageEls[s].YMm;
+                        var sb = sy + MathF.Max(0f, firstPageEls[s].HeightMm);
+                        if (sb > subMaxBottom) subMaxBottom = sb;
+                        if (sy < firstClusterMinY) firstClusterMinY = sy;
                     }
-                    bottom = MathF.Max(bottom, elY + subMaxBottom);
-                }
-                else if (childDoc.Pages.Count > 1)
-                {
-                    // Multi-page subreports split across pages during EmitBandIntoPage; only require room for the first subreport line.
-                    bottom = MathF.Max(bottom, elY + MathF.Min(25f, elH));
+
+                    var firstClusterMaxBottom = firstClusterMinY;
+                    for (var s = 0; s < firstPageEls.Count; s++)
+                    {
+                        var sy = firstPageEls[s].YMm;
+                        if (sy <= firstClusterMinY + 2f)
+                        {
+                            var sb = sy + MathF.Max(0f, firstPageEls[s].HeightMm);
+                            if (sb > firstClusterMaxBottom) firstClusterMaxBottom = sb;
+                        }
+                    }
+
+                    var compactLimit = MathF.Max(25f, singlePageBodyCapacityMm * 0.35f);
+                    if (childDoc.Pages.Count == 1 && subMaxBottom <= compactLimit)
+                    {
+                        bottom = MathF.Max(bottom, elY + subMaxBottom);
+                    }
+                    else
+                    {
+                        // Large/multi-page subreports flow across parent pages inside EmitBandIntoPage;
+                        // reserve enough room for the parent row + at least the first subreport row cluster.
+                        var minReserve = MathF.Max(firstClusterMaxBottom, MathF.Min(25f, elH));
+                        bottom = MathF.Max(bottom, elY + MathF.Min(subMaxBottom, minReserve));
+                    }
                 }
             }
             else if (el.Kind == ReportElementKind.Table && el.TableColumns is { Count: > 0 })
@@ -455,15 +560,45 @@ public sealed class ReportDocumentEngine
         return maxH;
     }
 
-    private ReportRenderedDocument RenderEmbeddedSubreport(
+    private ReportRenderedDocument GetOrRenderEmbeddedSubreport(
         ReportElementDefinition el,
         ReportEvaluationContext ctx,
-        int nextSubreportDepth)
+        int nextSubreportDepth,
+        float singlePageBodyCapacityMm)
     {
         var subDef = el.Subreport!;
-        var childRows = ctx.CurrentRecord?.GetRelationRows(el.SubreportRelationKey) ?? [];
+        var usesOwnPages = SubreportUsesOwnPagination(subDef);
+        var effectiveCapMm = usesOwnPages ? singlePageBodyCapacityMm : float.PositiveInfinity;
+        var capBucket = usesOwnPages ? Math.Max(1, (int)MathF.Round(singlePageBodyCapacityMm * 10f)) : -1;
+
+        if (ctx.RenderSession is { } session)
+        {
+            var cacheKey = new SubreportCacheKey(el, ctx.EffectiveRecord, nextSubreportDepth, capBucket);
+            if (session.SubreportCache.TryGetValue(cacheKey, out var cached))
+            {
+                return cached;
+            }
+
+            session.SubreportRenderCount++;
+            var rendered = RenderEmbeddedSubreportCore(el, ctx, nextSubreportDepth, session, effectiveCapMm);
+            session.SubreportCache[cacheKey] = rendered;
+            return rendered;
+        }
+
+        return RenderEmbeddedSubreportCore(el, ctx, nextSubreportDepth, new ReportRenderSession(), effectiveCapMm);
+    }
+
+    private ReportRenderedDocument RenderEmbeddedSubreportCore(
+        ReportElementDefinition el,
+        ReportEvaluationContext ctx,
+        int nextSubreportDepth,
+        ReportRenderSession session,
+        float embeddedPageCapacityMm)
+    {
+        var subDef = el.Subreport!;
+        var childRows = ctx.EffectiveRecord?.GetRelationRows(el.SubreportRelationKey) ?? [];
         var mergedSubParams = BuildMergedParameters(subDef.Parameters, ctx.Parameters);
-        var filtered = FilterRecords(childRows, subDef.FilterExpression, mergedSubParams);
+        var filtered = FilterRecords(childRows, subDef.FilterExpression, mergedSubParams, session);
         var sorted = SortRecords(filtered, subDef.Groups ?? [], subDef.Sorts ?? []);
 
         return RenderCore(
@@ -475,20 +610,72 @@ public sealed class ReportDocumentEngine
             subreportDepth: nextSubreportDepth,
             embeddedSubreport: true,
             knownTotalPages: null,
-            buildTabularSheet: false);
+            buildTabularSheet: false,
+            session: session,
+            embeddedPageCapacityMm: embeddedPageCapacityMm);
+    }
+
+    private static bool SubreportUsesOwnPagination(ReportDefinition subDef)
+    {
+        if (subDef.FindBand(ReportBandKind.PageHeader) is not null)
+        {
+            return true;
+        }
+
+        static bool BandMentionsPageVar(ReportBandDefinition? b)
+        {
+            if (b is null) return false;
+            if (!string.IsNullOrWhiteSpace(b.VisibleExpression)
+                && (b.VisibleExpression.Contains("PageNumber", StringComparison.OrdinalIgnoreCase)
+                    || b.VisibleExpression.Contains("TotalPages", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+            for (var i = 0; i < b.Elements.Count; i++)
+            {
+                var ex = b.Elements[i].Expression;
+                var ve = b.Elements[i].VisibleExpression;
+                if ((!string.IsNullOrWhiteSpace(ex) && (ex.Contains("PageNumber", StringComparison.OrdinalIgnoreCase) || ex.Contains("TotalPages", StringComparison.OrdinalIgnoreCase)))
+                    || (!string.IsNullOrWhiteSpace(ve) && (ve.Contains("PageNumber", StringComparison.OrdinalIgnoreCase) || ve.Contains("TotalPages", StringComparison.OrdinalIgnoreCase))))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        if (subDef.Bands is not null)
+        {
+            for (var i = 0; i < subDef.Bands.Count; i++)
+            {
+                if (BandMentionsPageVar(subDef.Bands[i])) return true;
+            }
+        }
+        if (subDef.Groups is not null)
+        {
+            for (var g = 0; g < subDef.Groups.Count; g++)
+            {
+                if (BandMentionsPageVar(subDef.Groups[g].HeaderBand) || BandMentionsPageVar(subDef.Groups[g].FooterBand))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private DraftPage EmitBandIntoPage(
         DraftPage page,
         Func<DraftPage> startNewPage,
         float usableBottomMm,
+        float freshPageBodyTopMm,
+        float singlePageBodyCapacityMm,
         ReportBandDefinition band,
         ReportEvaluationContext ctx,
         float bandOriginXMm,
         float contentWidthMm,
         bool deferTotalPages,
         int subreportDepth,
-        bool isBodyBand)
+        bool isBodyBand,
+        Span<CapturedBandElementValue> capturedValues)
     {
         if (isBodyBand)
         {
@@ -497,6 +684,8 @@ public sealed class ReportDocumentEngine
 
         var bandTopMm = page.CursorYMm;
         var maxAdvanceMm = MathF.Max(1f, SanitizePositiveFloat(band.HeightMm, 8f, 1f));
+        var didSplitAcrossPages = false;
+        var splitSourceRawBottomMm = 0f;
         _ = contentWidthMm;
 
         for (var i = 0; i < band.Elements.Count; i++)
@@ -504,11 +693,18 @@ public sealed class ReportDocumentEngine
             var el = band.Elements[i];
             if (!ReportExpressionEvaluator.EvaluateCondition(el.VisibleExpression, ctx))
             {
+                if ((uint)i < (uint)capturedValues.Length)
+                {
+                    capturedValues[i] = CapturedBandElementValue.Hidden;
+                }
                 continue;
             }
 
             var elX = SanitizeNonNegativeFloat(el.XMm, 0f);
-            var elY = SanitizeNonNegativeFloat(el.YMm, 0f);
+            var rawElY = SanitizeNonNegativeFloat(el.YMm, 0f);
+            var elY = didSplitAcrossPages && rawElY >= splitSourceRawBottomMm - 0.1f
+                ? maxAdvanceMm + MathF.Max(0f, rawElY - splitSourceRawBottomMm)
+                : rawElY;
             var elW = SanitizePositiveFloat(el.WidthMm, 40f, 0.5f);
             var elH = el.Kind == ReportElementKind.Line
                 ? SanitizeNonNegativeFloat(el.HeightMm, 0f)
@@ -565,6 +761,14 @@ public sealed class ReportDocumentEngine
                 {
                     EmitOptionalBox(page, absX, absY, elW, elH, bg, border, style.BorderWidthMm);
                     var isChecked = !string.IsNullOrWhiteSpace(el.Expression) && ReportExpressionEvaluator.Evaluate(el.Expression, ctx).AsBoolean();
+                    if ((uint)i < (uint)capturedValues.Length)
+                    {
+                        capturedValues[i] = new CapturedBandElementValue(
+                            Evaluated: true,
+                            IsVisible: true,
+                            RawValue: ReportValue.FromBoolean(isChecked),
+                            FormattedText: isChecked ? "True" : "False");
+                    }
                     var label = string.IsNullOrWhiteSpace(el.Text)
                         ? (isChecked ? "[x]" : "[ ]")
                         : $"{(isChecked ? "[x] " : "[ ] ")}{el.Text}";
@@ -604,7 +808,7 @@ public sealed class ReportDocumentEngine
                     }
                     else
                     {
-                        var payload = EvaluateElementTextNow(el, ctx);
+                        EvaluateElementValueNow(el, ctx, out _, out var payload);
                         EmitRealBarcodeElements(page, absX, absY, elW, elH, payload, el.BarcodeSymbology, fg);
                     }
                     maxAdvanceMm = MathF.Max(maxAdvanceMm, elY + elH);
@@ -640,16 +844,19 @@ public sealed class ReportDocumentEngine
                     {
                         if (isBodyBand && ty + rowH > usableBottomMm && r > 0)
                         {
+                            page.CursorYMm = MathF.Min(usableBottomMm, ty);
                             page = startNewPage();
                             page.HasBodyContent = true;
                             bandTopMm = page.CursorYMm;
                             maxAdvanceMm = 0f;
                             ty = bandTopMm;
+                            didSplitAcrossPages = true;
+                            splitSourceRawBottomMm = MathF.Max(splitSourceRawBottomMm, rawElY + elH);
                             EmitTableHeader(page, ty);
                             ty += th;
                         }
 
-                        var rowCtx = MakeContext(tableRows[r], tableRows, ctx.Parameters, page.PageNumber, ctx.TotalPages, r + 1, ctx.GroupKey);
+                        var rowCtx = MakeContext(tableRows[r], tableRows, ctx.Parameters, page.PageNumber, ctx.TotalPages, r + 1, ctx.GroupKey, ctx.RenderSession);
                         var tx = absX;
                         for (var c = 0; c < tCols.Count; c++)
                         {
@@ -681,33 +888,22 @@ public sealed class ReportDocumentEngine
 
                 case ReportElementKind.Subreport when el.Subreport is not null && subreportDepth < MaxSubreportDepth:
                 {
-                    var childDoc = RenderEmbeddedSubreport(el, ctx, subreportDepth + 1);
-                    for (var sp = 0; sp < childDoc.Pages.Count; sp++)
-                    {
-                        if (sp > 0 && isBodyBand)
-                        {
-                            page = startNewPage();
-                            page.HasBodyContent = true;
-                            bandTopMm = page.CursorYMm;
-                            absY = bandTopMm;
-                            elY = 0f;
-                            maxAdvanceMm = 0f;
-                        }
-
-                        var subBottom = 0f;
-                        var subEls = childDoc.Pages[sp].Elements;
-                        for (var s = 0; s < subEls.Count; s++)
-                        {
-                            var subEl = subEls[s];
-                            page.Elements.Add(subEl with
-                            {
-                                XMm = absX + subEl.XMm,
-                                YMm = absY + subEl.YMm
-                            });
-                            subBottom = MathF.Max(subBottom, subEl.YMm + subEl.HeightMm);
-                        }
-                        maxAdvanceMm = MathF.Max(maxAdvanceMm, elY + subBottom + 1f);
-                    }
+                    var childDoc = GetOrRenderEmbeddedSubreport(el, ctx, subreportDepth + 1, singlePageBodyCapacityMm);
+                    page = EmitSubreportPagesConstrained(
+                        page,
+                        startNewPage,
+                        usableBottomMm,
+                        freshPageBodyTopMm,
+                        singlePageBodyCapacityMm,
+                        childDoc,
+                        absX,
+                        rawElY,
+                        elH,
+                        isBodyBand,
+                        ref bandTopMm,
+                        ref maxAdvanceMm,
+                        ref didSplitAcrossPages,
+                        ref splitSourceRawBottomMm);
                     break;
                 }
 
@@ -715,7 +911,28 @@ public sealed class ReportDocumentEngine
                 {
                     EmitOptionalBox(page, absX, absY, elW, elH, bg, border, style.BorderWidthMm);
                     var shouldDefer = deferTotalPages && ReferencesTotalPages(el);
-                    var text = shouldDefer ? string.Empty : EvaluateElementTextNow(el, ctx);
+                    string text;
+                    if (shouldDefer)
+                    {
+                        text = string.Empty;
+                        if ((uint)i < (uint)capturedValues.Length)
+                        {
+                            capturedValues[i] = default; // deferred to final tabular fallback
+                        }
+                    }
+                    else
+                    {
+                        EvaluateElementValueNow(el, ctx, out var rawVal, out text);
+                        if ((uint)i < (uint)capturedValues.Length)
+                        {
+                            capturedValues[i] = new CapturedBandElementValue(
+                                Evaluated: true,
+                                IsVisible: true,
+                                RawValue: rawVal,
+                                FormattedText: text);
+                        }
+                    }
+
                     var elIdx = page.Elements.Count;
                     page.Elements.Add(new PrintablePageElement(
                         PrintableElementKind.Text,
@@ -743,6 +960,155 @@ public sealed class ReportDocumentEngine
         return page;
     }
 
+    private static DraftPage EmitSubreportPagesConstrained(
+        DraftPage page,
+        Func<DraftPage> startNewPage,
+        float usableBottomMm,
+        float freshPageBodyTopMm,
+        float singlePageBodyCapacityMm,
+        ReportRenderedDocument childDoc,
+        float absX,
+        float rawElY,
+        float elH,
+        bool isBodyBand,
+        ref float bandTopMm,
+        ref float maxAdvanceMm,
+        ref bool didSplitAcrossPages,
+        ref float splitSourceRawBottomMm)
+    {
+        if (childDoc.Pages.Count == 0)
+        {
+            return page;
+        }
+
+        var currentOriginY = bandTopMm + (didSplitAcrossPages && rawElY >= splitSourceRawBottomMm - 0.1f
+            ? maxAdvanceMm + MathF.Max(0f, rawElY - splitSourceRawBottomMm)
+            : rawElY);
+        var hasFiniteBottom = float.IsFinite(usableBottomMm) && usableBottomMm > 0f;
+        var maxAtomicClusterHeight = MathF.Max(18f, singlePageBodyCapacityMm * 0.5f);
+        var maxBottomRelativeToBand = 0f;
+        var emittedAnyElement = false;
+
+        for (var sp = 0; sp < childDoc.Pages.Count; sp++)
+        {
+            var subEls = childDoc.Pages[sp].Elements;
+            if (subEls.Count == 0) continue;
+
+            if (sp > 0 && isBodyBand && hasFiniteBottom)
+            {
+                page.CursorYMm = MathF.Min(usableBottomMm, bandTopMm + MathF.Max(maxAdvanceMm, maxBottomRelativeToBand));
+                page = startNewPage();
+                page.HasBodyContent = true;
+                bandTopMm = page.CursorYMm;
+                maxAdvanceMm = 0f;
+                maxBottomRelativeToBand = 0f;
+                currentOriginY = bandTopMm;
+                didSplitAcrossPages = true;
+                splitSourceRawBottomMm = MathF.Max(splitSourceRawBottomMm, rawElY + elH);
+            }
+
+            // Build stable Y-ordered index list so horizontal sibling elements in the same visual row stay grouped together.
+            var order = new int[subEls.Count];
+            var isSorted = true;
+            for (var k = 0; k < subEls.Count; k++)
+            {
+                order[k] = k;
+                if (k > 0 && subEls[k].YMm < subEls[k - 1].YMm)
+                {
+                    isSorted = false;
+                }
+            }
+            if (!isSorted)
+            {
+                Array.Sort(order, (a, b) =>
+                {
+                    var cmp = subEls[a].YMm.CompareTo(subEls[b].YMm);
+                    return cmp != 0 ? cmp : a.CompareTo(b);
+                });
+            }
+
+            var childSliceBaseY = 0f;
+            var emittedOnCurrentParentPage = false;
+            var idx = 0;
+            while (idx < order.Length)
+            {
+                var firstEl = subEls[order[idx]];
+                var clusterStart = idx;
+                var clusterMinY = SanitizeNonNegativeFloat(firstEl.YMm, 0f);
+                var clusterMaxBottom = clusterMinY + MathF.Max(0f, SanitizeNonNegativeFloat(firstEl.HeightMm, 0f));
+                idx++;
+
+                while (idx < order.Length)
+                {
+                    var nextEl = subEls[order[idx]];
+                    var ny = SanitizeNonNegativeFloat(nextEl.YMm, 0f);
+                    var nb = ny + MathF.Max(0f, SanitizeNonNegativeFloat(nextEl.HeightMm, 0f));
+                    if (ny <= clusterMaxBottom - 0.05f && (MathF.Max(clusterMaxBottom, nb) - clusterMinY) <= maxAtomicClusterHeight)
+                    {
+                        if (nb > clusterMaxBottom) clusterMaxBottom = nb;
+                        idx++;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                var projectedBottom = currentOriginY + (clusterMaxBottom - childSliceBaseY);
+                var canBreakToFreshPage = isBodyBand
+                    && hasFiniteBottom
+                    && projectedBottom > usableBottomMm + 0.01f
+                    && (emittedOnCurrentParentPage || currentOriginY > freshPageBodyTopMm + 0.5f);
+
+                if (canBreakToFreshPage)
+                {
+                    page.CursorYMm = MathF.Min(usableBottomMm, bandTopMm + MathF.Max(maxAdvanceMm, maxBottomRelativeToBand));
+                    page = startNewPage();
+                    page.HasBodyContent = true;
+                    bandTopMm = page.CursorYMm;
+                    maxAdvanceMm = 0f;
+                    maxBottomRelativeToBand = 0f;
+                    currentOriginY = bandTopMm;
+                    childSliceBaseY = clusterMinY;
+                    emittedOnCurrentParentPage = false;
+                    didSplitAcrossPages = true;
+                    splitSourceRawBottomMm = MathF.Max(splitSourceRawBottomMm, rawElY + elH);
+                }
+
+                for (var m = clusterStart; m < idx; m++)
+                {
+                    var subEl = subEls[order[m]];
+                    var targetY = currentOriginY + MathF.Max(0f, subEl.YMm - childSliceBaseY);
+                    var targetH = subEl.HeightMm;
+                    if (hasFiniteBottom && isBodyBand && targetY + targetH > usableBottomMm)
+                    {
+                        targetH = MathF.Max(0.2f, usableBottomMm - targetY);
+                    }
+                    page.Elements.Add(subEl with
+                    {
+                        XMm = absX + subEl.XMm,
+                        YMm = targetY,
+                        HeightMm = targetH
+                    });
+                    var relBottom = (targetY - bandTopMm) + targetH;
+                    if (relBottom > maxBottomRelativeToBand)
+                    {
+                        maxBottomRelativeToBand = relBottom;
+                    }
+                    emittedAnyElement = true;
+                }
+
+                emittedOnCurrentParentPage = true;
+            }
+        }
+
+        if (emittedAnyElement)
+        {
+            maxAdvanceMm = MathF.Max(maxAdvanceMm, maxBottomRelativeToBand + 1f);
+        }
+        return page;
+    }
+
     private static IReadOnlyList<ReportRecord> ResolveTableRows(ReportBandKind bandKind, ReportEvaluationContext ctx)
     {
         if (bandKind == ReportBandKind.Detail && ctx.CurrentRecord is not null)
@@ -759,19 +1125,34 @@ public sealed class ReportDocumentEngine
 
     private static string EvaluateElementTextNow(ReportElementDefinition el, ReportEvaluationContext ctx)
     {
+        EvaluateElementValueNow(el, ctx, out _, out var text);
+        return text;
+    }
+
+    private static void EvaluateElementValueNow(
+        ReportElementDefinition el,
+        ReportEvaluationContext ctx,
+        out ReportValue rawValue,
+        out string formattedText)
+    {
         var format = el.Style?.FormatString;
         if (el.Aggregate != ReportAggregateKind.None)
         {
-            var aggVal = ReportExpressionEvaluator.ComputeAggregate(el.Aggregate, el.Expression, ctx, el.CustomAggregateName);
-            return aggVal.ToFormattedString(format);
+            rawValue = ReportExpressionEvaluator.ComputeAggregate(el.Aggregate, el.Expression, ctx, el.CustomAggregateName);
+            formattedText = rawValue.ToFormattedString(format);
+            return;
         }
 
         if (!string.IsNullOrWhiteSpace(el.Expression))
         {
-            return ReportExpressionEvaluator.Evaluate(el.Expression, ctx).ToFormattedString(format);
+            rawValue = ReportExpressionEvaluator.Evaluate(el.Expression, ctx);
+            formattedText = rawValue.ToFormattedString(format);
+            return;
         }
 
-        return el.Text ?? string.Empty;
+        var literal = el.Text ?? string.Empty;
+        rawValue = ReportValue.FromText(literal);
+        formattedText = literal;
     }
 
     private static void EmitOptionalBox(DraftPage page, float x, float y, float w, float h, uint bg, uint border, float bw)
@@ -931,17 +1312,21 @@ public sealed class ReportDocumentEngine
         return false;
     }
 
-    private ReportEvaluationContext WithPageNumbers(ReportEvaluationContext ctx, int pageNumber, int totalPages) => new()
-    {
-        CurrentRecord = ctx.CurrentRecord,
-        ScopeRecords = ctx.ScopeRecords,
-        Parameters = ctx.Parameters,
-        CustomAggregators = _customAggregators,
-        PageNumber = pageNumber,
-        TotalPages = totalPages,
-        RowIndex = ctx.RowIndex,
-        GroupKey = ctx.GroupKey
-    };
+    private ReportEvaluationContext WithPageNumbers(ReportEvaluationContext ctx, int pageNumber, int totalPages)
+        => ctx.PageNumber == pageNumber && ctx.TotalPages == totalPages
+            ? ctx
+            : new()
+            {
+                CurrentRecord = ctx.EffectiveRecord,
+                ScopeRecords = ctx.ScopeRecords,
+                Parameters = ctx.Parameters,
+                CustomAggregators = _customAggregators,
+                PageNumber = pageNumber,
+                TotalPages = totalPages,
+                RowIndex = ctx.EffectiveRowIndex,
+                GroupKey = ctx.GroupKey,
+                RenderSession = ctx.RenderSession
+            };
 
     private ReportEvaluationContext MakeContext(
         ReportRecord? current,
@@ -950,7 +1335,8 @@ public sealed class ReportDocumentEngine
         int pageNum,
         int totalPages,
         int rowIndex,
-        ReportValue groupKey) => new()
+        ReportValue groupKey,
+        ReportRenderSession? session = null) => new()
         {
             CurrentRecord = current,
             ScopeRecords = scope,
@@ -959,7 +1345,8 @@ public sealed class ReportDocumentEngine
             PageNumber = pageNum,
             TotalPages = totalPages,
             RowIndex = rowIndex,
-            GroupKey = groupKey
+            GroupKey = groupKey,
+            RenderSession = session
         };
 
     private static Dictionary<string, ReportValue> BuildMergedParameters(
@@ -993,7 +1380,8 @@ public sealed class ReportDocumentEngine
     private List<ReportRecord> FilterRecords(
         IReadOnlyList<ReportRecord> records,
         string? filterExpression,
-        Dictionary<string, ReportValue> parameters)
+        Dictionary<string, ReportValue> parameters,
+        ReportRenderSession? session = null)
     {
         if (string.IsNullOrWhiteSpace(filterExpression))
         {
@@ -1001,10 +1389,11 @@ public sealed class ReportDocumentEngine
         }
 
         var result = new List<ReportRecord>(records.Count);
+        var filterCtx = MakeContext(null, records, parameters, 1, 1, 0, ReportValue.Null, session);
         for (var i = 0; i < records.Count; i++)
         {
-            var ctx = MakeContext(records[i], records, parameters, 1, 1, i + 1, ReportValue.Null);
-            if (ReportExpressionEvaluator.EvaluateCondition(filterExpression, ctx))
+            filterCtx.SetIterationRow(records[i], i + 1);
+            if (ReportExpressionEvaluator.EvaluateCondition(filterExpression, filterCtx))
             {
                 result.Add(records[i]);
             }
@@ -1135,14 +1524,15 @@ public sealed class ReportDocumentEngine
         List<TabularExportColumn> cols,
         List<IReadOnlyList<TabularExportCell>> rows,
         List<ReportRecord> records,
-        Dictionary<string, ReportValue> parameters)
+        Dictionary<string, ReportValue> parameters,
+        ReportRenderSession session)
     {
         if (cols.Count == 0) return;
         for (var r = 0; r < records.Count; r++)
         {
             var rec = records[r];
             var row = new TabularExportCell[cols.Count];
-            var ctx = MakeContext(rec, records, parameters, 1, 1, r + 1, ReportValue.Null);
+            var ctx = MakeContext(rec, records, parameters, 1, 1, r + 1, ReportValue.Null, session);
             for (var c = 0; c < cols.Count; c++)
             {
                 if (rec.TryGetField(cols[c].Title, out var fv) || rec.TryGetField(cols[c].Key, out fv))
@@ -1159,8 +1549,33 @@ public sealed class ReportDocumentEngine
         }
     }
 
+    private static int[] BuildTabularColumnElementIndexMap(
+        List<TabularExportColumn> cols,
+        ReportBandDefinition detailBand)
+    {
+        if (cols.Count == 0) return [];
+        var map = new int[cols.Count];
+        for (var c = 0; c < cols.Count; c++)
+        {
+            var key = cols[c].Key;
+            var found = -1;
+            for (var i = 0; i < detailBand.Elements.Count; i++)
+            {
+                if (detailBand.Elements[i].Id == key)
+                {
+                    found = i;
+                    break;
+                }
+            }
+            map[c] = found;
+        }
+        return map;
+    }
+
     private static void AppendTabularRow(
         List<TabularExportColumn> cols,
+        int[] colElementIndices,
+        ReadOnlySpan<CapturedBandElementValue> capturedValues,
         List<IReadOnlyList<TabularExportCell>> rows,
         ReportBandDefinition detailBand,
         ReportEvaluationContext ctx)
@@ -1170,14 +1585,19 @@ public sealed class ReportDocumentEngine
         for (var c = 0; c < cols.Count; c++)
         {
             var col = cols[c];
-            ReportElementDefinition? match = null;
-            for (var i = 0; i < detailBand.Elements.Count; i++)
+            var elIdx = (uint)c < (uint)colElementIndices.Length ? colElementIndices[c] : -1;
+            if ((uint)elIdx < (uint)detailBand.Elements.Count)
             {
-                if (detailBand.Elements[i].Id == col.Key) { match = detailBand.Elements[i]; break; }
-            }
+                if ((uint)elIdx < (uint)capturedValues.Length && capturedValues[elIdx].Evaluated)
+                {
+                    var cap = capturedValues[elIdx];
+                    row[c] = cap.IsVisible
+                        ? ToTabularCellPreformatted(cap.RawValue, cap.FormattedText)
+                        : TabularExportCell.Text(string.Empty);
+                    continue;
+                }
 
-            if (match is not null)
-            {
+                var match = detailBand.Elements[elIdx];
                 if (!ReportExpressionEvaluator.EvaluateCondition(match.VisibleExpression, ctx))
                 {
                     row[c] = TabularExportCell.Text(string.Empty);
@@ -1205,7 +1625,7 @@ public sealed class ReportDocumentEngine
                     row[c] = TabularExportCell.Text(match.Text);
                 }
             }
-            else if (ctx.CurrentRecord is not null && ctx.CurrentRecord.TryGetField(col.Key, out var fv))
+            else if (ctx.EffectiveRecord is { } rec && rec.TryGetField(col.Key, out var fv))
             {
                 row[c] = ToTabularCell(fv, format: null);
             }
@@ -1218,15 +1638,15 @@ public sealed class ReportDocumentEngine
     }
 
     private static TabularExportCell ToTabularCell(ReportValue rv, string? format)
-    {
-        var formatted = rv.ToFormattedString(format);
-        return rv.Kind switch
+        => ToTabularCellPreformatted(rv, rv.ToFormattedString(format));
+
+    private static TabularExportCell ToTabularCellPreformatted(ReportValue rv, string formatted)
+        => rv.Kind switch
         {
             ReportValueKind.Number when rv.TryGetNumber(out var n) => TabularExportCell.Number(n, formatted),
             ReportValueKind.Boolean => TabularExportCell.Boolean(rv.AsBoolean(), formatted),
             _ => TabularExportCell.Text(formatted)
         };
-    }
 
     private static TabularExportCell[]? TryBuildTabularSummaryRow(
         List<TabularExportColumn> cols,
@@ -1277,6 +1697,15 @@ public sealed class ReportDocumentEngine
 
     private static float SanitizeNonNegativeFloat(float value, float fallback)
         => float.IsFinite(value) && value >= 0f ? value : fallback;
+
+    private readonly record struct CapturedBandElementValue(
+        bool Evaluated,
+        bool IsVisible,
+        ReportValue RawValue,
+        string FormattedText)
+    {
+        public static CapturedBandElementValue Hidden => new(Evaluated: true, IsVisible: false, ReportValue.Null, string.Empty);
+    }
 
     private readonly record struct DeferredPageBinding(
         int ElementIndex,

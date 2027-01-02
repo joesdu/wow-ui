@@ -644,4 +644,251 @@ public sealed class ReportingEngineAndDesignerTests
             designer.Unmount(arena);
         }
     }
+
+    [Fact]
+    public void Issue82_RowRatioAggregatesCacheInLinearTime_DetailEvaluatesOnceForPagesAndTabular_AndNestedSubreportsRenderOnceWithoutOverflowingFooter()
+    {
+        // 1. 4,000 grouped detail rows with row-level ratio expression [Amount] / Sum([Amount]) + Custom('ScopeSum', [Amount])
+        const int rowCount = 4_000;
+        var records = new List<ReportRecord>(rowCount);
+        for (var i = 1; i <= rowCount; i++)
+        {
+            records.Add(new ReportRecord()
+                .Set("Dept", ReportValue.FromText(i <= 2_000 ? "Core" : "Cloud"))
+                .Set("Code", ReportValue.FromText($"INV-{i:0000}"))
+                .Set("Amount", ReportValue.FromNumber(i))
+                .Set("Active", ReportValue.FromBoolean((i & 1) == 0)));
+        }
+
+        var ratioDef = new ReportDefinition
+        {
+            Name = "LinearRatioReport",
+            Title = "Linear Ratio Report",
+            PaperKind = PrintPaperKind.A4
+        };
+        ratioDef.Groups.Add(new ReportGroupDefinition
+        {
+            GroupField = "Dept",
+            HeaderBand = new ReportBandDefinition
+            {
+                Kind = ReportBandKind.GroupHeader,
+                HeightMm = 6f,
+                Elements =
+                [
+                    new ReportElementDefinition
+                    {
+                        Kind = ReportElementKind.Field,
+                        Expression = "[GroupKey] + ': ' + Sum([Amount])",
+                        XMm = 0f,
+                        YMm = 0.5f,
+                        WidthMm = 120f,
+                        HeightMm = 4.5f
+                    }
+                ]
+            }
+        });
+
+        var ratioDetail = ratioDef.GetOrCreateBand(ReportBandKind.Detail, 5f);
+        ratioDetail.Elements.AddRange(
+        [
+            new ReportElementDefinition { Id = "c-code", Name = "Code", Kind = ReportElementKind.Field, Expression = "[Code]", XMm = 0f, YMm = 0.5f, WidthMm = 40f, HeightMm = 4f },
+            new ReportElementDefinition { Id = "c-amt", Name = "Amount", Kind = ReportElementKind.Field, Expression = "[Amount]", XMm = 45f, YMm = 0.5f, WidthMm = 35f, HeightMm = 4f },
+            new ReportElementDefinition
+            {
+                Id = "c-share",
+                Name = "Share",
+                Kind = ReportElementKind.Field,
+                Expression = "[Amount] / Sum([Amount]) + Custom('ZeroProbe', [Amount])",
+                XMm = 85f,
+                YMm = 0.5f,
+                WidthMm = 50f,
+                HeightMm = 4f,
+                Style = new ReportElementStyle { FormatString = "0.000000" }
+            },
+            new ReportElementDefinition { Id = "c-act", Name = "Active", Kind = ReportElementKind.CheckBox, Expression = "[Active]", XMm = 140f, YMm = 0.5f, WidthMm = 20f, HeightMm = 4f }
+        ]);
+
+        var customProbeCalls = 0;
+        var engine = new ReportDocumentEngine()
+            .RegisterCustomAggregator("ZeroProbe", vals =>
+            {
+                customProbeCalls++;
+                _ = vals.Count;
+                return ReportValue.FromNumber(0d);
+            });
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var ratioDoc = engine.Render(ratioDef, new DictionaryReportDataSource(records));
+        sw.Stop();
+
+        // Only 2 groups ("Core" and "Cloud") => Sum([Amount]) evaluated 2 times + Custom('ZeroProbe') evaluated 2 times = 4 total aggregate sweeps (NOT 8,000!)
+        Assert.Equal(2, customProbeCalls);
+        Assert.Equal(4, ratioDoc.AggregateEvaluationCount);
+        Assert.True(sw.ElapsedMilliseconds < 2_500, $"Expected O(N) render < 2500 ms for 4,000 ratio rows, got {sw.ElapsedMilliseconds} ms.");
+
+        // Verify Detail elements were NOT double-evaluated for TabularSheet:
+        // 4,000 rows * 4 detail expressions + 2 group headers = 16,002 top-level expression evaluations (double-eval would be > 32,000)
+        Assert.Equal(rowCount, ratioDoc.TabularSheet.Rows.Count);
+        Assert.InRange(ratioDoc.ExpressionEvaluationCount, 16_000, 16_050);
+
+        // Verify numerical accuracy of [Amount] / Sum([Amount]) in both Pages and TabularSheet
+        // Group "Cloud" (2001..4000) is sorted before "Core" (1..2000); Core sum = 2000*2001/2 = 2,001,000 -> last row 2000 / 2001000 = 0.0009995 -> "0.001000"
+        Assert.Contains(ratioDoc.TabularSheet.Rows, static r => r[0].DisplayText == "INV-2000" && r[2].DisplayText == "0.001000");
+
+        // 2. Nested Subreport (Parent -> Level 1 -> Level 2) with GroupHeader keep-with-next + tall subreport starting near bottom of Page 1
+        var level2Def = new ReportDefinition { Name = "SubLevel2", Title = "SubLevel2" };
+        level2Def.GetOrCreateBand(ReportBandKind.Detail, 4.5f).Elements.Add(new ReportElementDefinition
+        {
+            Kind = ReportElementKind.Field,
+            XMm = 4f,
+            YMm = 0.5f,
+            WidthMm = 90f,
+            HeightMm = 3.5f,
+            Expression = "'L2:' + [StepName]"
+        });
+
+        var level1Def = new ReportDefinition { Name = "SubLevel1", Title = "SubLevel1" };
+        var l1Detail = level1Def.GetOrCreateBand(ReportBandKind.Detail, 5f);
+        l1Detail.Elements.Add(new ReportElementDefinition
+        {
+            Kind = ReportElementKind.Field,
+            XMm = 2f,
+            YMm = 0.5f,
+            WidthMm = 100f,
+            HeightMm = 4f,
+            Expression = "'L1:' + [TaskName]"
+        });
+        l1Detail.Elements.Add(new ReportElementDefinition
+        {
+            Kind = ReportElementKind.Subreport,
+            XMm = 4f,
+            YMm = 5f,
+            WidthMm = 100f,
+            HeightMm = 4.5f,
+            Subreport = level2Def,
+            SubreportRelationKey = "Steps"
+        });
+
+        var parentDef = new ReportDefinition
+        {
+            Name = "MasterSubOverflowTest",
+            Title = "Master Subreport Pagination",
+            PaperKind = PrintPaperKind.A4,
+            Orientation = PrintOrientation.Portrait,
+            Margins = new PrintPageMargins(12f, 12f, 12f, 12f)
+        };
+        parentDef.GetOrCreateBand(ReportBandKind.PageHeader, 10f).Elements.Add(new ReportElementDefinition
+        {
+            Kind = ReportElementKind.Text,
+            Text = "MASTER_PAGE_HEADER",
+            XMm = 0f,
+            YMm = 1f,
+            WidthMm = 120f,
+            HeightMm = 6f
+        });
+        parentDef.GetOrCreateBand(ReportBandKind.PageFooter, 12f).Elements.Add(new ReportElementDefinition
+        {
+            Kind = ReportElementKind.Field,
+            Expression = "'MASTER_FOOTER_P' + [PageNumber] + '/' + [TotalPages]",
+            XMm = 0f,
+            YMm = 2f,
+            WidthMm = 120f,
+            HeightMm = 6f
+        });
+        parentDef.Groups.Add(new ReportGroupDefinition
+        {
+            GroupField = "Batch",
+            HeaderBand = new ReportBandDefinition
+            {
+                Kind = ReportBandKind.GroupHeader,
+                HeightMm = 7f,
+                Elements =
+                [
+                    new ReportElementDefinition { Kind = ReportElementKind.Field, Expression = "'BATCH:' + [GroupKey]", XMm = 0f, YMm = 1f, WidthMm = 80f, HeightMm = 5f }
+                ]
+            }
+        });
+
+        var parentDetail = parentDef.GetOrCreateBand(ReportBandKind.Detail, 7f);
+        parentDetail.Elements.Add(new ReportElementDefinition
+        {
+            Kind = ReportElementKind.Field,
+            Expression = "'MASTER:' + [MasterId]",
+            XMm = 0f,
+            YMm = 1f,
+            WidthMm = 100f,
+            HeightMm = 5f
+        });
+        parentDetail.Elements.Add(new ReportElementDefinition
+        {
+            Kind = ReportElementKind.Subreport,
+            XMm = 4f,
+            YMm = 6.5f,
+            WidthMm = 150f,
+            HeightMm = 5f,
+            Subreport = level1Def,
+            SubreportRelationKey = "Tasks"
+        });
+
+        // Build 18 filler rows (to push CursorYMm near bottom of Page 1 ~ 225mm) followed by 1 master row carrying 45 Level-1 tasks (each with 2 Level-2 steps => ~675mm tall!)
+        var masterRows = new List<ReportRecord>();
+        for (var i = 1; i <= 18; i++)
+        {
+            masterRows.Add(new ReportRecord()
+                .Set("Batch", ReportValue.FromText("B1"))
+                .Set("MasterId", ReportValue.FromText($"FILL-{i:00}"))
+                .SetRelation("Tasks", []));
+        }
+
+        var heavyTasks = new List<ReportRecord>(45);
+        for (var t = 1; t <= 45; t++)
+        {
+            heavyTasks.Add(new ReportRecord()
+                .Set("TaskName", ReportValue.FromText($"T-{t:00}"))
+                .SetRelation("Steps",
+                [
+                    new ReportRecord().Set("StepName", ReportValue.FromText($"S-{t:00}-A")),
+                    new ReportRecord().Set("StepName", ReportValue.FromText($"S-{t:00}-B"))
+                ]));
+        }
+        masterRows.Add(new ReportRecord()
+            .Set("Batch", ReportValue.FromText("B1"))
+            .Set("MasterId", ReportValue.FromText("HEAVY-19"))
+            .SetRelation("Tasks", heavyTasks));
+
+        var subDoc = new ReportDocumentEngine().Render(parentDef, new DictionaryReportDataSource(masterRows));
+        Assert.True(subDoc.PageCount >= 3, $"Expected >= 3 pages for tall embedded subreport, got {subDoc.PageCount}");
+
+        // Exact subreport render count: 19 Master rows -> 19 Level-1 subreports + 45 Level-2 subreports = 64 unique subreports (NOT 2^D / 3^D = 190+!)
+        Assert.Equal(19 + 45, subDoc.SubreportRenderCount);
+
+        // Usable body bottom on A4 (297mm) with BottomMargin=12mm and PageFooter=12mm is footerTopMm = 297 - 12 - 12 = 273mm.
+        const float footerTopMm = 297f - 12f - 12f;
+        for (var p = 0; p < subDoc.Pages.Count; p++)
+        {
+            var page = subDoc.Pages[p];
+            foreach (var el in page.Elements)
+            {
+                var isFooter = el.Text is not null && el.Text.StartsWith("MASTER_FOOTER_P", StringComparison.Ordinal);
+                if (!isFooter)
+                {
+                    Assert.True(
+                        el.YMm + el.HeightMm <= footerTopMm + 0.05f,
+                        $"Page {page.PageNumber} element '{el.Text}' overflowed into PageFooter zone: Y={el.YMm:F2}, H={el.HeightMm:F2}, Bottom={el.YMm + el.HeightMm:F2} > {footerTopMm:F2}");
+                }
+                Assert.True(
+                    el.YMm + el.HeightMm <= 297f - 12f + 0.05f,
+                    $"Page {page.PageNumber} element '{el.Text}' overflowed paper bottom margin: Bottom={el.YMm + el.HeightMm:F2}");
+            }
+        }
+
+        // Verify all 45 Level-1 tasks and all 90 Level-2 steps are present across pages
+        var subAllTexts = subDoc.Pages.SelectMany(static p => p.Elements).Where(static e => e.Text is not null).Select(static e => e.Text!).ToHashSet(StringComparer.Ordinal);
+        for (var t = 1; t <= 45; t++)
+        {
+            Assert.Contains($"L1:T-{t:00}", subAllTexts);
+            Assert.Contains($"L2:S-{t:00}-A", subAllTexts);
+            Assert.Contains($"L2:S-{t:00}-B", subAllTexts);
+        }
+    }
 }
