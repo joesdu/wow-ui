@@ -2076,6 +2076,279 @@ public sealed class GpuRenderBackendTests
         }
     }
 
+    [Fact]
+    public void Issue83_DetachSurfaceKeepContext_ReattachesWithoutDisposingDeviceOrLosingCpuEvictedGpuTextures_AndD3d11DeviceLostRecoversAcrossMultipleWindows()
+    {
+        // 1. DetachSurfaceKeepContext -> AttachSurface fast rebind preserving GPU-resident textures whose CPU pixels were evicted
+        var surface = new NativeRenderSurface
+        {
+            Kind = NativeRenderSurfaceKind.OpenGles,
+            PhysicalWidth = 320,
+            PhysicalHeight = 200,
+            ScaleFactor = 1f
+        };
+        var mockDevice = new LifecycleTrackingGpuDevice(320, 200);
+        var textEngine = GpuPlatformFactory.CreateTextEngine(FontRegistryOptions.Default, isHeadless: false, in surface);
+        using (var backend = new GpuRenderBackend(mockDevice, textEngine, in surface, RenderExecutionMode.SingleThreaded))
+        {
+            var registry = new ImageSourceRegistry();
+            var pixels = new byte[16 * 16 * 4];
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                pixels[i] = 24;
+                pixels[i + 1] = 144;
+                pixels[i + 2] = 255;
+                pixels[i + 3] = 255;
+            }
+            var img = DecodedImage.CreateFromOwnedBuffer(16, 16, pixels, isPremultiplied: false);
+            var imgKey = ImageKey.FromUri("resident://avatar");
+            _ = registry.Register(imgKey, img);
+
+            var dl1 = new DisplayList { ClearColorRgba = 0xFFFF_FFFFu, ImageRegistry = registry };
+            dl1.DrawImage(new LayoutRect(10, 10, 64, 64), imgKey, img, ImageFit.Fill);
+            dl1.DrawText(new LayoutRect(10, 90, 200, 30), "Resident GPU Texture", 16f, 0xFF111111u);
+            backend.SubmitFrame(dl1, 320f, 200f, 1f);
+
+            Assert.Equal(1, mockDevice.PresentCount);
+            Assert.Equal(1, mockDevice.TotalTextureUploads);
+            Assert.Equal(1, backend.GetCacheStats().CachedTextures);
+
+            // Simulate ImageSourceRegistry LRU eviction of CPU pixels: only GPU texture in GpuTextureCache remains!
+            Assert.True(registry.Unregister(imgKey));
+            Assert.False(registry.TryGet(imgKey, out _, out _));
+
+            // Background -> DetachSurfaceKeepContext -> Foreground -> AttachSurface
+            backend.DetachSurfaceKeepContext();
+            Assert.False(backend.HasAttachedSurface);
+            Assert.True(backend.IsContextAlive);
+            Assert.Equal(1, backend.SurfaceDetachCount);
+            Assert.Equal(0, mockDevice.DisposeCount);
+
+            backend.AttachSurface(in surface);
+            Assert.True(backend.HasAttachedSurface);
+            Assert.True(backend.IsNativeGpuActive);
+            Assert.Equal(1, backend.SurfaceReattachCount);
+            Assert.Equal(0, mockDevice.DisposeCount);
+            Assert.Equal(1, backend.GetCacheStats().CachedTextures);
+
+            // Frame 2 references imgKey with key-only DrawImage and CPU registry evicted -> must draw resident GPU texture cleanly!
+            var dl2 = new DisplayList { ClearColorRgba = 0xFFFF_FFFFu, ImageRegistry = registry };
+            dl2.DrawImage(new LayoutRect(10, 10, 64, 64), imgKey, ImageFit.Fill);
+            backend.SubmitFrame(dl2, 320f, 200f, 1f);
+
+            Assert.Equal(2, mockDevice.PresentCount);
+            Assert.Equal(0, mockDevice.DanglingTextureBatchCount);
+            Assert.Equal(1, mockDevice.LastExternalImageBatchCount);
+        }
+
+        // 2. Real Windows Direct3D 11 multi-window TDR (DXGI_ERROR_DEVICE_REMOVED) self-healing & fast surface rebind
+        if (OperatingSystem.IsWindows())
+        {
+            var createOpts = new WindowCreateOptions { DeferShow = true };
+            using var winA = new WowUI.Platform.Desktop.Win32NativeWindow("Issue83-WinA", 240, 160, enableDirectComposition: false, createOpts);
+            using var winB = new WowUI.Platform.Desktop.Win32NativeWindow("Issue83-WinB", 240, 160, enableDirectComposition: false, createOpts);
+
+            var descA = new Win32RenderSurface(winA.HInstance, winA.Hwnd, winA.PresentationHwnd, winA.IsDirectCompositionActive);
+            var descB = new Win32RenderSurface(winB.HInstance, winB.Hwnd, winB.PresentationHwnd, winB.IsDirectCompositionActive);
+            var surfA = NativeRenderSurface.CreateWin32(in descA, winA.PhysicalWidth, winA.PhysicalHeight, winA.ScaleFactor);
+            var surfB = NativeRenderSurface.CreateWin32(in descB, winB.PhysicalWidth, winB.PhysicalHeight, winB.ScaleFactor);
+
+            var opts = new RenderBackendCreationOptions(ExecutionMode: RenderExecutionMode.SingleThreaded);
+            using var backendA = new GpuRenderBackend(in surfA, in opts);
+            using var backendB = new GpuRenderBackend(in surfB, in opts);
+
+            if (backendA.IsNativeGpuActive && backendB.IsNativeGpuActive)
+            {
+                var redPixels = new byte[8 * 8 * 4];
+                for (var i = 0; i < redPixels.Length; i += 4)
+                {
+                    redPixels[i] = 235;
+                    redPixels[i + 1] = 45;
+                    redPixels[i + 2] = 45;
+                    redPixels[i + 3] = 255;
+                }
+                var redImg = DecodedImage.CreateFromOwnedBuffer(8, 8, redPixels, isPremultiplied: false);
+                var reg = new ImageSourceRegistry();
+                var redKey = ImageKey.FromUri("tdr://red");
+                _ = reg.Register(redKey, redImg);
+
+                static DisplayList BuildTdrTestFrame(ImageSourceRegistry r, ImageKey k, DecodedImage img, string label)
+                {
+                    var dl = new DisplayList { ClearColorRgba = 0xFFFF_FFFFu, ImageRegistry = r };
+                    dl.DrawImage(new LayoutRect(8, 8, 48, 48), k, img, ImageFit.Fill);
+                    dl.DrawText(new LayoutRect(8, 68, 220, 40), label, 18f, 0xFF0F172Au);
+                    return dl;
+                }
+
+                backendA.SubmitFrame(BuildTdrTestFrame(reg, redKey, redImg, "WinA Before TDR"), 240f, 160f, 1f);
+                backendB.SubmitFrame(BuildTdrTestFrame(reg, redKey, redImg, "WinB Before TDR"), 240f, 160f, 1f);
+                Assert.Equal(1, backendA.GpuPresentedFrames);
+                Assert.Equal(1, backendB.GpuPresentedFrames);
+
+                // Inject DXGI_ERROR_DEVICE_REMOVED on Window A's Present -> shared D3D11 device is marked lost
+                backendA.SimulateDeviceLostOnNextPresentForTesting();
+
+                backendA.RequestNextFrameCapture();
+                backendA.SubmitFrame(BuildTdrTestFrame(reg, redKey, redImg, "WinA After TDR"), 240f, 160f, 1f);
+                Assert.True(backendA.IsNativeGpuActive);
+                Assert.True(backendA.TryConsumeCapturedFrame(out var capA));
+                Assert.True(capA.Succeeded, capA.FailureReason ?? "WinA capture failed after TDR");
+                Assert.True(CountNonWhitePixels(capA.Frame) > 100, "Expected re-uploaded glyph & image pixels on WinA after TDR.");
+                // Verify the red image region at (24, 24) re-uploaded and rendered red (not blank white!)
+                Assert.True(capA.Frame.TryGetPixelRgba(24, 24, out var rA, out var gA, out var bA, out _));
+                Assert.True(rA > 180 && gA < 90 && bA < 90, $"Expected red image pixel on WinA after TDR, got ({rA},{gA},{bA})");
+                // Verify dark glyph ink exists in text box region [8..220, 68..108] (not white glyph blocks!)
+                Assert.True(CountDarkTextPixels(capA.Frame, 8, 68, 220, 108) > 30, "Expected re-uploaded R8 glyph ink on WinA after TDR.");
+
+                // Window B (which shared the lost ID3D11Device!) must ALSO migrate cleanly with zero crash or white glyph blocks
+                backendB.RequestNextFrameCapture();
+                backendB.SubmitFrame(BuildTdrTestFrame(reg, redKey, redImg, "WinB After TDR"), 240f, 160f, 1f);
+                Assert.True(backendB.IsNativeGpuActive);
+                Assert.True(backendB.TryConsumeCapturedFrame(out var capB));
+                Assert.True(capB.Succeeded, capB.FailureReason ?? "WinB capture failed after shared TDR");
+                Assert.True(capB.Frame.TryGetPixelRgba(24, 24, out var rB, out var gB, out var bB, out _));
+                Assert.True(rB > 180 && gB < 90 && bB < 90, $"Expected red image pixel on WinB after shared TDR, got ({rB},{gB},{bB})");
+                Assert.True(CountDarkTextPixels(capB.Frame, 8, 68, 220, 108) > 30, "Expected re-uploaded R8 glyph ink on WinB after shared TDR.");
+
+                // Also verify live Win32 D3D11 DetachSurfaceKeepContext -> AttachSurface fast path
+                var reattachBefore = backendA.SurfaceReattachCount;
+                backendA.DetachSurfaceKeepContext();
+                Assert.False(backendA.HasAttachedSurface);
+                Assert.True(backendA.IsContextAlive);
+                backendA.AttachSurface(in surfA);
+                Assert.True(backendA.IsNativeGpuActive);
+                Assert.Equal(reattachBefore + 1, backendA.SurfaceReattachCount);
+            }
+        }
+    }
+
+    private static int CountNonWhitePixels(CapturedFrame frame)
+    {
+        var count = 0;
+        for (var y = 0; y < frame.Height; y += 2)
+        {
+            for (var x = 0; x < frame.Width; x += 2)
+            {
+                if (frame.TryGetPixelRgba(x, y, out var r, out var g, out var b, out _)
+                    && (r < 245 || g < 245 || b < 245))
+                {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    private static int CountDarkTextPixels(CapturedFrame frame, int x0, int y0, int x1, int y1)
+    {
+        var count = 0;
+        var maxX = Math.Min(frame.Width, x1);
+        var maxY = Math.Min(frame.Height, y1);
+        for (var y = Math.Max(0, y0); y < maxY; y++)
+        {
+            for (var x = Math.Max(0, x0); x < maxX; x++)
+            {
+                if (frame.TryGetPixelRgba(x, y, out var r, out var g, out var b, out _)
+                    && r < 100 && g < 100 && b < 100)
+                {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    private sealed class LifecycleTrackingGpuDevice(int w, int h) : IGpuDeviceBackend
+    {
+        private readonly HashSet<ulong> _liveTextures = [];
+        private ulong _nextHandle;
+        private bool _attached = true;
+        private bool _disposed;
+
+        public string ApiName => "OpenGL ES 3.0";
+        public string PlatformLabel => "Android-GLES3-LifecycleMock";
+        public bool IsLiveHardware => !_disposed && _attached;
+        public bool HasLiveDeviceContext => !_disposed;
+        public uint DeviceGeneration => 1u;
+        public bool SupportsFrameCapture => false;
+
+        public int DisposeCount { get; private set; }
+        public int PresentCount { get; private set; }
+        public int TotalTextureUploads { get; private set; }
+        public int DanglingTextureBatchCount { get; private set; }
+        public int LastExternalImageBatchCount { get; private set; }
+
+        public void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor, int backingPhysicalWidth = 0, int backingPhysicalHeight = 0)
+        {
+            _ = (w, h, physicalWidth, physicalHeight, scaleFactor, backingPhysicalWidth, backingPhysicalHeight);
+        }
+
+        public void SetPreferUncappedPresent(bool preferUncapped) { }
+        public void DetachSurface() => _attached = false;
+        public void AttachOrReattachSurface(in NativeRenderSurface surface)
+        {
+            if (!_disposed && surface.Kind != NativeRenderSurfaceKind.Headless)
+            {
+                _attached = true;
+            }
+        }
+
+        public void SyncR8Atlas(int width, int height, ReadOnlySpan<byte> fullPixels, int dirtyX, int dirtyY, int dirtyW, int dirtyH, uint version) { }
+        public void SyncRgbaAtlas(int width, int height, ReadOnlySpan<byte> fullPixels, int dirtyX, int dirtyY, int dirtyW, int dirtyH, uint version) { }
+
+        public ulong UploadTexture(ulong existingHandle, int width, int height, ReadOnlySpan<byte> premultipliedRgba8888)
+        {
+            TotalTextureUploads++;
+            var handle = existingHandle != 0UL ? existingHandle : ++_nextHandle;
+            _liveTextures.Add(handle);
+            return handle;
+        }
+
+        public void ReleaseTexture(ulong textureHandle) => _liveTextures.Remove(textureHandle);
+
+        public bool RenderAndPresent(
+            ReadOnlySpan<GpuPrimitiveInstance> rootInstances,
+            ReadOnlySpan<GpuDrawBatch> allBatches,
+            int rootBatchStart,
+            int rootBatchCount,
+            ReadOnlySpan<GpuPrimitiveInstance> offscreenInstances,
+            ReadOnlySpan<GpuOffscreenLayerPass> offscreenPasses,
+            uint clearColorRgba,
+            int viewportPhysicalWidth,
+            int viewportPhysicalHeight,
+            bool captureFrame,
+            out FrameCaptureResult capturedFrame)
+        {
+            capturedFrame = default;
+            if (_disposed || !_attached) return false;
+            PresentCount++;
+            LastExternalImageBatchCount = 0;
+
+            for (var b = 0; b < rootBatchCount; b++)
+            {
+                ref readonly var batch = ref allBatches[rootBatchStart + b];
+                if (batch.TextureKind == GpuBatchTextureKind.ExternalImage)
+                {
+                    LastExternalImageBatchCount++;
+                    if (!_liveTextures.Contains(batch.TextureHandle))
+                    {
+                        DanglingTextureBatchCount++;
+                    }
+                }
+            }
+            return true;
+        }
+
+        public void TrimMemory() { }
+        public void Dispose()
+        {
+            _disposed = true;
+            _attached = false;
+            DisposeCount++;
+            _liveTextures.Clear();
+        }
+    }
+
     private sealed class RecordingLiveGpuDevice(int w, int h, float scale) : IGpuDeviceBackend
     {
         private readonly HashSet<ulong> _liveTextures = [];

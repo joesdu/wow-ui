@@ -22,6 +22,8 @@ internal sealed class BrowserWebGl2GpuDevice : IGpuDeviceBackend
     private readonly HashSet<ulong> _textures = [];
 
     private INativeWebGl2GpuBridge? _bridge;
+    private INativeWebGl2GpuBridge? _detachedBridge;
+    private uint _deviceGeneration = 1u;
     private byte[] _batchBytes = [];
     private byte[] _passBytes = [];
 
@@ -57,6 +59,12 @@ internal sealed class BrowserWebGl2GpuDevice : IGpuDeviceBackend
 
     /// <inheritdoc />
     public bool IsLiveHardware => !_disposed && _isAttached && (_bridge?.IsLiveWebGl2Available ?? false);
+
+    /// <inheritdoc />
+    public bool HasLiveDeviceContext => !_disposed && ((_bridge ?? _detachedBridge)?.IsLiveWebGl2Available ?? false);
+
+    /// <inheritdoc />
+    public uint DeviceGeneration => Volatile.Read(ref _deviceGeneration);
 
     /// <inheritdoc />
     public bool SupportsFrameCapture => !_disposed && _isAttached && (_bridge?.SupportsWebGl2Readback ?? false);
@@ -136,7 +144,7 @@ internal sealed class BrowserWebGl2GpuDevice : IGpuDeviceBackend
     {
         lock (_lock)
         {
-            DetachSurfaceLocked();
+            DetachSurfaceKeepContextLocked();
         }
     }
 
@@ -150,18 +158,44 @@ internal sealed class BrowserWebGl2GpuDevice : IGpuDeviceBackend
                 return;
             }
 
-            DetachSurfaceLocked();
-
-            _physicalWidth = Math.Max(0, surface.PhysicalWidth);
-            _physicalHeight = Math.Max(0, surface.PhysicalHeight);
-            _scaleFactor = surface.ScaleFactor > 0f ? surface.ScaleFactor : 1f;
+            var nextW = Math.Max(0, surface.PhysicalWidth);
+            var nextH = Math.Max(0, surface.PhysicalHeight);
+            var nextScale = surface.ScaleFactor > 0f ? surface.ScaleFactor : 1f;
             _ = _preferUncappedPresent;
 
             if (surface.Kind != NativeRenderSurfaceKind.WebGl2
                 || surface.WebGl2Bridge is not { IsLiveWebGl2Available: true } bridge)
             {
+                TeardownBridgeResourcesLocked();
                 return;
             }
+
+            var preservedBridge = _bridge ?? _detachedBridge;
+            if (preservedBridge is not null && ReferenceEquals(bridge, preservedBridge))
+            {
+                _physicalWidth = nextW;
+                _physicalHeight = nextH;
+                _scaleFactor = nextScale;
+                _bridge = bridge;
+                _detachedBridge = null;
+                _isAttached = true;
+                if (_physicalWidth > 0 && _physicalHeight > 0)
+                {
+                    bridge.ResizeWebGl2Viewport(_physicalWidth, _physicalHeight, _scaleFactor);
+                }
+                return;
+            }
+
+            var hadBridge = preservedBridge is not null;
+            TeardownBridgeResourcesLocked();
+            if (hadBridge)
+            {
+                Volatile.Write(ref _deviceGeneration, _deviceGeneration + 1u);
+            }
+
+            _physicalWidth = nextW;
+            _physicalHeight = nextH;
+            _scaleFactor = nextScale;
 
             if (!bridge.InitializeWebGl2Pipeline(
                     GpuShaders.GlslEs300VertexSource,
@@ -558,7 +592,7 @@ internal sealed class BrowserWebGl2GpuDevice : IGpuDeviceBackend
             }
 
             _disposed = true;
-            DetachSurfaceLocked();
+            TeardownBridgeResourcesLocked();
             _r8ShadowCopy = null;
             _rgbaShadowCopy = null;
             _batchBytes = [];
@@ -566,24 +600,40 @@ internal sealed class BrowserWebGl2GpuDevice : IGpuDeviceBackend
         }
     }
 
-    private void DetachSurfaceLocked()
+    private void DetachSurfaceKeepContextLocked()
     {
-        if (_isAttached && _bridge is not null)
+        if (_bridge is { IsLiveWebGl2Available: true } liveBridge)
+        {
+            liveBridge.TrimWebGl2Resources();
+            _detachedBridge = liveBridge;
+            _bridge = null;
+            _isAttached = false;
+            return;
+        }
+
+        TeardownBridgeResourcesLocked();
+    }
+
+    private void TeardownBridgeResourcesLocked()
+    {
+        var activeBridge = _bridge ?? _detachedBridge;
+        if (activeBridge is not null)
         {
             foreach (var handle in _textures)
             {
                 if (handle != 0UL)
                 {
-                    _bridge.ReleaseWebGl2Texture(handle);
+                    activeBridge.ReleaseWebGl2Texture(handle);
                 }
             }
-            _bridge.TrimWebGl2Resources();
+            activeBridge.TrimWebGl2Resources();
         }
 
         _textures.Clear();
         _r8Uploaded = false;
         _rgbaUploaded = false;
         _bridge = null;
+        _detachedBridge = null;
         _isAttached = false;
     }
 

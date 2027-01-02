@@ -48,6 +48,7 @@ public sealed class GpuRenderBackend : IRenderBackend, IRichTextMeasurer, ITextC
     private IGpuTextEngine _textEngine;
     private bool _textEngineIsHeadless;
     private IGpuDeviceBackend? _lastAtlasSyncedDevice;
+    private uint _lastSyncedDeviceGeneration;
     private GpuRasterThread? _rasterThread;
     private int _modeSwitchCount;
     private int _maxObservedQueueDepthHistory;
@@ -452,20 +453,32 @@ public sealed class GpuRenderBackend : IRenderBackend, IRichTextMeasurer, ITextC
 
         var isNewHeadless = surface.Kind == NativeRenderSurfaceKind.Headless
             && surface.SystemTypographyBridge is not { SupportsSystemTypography: true };
-        if (_device.IsLiveHardware && surface.Kind != NativeRenderSurfaceKind.Headless && ActiveSurfaceKind == surface.Kind)
+        if (_device.HasLiveDeviceContext && surface.Kind != NativeRenderSurfaceKind.Headless && ActiveSurfaceKind == surface.Kind)
         {
             // Fast surface reattachment preserving live GPU device, textures, fonts, and cached atlases.
+            var genBefore = _device.DeviceGeneration;
             _device.AttachOrReattachSurface(in surface);
-            _atlas.MarkAllDirtyForDeviceSync();
-            _lastAtlasSyncedDevice = null;
-            ApplySurfaceDimensionsCore(in surface);
-            ActiveSurfaceKind = surface.Kind;
-            Volatile.Write(ref _hasLiveContext, _device.IsLiveHardware ? 1 : 0);
-            Volatile.Write(ref _hasAttachedSurface, 1);
-            RegisterWin32CaptureIfApplicableCore(in surface);
-            Interlocked.Increment(ref _surfaceReattachCount);
-            PublishCacheStats();
-            return;
+            if (_device.IsLiveHardware)
+            {
+                if (_device.DeviceGeneration != genBefore)
+                {
+                    _batchCompiler.ReleaseTransientTextures(device: null);
+                    _batchCompiler.InvalidateLayerInstanceSnapshots();
+                    _textureCache.Clear(device: null);
+                    _atlas.MarkAllDirtyForDeviceSync();
+                    _lastAtlasSyncedDevice = null;
+                    _lastSyncedDeviceGeneration = _device.DeviceGeneration;
+                }
+
+                ApplySurfaceDimensionsCore(in surface);
+                ActiveSurfaceKind = surface.Kind;
+                Volatile.Write(ref _hasLiveContext, 1);
+                Volatile.Write(ref _hasAttachedSurface, 1);
+                RegisterWin32CaptureIfApplicableCore(in surface);
+                Interlocked.Increment(ref _surfaceReattachCount);
+                PublishCacheStats();
+                return;
+            }
         }
 
         // Transitioning from Headless -> Live GPU (or switching surface family): rebuild device cleanly.
@@ -1032,6 +1045,13 @@ public sealed class GpuRenderBackend : IRenderBackend, IRichTextMeasurer, ITextC
         }
 
         var isOnRaster = _rasterThread is { } rt && Environment.CurrentManagedThreadId == rt.ThreadId;
+        _device.PrepareFrameContext();
+        var frameDeviceGen = _device.DeviceGeneration;
+        if (frameDeviceGen != _lastSyncedDeviceGeneration)
+        {
+            InvalidateCachesAfterDeviceResetCore(frameDeviceGen);
+        }
+
         _batchCompiler.Compile(
             displayList,
             _device,
@@ -1061,6 +1081,37 @@ public sealed class GpuRenderBackend : IRenderBackend, IRichTextMeasurer, ITextC
                 targetPhysHeight,
                 captureFrame: captureArmed,
                 out var capturedFrame);
+
+            // Self-heal immediately if Present detected TDR / device reset on this frame and the driver can already recreate the device
+            if (!presented && _device.DeviceGeneration != frameDeviceGen)
+            {
+                _batchCompiler.ReleaseTransientTextures(device: null);
+                _device.PrepareFrameContext();
+                var recoveredGen = _device.DeviceGeneration;
+                InvalidateCachesAfterDeviceResetCore(recoveredGen);
+                _batchCompiler.Compile(
+                    displayList,
+                    _device,
+                    _textEngine,
+                    targetPhysWidth,
+                    targetPhysHeight,
+                    clampedScale,
+                    clampedScale,
+                    isOnRasterThread: isOnRaster);
+                SyncAtlasesToDeviceCore();
+                presented = _device.RenderAndPresent(
+                    _batchCompiler.RootInstances,
+                    _batchCompiler.AllBatches,
+                    _batchCompiler.RootBatchStart,
+                    _batchCompiler.RootBatchCount,
+                    _batchCompiler.OffscreenInstances,
+                    _batchCompiler.OffscreenPasses,
+                    _batchCompiler.ClearColorRgba,
+                    targetPhysWidth,
+                    targetPhysHeight,
+                    captureFrame: captureArmed,
+                    out capturedFrame);
+            }
 
             if (presented)
             {
@@ -1428,10 +1479,29 @@ public sealed class GpuRenderBackend : IRenderBackend, IRichTextMeasurer, ITextC
         }
     }
 
+    internal void SimulateDeviceLostOnNextPresentForTesting()
+    {
+        if (_device is Win32D3d11GpuDevice d3d)
+        {
+            d3d.SimulateDeviceLostOnNextPresent();
+        }
+    }
+
+    private void InvalidateCachesAfterDeviceResetCore(uint newGeneration)
+    {
+        _batchCompiler.ReleaseTransientTextures(device: null);
+        _batchCompiler.InvalidateLayerInstanceSnapshots();
+        _textureCache.Clear(device: null);
+        _atlas.MarkAllDirtyForDeviceSync();
+        _lastAtlasSyncedDevice = null;
+        _lastSyncedDeviceGeneration = newGeneration;
+    }
+
     private void ApplyInitialSurfaceMetadata(in NativeRenderSurface surface)
     {
         ActiveSurfaceKind = surface.Kind;
         ApplySurfaceDimensionsCore(in surface);
+        _lastSyncedDeviceGeneration = _device.DeviceGeneration;
         var isLive = surface.Kind != NativeRenderSurfaceKind.Headless && _device.IsLiveHardware;
         Volatile.Write(ref _hasLiveContext, isLive ? 1 : 0);
         Volatile.Write(ref _hasAttachedSurface, isLive ? 1 : 0);

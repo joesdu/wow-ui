@@ -220,8 +220,11 @@ internal interface IGpuDeviceBackend : IDisposable
     string ApiName { get; }
     string PlatformLabel { get; }
     bool IsLiveHardware { get; }
+    bool HasLiveDeviceContext => IsLiveHardware;
+    uint DeviceGeneration => 1u;
     bool SupportsFrameCapture { get; }
 
+    void PrepareFrameContext() { }
     void OnSurfaceChanged(int physicalWidth, int physicalHeight, float scaleFactor, int backingPhysicalWidth = 0, int backingPhysicalHeight = 0);
     void SetPreferUncappedPresent(bool preferUncapped);
     void DetachSurface();

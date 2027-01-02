@@ -35,7 +35,9 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
 
     private const int DXGI_STATUS_OCCLUDED = 0x087A0001;
     private const int DXGI_ERROR_DEVICE_REMOVED = unchecked((int)0x887A0005);
+    private const int DXGI_ERROR_DEVICE_HUNG = unchecked((int)0x887A0006);
     private const int DXGI_ERROR_DEVICE_RESET = unchecked((int)0x887A0007);
+    private const int DXGI_ERROR_DRIVER_INTERNAL_ERROR = unchecked((int)0x887A0020);
 
     private const int D3D_DRIVER_TYPE_HARDWARE = 1;
     private const int D3D_DRIVER_TYPE_WARP = 5;
@@ -95,12 +97,15 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
 
     private static readonly Lock s_deviceLock = new();
     private static SharedD3d11Context? s_sharedContext;
+    private static uint s_nextSharedGeneration = 1u;
 
     private readonly Dictionary<ulong, GpuTextureEntry> _textures = [];
     private readonly List<OffscreenTargetEntry> _offscreenLayers = [];
     private ulong _nextTextureHandle;
 
     private SharedD3d11Context? _shared;
+    private uint _deviceGeneration = 1u;
+    private int _simulateDeviceLostOnNextPresent;
     private Win32RenderSurface _win32Surface;
     private nint _swapChain;
     private nint _backbufferRtv;
@@ -176,6 +181,20 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
 
         public bool IsWarp;
         public bool TearingSupported;
+        public uint Generation;
+        public int ActiveWindowRefs;
+        public bool IsLost;
+
+        public void AddWindowRefLocked() => ActiveWindowRefs++;
+
+        public void ReleaseWindowRefLocked()
+        {
+            ActiveWindowRefs--;
+            if (IsLost && ActiveWindowRefs <= 0)
+            {
+                Dispose();
+            }
+        }
 
         public void TrimInstanceBuffers()
         {
@@ -225,17 +244,41 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
 
     private Win32D3d11GpuDevice(SharedD3d11Context shared, bool preferUncappedPresent)
     {
+        shared.AddWindowRefLocked();
         _shared = shared;
+        _deviceGeneration = shared.Generation;
         _preferUncappedPresent = preferUncappedPresent;
     }
 
-    public string ApiName => _shared is { IsWarp: true } ? "Direct3D 11 (WARP)" : "Direct3D 11";
+    public string ApiName => (_shared ?? s_sharedContext) is { IsWarp: true } ? "Direct3D 11 (WARP)" : "Direct3D 11";
 
     public string PlatformLabel => _isCompositionSwapChain ? "Win32-DirectComposition" : "Win32";
 
-    public bool IsLiveHardware => !_disposed && _isAttached && _shared is not null;
+    public bool IsLiveHardware => !_disposed && _isAttached && OperatingSystem.IsWindows();
 
-    public bool SupportsFrameCapture => !_disposed && _isAttached && !_isMinimized && _swapChain != 0;
+    public bool HasLiveDeviceContext => !_disposed && OperatingSystem.IsWindows();
+
+    public uint DeviceGeneration => Volatile.Read(ref _deviceGeneration);
+
+    public bool SupportsFrameCapture => !_disposed && _isAttached && !_isMinimized && OperatingSystem.IsWindows();
+
+    internal void SimulateDeviceLostOnNextPresent() => Volatile.Write(ref _simulateDeviceLostOnNextPresent, 1);
+
+    public void PrepareFrameContext()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        lock (s_deviceLock)
+        {
+            if (!_disposed && _isAttached)
+            {
+                _ = AcquireValidSharedContextLocked();
+            }
+        }
+    }
 
     public static bool TryCreate(
         in NativeRenderSurface surface,
@@ -305,7 +348,7 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
             }
 
             _isMinimized = false;
-            if (_isAttached)
+            if (_isAttached && AcquireValidSharedContextLocked() is not null)
             {
                 _ = EnsureSwapChainSizedLocked(targetW, targetH);
             }
@@ -350,7 +393,7 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
                 return;
             }
 
-            _shared ??= EnsureSharedContextLocked();
+            _ = AcquireValidSharedContextLocked();
             AttachOrReattachSurfaceLocked(in surface);
         }
     }
@@ -377,12 +420,11 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
                 return;
             }
 
-            var shared = _shared ?? EnsureSharedContextLocked();
+            var shared = AcquireValidSharedContextLocked();
             if (shared is null)
             {
                 return;
             }
-            _shared = shared;
 
             if (_r8Texture != 0 && _r8Width == width && _r8Height == height && _r8Version == version && dirtyW <= 0)
             {
@@ -467,12 +509,11 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
                 return;
             }
 
-            var shared = _shared ?? EnsureSharedContextLocked();
+            var shared = AcquireValidSharedContextLocked();
             if (shared is null)
             {
                 return;
             }
-            _shared = shared;
 
             if (_rgbaTexture != 0 && _rgbaWidth == width && _rgbaHeight == height && _rgbaVersion == version && dirtyW <= 0)
             {
@@ -553,12 +594,11 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
                 return 0UL;
             }
 
-            var shared = _shared ?? EnsureSharedContextLocked();
+            var shared = AcquireValidSharedContextLocked();
             if (shared is null)
             {
                 return 0UL;
             }
-            _shared = shared;
 
             var rowPitch = (uint)(width * 4);
             if (existingHandle != 0UL && _textures.TryGetValue(existingHandle, out var existing))
@@ -671,7 +711,7 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
                 return false;
             }
 
-            var shared = _shared ?? EnsureSharedContextLocked();
+            var shared = AcquireValidSharedContextLocked();
             if (shared is null)
             {
                 if (captureFrame)
@@ -680,7 +720,6 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
                 }
                 return false;
             }
-            _shared = shared;
 
             var swapW = _backingWidth > 0 ? Math.Max(_backingWidth, viewW) : viewW;
             var swapH = _backingHeight > 0 ? Math.Max(_backingHeight, viewH) : viewH;
@@ -858,8 +897,11 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
                 presentFlags = 0u;
             }
 
-            var presentHr = SwapChainPresent(_swapChain, syncInterval, presentFlags);
-            if (presentHr is DXGI_ERROR_DEVICE_REMOVED or DXGI_ERROR_DEVICE_RESET)
+            var simulatedLoss = Interlocked.Exchange(ref _simulateDeviceLostOnNextPresent, 0) != 0;
+            var presentHr = simulatedLoss
+                ? DXGI_ERROR_DEVICE_REMOVED
+                : SwapChainPresent(_swapChain, syncInterval, presentFlags);
+            if (IsDeviceLostHResult(presentHr))
             {
                 HandleDeviceLostLocked();
                 return false;
@@ -939,16 +981,12 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
             _disposed = true;
             _isAttached = false;
 
-            ReleaseSwapChainLocked();
-            ReleaseOffscreenLayersLocked();
-            ReleaseAllTexturesLocked();
-
-            ComRelease(ref _r8Srv);
-            ComRelease(ref _r8Texture);
-            ComRelease(ref _rgbaSrv);
-            ComRelease(ref _rgbaTexture);
-
-            _shared = null;
+            ReleasePerWindowDeviceResourcesLocked();
+            if (_shared is { } shared)
+            {
+                shared.ReleaseWindowRefLocked();
+                _shared = null;
+            }
         }
     }
 
@@ -1170,7 +1208,7 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
             ComRelease(ref _backbufferRtv);
 
             var resizeHr = SwapChainResizeBuffers(_swapChain, 2u, (uint)w, (uint)h, DXGI_FORMAT_R8G8B8A8_UNORM, _swapChainFlags);
-            if (resizeHr is DXGI_ERROR_DEVICE_REMOVED or DXGI_ERROR_DEVICE_RESET)
+            if (IsDeviceLostHResult(resizeHr))
             {
                 HandleDeviceLostLocked();
                 return false;
@@ -1561,12 +1599,23 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
 
     private void ReleaseSwapChainLocked()
     {
-        if (_shared is { Context: not 0 } shared)
+        var hadSwapChain = _swapChain != 0 || _backbufferRtv != 0;
+        var ctx = _shared is { Context: not 0 } shared ? shared.Context : 0;
+        if (ctx != 0)
         {
-            ContextOMSetRenderTargets(shared.Context, 0u, null, 0);
+            ContextOMSetRenderTargets(ctx, 0u, null, 0);
+            if (hadSwapChain)
+            {
+                ContextClearState(ctx);
+            }
         }
         ComRelease(ref _backbufferRtv);
         ComRelease(ref _swapChain);
+        if (ctx != 0 && hadSwapChain)
+        {
+            // Flush immediate context so D3D11 processes deferred swapchain destruction and unbinds the HWND immediately.
+            ContextFlush(ctx);
+        }
         _swapChainWidth = 0;
         _swapChainHeight = 0;
         _swapChainFlags = 0u;
@@ -1597,8 +1646,20 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
         _textures.Clear();
     }
 
-    private void HandleDeviceLostLocked()
+    private static bool IsDeviceLostHResult(int hr)
+        => hr is DXGI_ERROR_DEVICE_REMOVED
+            or DXGI_ERROR_DEVICE_RESET
+            or DXGI_ERROR_DEVICE_HUNG
+            or DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+
+    private void ReleasePerWindowDeviceResourcesLocked()
     {
+        var ctx = _shared is { Context: not 0 } shared ? shared.Context : 0;
+        if (ctx != 0)
+        {
+            ContextClearState(ctx);
+        }
+
         ReleaseSwapChainLocked();
         ReleaseOffscreenLayersLocked();
         ReleaseAllTexturesLocked();
@@ -1607,31 +1668,87 @@ internal sealed unsafe partial class Win32D3d11GpuDevice : IGpuDeviceBackend
         ComRelease(ref _r8Texture);
         _r8Width = 0;
         _r8Height = 0;
+        _r8Version = 0u;
 
         ComRelease(ref _rgbaSrv);
         ComRelease(ref _rgbaTexture);
         _rgbaWidth = 0;
         _rgbaHeight = 0;
+        _rgbaVersion = 0u;
 
-        if (ReferenceEquals(s_sharedContext, _shared))
+        if (ctx != 0)
         {
-            s_sharedContext?.Dispose();
-            s_sharedContext = null;
+            ContextFlush(ctx);
         }
-        _shared = null;
+    }
+
+    private SharedD3d11Context? AcquireValidSharedContextLocked()
+    {
+        if (_shared is { IsLost: false, Device: not 0, Context: not 0 } active && ReferenceEquals(active, s_sharedContext))
+        {
+            return active;
+        }
+
+        if (_shared is { } stale)
+        {
+            ReleasePerWindowDeviceResourcesLocked();
+            stale.ReleaseWindowRefLocked();
+            _shared = null;
+        }
+
+        var next = EnsureSharedContextLocked();
+        if (next is not null)
+        {
+            next.AddWindowRefLocked();
+            _shared = next;
+            if (next.Generation != _deviceGeneration)
+            {
+                Volatile.Write(ref _deviceGeneration, next.Generation);
+            }
+        }
+        return next;
+    }
+
+    private void HandleDeviceLostLocked()
+    {
+        ReleasePerWindowDeviceResourcesLocked();
+
+        if (_shared is { } lost)
+        {
+            lost.IsLost = true;
+            if (ReferenceEquals(s_sharedContext, lost))
+            {
+                s_sharedContext = null;
+            }
+            lost.ReleaseWindowRefLocked();
+            _shared = null;
+        }
+
+        var nextPendingGen = Math.Max(_deviceGeneration + 1u, s_nextSharedGeneration);
+        Volatile.Write(ref _deviceGeneration, nextPendingGen);
     }
 
     private static SharedD3d11Context? EnsureSharedContextLocked()
     {
-        if (s_sharedContext is { Device: not 0, Context: not 0 } existing)
+        if (s_sharedContext is { IsLost: false, Device: not 0, Context: not 0 } existing)
         {
             return existing;
         }
 
-        s_sharedContext?.Dispose();
-        s_sharedContext = null;
+        if (s_sharedContext is { } broken)
+        {
+            broken.IsLost = true;
+            if (broken.ActiveWindowRefs <= 0)
+            {
+                broken.Dispose();
+            }
+            s_sharedContext = null;
+        }
 
-        var shared = new SharedD3d11Context();
+        var shared = new SharedD3d11Context
+        {
+            Generation = s_nextSharedGeneration++
+        };
         try
         {
             var featureLevels = stackalloc uint[2] { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };

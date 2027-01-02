@@ -190,6 +190,10 @@ internal sealed unsafe partial class AppleMetalGpuDevice : IGpuDeviceBackend
 
     public bool IsLiveHardware => !_disposed && _isAttached && _shared is not null && _metalSource is not null;
 
+    public bool HasLiveDeviceContext => !_disposed && _shared is not null && IsApplePlatform();
+
+    public uint DeviceGeneration => 1u;
+
     public bool SupportsFrameCapture => !_disposed && _isAttached && _metalSource is not null;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

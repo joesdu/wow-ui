@@ -79,9 +79,11 @@ internal sealed unsafe class UnixOpenGlesGpuDevice : IGpuDeviceBackend
     private ulong _nextTextureHandle;
 
     private INativeOpenGlesFramebufferProvider? _provider;
+    private INativeOpenGlesFramebufferProvider? _detachedContextProvider;
     private bool _ownsProvider;
     private nint _fallbackGlesLibrary;
     private GlDispatchTable _gl;
+    private uint _deviceGeneration = 1u;
     private bool _hasGlContext;
 
     private uint _program;
@@ -247,6 +249,10 @@ internal sealed unsafe class UnixOpenGlesGpuDevice : IGpuDeviceBackend
 
     public bool IsLiveHardware => !_disposed && _isAttached && _hasGlContext && _provider is not null;
 
+    public bool HasLiveDeviceContext => !_disposed && _hasGlContext && (_provider is not null || _detachedContextProvider is not null);
+
+    public uint DeviceGeneration => Volatile.Read(ref _deviceGeneration);
+
     public bool SupportsFrameCapture => !_disposed && _isAttached && _hasGlContext && _provider is not null;
 
     public static bool TryCreate(
@@ -313,7 +319,7 @@ internal sealed unsafe class UnixOpenGlesGpuDevice : IGpuDeviceBackend
     {
         lock (_lock)
         {
-            DetachSurfaceLocked();
+            DetachSurfaceKeepContextLocked();
         }
     }
 
@@ -326,12 +332,9 @@ internal sealed unsafe class UnixOpenGlesGpuDevice : IGpuDeviceBackend
                 return;
             }
 
-            DetachSurfaceLocked();
-
-            _physicalWidth = Math.Max(0, surface.PhysicalWidth);
-            _physicalHeight = Math.Max(0, surface.PhysicalHeight);
-            _scaleFactor = surface.ScaleFactor > 0f ? surface.ScaleFactor : 1f;
-            _ = _scaleFactor;
+            var nextW = Math.Max(0, surface.PhysicalWidth);
+            var nextH = Math.Max(0, surface.PhysicalHeight);
+            var nextScale = surface.ScaleFactor > 0f ? surface.ScaleFactor : 1f;
             _ = _preferUncappedPresent;
 
             var provider = surface.OpenGlesProvider;
@@ -341,6 +344,46 @@ internal sealed unsafe class UnixOpenGlesGpuDevice : IGpuDeviceBackend
                 provider = surface.OpenGlesFallbackFactory();
                 ownsProvider = provider is not null;
             }
+
+            // Fast surface rebind when reattaching the same external context-preserving provider (e.g. Android EGLContext kept alive across SurfaceDestroyed/SurfaceCreated).
+            var preservedProvider = _provider ?? _detachedContextProvider;
+            if (!ownsProvider
+                && !_ownsProvider
+                && _hasGlContext
+                && _program != 0u
+                && provider is not null
+                && ReferenceEquals(provider, preservedProvider))
+            {
+                _provider?.ReleaseCurrent();
+                _physicalWidth = nextW;
+                _physicalHeight = nextH;
+                _scaleFactor = nextScale;
+
+                if (provider.MakeCurrent())
+                {
+                    _provider = provider;
+                    _detachedContextProvider = null;
+                    _ownsProvider = false;
+                    _isAttached = true;
+                    _gl.UseProgram(_program);
+                    if (_vao != 0u)
+                    {
+                        _gl.BindVertexArray(_vao);
+                    }
+                    return;
+                }
+            }
+
+            var hadLiveContext = _hasGlContext;
+            FullTeardownAndDisposeProviderLocked();
+            if (hadLiveContext)
+            {
+                Volatile.Write(ref _deviceGeneration, _deviceGeneration + 1u);
+            }
+
+            _physicalWidth = nextW;
+            _physicalHeight = nextH;
+            _scaleFactor = nextScale;
 
             if (provider is null || !provider.MakeCurrent())
             {
@@ -356,14 +399,14 @@ internal sealed unsafe class UnixOpenGlesGpuDevice : IGpuDeviceBackend
 
             if (!TryLoadGlDispatchLocked(provider) || !TryInitializeGlPipelineLocked())
             {
-                DetachSurfaceLocked();
+                FullTeardownAndDisposeProviderLocked();
                 return;
             }
 
             _hasGlContext = true;
             _isAttached = true;
 
-            // Re-upload preserved atlas snapshots across mobile SurfaceDestroyed -> SurfaceRecreated cycles
+            // Re-upload preserved atlas snapshots when building a fresh GL context
             if (_r8ShadowCopy is not null && _r8Width > 0 && _r8Height > 0)
             {
                 UploadR8AtlasLocked(_r8Width, _r8Height, _r8ShadowCopy, 0, 0, _r8Width, _r8Height, fullRecreate: true);
@@ -769,7 +812,7 @@ internal sealed unsafe class UnixOpenGlesGpuDevice : IGpuDeviceBackend
             }
 
             _disposed = true;
-            DetachSurfaceLocked();
+            FullTeardownAndDisposeProviderLocked();
             _r8ShadowCopy = null;
             _rgbaShadowCopy = null;
 
@@ -781,9 +824,33 @@ internal sealed unsafe class UnixOpenGlesGpuDevice : IGpuDeviceBackend
         }
     }
 
-    private void DetachSurfaceLocked()
+    private void DetachSurfaceKeepContextLocked()
     {
-        var previousProvider = _provider;
+        if (!_ownsProvider && _hasGlContext && _provider is not null)
+        {
+            if (_provider.MakeCurrent())
+            {
+                ReleaseOffscreenLayersLocked();
+            }
+            else
+            {
+                _offscreenLayers.Clear();
+            }
+
+            _provider.ReleaseCurrent();
+            _detachedContextProvider = _provider;
+            _provider = null;
+            _isAttached = false;
+            return;
+        }
+
+        FullTeardownAndDisposeProviderLocked();
+    }
+
+    private void FullTeardownAndDisposeProviderLocked()
+    {
+        var previousProvider = _provider ?? _detachedContextProvider;
+        _provider = previousProvider;
         TeardownGlResourcesLocked();
         previousProvider?.ReleaseCurrent();
         if (_ownsProvider && previousProvider is not null)
@@ -791,6 +858,7 @@ internal sealed unsafe class UnixOpenGlesGpuDevice : IGpuDeviceBackend
             previousProvider.Dispose();
         }
         _provider = null;
+        _detachedContextProvider = null;
         _ownsProvider = false;
         _isAttached = false;
     }

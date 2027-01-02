@@ -32,6 +32,10 @@ internal sealed class HeadlessGpuDevice : IGpuDeviceBackend
 
     public bool IsLiveHardware => false;
 
+    public bool HasLiveDeviceContext => false;
+
+    public uint DeviceGeneration => 1u;
+
     public bool SupportsFrameCapture => false;
 
     public void OnSurfaceChanged(
